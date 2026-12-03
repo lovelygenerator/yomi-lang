@@ -21,6 +21,12 @@ impl Walker<'_, '_> {
             self.ty(&v.ty);
             self.expr(&v.init);
         }
+        for c in &ast.consts {
+            if let Some(t) = &c.ty {
+                self.ty(t);
+            }
+            self.expr(&c.value);
+        }
         for t in &ast.types {
             match &t.kind {
                 TypeDeclKind::Struct(fields) => {
@@ -37,6 +43,17 @@ impl Walker<'_, '_> {
                 }
             }
         }
+        for t in &ast.types {
+            self.type_params(&t.type_params);
+        }
+        for d in &ast.impls {
+            self.type_params(&d.type_params);
+            let tr = self.trait_ref(&d.trait_name, d.trait_pos);
+            self.ty(&d.target);
+            for m in &d.methods {
+                self.method_ref(tr.as_ref(), &m.name, m.pos);
+            }
+        }
         for l in &ast.labels {
             self.label_like(l);
         }
@@ -45,9 +62,69 @@ impl Walker<'_, '_> {
         }
     }
 
+    /// The traits in the constraints of type parameters.
+    pub(super) fn type_params(&mut self, tps: &[crate::syntax::ast::TypeParamAst]) {
+        for tp in tps {
+            for (c, pos) in &tp.constraints {
+                if let crate::value::Constraint::Trait(name) = c {
+                    self.trait_ref(name, *pos);
+                }
+            }
+        }
+    }
+
+    /// A trait written as `Trait` or `module.Trait` at `pos`. Returns the tops of its module and its name.
+    pub(super) fn trait_ref(
+        &mut self,
+        written: &str,
+        pos: Pos,
+    ) -> Option<(Option<String>, String)> {
+        let (m, name) = match written.split_once('.') {
+            Some((m, n)) => (Some(m), n),
+            None => (None, written),
+        };
+        let id = match m {
+            Some(m) => self.tops_of(m)?.traits.get(name).copied()?,
+            None => self.tops.traits.get(name).copied()?,
+        };
+        let at = match m {
+            Some(m) => Pos {
+                line: pos.line,
+                col: pos.col + chars(m) + 1,
+            },
+            None => pos,
+        };
+        self.reference(span_of(at, name), id);
+        Some((m.map(str::to_string), name.to_string()))
+    }
+
+    /// The method `name` of the trait found by [`Walker::trait_ref`], written at `pos`.
+    pub(super) fn method_ref(
+        &mut self,
+        tr: Option<&(Option<String>, String)>,
+        name: &str,
+        pos: Pos,
+    ) {
+        let Some((m, t)) = tr else {
+            return;
+        };
+        let key = (t.clone(), name.to_string());
+        let id = match m {
+            Some(m) => self.tops_of(m).and_then(|x| x.methods.get(&key).copied()),
+            None => self.tops.methods.get(&key).copied(),
+        };
+        if let Some(id) = id {
+            self.reference(span_of(pos, name), id);
+        }
+    }
+
     pub(super) fn label_like(&mut self, d: &LabelDecl) {
         self.current = d.name.clone();
         self.scopes.push(HashMap::new());
+        // A method has the constraint of `Self` on its trait (written nowhere in the source)
+        if !d.name.contains('.') {
+            self.type_params(&d.type_params);
+        }
         for p in &d.params {
             self.ty(&p.ty);
             if let Some(default) = &p.default {
@@ -143,6 +220,12 @@ impl Walker<'_, '_> {
     }
 
     pub(super) fn ty(&mut self, t: &TyName) {
+        if t.name == "dyn"
+            && let [inner] = t.args.as_slice()
+        {
+            self.trait_ref(&inner.name, inner.pos);
+            return;
+        }
         for a in &t.args {
             self.ty(a);
         }
@@ -384,9 +467,36 @@ impl Walker<'_, '_> {
                 for arm in arms {
                     self.scopes.push(HashMap::new());
                     self.pattern(&arm.pattern);
+                    if let Some(g) = &arm.guard {
+                        self.expr(g);
+                    }
                     self.block(&arm.body);
                     self.scopes.pop();
                 }
+            }
+            Stmt::LetStruct {
+                ty, binds, init, ..
+            } => {
+                if let Some(t) = ty {
+                    self.ty(t);
+                }
+                self.expr(init);
+                let container = self.container();
+                for b in binds {
+                    self.declare_local_text(SymbolKind::Local, &b.name, b.name_pos, "", &container);
+                }
+            }
+            Stmt::LetElse {
+                pattern,
+                init,
+                else_body,
+                ..
+            } => {
+                self.expr(init);
+                self.scopes.push(HashMap::new());
+                self.block(else_body);
+                self.scopes.pop();
+                self.pattern(pattern);
             }
             Stmt::Jump { target, pos } => self.label_ref(target, *pos),
             Stmt::Call(c) => {
@@ -434,18 +544,46 @@ impl Walker<'_, '_> {
     pub(super) fn pattern(&mut self, p: &Pattern) {
         let container = self.container();
         match p {
-            Pattern::Some(Some((name, pos)), _) => {
+            Pattern::Some(inner, _) => self.pattern(inner),
+            Pattern::Name(name, pos) => match self.tops.variants.get(name).copied() {
+                Some(id) => self.reference(span_of(*pos, name), id),
+                None => self.declare_local_text(SymbolKind::Local, name, *pos, "", &container),
+            },
+            Pattern::Bind(name, pos) => {
                 self.declare_local_text(SymbolKind::Local, name, *pos, "", &container);
             }
-            Pattern::Variant { name, binds, pos } => {
+            Pattern::Type {
+                name: Some(name),
+                pos,
+                ..
+            } => {
+                self.declare_local_text(SymbolKind::Local, name, *pos, "", &container);
+            }
+            Pattern::Type { name: None, .. } => {}
+            Pattern::Variant { name, args, pos } => {
                 if let Some(id) = self.tops.variants.get(name).copied() {
                     self.reference(span_of(*pos, name), id);
                 }
-                for (name, pos) in binds.iter().flatten() {
-                    self.declare_local_text(SymbolKind::Local, name, *pos, "", &container);
+                for a in args {
+                    self.pattern(a);
                 }
             }
-            _ => {}
+            Pattern::Struct { fields, .. } => {
+                for f in fields {
+                    self.pattern(&f.pattern);
+                }
+            }
+            // The alternatives bind the same names: the first one declares them
+            Pattern::Or(alts, _) => {
+                if let Some(a) = alts.first() {
+                    self.pattern(a);
+                }
+            }
+            Pattern::Wild(_)
+            | Pattern::Int(..)
+            | Pattern::Str(..)
+            | Pattern::Bool(..)
+            | Pattern::None(_) => {}
         }
     }
 
@@ -502,8 +640,17 @@ impl Walker<'_, '_> {
                     self.expr(a);
                 }
             }
-            Expr::QueryCall(m, _, args, pos) => {
-                self.value_base(m, *pos);
+            Expr::QueryCall(m, member, args, pos) => {
+                if !self.value_base(m, *pos)
+                    && self.lookup_local(m).is_none()
+                    && let Some(tr) = self.trait_ref(m, *pos)
+                {
+                    let at = Pos {
+                        line: pos.line,
+                        col: pos.col + chars(m) + 1,
+                    };
+                    self.method_ref(Some(&tr), member, at);
+                }
                 for a in args {
                     self.expr(a);
                 }
@@ -525,13 +672,24 @@ impl Walker<'_, '_> {
                     self.expr(x);
                 }
             }
-            Expr::Some(x, _) | Expr::Unary(_, x, _) | Expr::Named(_, x, _) => self.expr(x),
+            Expr::Some(x, _) | Expr::Unary(_, x, _) | Expr::Named(_, x, _) | Expr::Try(x, _) => {
+                self.expr(x)
+            }
             Expr::Index(a, b, _) | Expr::Binary(_, a, b, _) => {
                 self.expr(a);
                 self.expr(b);
             }
             Expr::Method(x, name, args, pos) => {
-                if !self.variant_of(x, name, *pos) {
+                let qualified_trait = match &**x {
+                    Expr::Qualified(m, t, mp) if self.lookup_local(m).is_none() => {
+                        let written = format!("{m}.{t}");
+                        self.trait_ref(&written, *mp)
+                    }
+                    _ => None,
+                };
+                if let Some(tr) = qualified_trait {
+                    self.method_ref(Some(&tr), name, *pos);
+                } else if !self.variant_of(x, name, *pos) {
                     self.expr(x);
                 }
                 for a in args {
@@ -586,6 +744,12 @@ impl Walker<'_, '_> {
                     self.expr(a);
                 }
             }
+            Expr::CallValue(f, args, _) => {
+                self.expr(f);
+                for a in args {
+                    self.expr(a);
+                }
+            }
             Expr::Lambda(l) => {
                 self.scopes.push(HashMap::new());
                 let container = self.container();
@@ -595,11 +759,46 @@ impl Walker<'_, '_> {
                 self.expr(&l.body);
                 self.scopes.pop();
             }
+            Expr::If(i) => {
+                self.scopes.push(HashMap::new());
+                match &i.cond {
+                    crate::syntax::ast::IfCond::Expr(c) => self.expr(c),
+                    crate::syntax::ast::IfCond::Let(p, e) => {
+                        self.expr(e);
+                        self.pattern(p);
+                    }
+                }
+                self.value_block(&i.then);
+                self.scopes.pop();
+                self.value_block(&i.otherwise);
+            }
+            Expr::Match(m) => {
+                self.expr(&m.scrutinee);
+                for arm in &m.arms {
+                    self.scopes.push(HashMap::new());
+                    self.pattern(&arm.pattern);
+                    if let Some(g) = &arm.guard {
+                        self.expr(g);
+                    }
+                    self.value_block(&arm.body);
+                    self.scopes.pop();
+                }
+            }
             Expr::Int(..)
             | Expr::Float(..)
             | Expr::Bool(..)
             | Expr::None(_)
-            | Expr::Default(..) => {}
+            | Expr::Default(..)
+            | Expr::Compiled(..) => {}
         }
+    }
+
+    fn value_block(&mut self, b: &crate::syntax::ast::ValueBlock) {
+        self.scopes.push(HashMap::new());
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+        self.expr(&b.value);
+        self.scopes.pop();
     }
 }

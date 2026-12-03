@@ -12,6 +12,7 @@ trait Package: Sized + 'static {
     const VERSION: u32 = 1;                          // 状態スライスの版数
     const DEPENDS: &'static [&'static str] = &[];    // 読む相手のパッケージ名（なければ空）
     const STD: bool = false;                         // 標準パッケージか（台本では `import std::名前`）
+    const NAMESPACE: Option<&'static str> = None;    // `import` の名前空間（`Some("sketch")` なら `import sketch::名前`）
     type State: Clone + Serialize + DeserializeOwned + Default + Send + Sync + 'static;   // なければ ()
     const PERSISTENT_VERSION: u32 = 1;               // 永続スライスの版数
     const RULES_VERSION: u32 = 1;                    // コマンドの結果を決める規則の版
@@ -33,6 +34,7 @@ registry.package_set(&packages![Audio, Image, Input])?;   // 順を問わずに�
 - `Persistent` は、セーブとは別に、全セーブで共有する、パッケージの状態（3.5）。持たないパッケージは、`()` にする。`migrate_persistent` と `PERSISTENT_VERSION` は、`migrate` と `VERSION` と同じ役割。
 - `RULES_VERSION` は、コマンドの結果を決める規則（たとえば、文字の数え方）の版。状態の形とは別に、同じ引数に対する結果が変わる直し方をしたら、上げる。状態を持たないパッケージでも使う。セーブに記録し、ロードで違えば `LoadReport::changed_rules` に出す（host/04-save.md の 4.6。`migrate` は呼ばない）。
 - `STD` は、標準パッケージか（既定は `false`）。`true` のパッケージは、台本では `import std::名前` と書く（`std` はモジュールの名前に使えない。language/04-labels-modules.md の 4.1・4.2）。ホストが作るパッケージは、`false` のまま、`import 名前` と書く。宣言ファイル（host/02-registry.md の 2.8）には、`true` のものだけ `"std": true` を書く。
+- `NAMESPACE` は、`import` で名前の前に書く名前空間（既定は `None`）。`Some(ns)` のパッケージは、台本では `import ns::名前` と書き、`import` のあとは名前だけで使う。`STD = true` は、`NAMESPACE = Some("std")` と同じ意味である。`STD = true` と、`std` 以外の `NAMESPACE` を両方指定する、または名前空間が識別子でない（予約語を含む）と、`RegistryError::InvalidName`。名前空間は、`import` の書き方と、モジュールの名前との衝突の検査（language/04-labels-modules.md の 4.2）にだけ使う。パッケージの名前（`NAME`）は、名前空間によらず、登録表の中で重ならない。宣言ファイルには、`std` 以外の名前空間を `"namespace": "名前空間"` と書く。
 - `DEPENDS` は、このパッケージのコマンドが、状態を**読む**相手のパッケージの名前（3.3）。
 - `register` は、コマンドと変数を登録する（host/02-registry.md）。コマンド・変数の名前の前半は、`NAME` でなければならない（違うと `RegistryError::InvalidName`）。`reg` は `PackageReg<Self>` で、`effect`・`query`・`stop`・`stop_checked`・`stop_validated`・`var`・`ty`（型の登録。名前空間は `NAME`。host/02-registry.md の 2.5）を持つ。直前に登録したものへ、`doc`・`param_names`・`alias` を付けられる（2.4）。
 - `migrate` は、旧い版数のセーブから読んだバイト列を、今の `State` に直す。版数が同じときは呼ばれない。既定の実装は `Err` を返す（版数を上げたら、書く）。`Err` なら、そのスライスは復元できず、ロードが `LoadError`（`PackageSlice`）になる（host/04-save.md の 4.6）。

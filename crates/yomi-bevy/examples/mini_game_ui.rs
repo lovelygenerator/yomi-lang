@@ -2,23 +2,38 @@
 //!
 //! `cargo run --example mini_game_ui --features window` (in `crates/yomi-bevy`)
 //!
-//! Space or Enter advances a line; at a choice, press the number. F5 saves in memory, F9 loads it back, F2 switches between Japanese and English (`en.texts`).
+//! Space or Enter advances a line; at a choice, press the number. F5 saves to a slot and F9 loads from one (then 1 to 3
+//! picks the slot, Escape cancels; the slots are files in the system's temporary directory). F2 switches between
+//! Japanese and English (`en.texts`).
 //! Text input and confirmations are answered with their defaults (there is no text field here).
 //! The pictures and sounds are drawn from the state of the `image` and `audio` packages, not from the cues.
+//! The panel on the right reads the script's variables and evaluates `quest.lines()` at each stop point.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use yomi_bevy::{
     YomiCommand, YomiDiagnostics, YomiEnded, YomiFailed, YomiLoaded, YomiPlugin, YomiResume,
     YomiRunner, YomiSet, YomiSetTexts, YomiTexts, YomiTextsApplied,
 };
-use yomi_core::{Identity, Sugar, Value};
+use yomi_core::{Identity, Sugar, Value, Vm, pending_stop};
 use yomi_std::{audio::Audio, image::Image};
 
 const FONT_FAMILIES: &str = "Yu Gothic, Meiryo, Hiragino Sans, Noto Sans CJK JP, sans-serif";
 const VISIBLE_LINES: usize = 8;
+const SLOTS: usize = 3;
 
 #[derive(Component)]
 struct ScreenText;
+
+#[derive(Component)]
+struct StatusText;
+
+/// What the slot keys do.
+#[derive(Clone, Copy, PartialEq)]
+enum SlotMenu {
+    Save,
+    Load,
+}
 
 enum Waiting {
     Nothing,
@@ -31,7 +46,9 @@ struct Screen {
     lines: Vec<String>,
     waiting: Waiting,
     ended: bool,
-    saved: Option<Vec<u8>>,
+    menu: Option<SlotMenu>,
+    /// Counts the stops, so the panel is refreshed only when the script has moved.
+    stops: usize,
 }
 
 impl Default for Screen {
@@ -40,7 +57,8 @@ impl Default for Screen {
             lines: Vec::new(),
             waiting: Waiting::Nothing,
             ended: false,
-            saved: None,
+            menu: None,
+            stops: 0,
         }
     }
 }
@@ -72,23 +90,99 @@ fn setup(mut commands: Commands, server: Res<AssetServer>) {
             position_type: PositionType::Absolute,
             left: px(32),
             top: px(24),
-            right: px(32),
+            right: px(400),
+            ..default()
+        },
+    ));
+    commands.spawn((
+        StatusText,
+        Text::new(""),
+        TextFont {
+            font: FontSource::families(FONT_FAMILIES),
+            font_size: FontSize::Px(18.0),
+            ..default()
+        },
+        TextColor(Color::srgb(0.85, 0.9, 1.0)),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(24),
+            right: px(24),
+            width: px(360),
             ..default()
         },
     ));
 }
 
+fn slot_path(slot: usize) -> std::path::PathBuf {
+    std::env::temp_dir()
+        .join("yomi-mini-game")
+        .join(format!("slot{slot}.sav"))
+}
+
+/// One line about a slot: where its save is stopped (read without loading it).
+fn slot_line(slot: usize) -> String {
+    match std::fs::read(slot_path(slot)) {
+        Ok(bytes) => match pending_stop(&bytes) {
+            Ok(Some(stop)) => format!("[{slot}] {}", stop.label),
+            _ => format!("[{slot}] ({} bytes)", bytes.len()),
+        },
+        Err(_) => format!("[{slot}] (empty)"),
+    }
+}
+
+fn save_slot(runner: &YomiRunner, slot: usize) -> Result<usize, String> {
+    let bytes = runner.save().map_err(|e| e.to_string())?;
+    let path = slot_path(slot);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    Ok(bytes.len())
+}
+
+/// The script's state for the panel: module variables, and `quest.lines()` evaluated in the outermost frame (the `main`
+/// module, which imports `quest`), so it works while a label of another module is running.
+fn status_lines(vm: &Vm<'static>) -> Vec<String> {
+    let mut out = Vec::new();
+    for v in vm.variables() {
+        let shown = match (v.module.as_deref(), v.name.as_str()) {
+            (Some("shop"), "money") => Some("所持金"),
+            (Some("chara"), "trust") => Some("信頼度"),
+            (Some("main"), "turns") => Some("残りの行き先"),
+            _ => None,
+        };
+        if let Some(label) = shown {
+            out.push(format!("{label}: {}", v.value.to_text()));
+        }
+    }
+    let outermost = vm.call_stack().map_or(0, |s| s.len().saturating_sub(1));
+    if let Ok(e) = vm.evaluate(outermost, "quest.lines()")
+        && let Value::List(lines) = &e.value
+        && !lines.is_empty()
+    {
+        out.push(String::new());
+        out.push("依頼".to_string());
+        out.extend(lines.iter().map(Value::to_text));
+    }
+    out
+}
+
+#[derive(SystemParam)]
+struct Reports<'w, 's> {
+    loaded: MessageReader<'w, 's, YomiLoaded>,
+    ended: MessageReader<'w, 's, YomiEnded>,
+    failed: MessageReader<'w, 's, YomiFailed>,
+    diagnostics: MessageReader<'w, 's, YomiDiagnostics>,
+    applied: MessageReader<'w, 's, YomiTextsApplied>,
+}
+
 fn on_commands(
     mut commands: MessageReader<YomiCommand>,
-    mut loaded: MessageReader<YomiLoaded>,
-    mut ended: MessageReader<YomiEnded>,
-    mut failed: MessageReader<YomiFailed>,
-    mut diagnostics: MessageReader<YomiDiagnostics>,
-    mut applied: MessageReader<YomiTextsApplied>,
+    mut reports: Reports,
     mut resume: MessageWriter<YomiResume>,
     mut screen: ResMut<Screen>,
 ) {
-    for l in loaded.read() {
+    for l in reports.loaded.read() {
         // The plugin sends the waiting command again after a load
         screen.waiting = Waiting::Nothing;
         screen.ended = false;
@@ -98,6 +192,7 @@ fn on_commands(
         });
     }
     for c in commands.read() {
+        screen.stops += 1;
         match (c.command.as_str(), c.args.as_slice()) {
             ("ui.say", [Value::Str(text)]) => {
                 show_line(&mut screen, c.runner, text.to_string());
@@ -129,18 +224,18 @@ fn on_commands(
             _ => {}
         }
     }
-    for a in applied.read() {
+    for a in reports.applied.read() {
         if let Err(reason) = &a.result {
             screen.lines.push(format!("[texts] failed: {reason}"));
         }
     }
-    if ended.read().next().is_some() {
+    if reports.ended.read().next().is_some() {
         screen.ended = true;
     }
-    for f in failed.read() {
+    for f in reports.failed.read() {
         screen.lines.push(format!("[error] {}", f.error));
     }
-    for d in diagnostics.read() {
+    for d in reports.diagnostics.read() {
         screen.lines.push(format!(
             "[compile error] {} diagnostic(s)",
             d.diagnostics.len()
@@ -175,6 +270,29 @@ fn on_keys(
     mut english: ResMut<English>,
     mut set_texts: MessageWriter<YomiSetTexts>,
 ) {
+    let slot_keys = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3];
+    if let Some(menu) = screen.menu {
+        if keys.just_pressed(KeyCode::Escape) {
+            screen.menu = None;
+        }
+        let picked = slot_keys.iter().position(|k| keys.just_pressed(*k));
+        if let (Some(index), Some((_, mut runner))) = (picked, runners.iter_mut().next()) {
+            let slot = index + 1;
+            screen.menu = None;
+            match menu {
+                SlotMenu::Save => match save_slot(&runner, slot) {
+                    Ok(n) => screen.lines.push(format!("[save] slot {slot}: {n} bytes")),
+                    Err(reason) => screen.lines.push(format!("[save] failed: {reason}")),
+                },
+                SlotMenu::Load => match std::fs::read(slot_path(slot)) {
+                    Ok(bytes) => runner.load(bytes),
+                    Err(_) => screen.lines.push(format!("[load] slot {slot} is empty")),
+                },
+            }
+        }
+        // The digits pick a slot, not a choice
+        return;
+    }
     match &screen.waiting {
         Waiting::Advance(runner) => {
             if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
@@ -207,7 +325,7 @@ fn on_keys(
         }
         Waiting::Nothing => {}
     }
-    for (entity, mut runner) in &mut runners {
+    for (entity, _) in &mut runners {
         if keys.just_pressed(KeyCode::F2) {
             english.on = !english.on;
             set_texts.write(YomiSetTexts {
@@ -215,22 +333,29 @@ fn on_keys(
                 texts: english.on.then(|| english.texts.clone()),
             });
         }
-        if keys.just_pressed(KeyCode::F5) {
-            match runner.save() {
-                Ok(bytes) => {
-                    screen.lines.push(format!("[save] {} bytes", bytes.len()));
-                    screen.saved = Some(bytes);
-                }
-                Err(reason) => screen.lines.push(format!("[save] failed: {reason}")),
-            }
-        }
-        if keys.just_pressed(KeyCode::F9) {
-            match screen.saved.clone() {
-                Some(bytes) => runner.load(bytes),
-                None => screen.lines.push("[load] nothing saved".to_string()),
-            }
-        }
     }
+    if keys.just_pressed(KeyCode::F5) {
+        screen.menu = Some(SlotMenu::Save);
+    }
+    if keys.just_pressed(KeyCode::F9) {
+        screen.menu = Some(SlotMenu::Load);
+    }
+}
+
+fn render_status(
+    screen: Res<Screen>,
+    runners: Query<&YomiRunner>,
+    mut text: Single<&mut Text, With<StatusText>>,
+    mut seen: Local<Option<usize>>,
+) {
+    if *seen == Some(screen.stops) {
+        return;
+    }
+    let Some(vm) = runners.iter().next().and_then(YomiRunner::vm) else {
+        return;
+    };
+    *seen = Some(screen.stops);
+    text.0 = status_lines(vm).join("\n");
 }
 
 fn render(
@@ -266,6 +391,16 @@ fn render(
     if screen.ended {
         out.push_str("\n(終わり)");
     }
+    if let Some(menu) = screen.menu {
+        let title = match menu {
+            SlotMenu::Save => "セーブするスロット",
+            SlotMenu::Load => "ロードするスロット",
+        };
+        out.push_str(&format!("\n\n{title}（1〜{SLOTS}。Esc でやめる）"));
+        for slot in 1..=SLOTS {
+            out.push_str(&format!("\n{}", slot_line(slot)));
+        }
+    }
     out.push_str("\n\nSpace/Enter: 次へ  数字: 選ぶ  F2: 日本語/English  F5: セーブ  F9: ロード");
     // Setting it every frame would lay the text out again every frame
     if text.0 != out {
@@ -294,13 +429,16 @@ fn main() {
             .script("shop.yomi")
             .script("game.yomi")
             .script("ending.yomi")
+            .script("quest.yomi")
             .script("main.yomi"),
         )
         .init_resource::<Screen>()
         .add_systems(Startup, setup)
         .add_systems(
             Update,
-            (on_commands, on_keys, render).chain().after(YomiSet),
+            (on_commands, on_keys, render, render_status)
+                .chain()
+                .after(YomiSet),
         )
         .run();
 }

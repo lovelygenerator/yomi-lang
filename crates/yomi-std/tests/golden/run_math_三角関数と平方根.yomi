@@ -1,0 +1,9 @@
+import std::math
+
+label start {
+  ${math.pi()} ${math.tau()} ${math.sqrt(2)} ${math.hypot(3, 4)}
+  ${math.sin(0)} ${math.cos(0)} ${math.sin(math.pi() / 2)} ${math.tan(0.5)}
+  ${math.asin(1)} ${math.acos(1)} ${math.atan(1)} ${math.atan2(1, -1)}
+  ${math.exp(1)} ${math.ln(math.exp(2))} ${math.radians(180)} ${math.degrees(math.pi())}
+  ${math.lerp_f(10, 20, 0.25)} ${math.remap_f(5, 0, 10, 100, 200)}
+}

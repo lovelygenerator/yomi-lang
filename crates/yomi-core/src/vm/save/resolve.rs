@@ -1,6 +1,7 @@
 //! Resolving positions on load (stable ID, content hash, ordinal, start of the label), and restoring local variables and
 //! the call stack.
 
+use super::prints::{StopPrint, match_stops};
 use super::*;
 
 /// A name in the form `module.label.variable`.
@@ -81,14 +82,15 @@ pub(in crate::vm) fn find_label(program: &Program, module: &str, label: &str) ->
         .position(|l| l.module as usize == m && l.name == label)
 }
 
-/// The rank of the strength of a clue for resolving a position (smaller is stronger: ID, hash, ordinal, start of the
-/// label).
+/// The rank of the strength of a clue for resolving a position (smaller is stronger: ID, hash, similar body, gap rank,
+/// ordinal, start of the label).
 pub(super) fn rank(by: ResolvedBy) -> u8 {
     match by {
         ResolvedBy::Id => 0,
         ResolvedBy::Hash => 1,
-        ResolvedBy::Ordinal => 2,
-        ResolvedBy::LabelStart => 3,
+        ResolvedBy::Similar => 2,
+        ResolvedBy::Gap => 3,
+        ResolvedBy::LabelStart => 4,
     }
 }
 
@@ -118,7 +120,7 @@ pub(super) fn restore_frames(
         let label = find_label(program, &p.module, &p.label)?;
         let code = &program.labels[label];
         let locals = restore_locals(program, code, &fb.locals, compat)?;
-        let (site, how) = resolve_call(code, p)?;
+        let (site, how) = resolve_call(code, p, &fb.calls)?;
         by = weakest(by, how);
         frames.push(Frame {
             label,
@@ -144,52 +146,64 @@ pub(super) fn restore_frames(
     Some((frames, by))
 }
 
-/// Finds a saved call line among the label's `call`s (hash → ordinal).
-pub(super) fn resolve_call(code: &LabelCode, pos: &Position) -> Option<(usize, ResolvedBy)> {
-    let nearest = |it: Vec<usize>| {
-        it.into_iter()
-            .min_by_key(|&i| (i as i64 - i64::from(pos.ordinal)).unsigned_abs())
-    };
-    let by_hash: Vec<usize> = code
+/// Finds a saved call line among the label's `call`s: the same hash (the nearest to the saved ordinal when several), then
+/// the saved hashes of all the `call`s matched against the current ones (the same rank inside a gap of the same size).
+/// `None` if neither finds it.
+pub(super) fn resolve_call(
+    code: &LabelCode,
+    pos: &Position,
+    saved: &[u64],
+) -> Option<(usize, ResolvedBy)> {
+    let by_hash = code
         .calls
         .iter()
         .enumerate()
         .filter(|(_, c)| c.hash == pos.hash)
         .map(|(i, _)| i)
-        .collect();
-    if let Some(i) = nearest(by_hash) {
+        .min_by_key(|&i| (i as i64 - i64::from(pos.ordinal)).unsigned_abs());
+    if let Some(i) = by_hash {
         return Some((i, ResolvedBy::Hash));
     }
-    nearest((0..code.calls.len()).collect()).map(|i| (i, ResolvedBy::Ordinal))
+    let prints = |hashes: &mut dyn Iterator<Item = u64>| -> Vec<StopPrint> {
+        hashes
+            .map(|hash| StopPrint {
+                hash,
+                kind: 0,
+                sim: None,
+            })
+            .collect()
+    };
+    let old = prints(&mut saved.iter().copied());
+    let new = prints(&mut code.calls.iter().map(|c| c.hash));
+    if old.get(pos.ordinal as usize).map(|s| s.hash) == Some(pos.hash)
+        && let Some(Some((n, by))) = match_stops(&old, &new).get(pos.ordinal as usize)
+    {
+        return Some((*n, *by));
+    }
+    None
 }
 
-/// Finds a saved position among the label's stop points (ID → hash → ordinal).
+/// Finds a saved position among the label's stop points: the stable ID, then the saved fingerprints matched against the
+/// current ones. `LabelStart` if neither finds it.
 pub(super) fn resolve(
     code: &crate::program::LabelCode,
     pos: &Position,
+    prints: &[LabelPrint],
 ) -> (Option<u32>, ResolvedBy) {
     if let Some(id) = &pos.id
         && let Some(i) = code.stops.iter().position(|s| s.id.as_ref() == Some(id))
     {
         return (Some(i as u32), ResolvedBy::Id);
     }
-    let nearest = |it: Vec<usize>| {
-        it.into_iter()
-            .min_by_key(|&i| (i as i64 - i64::from(pos.ordinal)).unsigned_abs())
-    };
-    let by_hash: Vec<usize> = code
-        .stops
+    let old = prints
         .iter()
-        .enumerate()
-        .filter(|(_, s)| s.hash == pos.hash)
-        .map(|(i, _)| i)
-        .collect();
-    if let Some(i) = nearest(by_hash) {
-        return (Some(i as u32), ResolvedBy::Hash);
-    }
-    let all: Vec<usize> = (0..code.stops.len()).collect();
-    if let Some(i) = nearest(all) {
-        return (Some(i as u32), ResolvedBy::Ordinal);
+        .find(|p| p.module == pos.module && p.label == pos.label);
+    if let Some(old) = old
+        && old.stops.get(pos.ordinal as usize).map(|s| s.hash) == Some(pos.hash)
+        && let Some(Some((n, by))) =
+            match_stops(&old.stops, &label_stops(code)).get(pos.ordinal as usize)
+    {
+        return (Some(*n as u32), *by);
     }
     (None, ResolvedBy::LabelStart)
 }

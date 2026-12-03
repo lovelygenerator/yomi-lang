@@ -357,7 +357,7 @@ fn broken_scripts_never_panic_on_compile_or_run() {
                     compile_modules_with_options(&modules, &reg, &CompileOptions::default())
                 {
                     let cfg = VmConfig::default()
-                        .max_steps_per_run(Some(50_000))
+                        .max_cost_per_run(Some(50_000))
                         .start("main.start");
                     if let Ok(mut vm) = Vm::new(&prog, &reg, cfg) {
                         drive(&mut vm, &reg, 80, i % 5 == 0);
@@ -428,7 +428,7 @@ fn broken_saves_and_persistent_data_never_panic_on_load_or_continue() {
             let base = &saves[rng.below(saves.len())];
             let bytes = mutate_container(&mut rng, base);
             let r = catch_unwind(AssertUnwindSafe(|| {
-                let cfg = VmConfig::default().max_steps_per_run(Some(50_000));
+                let cfg = VmConfig::default().max_cost_per_run(Some(50_000));
                 if let Ok((mut vm, _)) = Vm::load(&prog, &reg, cfg, &bytes) {
                     drive(&mut vm, &reg, 30, false);
                     return true;

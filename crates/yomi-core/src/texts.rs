@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use crate::diag::Severity;
-use crate::program::{Program, StopKind, TextArg, TextPart};
+use crate::program::{Program, StopKind, TextArg, TextPart, source_hash, source_text};
 use crate::value::{Identity, Value};
 
 /// The kind of text table error.
@@ -90,6 +90,9 @@ pub enum TextIssueKind {
     Missing,
     /// An extra translation. A key that is in the table but not in the scripts (warning).
     Unused,
+    /// A stale translation. The table item has the fingerprint of the original it was translated from, and the original in
+    /// the scripts is different now (warning).
+    Stale,
     /// A number error. The `n` of `${n}` in a translation exceeds the number of `${expr}` in the original (error).
     BadNumber {
         /// The `n` of `${n}` in the translation (the largest among those that exceed).
@@ -105,6 +108,7 @@ impl TextIssueKind {
         match self {
             TextIssueKind::Missing => "missing",
             TextIssueKind::Unused => "unused",
+            TextIssueKind::Stale => "stale",
             TextIssueKind::BadNumber { .. } => "bad_number",
         }
     }
@@ -150,6 +154,34 @@ enum Part {
     Arg(u32),
 }
 
+/// What [`TextTable::update`] changed.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextUpdate {
+    /// Items moved to the derived key of an edited body (old key, new key).
+    pub moved: Vec<(String, String)>,
+    /// Keys of the items added with the original text.
+    pub added: Vec<String>,
+    /// Keys of the items kept at the end of the table although the scripts have no body for them.
+    pub kept: Vec<String>,
+}
+
+/// The value of a table item that is the original text: `${expr}` is a numbered `${n}` and the escapes are written.
+fn original_value(parts: &[TextPart]) -> String {
+    let mut value = String::new();
+    let mut n = 0;
+    for p in parts {
+        match p {
+            TextPart::Lit(t) => escape_literal(t, &mut value),
+            TextPart::Interp => {
+                n += 1;
+                value.push_str(&format!("${{{n}}}"));
+            }
+        }
+    }
+    value
+}
+
 /// One item of the translation table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
@@ -159,6 +191,8 @@ struct Entry {
     parts: Vec<Part>,
     /// The largest `n` of `${n}` (0 if none).
     max_arg: u32,
+    /// The fingerprint of the original it was translated from ([`TextTable::source_hash`]).
+    source: Option<u64>,
 }
 
 /// A per-language table that replaces bodies.
@@ -201,8 +235,33 @@ impl TextTable {
         key: impl Into<String>,
         value: impl Into<String>,
     ) -> Result<(), TextError> {
-        let key = key.into();
-        let raw = value.into();
+        self.put(key.into(), value.into(), None)
+    }
+
+    /// Puts a translation with the fingerprint of the original it was translated from ([`TextTable::source_hash`]).
+    /// [`TextTable::check`] reports it as stale when the original has been changed since. The fingerprint is not used to
+    /// replace bodies.
+    pub fn insert_with_source(
+        &mut self,
+        key: impl Into<String>,
+        value: impl Into<String>,
+        source: u64,
+    ) -> Result<(), TextError> {
+        self.put(key.into(), value.into(), Some(source))
+    }
+
+    /// The fingerprint of the original a translation was made from, if the item has one.
+    pub fn source(&self, key: &str) -> Option<u64> {
+        self.entries[*self.index.get(key)?].source
+    }
+
+    /// The fingerprint of the original body of an item: `text` is its characters (after unescaping), with each `${expr}`
+    /// as the character U+0001.
+    pub fn source_hash(text: &str) -> u64 {
+        source_hash(text)
+    }
+
+    fn put(&mut self, key: String, raw: String, source: Option<u64>) -> Result<(), TextError> {
         let parts = parse_value(&raw).map_err(|kind| TextError {
             kind,
             key: Some(key.clone()),
@@ -221,6 +280,7 @@ impl TextTable {
             raw,
             parts,
             max_arg,
+            source,
         };
         match self.index.get(&key) {
             Some(&i) => self.entries[i] = entry,
@@ -254,21 +314,35 @@ impl TextTable {
             .map(|e| (e.key.as_str(), e.raw.as_str()))
     }
 
-    /// Checks against the scripts. Results are in script order (missing translations, number errors), followed by table order
-    /// (extra translations).
+    /// The index of the first of `keys` that is in the table.
+    fn find(&self, keys: &[String]) -> Option<usize> {
+        keys.iter().find_map(|k| self.index.get(k).copied())
+    }
+
+    /// Checks against the scripts. Results are in script order (missing, stale translations, number errors), followed by
+    /// table order (extra translations).
     ///
-    /// - Missing translation (warning): a key of a body with a stable ID in the scripts that is not in the table.
+    /// A body is looked up by its explicit key (a stable ID), then by its derived key.
+    ///
+    /// - Missing translation (warning): a body in the scripts that is not in the table.
+    /// - Stale translation (warning): the item has the fingerprint of its original, and the original has changed.
     /// - Extra translation (warning): a key in the table that is not in the scripts.
     /// - Number error (error): the `n` of `${n}` exceeds the number of `${expr}` in the original.
     pub fn check(&self, program: &Program) -> Vec<TextIssue> {
         let mut out = Vec::new();
-        let script = program.text_entries();
-        for (key, parts) in &script {
-            match self.index.get(key) {
+        let script = program.text_items();
+        for item in &script {
+            let key = &item.keys[0];
+            match self.find(&item.keys) {
                 None => out.push(TextIssue::new(key, TextIssueKind::Missing)),
-                Some(&i) => {
-                    let count = interp_count(parts);
+                Some(i) => {
+                    let count = interp_count(item.parts);
                     let e = &self.entries[i];
+                    if e.source
+                        .is_some_and(|s| s != source_hash(&source_text(item.parts)))
+                    {
+                        out.push(TextIssue::new(key, TextIssueKind::Stale));
+                    }
                     if e.max_arg > count {
                         out.push(TextIssue::new(
                             key,
@@ -281,8 +355,10 @@ impl TextTable {
                 }
             }
         }
-        let known: std::collections::HashSet<&str> =
-            script.iter().map(|(k, _)| k.as_str()).collect();
+        let known: std::collections::HashSet<&str> = script
+            .iter()
+            .flat_map(|i| i.keys.iter().map(String::as_str))
+            .collect();
         for e in &self.entries {
             if !known.contains(e.key.as_str()) {
                 out.push(TextIssue::new(&e.key, TextIssueKind::Unused));
@@ -291,27 +367,113 @@ impl TextTable {
         out
     }
 
-    /// Makes a table (a template) whose translations are the originals, for all bodies with stable IDs in the scripts.
-    /// `${expr}` becomes a numbered `${n}` (in the order written). Translators rewrite it into translations.
+    /// Makes a table (a template) whose translations are the originals, for all bodies in the scripts (those without a
+    /// stable ID by their derived keys). `${expr}` becomes a numbered `${n}` (in the order written), and each item has the
+    /// fingerprint of its original. Translators rewrite it into translations.
     pub fn template(program: &Program, language: impl Into<String>) -> Self {
         let mut table = Self::new(language);
-        for (key, parts) in program.text_entries() {
-            let mut value = String::new();
-            let mut n = 0;
-            for p in parts {
-                match p {
-                    TextPart::Lit(t) => escape_literal(t, &mut value),
-                    TextPart::Interp => {
-                        n += 1;
-                        value.push_str(&format!("${{{n}}}"));
-                    }
-                }
-            }
+        for item in program.text_items() {
             table
-                .insert(key, value)
+                .insert_with_source(
+                    item.keys[0].clone(),
+                    original_value(item.parts),
+                    source_hash(&source_text(item.parts)),
+                )
                 .expect("原文から作った訳文は解析できる");
         }
         table
+    }
+
+    /// Makes a table that matches the scripts from this one: keeps the items the scripts still have, moves the items of
+    /// bodies that were edited to their new derived keys, and adds the bodies that have no item.
+    ///
+    /// Within one label, the bodies without an item (by derived key) and the items without a body (by derived key) are
+    /// paired in order when there are the same number of them. A moved item keeps its translation and the fingerprint of
+    /// its original, so it is reported as stale. Items for bodies that no longer exist stay at the end of the table.
+    pub fn update(&self, program: &Program) -> (TextTable, TextUpdate) {
+        let items = program.text_items();
+        let known: std::collections::HashSet<&str> = items
+            .iter()
+            .flat_map(|i| i.keys.iter().map(String::as_str))
+            .collect();
+        let label_of = |key: &str| -> Option<String> {
+            (!key.starts_with("identity:"))
+                .then(|| key.split_once('@').map(|(l, _)| l.to_string()))
+                .flatten()
+        };
+        // Bodies without an item, and items without a body, by label
+        let mut bodies: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (n, item) in items.iter().enumerate() {
+            let derived = item.keys.last().expect("鍵がある");
+            if self.find(&item.keys).is_none()
+                && let Some(l) = label_of(derived)
+            {
+                bodies.entry(l).or_default().push(n);
+            }
+        }
+        let mut orphans: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, e) in self.entries.iter().enumerate() {
+            if !known.contains(e.key.as_str())
+                && let Some(l) = label_of(&e.key)
+            {
+                orphans.entry(l).or_default().push(i);
+            }
+        }
+        let mut moved_to: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+        let mut taken = std::collections::HashSet::new();
+        for (label, b) in &bodies {
+            if let Some(o) = orphans.get(label)
+                && o.len() == b.len()
+            {
+                for (&n, &i) in b.iter().zip(o) {
+                    moved_to.insert(n, i);
+                    taken.insert(i);
+                }
+            }
+        }
+        let mut out = TextTable::new(self.language.clone());
+        let mut report = TextUpdate::default();
+        let push = |out: &mut TextTable, e: Entry| {
+            if !out.index.contains_key(&e.key) {
+                out.index.insert(e.key.clone(), out.entries.len());
+                out.entries.push(e);
+            }
+        };
+        for (n, item) in items.iter().enumerate() {
+            if let Some(i) = self.find(&item.keys) {
+                push(&mut out, self.entries[i].clone());
+            } else if let Some(&i) = moved_to.get(&n) {
+                let key = item.keys.last().expect("鍵がある").clone();
+                report
+                    .moved
+                    .push((self.entries[i].key.clone(), key.clone()));
+                push(
+                    &mut out,
+                    Entry {
+                        key,
+                        ..self.entries[i].clone()
+                    },
+                );
+            } else {
+                let mut one = TextTable::new("");
+                one.insert_with_source(
+                    item.keys[0].clone(),
+                    original_value(item.parts),
+                    source_hash(&source_text(item.parts)),
+                )
+                .expect("原文から作った訳文は解析できる");
+                report.added.push(item.keys[0].clone());
+                push(&mut out, one.entries[0].clone());
+            }
+        }
+        for (i, e) in self.entries.iter().enumerate() {
+            if !known.contains(e.key.as_str()) && !taken.contains(&i) {
+                report.kept.push(e.key.clone());
+                push(&mut out, e.clone());
+            }
+        }
+        (out, report)
     }
 
     /// Reads a table from the text of a file (a line-oriented format for tools; section 5.7 of `spec/host/05-texts.md`).
@@ -359,12 +521,15 @@ impl TextTable {
             if table.index.contains_key(key) {
                 return Err(fail(TextErrorKind::DuplicateKey, Some(key.to_string())));
             }
-            table
-                .insert(key, unescape_file(value))
-                .map_err(|e| TextError {
-                    line: Some(no),
-                    ..e
-                })?;
+            let (value, source) = split_source(value);
+            let result = match source {
+                Some(s) => table.insert_with_source(key, unescape_file(value), s),
+                None => table.insert(key, unescape_file(value)),
+            };
+            result.map_err(|e| TextError {
+                line: Some(no),
+                ..e
+            })?;
         }
         Ok(table)
     }
@@ -388,6 +553,9 @@ impl TextTable {
                     c => out.push(c),
                 }
             }
+            if let Some(s) = e.source {
+                out.push_str(&format!("\t@{s:016x}"));
+            }
             out.push('\n');
         }
         out
@@ -395,8 +563,8 @@ impl TextTable {
 
     /// Returns the translation of the key, filled with `values` (the values of `${expr}` of the original, from the first).
     /// `None` if the key is missing.
-    pub(crate) fn render(&self, key: &str, values: &[String]) -> Option<String> {
-        let e = &self.entries[*self.index.get(key)?];
+    pub(crate) fn render(&self, keys: &[String], values: &[String]) -> Option<String> {
+        let e = &self.entries[self.find(keys)?];
         let mut out = String::new();
         for p in &e.parts {
             match p {
@@ -418,6 +586,20 @@ impl TextTable {
             .filter(|i| matches!(i.kind, TextIssueKind::BadNumber { .. }))
             .collect()
     }
+}
+
+/// Splits the fingerprint (`TAB @` and 16 lowercase hexadecimal digits) off the end of the translation of a file line.
+fn split_source(value: &str) -> (&str, Option<u64>) {
+    if let Some((head, tail)) = value.rsplit_once("\t@")
+        && tail.len() == 16
+        && tail
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && let Ok(s) = u64::from_str_radix(tail, 16)
+    {
+        return (head, Some(s));
+    }
+    (value, None)
 }
 
 /// The number of `${expr}` in the original.
@@ -535,6 +717,36 @@ pub(crate) struct StopCtx<'a> {
     pub key: Option<&'a str>,
     /// The translatable arguments of the command.
     pub text_arg: Option<TextArg>,
+    /// The label (an index into `Program::labels`) and the stop point in it, when known. Bodies without a stable ID are
+    /// found by their derived keys through it.
+    pub at: Option<(usize, usize)>,
+}
+
+impl StopCtx<'_> {
+    /// The keys of the only body of a plain line, quote line or command: the explicit key, then the derived key.
+    fn single_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self.key.iter().map(|k| (*k).to_string()).collect();
+        if let Some((l, s)) = self.at {
+            keys.extend(self.program.derived_key(l, s, 0));
+        }
+        keys
+    }
+}
+
+/// The text of an option with the values of its `${expr}` filled in (what the stop notification holds).
+fn evaluated(parts: &[TextPart], values: &[String]) -> String {
+    let mut out = String::new();
+    let mut n = 0;
+    for p in parts {
+        match p {
+            TextPart::Lit(t) => out.push_str(t),
+            TextPart::Interp => {
+                out.push_str(values.get(n).map_or("", String::as_str));
+                n += 1;
+            }
+        }
+    }
+    out
 }
 
 /// Replaces, among the arguments of a stop point, the bodies (plain lines, quote lines, option texts and translatable
@@ -555,8 +767,11 @@ pub(crate) fn localize_args(
     match ctx.kind {
         StopKind::Plain | StopKind::Quote => {
             let at = if ctx.kind == StopKind::Plain { 0 } else { 1 };
-            if let (Some(key), Some(Value::Str(_))) = (ctx.key, args.get(at))
-                && let Some(t) = table.render(key, values.first().map_or(&[], Vec::as_slice))
+            if let Some(Value::Str(_)) = args.get(at)
+                && let Some(t) = table.render(
+                    &ctx.single_keys(),
+                    values.first().map_or(&[], Vec::as_slice),
+                )
             {
                 out[at] = Value::Str(t.into());
             }
@@ -565,7 +780,7 @@ pub(crate) fn localize_args(
                 && let Value::Identity(who) = &**who
                 && let module = label.split_once('.').map_or("", |(m, _)| m)
                 && let Some(key) = ctx.program.identity_key_of(module, &who.id, &who.name)
-                && let Some(t) = table.render(&key, &[])
+                && let Some(t) = table.render(&[key], &[])
             {
                 let new = Identity {
                     id: who.id.clone(),
@@ -576,25 +791,44 @@ pub(crate) fn localize_args(
         }
         StopKind::Choice => {
             if let [Value::List(texts), Value::List(ids)] = args {
+                let options = ctx.at.and_then(|(l, s)| {
+                    ctx.program.labels[l]
+                        .stops
+                        .get(s)
+                        .and_then(|st| st.choice.as_ref())
+                        .map(|c| (l, s, &c.options))
+                });
+                // The options shown are some of the written options, in order (the others were hidden by their `if`)
+                let mut next = 0;
                 let mut new = texts.clone().into_vec();
-                for (i, id) in ids.iter().enumerate() {
-                    let (Some(slot), Value::Option(Some(id))) = (new.get_mut(i), id) else {
-                        continue;
-                    };
-                    let Value::Str(id) = &**id else { continue };
-                    let key = format!("{label}#{id}");
-                    if let Some(t) = table.render(&key, values.get(i).map_or(&[], Vec::as_slice)) {
-                        *slot = Value::Str(t.into());
+                #[allow(clippy::needless_range_loop)]
+                for i in 0..new.len() {
+                    let vals = values.get(i).map_or(&[][..], Vec::as_slice);
+                    let mut keys = Vec::new();
+                    if let Some(Value::Option(Some(id))) = ids.get(i)
+                        && let Value::Str(id) = &**id
+                    {
+                        keys.push(format!("{label}#{id}"));
+                    }
+                    if let (Some((l, s, opts)), Value::Str(shown)) = (options, &new[i])
+                        && let Some(j) =
+                            (next..opts.len()).find(|&j| evaluated(&opts[j].text, vals) == **shown)
+                    {
+                        next = j + 1;
+                        keys.extend(ctx.program.derived_key(l, s, j));
+                    }
+                    if let Some(t) = table.render(&keys, vals) {
+                        new[i] = Value::Str(t.into());
                     }
                 }
                 out[0] = Value::List(new.into());
             }
         }
         StopKind::Command => {
-            if let (Some(ta), Some(key)) = (ctx.text_arg, ctx.key)
+            if let Some(ta) = ctx.text_arg
                 && let Some(Value::Str(_)) = args.get(ta.arg as usize)
                 && let Some(t) = table.render(
-                    key,
+                    &ctx.single_keys(),
                     values.get(ta.values as usize).map_or(&[], Vec::as_slice),
                 )
             {

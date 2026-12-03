@@ -11,7 +11,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     /// of the label, where `run` from there led).
     pub(super) fn restore(
         &mut self,
-        vm: &mut Vm<'a>,
+        vm: &mut Vm<'static>,
         bytes: &[u8],
         path: &str,
     ) -> Result<Step, Fatal> {
@@ -20,7 +20,8 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             .seed(self.seed)
             .load_policy(self.policy)
             .persistent_data(vm.save_persistent());
-        let (mut loaded, report) = Vm::load(self.program, self.reg, cfg, bytes)?;
+        let (mut loaded, report) =
+            Vm::load_shared(self.program.clone(), self.reg.clone(), cfg, bytes)?;
         self.say("run-loaded", Some(&one_arg("path", path)))?;
         self.report_load(&report)?;
         // The language is not in the save, so set the current text table again on the loaded VM
@@ -45,7 +46,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     /// (`spec/host/04-save.md`, 4.10). On any failure, writes the reason to standard error and goes on with the current one.
     pub(super) fn reload(
         &mut self,
-        vm: &mut Vm<'a>,
+        vm: &mut Vm<'static>,
         history: &mut SnapshotLog,
     ) -> Result<Step, Fatal> {
         let Some(entry) = self.entry else {
@@ -67,13 +68,13 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 return Ok(Step::Stay);
             }
         };
-        let Some(program) = compile_files(self.loc, self.reg, &files, self.start, self.err) else {
+        let Some(program) = compile_files(self.loc, &self.reg, &files, self.start, false, self.err)
+        else {
             self.complain("run-reload-kept", None)?;
             return Ok(Step::Stay);
         };
-        // The new program must live as long as the session (a few reloads by hand; the program is small).
-        let program: &'a Program = Box::leak(Box::new(program));
-        let (mut next, report) = match vm.reload(program) {
+        let program = Arc::new(program);
+        let (mut next, report) = match vm.reload_shared(program.clone()) {
             Ok(done) => done,
             Err(e) => {
                 let reason = match &e {
@@ -139,7 +140,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     }
 
     /// At startup, reads the `--texts` table and sets it on the VM. If it cannot be read or set, does not run.
-    pub(super) fn read_start_texts(&mut self, vm: &mut Vm<'a>) -> Result<(), Fatal> {
+    pub(super) fn read_start_texts(&mut self, vm: &mut Vm<'static>) -> Result<(), Fatal> {
         let Some(path) = self.texts_path else {
             return Ok(());
         };
@@ -153,7 +154,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     /// `off`). On failure, the VM is unchanged and `Fatal::Texts` holds the line to write to standard error.
     pub(super) fn load_table(
         &self,
-        vm: &mut Vm<'a>,
+        vm: &mut Vm<'static>,
         path: &str,
     ) -> Result<Option<TextTable>, Fatal> {
         if path == "off" {
@@ -175,7 +176,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
 
     /// `:texts <file or off>`. Switches the text table, rebuilds the current stop point and shows it.
     /// If the table cannot be read or set, writes to standard error and keeps waiting.
-    pub(super) fn switch_texts(&mut self, vm: &mut Vm<'a>, arg: &str) -> Result<Step, Fatal> {
+    pub(super) fn switch_texts(&mut self, vm: &mut Vm<'static>, arg: &str) -> Result<Step, Fatal> {
         match self.load_table(vm, arg) {
             Ok(table) => {
                 let key = if table.is_some() {
@@ -200,7 +201,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     /// Prints the load report to standard output (only things worth reporting).
     pub(super) fn report_load(&mut self, report: &LoadReport) -> Result<(), Fatal> {
         match report.resolved_by {
-            ResolvedBy::Ordinal => self.say("run-load-by-ordinal", None)?,
+            ResolvedBy::Similar | ResolvedBy::Gap => self.say("run-load-by-similar", None)?,
             ResolvedBy::LabelStart => self.say("run-load-by-label-start", None)?,
             _ => {}
         }
@@ -228,7 +229,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     }
 
     /// At startup, reads the persistent data file and puts it into the VM (new if the file does not exist).
-    pub(super) fn read_persistent(&mut self, vm: &mut Vm<'a>) -> Result<(), Fatal> {
+    pub(super) fn read_persistent(&mut self, vm: &mut Vm<'static>) -> Result<(), Fatal> {
         let Some(path) = self.persistent else {
             return Ok(());
         };
@@ -278,7 +279,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     }
 
     /// Writes persistent data to the file (writes to a temporary file, then renames it).
-    pub(super) fn write_persistent(&self, vm: &Vm<'a>) -> Result<(), Fatal> {
+    pub(super) fn write_persistent(&self, vm: &Vm<'static>) -> Result<(), Fatal> {
         let Some(path) = self.persistent else {
             return Ok(());
         };

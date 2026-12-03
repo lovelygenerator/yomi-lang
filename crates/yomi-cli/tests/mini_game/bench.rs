@@ -26,6 +26,8 @@ pub(super) const BENCHES: &[(&str, &str)] = &[
     ("str_copy", "結果: 20000、100000 文字\n"),
     ("struct_copy", "結果: 80000\n"),
     ("label_call", "結果: 10000300000\n"),
+    ("list_chain", "結果: 3004928260\n"),
+    ("move_last_use", "要素数: 20000\n"),
 ];
 
 /// Load scripts produce fixed result values. The run time is only printed to standard error and not used for pass/fail

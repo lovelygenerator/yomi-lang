@@ -1,6 +1,3 @@
-4:25 type_mismatch expected="float" found="int"
-4:28 type_mismatch expected="float" found="int"
-4:31 type_mismatch expected="float" found="int"
 5:3 missing_argument name="image.show" arg="name"
 6:3 missing_argument name="image.move" arg="y"
 7:15 type_mismatch expected="str" found="int"

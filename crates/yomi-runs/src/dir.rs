@@ -1,0 +1,302 @@
+use std::fs;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Group, RunId, RunKey, RunMeta, RunState, Store, Wait};
+
+const VERSION: u32 = 1;
+
+/// A store in a directory (section 12.8.2 of `spec/host/12-runs.md`): `group`, `runs/<group>/<seq>.save`,
+/// `runs/<group>/<seq>.json`, `runs/<group>/next_seq` and `persistent.bin`. File names never contain the run's name.
+#[derive(Debug)]
+pub struct DirStore {
+    root: PathBuf,
+    group: Group,
+}
+
+impl DirStore {
+    /// Opens the directory (creating it if missing). A new store gets a default group with a random name.
+    pub fn open(dir: impl AsRef<Path>) -> io::Result<Self> {
+        Self::open_inner(dir.as_ref(), None)
+    }
+
+    /// Opens the directory. A new store gets `group` as its default group; an existing store with another default group is
+    /// `io::ErrorKind::InvalidInput`.
+    pub fn open_with_group(dir: impl AsRef<Path>, group: Group) -> io::Result<Self> {
+        Self::open_inner(dir.as_ref(), Some(group))
+    }
+
+    fn open_inner(dir: &Path, wanted: Option<Group>) -> io::Result<Self> {
+        fs::create_dir_all(dir.join("runs"))?;
+        let file = dir.join("group");
+        let group = match fs::read_to_string(&file) {
+            Ok(text) => {
+                let group = Group::new(text.trim_end_matches('\n'))
+                    .map_err(|e| io::Error::new(ErrorKind::InvalidData, e.to_string()))?;
+                if let Some(w) = wanted
+                    && w != group
+                {
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidInput,
+                        format!("the store's default group is {group}, not {w}"),
+                    ));
+                }
+                group
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                let group = match wanted {
+                    Some(g) => g,
+                    None => Group::random()?,
+                };
+                write_atomic(&file, group.as_str().as_bytes())?;
+                group
+            }
+            Err(e) => return Err(e),
+        };
+        Ok(Self {
+            root: dir.to_path_buf(),
+            group,
+        })
+    }
+
+    /// The directory.
+    pub fn path(&self) -> &Path {
+        &self.root
+    }
+
+    fn group_dir(&self, group: &Group) -> PathBuf {
+        self.root.join("runs").join(group.as_str())
+    }
+
+    fn file(&self, key: &RunKey, ext: &str) -> PathBuf {
+        self.group_dir(&key.group)
+            .join(format!("{}.{ext}", key.seq))
+    }
+}
+
+impl Store for DirStore {
+    fn default_group(&self) -> &Group {
+        &self.group
+    }
+
+    fn next_seq(&mut self, group: &Group) -> io::Result<u64> {
+        let dir = self.group_dir(group);
+        fs::create_dir_all(&dir)?;
+        let file = dir.join("next_seq");
+        let seq = match fs::read_to_string(&file) {
+            Ok(text) => text.trim().parse::<u64>().map_err(|e| {
+                io::Error::new(ErrorKind::InvalidData, format!("{}: {e}", file.display()))
+            })?,
+            Err(e) if e.kind() == ErrorKind::NotFound => 1,
+            Err(e) => return Err(e),
+        };
+        write_atomic(&file, (seq + 1).to_string().as_bytes())?;
+        Ok(seq)
+    }
+
+    fn list(&self) -> io::Result<Vec<RunMeta>> {
+        let mut out = Vec::new();
+        let mut groups: Vec<_> = fs::read_dir(self.root.join("runs"))?.collect::<Result<_, _>>()?;
+        groups.sort_by_key(fs::DirEntry::file_name);
+        for g in groups {
+            if !g.file_type()?.is_dir() {
+                continue;
+            }
+            let Some(group) = g.file_name().to_str().and_then(|n| Group::new(n).ok()) else {
+                continue;
+            };
+            let mut files: Vec<_> = fs::read_dir(g.path())?.collect::<Result<_, _>>()?;
+            files.sort_by_key(fs::DirEntry::file_name);
+            for f in files {
+                let name = f.file_name();
+                let Some(seq) = name
+                    .to_str()
+                    .and_then(|n| n.strip_suffix(".json"))
+                    .and_then(|n| n.parse::<u64>().ok())
+                else {
+                    continue;
+                };
+                let path = f.path();
+                let bad = |msg: String| {
+                    io::Error::new(ErrorKind::InvalidData, format!("{}: {msg}", path.display()))
+                };
+                let entry: Entry =
+                    serde_json::from_slice(&fs::read(&path)?).map_err(|e| bad(e.to_string()))?;
+                let meta = entry.into_meta().map_err(bad)?;
+                if meta.key.group != group || meta.key.seq != seq {
+                    return Err(bad(format!("the entry is for {}", meta.key)));
+                }
+                out.push(meta);
+            }
+        }
+        Ok(out)
+    }
+
+    fn load(&self, key: &RunKey) -> io::Result<Option<Vec<u8>>> {
+        match fs::read(self.file(key, "save")) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn save(&mut self, meta: &RunMeta, save: Option<&[u8]>) -> io::Result<()> {
+        fs::create_dir_all(self.group_dir(&meta.key.group))?;
+        if let Some(bytes) = save {
+            write_atomic(&self.file(&meta.key, "save"), bytes)?;
+        }
+        let json = serde_json::to_vec(&Entry::from_meta(meta)).map_err(io::Error::other)?;
+        write_atomic(&self.file(&meta.key, "json"), &json)?;
+        if save.is_none() {
+            remove_if_exists(&self.file(&meta.key, "save"))?;
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, key: &RunKey) -> io::Result<()> {
+        remove_if_exists(&self.file(key, "json"))?;
+        remove_if_exists(&self.file(key, "save"))
+    }
+
+    fn load_persistent(&self) -> io::Result<Option<Vec<u8>>> {
+        match fs::read(self.root.join("persistent.bin")) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn save_persistent(&mut self, bytes: &[u8]) -> io::Result<()> {
+        write_atomic(&self.root.join("persistent.bin"), bytes)
+    }
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path)
+}
+
+fn remove_if_exists(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// An entry of the index as JSON (section 12.8.3 of `spec/host/12-runs.md`).
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    version: u32,
+    id: String,
+    group: String,
+    seq: u64,
+    saved_at: u64,
+    state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wait: Option<WaitJson>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum WaitJson {
+    Event {
+        names: Vec<String>,
+        deadline: Option<u64>,
+    },
+    Timer {
+        deadline: u64,
+    },
+    Host {
+        command: String,
+    },
+}
+
+impl WaitJson {
+    fn from_wait(w: &Wait) -> Self {
+        match w {
+            Wait::Event { names, deadline } => WaitJson::Event {
+                names: names.clone(),
+                deadline: *deadline,
+            },
+            Wait::Timer { deadline } => WaitJson::Timer {
+                deadline: *deadline,
+            },
+            Wait::Host { command } => WaitJson::Host {
+                command: command.clone(),
+            },
+        }
+    }
+
+    fn into_wait(self) -> Wait {
+        match self {
+            WaitJson::Event { names, deadline } => Wait::Event { names, deadline },
+            WaitJson::Timer { deadline } => Wait::Timer { deadline },
+            WaitJson::Host { command } => Wait::Host { command },
+        }
+    }
+}
+
+impl Entry {
+    fn from_meta(m: &RunMeta) -> Self {
+        let (state, wait, reason, error) = match &m.state {
+            RunState::Waiting(w) => ("waiting", Some(WaitJson::from_wait(w)), None, None),
+            RunState::Ended => ("ended", None, None, None),
+            RunState::Quarantined { reason } => ("quarantined", None, Some(reason.clone()), None),
+            RunState::Failed { error, wait } => (
+                "failed",
+                wait.as_ref().map(WaitJson::from_wait),
+                None,
+                Some(error.clone()),
+            ),
+        };
+        Entry {
+            version: VERSION,
+            id: m.id.as_str().to_string(),
+            group: m.key.group.as_str().to_string(),
+            seq: m.key.seq,
+            saved_at: m.saved_at,
+            state: state.to_string(),
+            wait,
+            reason,
+            error,
+        }
+    }
+
+    fn into_meta(self) -> Result<RunMeta, String> {
+        if self.version != VERSION {
+            return Err(format!("unknown version {}", self.version));
+        }
+        let id = RunId::new(self.id).map_err(|e| e.to_string())?;
+        let group = Group::new(self.group).map_err(|e| e.to_string())?;
+        let missing = |key: &str| format!("missing {key:?} for state {:?}", self.state);
+        let state = match self.state.as_str() {
+            "waiting" => RunState::Waiting(self.wait.ok_or_else(|| missing("wait"))?.into_wait()),
+            "ended" => RunState::Ended,
+            "quarantined" => RunState::Quarantined {
+                reason: self.reason.ok_or_else(|| missing("reason"))?,
+            },
+            "failed" => RunState::Failed {
+                error: self.error.ok_or_else(|| missing("error"))?,
+                wait: self.wait.map(WaitJson::into_wait),
+            },
+            other => return Err(format!("unknown state {other:?}")),
+        };
+        Ok(RunMeta::new(
+            id,
+            RunKey {
+                group,
+                seq: self.seq,
+            },
+            state,
+            self.saved_at,
+        ))
+    }
+}

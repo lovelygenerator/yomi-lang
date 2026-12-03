@@ -1,7 +1,7 @@
 //! The entry to state that command functions receive.
 
 use super::*;
-use crate::vm::InterruptHandle;
+use crate::interrupt::InterruptHandle;
 
 /// The type-erased entry that the VM passes to functions (the material for making a `Ctx`).
 pub(crate) struct Env<'a> {
@@ -13,6 +13,33 @@ pub(crate) struct Env<'a> {
     pub persistent: &'a mut SliceBox,
     pub rng: &'a mut Rng,
     pub interrupt: &'a InterruptHandle,
+    pub cost: &'a CostMeter,
+}
+
+/// The cost a command adds while it runs ([`Ctx::charge`]), and how much is left before the limit of the run.
+#[derive(Debug)]
+pub(crate) struct CostMeter {
+    pub room: u64,
+    pub used: std::cell::Cell<u64>,
+}
+
+impl CostMeter {
+    pub(crate) fn new(room: u64) -> Self {
+        Self {
+            room,
+            used: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Adds `units`. `Err` when the total goes over the room left.
+    pub(crate) fn charge(&self, units: u64) -> Result<(), CommandError> {
+        let used = self.used.get().saturating_add(units);
+        self.used.set(used);
+        if used > self.room {
+            return Err(CommandError::cost_limit_exceeded());
+        }
+        Ok(())
+    }
 }
 
 /// The entry to state that command functions receive.
@@ -29,6 +56,7 @@ pub struct Ctx<'a, P: Package> {
     pub(super) packages: &'a [PackageEntry],
     pub(super) rng: &'a mut Rng,
     pub(super) interrupt: &'a InterruptHandle,
+    pub(super) cost: &'a CostMeter,
 }
 
 impl<'a, P: Package> Ctx<'a, P> {
@@ -55,6 +83,7 @@ impl<'a, P: Package> Ctx<'a, P> {
             packages: env.packages,
             rng: env.rng,
             interrupt: env.interrupt,
+            cost: env.cost,
         })
     }
 
@@ -62,6 +91,13 @@ impl<'a, P: Package> Ctx<'a, P> {
     /// now and then, and returns [`CommandError::interrupted`] if it is `true`.
     pub fn interrupted(&self) -> bool {
         self.interrupt.is_interrupted()
+    }
+
+    /// Adds `units` to the cost of the run (`spec/host/01-execution.md`, 1.9) for work done inside the command. `Err` when
+    /// the cost goes over the limit of the run; return it (`?`) and the run stops with `CostLimitExceeded`. A command
+    /// adds the expected amount before doing large work, so that it does not start work that the limit does not allow.
+    pub fn charge(&self, units: u64) -> Result<(), CommandError> {
+        self.cost.charge(units)
     }
 
     /// The state slice of its own package (read).

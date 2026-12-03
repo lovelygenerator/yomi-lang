@@ -90,7 +90,7 @@ impl Compiler<'_> {
                 pos,
             } => self.for_stmt(key.as_ref(), (var, *var_pos), iter, body, *pos, out),
             Stmt::Choice { options, pos } => {
-                if self.ctx().in_fn {
+                if self.restricted() {
                     self.not_allowed_in_fn("choice", *pos);
                 } else {
                     self.choice(options, *pos, out);
@@ -101,6 +101,18 @@ impl Compiler<'_> {
                 arms,
                 pos,
             } => self.match_stmt(scrutinee, arms, *pos, out),
+            Stmt::LetElse {
+                pattern,
+                init,
+                else_body,
+                pos,
+            } => self.let_else_stmt(pattern, init, else_body, *pos, out),
+            Stmt::LetStruct {
+                ty,
+                binds,
+                init,
+                pos,
+            } => self.let_struct_stmt(ty.as_ref(), binds, init, *pos, out),
             _ => self.simple_stmt(st, out),
         }
     }
@@ -298,7 +310,7 @@ impl Compiler<'_> {
                     self.push_stmt(out, StmtKind::Store { place, value }, pos.line);
                     return;
                 }
-                if self.lookup(name).is_some() || self.is_import(name) {
+                if self.lookup(name).is_some() || self.is_import(name) || self.is_const(name) {
                     self.name_error(*name_pos, DiagCode::DuplicateName, name);
                 }
                 self.warn_if_builtin(name, *name_pos);
@@ -357,7 +369,7 @@ impl Compiler<'_> {
                     self.push_stmt(out, kind, pos.line);
                 }
             }
-            Stmt::Jump { pos, .. } if self.ctx().in_fn => self.not_allowed_in_fn("jump", *pos),
+            Stmt::Jump { pos, .. } if self.restricted() => self.not_allowed_in_fn("jump", *pos),
             Stmt::Jump { target, pos } => {
                 let Some((flat, sig)) = self.resolve_label(target, *pos) else {
                     return;
@@ -378,11 +390,11 @@ impl Compiler<'_> {
                 self.push_stmt(out, StmtKind::Eval(expr), call.pos.line);
             }
             Stmt::Return { value, pos } => self.return_stmt(value.as_ref(), *pos, out),
-            Stmt::End(pos) if self.ctx().in_fn => self.not_allowed_in_fn("end", *pos),
+            Stmt::End(pos) if self.restricted() => self.not_allowed_in_fn("end", *pos),
             Stmt::End(pos) => self.push_stmt(out, StmtKind::End, pos.line),
             Stmt::Command(call) => self.command(call, out),
-            Stmt::Plain { pos, .. } if self.ctx().in_fn => self.not_allowed_in_fn("plain", *pos),
-            Stmt::Quote { pos, .. } if self.ctx().in_fn => self.not_allowed_in_fn("quote", *pos),
+            Stmt::Plain { pos, .. } if self.restricted() => self.not_allowed_in_fn("plain", *pos),
+            Stmt::Quote { pos, .. } if self.restricted() => self.not_allowed_in_fn("quote", *pos),
             Stmt::Plain {
                 parts,
                 raw,
@@ -408,15 +420,101 @@ impl Compiler<'_> {
             | Stmt::While { .. }
             | Stmt::For { .. }
             | Stmt::Choice { .. }
+            | Stmt::LetElse { .. }
+            | Stmt::LetStruct { .. }
             | Stmt::Match { .. } => {
                 unreachable!("stmt が振り分ける")
             }
         }
     }
 
-    /// The diagnostic for statements that cannot be written inside a `fn`.
+    /// `let [Type] { field, field as name } = expr`: keeps the value in a hidden local, then binds each field with an
+    /// ordinary `let` (so names, scopes, REPL variables and diagnostics are those of `let`).
+    pub(super) fn let_struct_stmt(
+        &mut self,
+        ty: Option<&TyName>,
+        binds: &[FieldBind],
+        init: &Expr,
+        pos: Pos,
+        out: &mut Vec<StmtId>,
+    ) {
+        let declared = ty.and_then(|t| self.ty_from_name(t));
+        let (found, value) = self.rhs(init, declared.as_ref());
+        let value_ty = match (declared, found) {
+            (Some(d), Some(f)) if d != f => {
+                self.type_mismatch(init.pos(), &d.name(), &f.name());
+                return;
+            }
+            (Some(d), _) => d,
+            (None, Some(f)) => f,
+            (None, None) => return,
+        };
+        if !matches!(value_ty, Ty::Struct(..)) {
+            self.error(
+                init.pos(),
+                DiagCode::DestructureNotStruct,
+                vec![("type", s(&value_ty.name()))],
+            );
+            return;
+        }
+        if let Ty::Struct(n, _) = &value_ty
+            && let Some(idx) = self.types.iter().position(|t| t.name == *n)
+            && self.private_type_use(idx as u32, init.pos())
+        {
+            return;
+        }
+        // A name starting with `$` is not an identifier (scripts cannot refer to it) and is hidden from tools, like other
+        // compiler-made locals
+        let c = self.ctx();
+        let slot = c.locals.len() as u32;
+        let hidden = format!("$let{}:{}", pos.line, pos.col);
+        c.locals.push(LocalInfo {
+            name: hidden.clone(),
+            ty: value_ty.clone(),
+        });
+        c.scopes
+            .last_mut()
+            .expect("スコープ")
+            .insert(hidden.clone(), (slot, Some(value_ty)));
+        self.push_stmt(
+            out,
+            StmtKind::Store {
+                place: PlaceRef::Local(slot),
+                value,
+            },
+            pos.line,
+        );
+        let mut seen: Vec<&str> = Vec::new();
+        for b in binds {
+            if seen.contains(&b.field.as_str()) {
+                self.name_error(b.field_pos, DiagCode::DuplicateField, &b.field);
+                continue;
+            }
+            seen.push(&b.field);
+            let field = Expr::Field(
+                Box::new(Expr::Name(hidden.clone(), b.field_pos)),
+                b.field.clone(),
+                b.field_pos,
+            );
+            let st = Stmt::Let {
+                name: b.name.clone(),
+                name_pos: b.name_pos,
+                ty: None,
+                init: field,
+                pos,
+            };
+            self.simple_stmt(&st, out);
+        }
+    }
+
+    /// The diagnostic for statements that cannot be written inside a `fn` (or a value block).
     pub(super) fn not_allowed_in_fn(&mut self, what: &str, pos: Pos) {
-        self.error(pos, DiagCode::NotAllowedInFn, vec![("what", s(what))]);
+        let code = if self.in_fn() {
+            DiagCode::NotAllowedInFn
+        } else {
+            DiagCode::NotAllowedInValueBlock
+        };
+        self.error(pos, code, vec![("what", s(what))]);
     }
 
     /// Whether the body of a `fn` is being compiled now.
@@ -502,7 +600,7 @@ impl Compiler<'_> {
         let (found, value_id) = if op == AssignOp::Set {
             self.rhs(value, hint.as_ref())
         } else {
-            self.expr(value)
+            self.expr_ir(value, hint.as_ref())
         };
         let Some(TargetInfo {
             place,
@@ -514,6 +612,7 @@ impl Compiler<'_> {
             return;
         };
         let operand = Operand::of(ty.as_ref());
+        let place_ty = ty.clone();
         if let Some(t) = ty {
             if op == AssignOp::Set {
                 if let Some(f) = found
@@ -549,6 +648,8 @@ impl Compiler<'_> {
             self.fn_access(slot, steps.is_empty() && arith.is_none());
         }
         let kind = if !steps.is_empty() {
+            let room = steps.len() as u32;
+            let (_, value_id) = self.depth_checked((place_ty, value_id), room);
             // Updates through fields and indices rewrite the place in place
             StmtKind::Mutate {
                 place,
@@ -597,9 +698,27 @@ impl Compiler<'_> {
         let (place, mut ty) = match base_var {
             Some(v) => {
                 let Some((local, slot, ty)) = self.lookup(v) else {
-                    self.unknown_name(v, pos);
+                    if self.md().consts.contains_key(v) {
+                        self.name_error(pos, DiagCode::AssignToConst, v);
+                    } else {
+                        self.unknown_name(v, pos);
+                    }
                     return None;
                 };
+                // A lambda cannot change its parameters or the outer variables it captured (its own `let`s are not in the
+                // outermost scope)
+                if local
+                    && self.cur.as_ref().is_some_and(|c| {
+                        c.name == lambda::LAMBDA_NAME
+                            && c.scopes
+                                .first()
+                                .and_then(|s| s.get(v))
+                                .is_some_and(|(sl, _)| *sl == slot)
+                    })
+                {
+                    self.name_error(pos, DiagCode::AssignInLambda, v);
+                    return None;
+                }
                 (
                     if local {
                         PlaceRef::Local(slot)
@@ -612,8 +731,13 @@ impl Compiler<'_> {
             None => {
                 let (m, mpos) = module.expect("モジュールの変数");
                 match self.resolve_target(m, *mpos)? {
+                    Target::Module(midx) if self.private_use(midx, name, pos) => return None,
                     Target::Module(midx) => match self.modules[midx].global_map.get(name) {
                         Some((slot, ty)) => (PlaceRef::Global(*slot), Some(ty.clone())),
+                        None if self.modules[midx].consts.contains_key(name) => {
+                            self.name_error(pos, DiagCode::AssignToConst, &format!("{m}.{name}"));
+                            return None;
+                        }
                         None => {
                             self.unknown_qualified(midx, m, name, pos);
                             return None;
@@ -657,7 +781,7 @@ impl Compiler<'_> {
             };
             match item {
                 PathItem::Field(f, fp) => {
-                    let Ty::Struct(n) = &t else {
+                    let Ty::Struct(n, _) = &t else {
                         self.error(
                             fp,
                             DiagCode::InvalidOperation,
@@ -665,11 +789,7 @@ impl Compiler<'_> {
                         );
                         return None;
                     };
-                    let Some(TypeDecl {
-                        kind: TypeKind::Struct { fields },
-                        ..
-                    }) = find_type(&self.types, n).cloned()
-                    else {
+                    let Some(TypeKind::Struct { fields }) = self.kind_of(&t) else {
                         return None;
                     };
                     match fields.iter().position(|(fname, _)| fname == f) {
@@ -691,7 +811,9 @@ impl Compiler<'_> {
                 PathItem::Index(e, ip) => {
                     if let Ty::Map(k, v) = t {
                         let (it, id) = self.expr_ir(e, Some(&k));
-                        self.expect_ty(e, it, *k);
+                        self.expect_ty(e, it.clone(), (*k).clone());
+                        let room = steps.len() as u32 + 1;
+                        let (_, id) = self.depth_checked((Some(*k), id), room);
                         steps.push(PathStep::Key);
                         indices.push(id);
                         ty = Some(*v);
@@ -770,9 +892,11 @@ impl Compiler<'_> {
             return;
         }
         let mut operands = Vec::new();
+        let room = t.steps.len() as u32 + 1;
         for (a, w) in args.iter().zip(&want) {
             let (got, id) = self.expr_ir(a, Some(w));
             self.expect_ty(a, got, w.clone());
+            let (_, id) = self.depth_checked((Some(w.clone()), id), room);
             operands.push(id);
         }
         let kind = StmtKind::Mutate {
@@ -801,7 +925,7 @@ impl Compiler<'_> {
     }
 
     pub(super) fn declare_local(&mut self, name: &str, pos: Pos, ty: Option<Ty>) -> u32 {
-        if self.lookup(name).is_some() || self.is_import(name) {
+        if self.lookup(name).is_some() || self.is_import(name) || self.is_const(name) {
             self.name_error(pos, DiagCode::DuplicateName, name);
         }
         self.warn_if_builtin(name, pos);

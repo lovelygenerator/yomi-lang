@@ -22,6 +22,12 @@ pub(super) const INPUT_CONFIRM: &str = "input.confirm";
 /// The name of the stop command that waits for an event (`event` of `yomi-std`).
 pub(super) const EVENT_WAIT: &str = "event.wait";
 
+/// The name of the stop command that sets the size of a sketch's canvas (`frame` of `yomi-sketch`).
+pub(super) const FRAME_SIZE: &str = "frame.size";
+
+/// The name of the stop command that draws a frame of a sketch (`frame` of `yomi-sketch`).
+pub(super) const FRAME_NEXT: &str = "frame.next";
+
 /// What kind of input a stop point waits for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Expect {
@@ -38,6 +44,8 @@ pub(crate) enum Expect {
     Confirm,
     /// An event. `names` are the events waited for; with a time limit (`timed`), an empty line (and EOF) means that it ran out.
     Event { names: Vec<String>, timed: bool },
+    /// A frame of a sketch (`frame.next`). Enter goes to the next frame, one 60th of a second later; EOF ends the run.
+    Frame,
 }
 
 /// Takes the stable ID of the `i`-th option from the arguments of a choice stop point (the list of option IDs).
@@ -147,7 +155,10 @@ pub(crate) fn parse_answer(expect: &Expect, raw: &str) -> Result<Answer, AnswerE
             }
         }
         Expect::Next if line.is_empty() => Ok(Answer::Advance),
-        Expect::Next => Ok(Answer::Other),
+        Expect::Frame if line.is_empty() => Ok(Answer::Return(
+            yomi_sketch::frame::Tick::idle(yomi_sketch::TOOL_FRAME_SECONDS).into_value(),
+        )),
+        Expect::Next | Expect::Frame => Ok(Answer::Other),
     }
 }
 
@@ -168,7 +179,7 @@ pub(crate) fn eof_answer(expect: &Expect) -> Answer {
         Expect::Int(default) => Answer::Return(Value::Int(*default)),
         Expect::Confirm => Answer::Return(Value::Bool(true)),
         Expect::Event { timed: true, .. } => Answer::Return(Outcome::TimedOut.into_value()),
-        Expect::Event { timed: false, .. } => Answer::EndOfInput,
+        Expect::Event { timed: false, .. } | Expect::Frame => Answer::EndOfInput,
     }
 }
 
@@ -178,6 +189,7 @@ pub(crate) fn expectation(reg: &Registry, command: CommandId, args: &[Value]) ->
         (INPUT_TEXT, [_, Value::Str(default), _]) => Expect::Text(default.to_string()),
         (INPUT_INT, [_, Value::Int(default), _, _]) => Expect::Int(*default),
         (INPUT_CONFIRM, _) => Expect::Confirm,
+        (FRAME_NEXT, _) => Expect::Frame,
         (EVENT_WAIT, [Value::List(names), timeout]) => Expect::Event {
             names: names.iter().map(Value::to_text).collect(),
             timed: matches!(timeout, Value::Option(Some(_))),

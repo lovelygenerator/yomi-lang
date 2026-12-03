@@ -91,6 +91,14 @@ impl std::fmt::Debug for MapEntries<'_> {
 }
 
 impl MapData {
+    /// The contents to change, copied first if shared (the copy is recorded for the cost).
+    fn inner_mut(&mut self) -> &mut MapInner {
+        if Arc::strong_count(&self.0) > 1 {
+            note_copy(self.0.live);
+        }
+        Arc::make_mut(&mut self.0)
+    }
+
     /// An empty `map`.
     pub fn new() -> Self {
         Self::default()
@@ -172,7 +180,7 @@ impl MapData {
     /// iterates. After compacting, slots match positions in insertion order, so positions do not change across save and load.
     pub(crate) fn compact_for_iteration(&mut self) {
         if self.0.live != self.0.slots.len() {
-            Arc::make_mut(&mut self.0).compact();
+            self.inner_mut().compact();
         }
     }
 
@@ -183,16 +191,12 @@ impl MapData {
 
     /// Appends a pair to the end when `slot_or_hash` returned a hash (the key is missing).
     pub(crate) fn push_hashed(&mut self, hash: u64, key: Value, value: Value) {
-        Arc::make_mut(&mut self.0).push_entry(hash, key, value);
+        self.inner_mut().push_entry(hash, key, value);
     }
 
     /// Returns the value in slot `i` in a mutable form (copies the contents first if shared).
     pub(crate) fn value_mut(&mut self, i: usize) -> &mut Value {
-        &mut Arc::make_mut(&mut self.0).slots[i]
-            .as_mut()
-            .expect("組がある")
-            .pair
-            .1
+        &mut self.inner_mut().slots[i].as_mut().expect("組がある").pair.1
     }
 
     /// If the key is missing, appends it and returns `true`; otherwise does nothing and returns `false`.
@@ -201,7 +205,7 @@ impl MapData {
         if self.0.find(hash, &key).is_some() {
             return false;
         }
-        Arc::make_mut(&mut self.0).push_entry(hash, key, value);
+        self.inner_mut().push_entry(hash, key, value);
         true
     }
 
@@ -213,13 +217,13 @@ impl MapData {
     /// After updating a value inside (modified via `value_mut`), corrects the total size of the pairs as having decreased by
     /// `shrink` and increased by `grow`.
     pub(crate) fn adjust_bytes(&mut self, shrink: usize, grow: usize) {
-        let inner = Arc::make_mut(&mut self.0);
+        let inner = self.inner_mut();
         inner.bytes = (inner.bytes + grow).saturating_sub(shrink);
     }
 
     /// Removes the pair in slot `i` (makes it a hole; compacts when there are too many holes).
     pub(crate) fn remove_at(&mut self, i: usize) -> (Value, Value) {
-        let inner = Arc::make_mut(&mut self.0);
+        let inner = self.inner_mut();
         let Slot { pair: (k, v), hash } = inner.slots[i].take().expect("組がある");
         inner.live -= 1;
         inner.bytes = inner

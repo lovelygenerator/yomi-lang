@@ -10,6 +10,9 @@
 //! If the spec file is missing (such as a public repository exported with only the spec), it finishes without checking
 //! anything.
 
+#[path = "common/scratch.rs"]
+mod common;
+use common::scratch;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -53,12 +56,6 @@ fn script_and_transcripts(text: &str) -> Vec<String> {
 struct Output {
     stdout: String,
     stderr: String,
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("yomi-spec-repl-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
 }
 
 fn yomi(args: &[&str], stdin: &str) -> Output {

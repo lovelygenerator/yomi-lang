@@ -75,7 +75,7 @@ fn program(reg: &Registry) -> Program {
 }
 
 fn config() -> VmConfig {
-    VmConfig::default().max_steps_per_run(Some(100_000))
+    VmConfig::default().max_cost_per_run(Some(100_000))
 }
 
 /// Runs input and returns the result if there is no stop point (fails if it stops).

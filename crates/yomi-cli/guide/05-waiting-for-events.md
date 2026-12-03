@@ -62,6 +62,29 @@ yomi のコアは、時計を持ちません。期限は、ホストが測り、
 
 ホストが返す値は、検査されます。`names` にない名前の `Arrived` や、期限のない待ちへの `TimedOut` は、`resume` が実行時エラーにします（`event.unknown_event`・`event.unexpected_timeout`）。
 
+## 多くの実行をまとめて扱う
+
+承認フローを業務で動かすと、申請ごとに 1 つの実行があり、何十、何百ものセーブが休眠します。届いたイベントの宛先を選び、期限の来たものを見つけ、ロードして再開し、また保存する。この繰り返しは、クレート `yomi-runs` の `Runs` が引き受けます。
+
+```rust
+let clock = ManualClock::new(0);
+let mut runs = open(source, dir, &clock)?;
+// Each request is a run. It saves itself in the directory at every wait.
+for (name, amount) in [("req-1", 8_000), ("req-2", 120_000), ("req-3", 600_000)] {
+    let id = RunId::new(name)?;
+    runs.start(id.clone(), None)?;
+    runs.deliver("submitted", &format!(r#"{{"amount":{amount}}}"#), Some(&id))?;
+}
+```
+
+- `start` は、実行を作って、最初の待ちまで進めて保存します。`deliver(名前, データ, 宛先)` は、その名前を待っている実行をロードして再開し、次の待ちで保存し直します。宛先が `None` なら、待っているすべての実行に届きます。
+- `tick` は、期限が来た実行を `TimedOut` で再開します。期限は、待ちに入った時刻から計算した絶対時刻で、`Runs` の索引に入ります（セーブは変わりません）。時計は `Clock` で替えられ、例では手で進める `ManualClock` を使っています。
+- `event.wait`・`flow.wait` 以外のコマンド（例の `ui.say`）は、ホストが渡すハンドラが答えます。値ですぐに返すか、休眠させてあとで `resume` で答えるか、失敗にするかを選べます。
+- 保存先は、メモリ（`MemoryStore`）かディレクトリ（`DirStore`）で、データベースには `Store` トレイトを実装します。ディレクトリは、別のプロセスで開き直しても続きから動きます。
+- 実行には、ホストが付ける名前（`RunId`）と、`Runs` が振る番号（`RunKey`。グループと連番）があります。台本を変えてロードできなくなったセーブは隔離され（`retry` で直してから読み直す）、実行時エラーになった実行は前の待ちへ戻せます（`revive`）。
+
+詳しくは、[host/12-runs.md](../spec/host/12-runs.md) にあります。
+
 ## `yomi run` で
 
 `yomi run` は、`名前 データ` の 1 行で、イベントを届けます。データは省けます。期限のある待ちでは、空行が `TimedOut` です。

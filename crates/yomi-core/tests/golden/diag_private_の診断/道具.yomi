@@ -1,0 +1,20 @@
+private save var 数: int = 0
+private const 上限 = 10
+private struct Note { a: int }
+private identity 影 = "影"
+
+fn 公開(n: int) -> int {
+    return 秘密(n) + 上限 + 数
+}
+
+private fn 秘密(n: int) -> int {
+    return n * 2
+}
+
+fn make() -> Note {
+    return Note { a: 1 }
+}
+
+private label 裏 {
+    end
+}

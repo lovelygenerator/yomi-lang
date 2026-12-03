@@ -1,0 +1,9 @@
+label start {
+  let n = 10
+  let x: float = n
+  let y: float = 9007199254740993
+  let z: float = -9007199254740992
+  let w: float = 1 + 2
+  let v = 2.0 + n
+  end
+}

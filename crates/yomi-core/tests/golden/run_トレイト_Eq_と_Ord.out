@@ -1,0 +1,6 @@
+停止 ui.say("true false true true true true")
+停止 ui.say("abc")
+停止 ui.say("Ordering.Less 小")
+停止 ui.say("a c")
+停止 ui.say("[a, b, c]")
+終了

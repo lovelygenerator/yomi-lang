@@ -81,8 +81,10 @@ pub(super) fn write_json(j: &Json) -> String {
     out
 }
 
-/// Makes an object.
-pub(super) fn obj(items: Vec<(String, Json)>) -> Json {
+/// Makes an object with its keys in name order.
+// Sorted here: a crate elsewhere in the build may turn on `serde_json`'s `preserve_order`, which keeps insertion order.
+pub(super) fn obj(mut items: Vec<(String, Json)>) -> Json {
+    items.sort_by(|a, b| a.0.cmp(&b.0));
     Json::Object(items.into_iter().collect())
 }
 

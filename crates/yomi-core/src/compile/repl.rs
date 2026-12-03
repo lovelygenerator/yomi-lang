@@ -12,7 +12,10 @@ use crate::diag::{DiagCode, Diagnostic};
 use crate::ir::ExprId;
 use crate::program::Program;
 use crate::registry::Registry;
-use crate::syntax::ast::{Expr, IdentityDecl, Import, LabelDecl, Module, Pos, Stmt, TypeDeclAst};
+use crate::syntax::ast::{
+    Expr, IdentityDecl, ImplDecl, Import, LabelDecl, MethodAst, Module, Pos, Stmt, TraitDecl,
+    TypeDeclAst,
+};
 use crate::value::Ty;
 
 /// The name of the REPL module. It is not an identifier, so it does not collide with the names of the script's modules.
@@ -28,6 +31,10 @@ pub(crate) enum DeclEntry {
     Identity(IdentityDecl),
     Type(TypeDeclAst),
     Fn(LabelDecl),
+    /// A `trait`, with the bodies of its methods that have them (in the order of the methods).
+    Trait(TraitDecl, Vec<LabelDecl>),
+    /// An `impl`, with the bodies of its methods (in the order of the methods).
+    Impl(ImplDecl, Vec<LabelDecl>),
 }
 
 impl DeclEntry {
@@ -38,6 +45,8 @@ impl DeclEntry {
             DeclEntry::Identity(i) => i.pos,
             DeclEntry::Type(t) => t.pos,
             DeclEntry::Fn(f) => f.pos,
+            DeclEntry::Trait(t, _) => t.pos,
+            DeclEntry::Impl(i, _) => i.pos,
         }
     }
 }
@@ -79,6 +88,31 @@ pub(crate) struct ReplCompile<'r> {
     pub vars: &'r [ReplVar],
     /// The input.
     pub input: &'r InputAst,
+    /// Skips the warnings of the whole program (for evaluating an expression, which does not show them).
+    pub quiet: bool,
+    /// Compiles only the `<repl>` module on top of the base program's code.
+    pub incremental: Option<Incremental<'r>>,
+}
+
+/// What lets the compiler take the script's modules from the base program instead of compiling them again. Usable when
+/// the input declares nothing, so everything the base program has is a prefix of what the extended program has.
+pub(crate) struct Incremental<'r> {
+    pub base: &'r Program,
+    /// The syntax trees of the base program's modules.
+    pub asts: &'r [Module],
+    /// Set by the compiler when it cannot use the base program (the caller compiles everything instead).
+    pub declined: std::cell::Cell<bool>,
+}
+
+/// Parses the modules of a program again (the syntax trees `Incremental` needs).
+pub(crate) fn parse_program(base: &Program) -> Vec<Module> {
+    let modules: Vec<(&str, &str)> = base
+        .modules
+        .iter()
+        .zip(base.sources.iter())
+        .map(|(m, src)| (m.as_str(), src.as_str()))
+        .collect();
+    super::parse_program_modules(&modules)
 }
 
 /// The parts of the compilation result that are given outside the program.
@@ -117,6 +151,7 @@ pub(crate) struct ReplState {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Seed {
     Imports,
+    Traits,
     Types,
     EarlyIdentities,
     Decls,
@@ -157,7 +192,7 @@ impl ReplState {
 /// Builds the syntax tree of the `<repl>` module from the REPL declarations and input. `cur` is the index of the current
 /// module. `import`s of modules that the current module already `import`s are not added (writing them again does
 /// nothing).
-pub(super) fn build_ast(rc: &ReplCompile<'_>, base: &[Module], cur: Option<usize>) -> Module {
+pub(super) fn build_ast(rc: &ReplCompile<'_>, base: &[&Module], cur: Option<usize>) -> Module {
     let mut m = Module::default();
     let mut imported: HashSet<(String, String)> = cur
         .map(|i| {
@@ -184,6 +219,16 @@ pub(super) fn build_ast(rc: &ReplCompile<'_>, base: &[Module], cur: Option<usize
                 m.repl_order.push((2, m.fns.len()));
                 m.fns.push(f.clone());
             }
+            DeclEntry::Trait(t, bodies) => {
+                let mut t = t.clone();
+                attach_bodies(&mut t.methods, bodies, &mut m);
+                m.traits.push(t);
+            }
+            DeclEntry::Impl(d, bodies) => {
+                let mut d = d.clone();
+                attach_bodies(&mut d.methods, bodies, &mut m);
+                m.impls.push(d);
+            }
         }
     }
     let body = match rc.input {
@@ -193,6 +238,7 @@ pub(super) fn build_ast(rc: &ReplCompile<'_>, base: &[Module], cur: Option<usize
     m.repl_order.push((3, 0));
     m.labels.push(LabelDecl {
         name: INPUT_LABEL.to_string(),
+        type_params: Vec::new(),
         params: Vec::new(),
         ret: None,
         body,
@@ -202,6 +248,17 @@ pub(super) fn build_ast(rc: &ReplCompile<'_>, base: &[Module], cur: Option<usize
         m.poisoned = base[i].poisoned.clone();
     }
     m
+}
+
+/// Puts the bodies of methods into the module's `fn`s (in the order of the methods that have bodies).
+fn attach_bodies(methods: &mut [MethodAst], bodies: &[LabelDecl], m: &mut Module) {
+    let mut next = bodies.iter();
+    for method in methods.iter_mut().filter(|x| x.body.is_some()) {
+        if let Some(b) = next.next() {
+            method.body = Some(m.fns.len());
+            m.fns.push(b.clone());
+        }
+    }
 }
 
 /// Compiles the script's program with the REPL declarations and input added. On success, returns the extended program,
@@ -214,11 +271,45 @@ pub(crate) fn compile_repl(
     let modules: Vec<(&str, &str)> = base
         .modules
         .iter()
-        .zip(&base.sources)
+        .zip(base.sources.iter())
         .map(|(m, src)| (m.as_str(), src.as_str()))
         .collect();
     let mut outcome = None;
     let mut sites = Vec::new();
+    if let Some(inc) = &rc.incremental {
+        let result = super::compile_modules_core(
+            &modules,
+            registry,
+            &super::CompileOptions::default(),
+            &mut sites,
+            &mut Vec::new(),
+            Some(rc),
+            &mut outcome,
+        );
+        if !inc.declined.get() {
+            return result.map(|(p, d)| (p, outcome.expect("REPL の結果"), d));
+        }
+        outcome = None;
+        sites.clear();
+        let full = ReplCompile {
+            cur_module: rc.cur_module,
+            decls: rc.decls,
+            vars: rc.vars,
+            input: rc.input,
+            quiet: rc.quiet,
+            incremental: None,
+        };
+        return super::compile_modules_core(
+            &modules,
+            registry,
+            &super::CompileOptions::default(),
+            &mut sites,
+            &mut Vec::new(),
+            Some(&full),
+            &mut outcome,
+        )
+        .map(|(p, d)| (p, outcome.expect("REPL の結果"), d));
+    }
     let result = super::compile_modules_core(
         &modules,
         registry,
@@ -255,6 +346,7 @@ impl Compiler<'_> {
                     dst.bad_imports = src.bad_imports.clone();
                 }
                 Seed::Types => dst.type_map = src.type_map.clone(),
+                Seed::Traits => dst.trait_map = src.trait_map.clone(),
                 Seed::EarlyIdentities => dst.early_identities = src.early_identities.clone(),
                 Seed::Decls => {
                     dst.global_map = src.global_map.clone();

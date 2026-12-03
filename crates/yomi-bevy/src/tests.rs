@@ -3,7 +3,7 @@ use std::time::Duration;
 use bevy_app::{App, TaskPoolPlugin, Update};
 use bevy_asset::AssetPlugin;
 use bevy_time::{Time, Virtual};
-use yomi_core::{Sugar, Value};
+use yomi_core::{Sugar, Value, VmConfig};
 
 use super::*;
 
@@ -18,6 +18,7 @@ struct Seen {
     reloaded: Vec<Result<(), String>>,
     loaded: Vec<Result<(), String>>,
     audio: usize,
+    added: Vec<(String, Result<(), String>)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -30,6 +31,7 @@ fn collect(
     mut reloaded: MessageReader<YomiReloaded>,
     mut loaded: MessageReader<YomiLoaded>,
     mut audio: MessageReader<YomiAudioCue>,
+    mut added: MessageReader<YomiProgramAdded>,
 ) {
     seen.commands.extend(commands.read().cloned());
     seen.ended.extend(ended.read().map(|e| e.runner));
@@ -42,6 +44,8 @@ fn collect(
         .extend(reloaded.read().map(|e| e.result.clone()));
     seen.loaded.extend(loaded.read().map(|e| e.result.clone()));
     seen.audio += audio.read().count();
+    seen.added
+        .extend(added.read().map(|e| (e.program.clone(), e.result.clone())));
 }
 
 fn app(source: &str) -> App {
@@ -327,6 +331,100 @@ fn restart_runs_the_script_from_the_start_label_again() {
     frame(&mut app, 0.0);
     assert_eq!(seen(&app).commands.len(), 2);
     assert_eq!(seen(&app).ended.len(), 2);
+}
+
+const COUNT: &str = "persistent var count: int = 0\nlabel start {\n    count += 1\n    回数：${count}\n    end\n}\n";
+
+fn said(app: &App) -> Vec<String> {
+    seen(app)
+        .commands
+        .iter()
+        .filter_map(|c| match c.args.first() {
+            Some(Value::Str(s)) => Some(s.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn persistent_data_from_an_earlier_launch_is_given_to_a_new_runner() {
+    let mut first = app(COUNT);
+    let runner = spawn(&mut first);
+    frame(&mut first, 0.0);
+    let bytes = first
+        .world()
+        .get::<YomiRunner>(runner)
+        .unwrap()
+        .save_persistent()
+        .unwrap();
+    assert_eq!(said(&first), ["回数：1"]);
+
+    // A new launch of the app
+    let mut second = app(COUNT);
+    second
+        .world_mut()
+        .spawn(YomiRunner::new().seed(1).persistent(bytes));
+    frame(&mut second, 0.0);
+    assert_eq!(said(&second), ["回数：2"]);
+
+    let mut bad = app(COUNT);
+    bad.world_mut()
+        .spawn(YomiRunner::new().persistent(vec![1, 2, 3]));
+    frame(&mut bad, 0.0);
+    assert_eq!(seen(&bad).failed.len(), 1);
+}
+
+#[test]
+fn restart_keeps_the_persistent_data() {
+    let mut app = app(COUNT);
+    let runner = spawn(&mut app);
+    frame(&mut app, 0.0);
+    app.world_mut()
+        .get_mut::<YomiRunner>(runner)
+        .unwrap()
+        .restart();
+    frame(&mut app, 0.0);
+    assert_eq!(said(&app), ["回数：1", "回数：2"]);
+}
+
+const SPIN: &str =
+    "label start {\n    let i = 0\n    while i < 1000 {\n        i += 1\n    }\n    できた\n}\n";
+
+#[test]
+fn a_runner_config_limits_its_run() {
+    let mut app = app(SPIN);
+    app.world_mut()
+        .spawn(YomiRunner::new().config(VmConfig::default().max_cost_per_run(Some(100))));
+    spawn(&mut app);
+    frame(&mut app, 0.0);
+    assert_eq!(seen(&app).failed.len(), 1, "{:?}", seen(&app).failed);
+    assert_eq!(said(&app), ["できた"]);
+}
+
+#[test]
+fn the_plugin_config_is_the_default_of_every_runner() {
+    let mut app = App::new();
+    app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+        .insert_resource(Time::<Virtual>::default())
+        .init_resource::<Seen>()
+        .add_plugins(
+            YomiPlugin::new(|reg| {
+                reg.stop::<(String,), ()>("ui.say")?;
+                reg.bind(Sugar::Plain, "ui.say")?;
+                Ok(())
+            })
+            .script("main.yomi")
+            .config(VmConfig::default().max_cost_per_run(Some(100)))
+            .immediate(["ui.say"]),
+        )
+        .add_systems(Update, collect.after(YomiSet));
+    set_source(&mut app, SPIN);
+    spawn(&mut app);
+    app.world_mut()
+        .spawn(YomiRunner::new().config(VmConfig::default()));
+    frame(&mut app, 0.0);
+    assert_eq!(seen(&app).failed.len(), 1);
+    assert_eq!(said(&app), ["できた"]);
 }
 
 #[test]
@@ -664,4 +762,168 @@ fn a_program_name_cannot_be_used_twice() {
     let _ = YomiPlugin::new(|_| Ok(()))
         .program("a", ["a.yomi"])
         .program("a", ["b.yomi"]);
+}
+
+fn program_arc(app: &App, name: &str) -> Option<std::sync::Arc<yomi_core::Program>> {
+    app.world().resource::<YomiShared>().0.programs[name]
+        .program
+        .clone()
+}
+
+#[test]
+fn a_replaced_program_is_freed_when_no_runner_uses_it() {
+    let mut app = app(ASK);
+    spawn(&mut app);
+    frame(&mut app, 0.0);
+    let old = std::sync::Arc::downgrade(&program_arc(&app, "").unwrap());
+    set_source(&mut app, &ASK.replace("答え：", "結果："));
+    frame(&mut app, 0.0);
+    assert_eq!(seen(&app).reloaded, [Ok(())]);
+    assert!(old.upgrade().is_none());
+}
+
+#[test]
+fn a_runner_whose_reload_failed_keeps_the_old_program() {
+    let mut app = app(ASK);
+    spawn(&mut app);
+    frame(&mut app, 0.0);
+    let old = std::sync::Arc::downgrade(&program_arc(&app, "").unwrap());
+    // The stop point at `ui.ask` is gone from the new script
+    set_source(
+        &mut app,
+        "label other {\n    end\n}\nlabel start {\n    end\n}\n",
+    );
+    frame(&mut app, 0.0);
+    assert!(seen(&app).reloaded[0].is_err());
+    assert!(old.upgrade().is_some());
+}
+
+/// An app that reads script files from a new directory, with the files `files` in it.
+fn file_app(test: &str, files: &[(&str, &str)]) -> (App, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("yomi-bevy-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, source) in files {
+        std::fs::write(dir.join(name), source).unwrap();
+    }
+    let mut app = App::new();
+    app.add_plugins((
+        TaskPoolPlugin::default(),
+        AssetPlugin {
+            file_path: dir.to_string_lossy().into_owned(),
+            ..Default::default()
+        },
+    ))
+    .insert_resource(Time::<Virtual>::default())
+    .init_resource::<Seen>()
+    .add_plugins(
+        YomiPlugin::new(|reg| {
+            reg.stop::<(String,), ()>("ui.say")?;
+            reg.bind(Sugar::Plain, "ui.say")?;
+            Ok(())
+        })
+        .program("base", ["base.yomi"])
+        .immediate(["ui.say"]),
+    )
+    .add_systems(Update, collect.after(YomiSet));
+    (app, dir)
+}
+
+/// Runs frames until `done` holds (the files load on other threads).
+fn frames_until(app: &mut App, done: impl Fn(&Seen) -> bool) {
+    for _ in 0..300 {
+        frame(app, 0.0);
+        if done(seen(app)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out");
+}
+
+fn add_program(app: &mut App, name: &str, paths: &[&str]) {
+    send(
+        app,
+        YomiAddProgram {
+            name: name.to_string(),
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+        },
+    );
+}
+
+const BASE: &str = "label start {\n    基本\n    end\n}\n";
+const DLC: &str = "label start {\n    追加\n    end\n}\n";
+
+#[test]
+fn a_program_added_at_run_time_compiles_and_runs() {
+    let (mut app, dir) = file_app("added", &[("base.yomi", BASE), ("dlc.yomi", DLC)]);
+    add_program(&mut app, "dlc", &["dlc.yomi"]);
+    let runner = app
+        .world_mut()
+        .spawn(YomiRunner::new().program("dlc").seed(1))
+        .id();
+    frames_until(&mut app, |s| !s.ended.is_empty());
+    assert_eq!(seen(&app).added, [("dlc".to_string(), Ok(()))]);
+    assert!(seen(&app).failed.is_empty());
+    assert_eq!(seen(&app).ended, [runner]);
+    assert_eq!(
+        seen(&app).commands[0].args,
+        [Value::Str("追加".to_string().into())]
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_program_can_reuse_files_that_are_already_loaded() {
+    let (mut app, dir) = file_app("reuse", &[("base.yomi", BASE)]);
+    app.world_mut()
+        .spawn(YomiRunner::new().program("base").seed(1));
+    frames_until(&mut app, |s| !s.ended.is_empty());
+    add_program(&mut app, "again", &["base.yomi"]);
+    frame(&mut app, 0.0);
+    assert_eq!(seen(&app).added, [("again".to_string(), Ok(()))]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_program_that_cannot_be_added_is_refused_at_once() {
+    let (mut app, dir) = file_app("refused", &[("base.yomi", BASE)]);
+    add_program(&mut app, "", &["base.yomi"]);
+    add_program(&mut app, "base", &["base.yomi"]);
+    add_program(&mut app, "empty", &[]);
+    frame(&mut app, 0.0);
+    let added = &seen(&app).added;
+    assert_eq!(added.len(), 3);
+    assert!(added.iter().all(|(_, r)| r.is_err()), "{added:?}");
+    assert!(added[1].1.as_ref().unwrap_err().contains("already defined"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn an_added_program_that_does_not_compile_stays_and_compiles_again() {
+    let (mut app, dir) = file_app(
+        "broken",
+        &[
+            ("base.yomi", BASE),
+            ("bad.yomi", "label start {\n    @nothing.here()\n}\n"),
+        ],
+    );
+    add_program(&mut app, "bad", &["bad.yomi"]);
+    frames_until(&mut app, |s| !s.added.is_empty());
+    assert!(seen(&app).added[0].1.is_err());
+    assert_eq!(seen(&app).diagnostic_programs, ["bad"]);
+    // The other file may still be loading, and its event would gather the sources again
+    while app.world().resource::<Assets<YomiScript>>().len() < 2 {
+        frame(&mut app, 0.0);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    frame(&mut app, 0.0);
+    set_program_source(&mut app, "bad", DLC);
+    let runner = app
+        .world_mut()
+        .spawn(YomiRunner::new().program("bad").seed(1))
+        .id();
+    frame(&mut app, 0.0);
+    assert_eq!(seen(&app).ended, [runner]);
+    assert_eq!(seen(&app).added.len(), 1, "reported once");
+    std::fs::remove_dir_all(&dir).ok();
 }

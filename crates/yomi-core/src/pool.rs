@@ -24,6 +24,16 @@ impl<T> Idx<T> {
     pub(crate) fn index(self) -> usize {
         self.raw as usize
     }
+
+    /// The number held by the index, to carry it through a layer that cannot name `T`.
+    pub(crate) fn raw(self) -> u32 {
+        self.raw
+    }
+
+    /// The index made from a number got from [`Idx::raw`] of an index of the same `T`.
+    pub(crate) fn from_raw(raw: u32) -> Self {
+        Self::new(raw)
+    }
 }
 
 // Implemented by hand so that `T` does not need `Clone` and so on

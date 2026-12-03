@@ -57,8 +57,19 @@ pub(in crate::vm) fn script_var_diffs(
         };
         let saved_ty = saved.expand(saved_ty);
         let current_ty = current.expand(&g.ty.name());
-        if saved_ty == current_ty {
-            if !value.clone().into_value().matches_in(&g.ty, &program.types) {
+        let value = value.clone().into_value();
+        // A `dyn` value of a kind that no longer implements its trait is treated like a changed type
+        if saved_ty == current_ty
+            && value.matches_in(&g.ty, &program.types)
+            && !program.fits(&value, &g.ty)
+        {
+            diffs.push(SchemaDiff {
+                name,
+                saved: saved_ty,
+                current: current_ty,
+            });
+        } else if saved_ty == current_ty {
+            if !value.matches_in(&g.ty, &program.types) {
                 return fail(LoadErrorKind::Corrupt);
             }
         } else {

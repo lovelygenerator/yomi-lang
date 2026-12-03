@@ -86,6 +86,9 @@ pub struct StopDecl {
     /// and the line has a stable ID, they are replaced with the translation under that line's key (`module.label#id`)
     /// (section 5.2a of `spec/host/05-texts.md`).
     pub text_param: Option<usize>,
+    /// The stop point is not kept in the history once resumed (section 2.4 of `spec/host/02-registry.md`). While stopped,
+    /// its record is the last entry of the history, like any other stop point.
+    pub no_history: bool,
 }
 
 /// The kind of a variable (section 2.7 of `spec/host/02-registry.md`).
@@ -163,6 +166,8 @@ pub(crate) struct NativeDecl {
     pub params: Vec<Option<String>>,
     pub defaults: Vec<Option<Value>>,
     pub doc: Option<String>,
+    /// Adds the cost of the sizes of the arguments and the result ([`Registry::charge_by_size`]).
+    pub sized: bool,
 }
 
 impl std::fmt::Debug for NativeDecl {
@@ -282,6 +287,8 @@ pub struct PackageDecl {
     pub persistent_version: u32,
     /// The packages whose state this reads.
     pub depends: Vec<String>,
+    /// The namespace written in `import` (`std` for standard packages; `None` is `import name`).
+    pub namespace: Option<String>,
 }
 
 /// A type-erased package entry passed to bulk registration ([`Registry::package_set`]). Made with
@@ -290,6 +297,8 @@ pub struct PackageDecl {
 pub struct PackageItem {
     pub(super) name: &'static str,
     pub(super) depends: &'static [&'static str],
+    /// `Err` when `STD` and a different `NAMESPACE` are both given.
+    pub(super) namespace: Result<Option<&'static str>, ()>,
     pub(super) stage: fn(&mut Registry) -> Result<(), RegistryError>,
 }
 
@@ -299,6 +308,10 @@ impl PackageItem {
         Self {
             name: P::NAME,
             depends: P::DEPENDS,
+            namespace: match (P::STD, P::NAMESPACE) {
+                (true, Some(ns)) if ns != "std" => Err(()),
+                _ => Ok(crate::package::package_namespace::<P>()),
+            },
             stage: |reg| {
                 reg.packages.push(PackageEntry::of::<P>());
                 let index = reg.packages.len() - 1;

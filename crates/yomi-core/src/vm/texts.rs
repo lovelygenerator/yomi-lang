@@ -61,21 +61,33 @@ impl<'a> Vm<'a> {
     /// table stay as the original). The history holds the originals and evaluated values, so it also works with history
     /// after a load.
     pub fn render(&self, record: &StopRecord) -> Vec<Value> {
-        // The translatable arguments of a command are looked up in the scripts (the history only has the kind and key)
-        let text_arg = match (record.kind, record.key.as_deref()) {
-            (StopKind::Command, Some(key)) => key
-                .split_once('#')
-                .and_then(|(_, id)| self.program.command_text_arg(&record.label, id)),
-            _ => None,
-        };
+        // The stop point is looked up in the scripts by the label and the hash (the history only has those and the ordinal)
+        let at = self.find_recorded(record);
+        let text_arg = at.and_then(|(l, s)| self.program.labels[l].stops[s].text_arg);
         let ctx = StopCtx {
             program: &self.program,
             kind: record.kind,
             label: &record.label,
             key: record.key.as_deref(),
             text_arg,
+            at,
         };
         localize_args(self.texts.as_ref(), &ctx, &record.args, &record.values)
+    }
+
+    /// Finds the stop point of a history entry in the scripts: the one in its label with the same hash, nearest to where it
+    /// was.
+    fn find_recorded(&self, record: &StopRecord) -> Option<(usize, usize)> {
+        let (module, name) = record.label.split_once('.')?;
+        let l = super::save::find_label(&self.program, module, name)?;
+        let s = self.program.labels[l]
+            .stops
+            .iter()
+            .enumerate()
+            .filter(|(_, st)| st.hash == record.hash)
+            .min_by_key(|(i, _)| (*i as i64 - i64::from(record.ordinal)).unsigned_abs())?
+            .0;
+        Some((l, s))
     }
 
     /// Returns the body of one history entry (a plain line or quote line) as a string rebuilt with the current text table.
@@ -110,6 +122,7 @@ impl<'a> Vm<'a> {
             label: &label,
             key: key.as_deref(),
             text_arg: stop.text_arg,
+            at: Some((self.label, ordinal as usize)),
         };
         localize_args(self.texts.as_ref(), &ctx, args, values)
     }

@@ -20,6 +20,25 @@ use crate::package::{CommandError, Env, Package, PackageEntry, PackageReg};
 use crate::syntax::keywords::is_reserved;
 use crate::value::{Identity, MAX_TYPE_DEPTH, Ty, TypeDecl, TypeKind, Value, find_type};
 
+/// The reference to the registry that a `Vm` (and a `Repl`) holds: borrowed from the host, or shared through an `Arc`
+/// ([`Vm::new_shared`](crate::Vm::new_shared)).
+#[derive(Debug, Clone)]
+pub(crate) enum RegRef<'a> {
+    Borrowed(&'a Registry),
+    Shared(Arc<Registry>),
+}
+
+impl std::ops::Deref for RegRef<'_> {
+    type Target = Registry;
+
+    fn deref(&self) -> &Registry {
+        match self {
+            RegRef::Borrowed(r) => r,
+            RegRef::Shared(r) => r,
+        }
+    }
+}
+
 /// The command registry.
 #[derive(Debug, Clone, Default)]
 pub struct Registry {
@@ -42,6 +61,38 @@ pub struct Registry {
     pub(crate) choice: Option<Binding>,
     /// Whether the registry was made from a declaration file (it has no functions to run commands).
     pub(crate) decl_only: bool,
+    /// Changes whenever the registry changes, and differs between registries (a key for [`crate::ProgramCache`]).
+    revision: Revision,
+}
+
+/// A number that is new for every value made, copied or touched.
+#[derive(Debug)]
+struct Revision(u64);
+
+static NEXT_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl Default for Revision {
+    fn default() -> Self {
+        Revision(NEXT_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+impl Clone for Revision {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Registry {
+    /// A number that changes whenever something is registered, and differs between registries (and between a registry and
+    /// its clones). While it is the same, compiling the same sources gives the same result.
+    pub fn revision(&self) -> u64 {
+        self.revision.0
+    }
+
+    pub(crate) fn touch(&mut self) {
+        self.revision = Revision::default();
+    }
 }
 
 /// Whether `name` is an identifier that is not a reserved word.
@@ -84,6 +135,10 @@ fn member_of<'n>(package: &str, name: &'n str) -> Option<&'n str> {
 fn collect_map_keys<'a>(ty: &'a Ty, out: &mut Vec<&'a Ty>) {
     match ty {
         Ty::List(t) | Ty::Option(t) => collect_map_keys(t, out),
+        Ty::Result(t, e) => {
+            collect_map_keys(t, out);
+            collect_map_keys(e, out);
+        }
         Ty::Map(k, v) => {
             out.push(k);
             collect_map_keys(k, out);
@@ -98,7 +153,7 @@ fn contains_unit(ty: &Ty) -> bool {
     match ty {
         Ty::Unit => true,
         Ty::List(t) | Ty::Option(t) => contains_unit(t),
-        Ty::Map(k, v) => contains_unit(k) || contains_unit(v),
+        Ty::Map(k, v) | Ty::Result(k, v) => contains_unit(k) || contains_unit(v),
         _ => false,
     }
 }

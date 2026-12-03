@@ -174,10 +174,10 @@ fn for_and_range_stop_at_instruction_limit_like_while() {
     let mut vm = Vm::new(
         &prog,
         &reg,
-        VmConfig::default().max_steps_per_run(Some(1000)),
+        VmConfig::default().max_cost_per_run(Some(1000)),
     )
     .unwrap();
-    assert_eq!(run_all(&mut vm), ["<step_limit_exceeded>"]);
+    assert_eq!(run_all(&mut vm), ["<cost_limit_exceeded>"]);
 }
 
 #[test]

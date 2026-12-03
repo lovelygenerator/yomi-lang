@@ -98,7 +98,7 @@ fn repl_type_diagnostics_show_repl_type_names() {
     assert_eq!(d[0].arg_str("found"), Some("<repl>.Prize2"));
     assert_eq!(
         repl.type_of("Prize2 { name: \"a\" }").unwrap(),
-        Ty::Struct("<repl>.Prize2".into())
+        Ty::Struct("<repl>.Prize2".into(), Vec::new())
     );
 }
 
@@ -163,4 +163,51 @@ fn declaring_identity_enables_quote_lines_with_that_name() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn repl_traits_and_impls_work_and_a_second_impl_of_the_same_pair_replaces_it() {
+    let reg = registry();
+    let prog = program(&reg);
+    let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    exec(
+        &mut repl,
+        "trait Describe {\n  fn name(self) -> str\n  fn tag(self) -> str {\n    return \"[${self.name()}]\"\n  }\n}",
+    );
+    // A trait of the REPL for a type of the script (the REPL is not bound by where `impl`s may be written)
+    exec(
+        &mut repl,
+        "impl Describe for Prize {\n  fn name(self) -> str {\n    return self.name\n  }\n}",
+    );
+    assert_eq!(
+        eval(&mut repl, "Prize { name: \"お面\", hp: 1 }.tag()"),
+        "\"[お面]\""
+    );
+    exec(
+        &mut repl,
+        "impl Describe for Prize {\n  fn name(self) -> str {\n    return \"賞品\"\n  }\n}",
+    );
+    assert_eq!(
+        eval(&mut repl, "Prize { name: \"お面\", hp: 1 }.tag()"),
+        "\"[賞品]\""
+    );
+    let defs: Vec<String> = repl.defs().iter().map(ToString::to_string).collect();
+    assert_eq!(defs, ["trait Describe", "impl Describe for Prize"]);
+    let d = submit_err(&mut repl, "trait Describe {\n  fn other(self) -> int\n}");
+    assert_eq!(d[0].code, DiagCode::DuplicateName);
+}
+
+#[test]
+fn repl_can_use_and_implement_the_traits_of_the_script() {
+    let reg = registry();
+    let src = "trait Score {\n  fn score(self) -> int\n}\nstruct Gem { v: int }\nimpl Score for Gem {\n  fn score(self) -> int {\n    return self.v\n  }\n}\nlabel start {\n  end\n}\n";
+    let prog = yomi_core::compile_modules(&[("main", src)], &reg).unwrap();
+    let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    assert_eq!(eval(&mut repl, "Gem { v: 4 }.score()"), "4");
+    exec(
+        &mut repl,
+        "impl Score for int {\n  fn score(self) -> int {\n    return self * 10\n  }\n}",
+    );
+    exec(&mut repl, "let all: list<dyn Score> = [Gem { v: 1 }, 2]");
+    assert_eq!(eval(&mut repl, "all[0].score() + all[1].score()"), "21");
 }

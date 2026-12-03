@@ -279,11 +279,21 @@ fn texts_template_lists_all_lines_after_assign_ids() {
     let p = path.to_str().unwrap();
     let before = yomi(&["texts", "template", p], "");
     assert_eq!(before.code, 0);
-    assert!(!before.stdout.contains("あ"));
+    // Lines without IDs are listed by their derived keys
+    assert!(
+        before.stdout.contains("a.start@") && !before.stdout.contains("a.start#"),
+        "{}",
+        before.stdout
+    );
     yomi(&["assign-ids", p], "");
     let after = yomi(&["texts", "template", p], "");
     assert!(
-        after.stdout.contains("\tあ\n") && after.stdout.contains("\tい\n"),
+        after.stdout.contains("a.start#") && !after.stdout.contains("a.start@"),
+        "{}",
+        after.stdout
+    );
+    assert!(
+        after.stdout.contains("\tあ\t@") && after.stdout.contains("\tい\t@"),
         "{}",
         after.stdout
     );
@@ -355,7 +365,7 @@ fn codes_packages_appends_command_error_codes_and_output_without_it_is_unchanged
             "{lang}: 先頭が変わった"
         );
         let extra: Vec<&str> = with.stdout[base.stdout.len()..].lines().collect();
-        assert_eq!(extra.len(), 30 + 8);
+        assert_eq!(extra.len(), 39 + 8);
         assert!(
             extra.iter().all(|l| l.split('\t').count() == 5),
             "{extra:?}"
@@ -376,7 +386,7 @@ fn codes_packages_appends_command_error_codes_and_output_without_it_is_unchanged
         );
         assert_eq!(
             jw.stdout.matches("\"code\": \"").count(),
-            jb.stdout.matches("\"code\": \"").count() + 30 + 8
+            jb.stdout.matches("\"code\": \"").count() + 39 + 8
         );
     }
     let a = yomi(&["--lang", "ja", "codes", "--json", "--packages"], "");

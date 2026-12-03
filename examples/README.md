@@ -10,10 +10,12 @@ yomi の台本で書いた、通しのサンプルと、負荷用の台本です
 | --- | --- |
 | `approval/approval.yomi` | 台本 |
 | `../crates/yomi-std/examples/approval.rs` | ホスト（Rust）。承認待ちで保存し、イベントが届いたらロードして再開する |
+| `../crates/yomi-runs/examples/approval_runs.rs` | ホスト（Rust）。複数の申請を `yomi-runs` でディレクトリに保存し、別のプロセスで開き直して、承認と期限切れで再開する |
 
 ```
 printf 'submitted {"amount":120000}\napproved\n' | yomi run examples/approval/approval.yomi --auto
 cargo run -p yomi-std --example approval
+cargo run -p yomi-runs --example approval_runs
 ```
 
 ## ticket
@@ -30,17 +32,32 @@ printf 'opened {"subject":"ログイン障害"}\n\n\n\n\n' | yomi run examples/t
 yomi test examples/ticket/ticket.yomi --event 'opened={"subject":"障害"}' --event 'opened={"subject":"質問"}' --event 'opened={}' --event replied= --event resolved=
 ```
 
-## mini-game
+## agent
 
-見習い冒険者が、相棒と村で準備をして、森の祠へ向かう小さなゲーム（約 400 行・5 モジュール）です。会話・選択肢・買い物・ミニゲーム・クエストの結末を、台本で書いています。エンディングは 4 つあります。
+AI エージェントの手順（約 70 行・1 モジュール）です。利用者の依頼を受け、LLM の答え（JSON）に従って道具（検索・計算・送信）を使い、送信の前に利用者の承認を待ちます。台本が手順を決め、LLM の呼び出し・道具・承認は、どれも停止型コマンドで、ホストが答えます。やりとりの回数に上限（`const`）があります。
 
 | ファイル | 内容 |
 | --- | --- |
-| `main.yomi` | 開始（`start`）、名前の入力、村の広場（選択の繰り返し）、森の祠、結末の決定 |
-| `chara.yomi` | 登場人物（identity）、相棒の信頼度と調子（`enum`）、練習場の的（`struct`）、ダメージの計算（`fn`） |
-| `shop.yomi` | 所持金と持ち物（`map`）、道具屋の買い物（引数と戻り値のある `call`） |
-| `game.yomi` | 弓の練習場（`random`・`while`・`Option`・`list`） |
-| `ending.yomi` | 4 つのエンディング、クリアの記録（`persistent var`） |
+| `agent/agent.yomi` | 台本 |
+| `../crates/yomi-std/examples/agent.rs` | ホスト（Rust）。決まった答えを返す偽物の LLM で、オフラインで動く。見張りのスレッドが、止まらない実行を中断する（`InterruptHandle`）。承認を待つあいだは保存し、ロードして再開する |
+| `../crates/yomi-std/tests/agent_example.rs` | テスト。承認・拒否・期限切れと、見張りによる中断を確かめる |
+
+```
+cargo run -p yomi-std --example agent
+```
+
+## mini-game
+
+見習い冒険者が、相棒と村で準備をして、森の祠へ向かう小さなゲーム（約 570 行・6 モジュール）です。会話・選択肢・買い物・ミニゲーム・ギルドの依頼と報酬・結末を、台本で書いています。エンディングは 4 つあります。
+
+| ファイル | 内容 |
+| --- | --- |
+| `main.yomi` | 開始（`start`）、名前の入力、村の広場（選択の繰り返し・`const`）、森の祠、結末の決定 |
+| `chara.yomi` | 登場人物（identity）、相棒の信頼度と調子（`enum`・式の `if`）、練習場の的（`struct`）、ダメージの計算（`fn`）、型引数を持つ `fn`（`find_first`・`count_where`） |
+| `shop.yomi` | 所持金と持ち物（`map`）、値段と買えない理由（`Result` と `?`・式の `match`）、道具屋の買い物（引数と戻り値のある `call`） |
+| `game.yomi` | 弓の練習場（`random`・`while`・`Option`・`list`・ラムダ式・構造体の分解の `let`） |
+| `quest.yomi` | ギルドの依頼（`trait`・`impl`・`list<dyn Quest>`・既定の実装）、進み具合の確認と報酬 |
+| `ending.yomi` | 4 つのエンディング、達成した依頼の数、クリアの記録（`persistent var`） |
 | `en.texts` | 英語の差し替え表 |
 | `playthroughs/` | 通しのプレイ（入力と期待する出力） |
 
@@ -49,6 +66,8 @@ yomi test examples/ticket/ticket.yomi --event 'opened={"subject":"障害"}' --ev
 ```
 yomi run examples/mini-game/main.yomi --seed 7
 ```
+
+広場の「受付で依頼を確かめる」は、回れる回数を使いません。達成した依頼の報酬（お金と相棒の信頼度）は、ここで受け取ります。
 
 停止点（本文の 1 行ごと）で止まります。Enter で次へ進み、選択肢は番号を入力します。`:save <ファイル>`・`:load <ファイル>`・`:back`・`:vars`・`:texts <表|off>`・`:repl`（REPL に入る。下の「試し打ち」）・`:quit` が使えます。`--seed` を省くと、起動した時刻から乱数の種を作ります。
 
@@ -67,9 +86,11 @@ yomi run examples/mini-game/main.yomi --seed 7 --texts examples/mini-game/en.tex
 `en.texts` は、本文・選択肢の文に加えて、次の 2 つも訳します。
 
 - **identity の表示名**（話者名）：鍵は `identity:モジュール名.名前`（`identity:chara.相棒`）。引用行の話者名が英語になります。
-- **入力の促し**（`@input.text(...)`・`@input.integer(...)`・`@input.confirm(...)` の `prompt`）：台本が文字列リテラルで書き、行に ID を付けているとき（`#wlh37x` など）、その行の鍵（`main.register#wlh37x`）で訳せます。`default` は訳しません。
+- **入力の促し**（`@input.text(...)`・`@input.integer(...)`・`@input.confirm(...)` の `prompt`）：台本が文字列リテラルで書いているとき、その行の鍵で訳せます。行に ID があれば、その ID の鍵（`main.register#wlh37x`）、なければ、行から導いた鍵（`モジュール名.ラベル名@ハッシュ`）です。`default` は訳しません。
 
-訳せないもの：式の中の `相棒.name`、変数に入れた `Identity`、`fn`・データ中の文字列リテラル（`struct` のフィールドの景品名・持ち物の名前など）、ID のない行・変数で渡した促し。これらは日本語のまま出ます。
+訳せないもの：式の中の `相棒.name`、変数に入れた `Identity`、`fn`・データ中の文字列リテラル（`struct` のフィールドの景品名・持ち物の名前など）、変数で渡した促し。これらは日本語のまま出ます。
+
+ID のない行の鍵は、本文を直すと変わります。台本を直したら、`yomi texts update` で表を台本に合わせます（直した行の訳は鍵を付け替えて残し、原文が変わった訳は `yomi texts check` が `stale` として知らせます）。
 
 ### 試し打ち（REPL）
 
@@ -148,6 +169,8 @@ yomi assign-ids --check examples/mini-game                    # 安定 ID の付
 yomi assign-ids examples/mini-game --seed 20261118            # ID のない行に ID を付ける
 yomi texts check examples/mini-game/main.yomi examples/mini-game/en.texts
 yomi texts template examples/mini-game/main.yomi --text-language en   # 差し替え表のひな形
+yomi texts update examples/mini-game/main.yomi examples/mini-game/en.texts   # 台本を直したあと、表を合わせる
+yomi debug examples/mini-game/main.yomi --seed 7                      # 行ごとに止めて見る（ガイドの 08 章）
 ```
 
 `once` を付けた選択肢にも、`assign-ids` が ID を付けます（`once` には ID が要りますが、ID を書き忘れたコンパイルエラーだけなら、直せます）。このサンプルの `once` の ID（`#archery` など）は、`en.texts` の鍵になるので、わかりやすい名前を手で書いています。入力の促しの行（`@input.*`）にも、`assign-ids` が ID を付けます（`require_text_ids` を有効にしている場合は、ID がないとコンパイルエラーになります）。
@@ -210,6 +233,11 @@ git diff examples/mini-game/playthroughs
 | `struct_field` | 10 万文字の `str` を持つ `struct` の、整数のフィールドを 5 万回読む | `結果: 150000、本文 100000 文字` |
 | `str_copy` | 10 万文字の `str` を、ローカル変数へ 2 万回代入する | `結果: 20000、100000 文字` |
 | `struct_copy` | 10 万文字の `str` を持つ `struct` を、`fn` の引数に 2 万回渡す | `結果: 80000` |
+| `label_call` | 引数 2 つ・ローカル変数 3 つのラベルを、`call` で 10 万回呼ぶ | `結果: 10000300000` |
+| `list_hof` | 要素数 2 万の `list` に、ラムダ式つきの `map`・`filter`・`fold`・`sort_by` を 20 回 | `結果: 3003727310` |
+| `list_hof_loop` | `list_hof` と同じ計算を `for` で書いたもの（比べる基準） | `結果: 3003727310` |
+| `list_chain` | 要素数 2 万の `list` に、`map`・`filter` の連鎖（1 つのループに融合する形）を 20 回 | `結果: 3004928260` |
+| `move_last_use` | `fn` に `list` を渡して足して返すのを 2 万回（最後の使用で値を移す形） | `要素数: 20000` |
 
 ```
 cargo build --release
@@ -224,10 +252,10 @@ tools/bench.sh -n 10 stops           # 回数と台本を指定する
 YOMI=/tmp/yomi-before tools/bench.sh  # 別の yomi で測る
 ```
 
-テストで、11 本をまとめて動かし、結果が決まった値になることと、かかった時間（標準エラー）を見られます。時間は、合否に使いません。
+テストで、16 本をまとめて動かし、結果が決まった値になることと、かかった時間（標準エラー）を見られます。時間は、合否に使いません。
 
 ```
-cargo test --release -p yomi-cli --test mini_game -- --nocapture 負荷用
+cargo test --release -p yomi-cli --test mini_game -- --nocapture bench
 ```
 
 時間は、マシンと負荷によって変わる、暫定の目安です。

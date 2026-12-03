@@ -68,8 +68,38 @@ pub enum DiagCode {
     /// An initial value that is not a constant.
     NotConstant,
     /// Syntax that is not implemented yet (but is in the spec). Argument `what` (a call of a name that cannot be called,
-    /// `call`; a postfix call, `postfix expression`; the name of a return type that cannot be stored in a variable; and so on).
+    /// `call`; the name of a return type that cannot be stored in a variable; and so on).
     NotYetSupported,
+    /// A value that is not a function was called with `(…)`. Argument `type`.
+    NotCallable,
+    /// A type parameter of a `fn` does not appear in the parameter types, or one of a `struct` or `enum` does not appear in
+    /// the field or argument types. Argument `name`.
+    UnusedTypeParam,
+    /// A `fn` with type parameters was used as a function value. Argument `name`.
+    GenericFnValue,
+    /// The type given to a type parameter does not meet its constraint. Arguments `name` (the type parameter), `type` and
+    /// `constraint`.
+    ConstraintNotMet,
+    /// An `impl` lacks a method of the trait that has no body. Arguments `trait`, `name` and `type`.
+    MissingImplMethod,
+    /// An `impl` has a method the trait does not have. Arguments `trait` and `name`.
+    UnknownImplMethod,
+    /// The parameter or return types of a method of an `impl` differ from the trait's. Argument `name`.
+    ImplSignatureMismatch,
+    /// An `impl` for a type that cannot have one (or for `Key`). Argument `type`.
+    InvalidImplTarget,
+    /// An `impl` outside the module of the type and of the trait. Arguments `trait` and `type`.
+    OrphanImpl,
+    /// A second `impl` of the same trait for the same type. Arguments `trait` and `type`.
+    DuplicateImpl,
+    /// `dyn` of a trait that uses `Self` outside `self`. Argument `trait`.
+    InvalidDyn,
+    /// A type pattern on a value that is not `dyn`, or of a type that does not implement the trait or has type parameters. Argument `type`.
+    DynPatternType,
+    /// A `private` declaration of another module was used. Argument `name`.
+    PrivateItem,
+    /// `private` was written before something that cannot be private. Argument `what`.
+    PrivateNotAllowed,
     /// Expressions are nested or chained too deeply. Argument `limit`.
     TooDeep,
     /// A line ends where more was expected.
@@ -202,6 +232,33 @@ pub enum DiagCode {
     CannotInferType,
     /// A method the type does not have. Arguments `name` (the method name), `type` (the name of the receiver's type).
     UnknownMethod,
+    /// More than one visible function can be called with the method syntax `x.f()`. Arguments `name` (the method name),
+    /// `candidates` (`module.name` of each).
+    AmbiguousMethod,
+    /// `?` was written outside the body of a `fn` that returns an `Option`: in a label, a lambda or an initial value.
+    QuestionOutsideFn,
+    /// `?` was written in a `fn` whose return type is not `Option`. Argument `name` (the name of the `fn`).
+    QuestionReturnType,
+    /// The `else` block of `let … else` can reach its end instead of leaving.
+    LetElseNotDiverging,
+    /// A destructuring `let` without `else` has a pattern that may not match.
+    RefutablePattern,
+    /// An `if` written as an expression has no `else`.
+    IfWithoutElse,
+    /// A value block does not end with an expression.
+    ValueBlockWithoutValue,
+    /// A statement that can stop (or `jump`, `end`) was written in a value block. Argument `what` (as in `not_allowed_in_fn`).
+    NotAllowedInValueBlock,
+    /// The alternatives of a `|` pattern do not bind the same names with the same types. Argument `name`.
+    OrPatternBindings,
+    /// `const` declarations refer to each other in a cycle. Argument `names`.
+    ConstCycle,
+    /// Computing a `const` fails with a runtime error. Argument `error` (the runtime error code).
+    ConstEvalFailed,
+    /// A `const` was assigned or updated. Argument `name`.
+    AssignToConst,
+    /// A lambda body assigned or updated one of its parameters or a captured variable. Argument `name`.
+    AssignInLambda,
     /// A method that updates a variable (`push`, `remove`, `clear`) was called inside an expression. Write it as a statement.
     /// Argument `name`.
     StatementMethodInExpression,
@@ -212,6 +269,11 @@ pub enum DiagCode {
     /// A type that cannot be a `map` key (`float`, `list`, `map`, `Option`, and `struct`s and `enum`s containing them).
     /// Argument `type` (the name of the type written as the key).
     InvalidMapKey,
+    /// An integer literal used as a `float` that a `float` cannot hold exactly (its absolute value is over 2^53).
+    /// Argument `value` (the literal).
+    IntLiteralNotExact,
+    /// The value of `let { ... } = expr` is not a `struct`. Argument `type` (the type of the value).
+    DestructureNotStruct,
     /// A statement that cannot be written inside a `fn` (quote lines, plain lines, `choice`, `jump`, `call`, `end`, and
     /// effect and stop commands). Argument `what` (`plain`, `quote`, `choice`, `jump`, `call`, `end`; for commands, the name
     /// with `@`, such as `@audio.play`).
@@ -268,6 +330,20 @@ impl DiagCode {
         DiagCode::StatementOutsideLabel,
         DiagCode::NotConstant,
         DiagCode::NotYetSupported,
+        DiagCode::NotCallable,
+        DiagCode::UnusedTypeParam,
+        DiagCode::GenericFnValue,
+        DiagCode::ConstraintNotMet,
+        DiagCode::MissingImplMethod,
+        DiagCode::UnknownImplMethod,
+        DiagCode::ImplSignatureMismatch,
+        DiagCode::InvalidImplTarget,
+        DiagCode::OrphanImpl,
+        DiagCode::DuplicateImpl,
+        DiagCode::InvalidDyn,
+        DiagCode::DynPatternType,
+        DiagCode::PrivateItem,
+        DiagCode::PrivateNotAllowed,
         DiagCode::TooDeep,
         DiagCode::UnexpectedEol,
         DiagCode::BlockTooDeep,
@@ -328,9 +404,24 @@ impl DiagCode {
         DiagCode::RecursiveType,
         DiagCode::CannotInferType,
         DiagCode::UnknownMethod,
+        DiagCode::AmbiguousMethod,
+        DiagCode::QuestionOutsideFn,
+        DiagCode::QuestionReturnType,
+        DiagCode::LetElseNotDiverging,
+        DiagCode::RefutablePattern,
+        DiagCode::IfWithoutElse,
+        DiagCode::ValueBlockWithoutValue,
+        DiagCode::NotAllowedInValueBlock,
+        DiagCode::OrPatternBindings,
+        DiagCode::ConstCycle,
+        DiagCode::ConstEvalFailed,
+        DiagCode::AssignToConst,
+        DiagCode::AssignInLambda,
         DiagCode::StatementMethodInExpression,
         DiagCode::UnsupportedElementType,
         DiagCode::InvalidMapKey,
+        DiagCode::IntLiteralNotExact,
+        DiagCode::DestructureNotStruct,
         DiagCode::NotAllowedInFn,
         DiagCode::AssignInFn,
         DiagCode::UnknownFunction,
@@ -378,6 +469,7 @@ impl DiagCode {
             | DiagCode::DuplicateField
             | DiagCode::RecursiveType
             | DiagCode::StatementMethodInExpression
+            | DiagCode::QuestionReturnType
             | DiagCode::ModuleNotImported
             | DiagCode::DuplicateModule
             | DiagCode::InvalidModuleName
@@ -430,11 +522,27 @@ impl DiagCode {
             | DiagCode::NotAllowedInFn
             | DiagCode::ReplNotAllowed
             | DiagCode::NotYetSupported => &["what"],
+            DiagCode::NotCallable => &["type"],
+            DiagCode::UnusedTypeParam | DiagCode::GenericFnValue | DiagCode::PrivateItem => {
+                &["name"]
+            }
+            DiagCode::PrivateNotAllowed => &["what"],
+            DiagCode::ConstraintNotMet => &["name", "type", "constraint"],
+            DiagCode::MissingImplMethod => &["trait", "name", "type"],
+            DiagCode::UnknownImplMethod => &["trait", "name"],
+            DiagCode::ImplSignatureMismatch => &["name"],
+            DiagCode::InvalidImplTarget => &["type"],
+            DiagCode::OrphanImpl => &["trait", "type"],
+            DiagCode::DuplicateImpl => &["trait", "type"],
+            DiagCode::InvalidDyn => &["trait"],
+            DiagCode::DynPatternType => &["type"],
             DiagCode::InvalidMapKey => &["type"],
+            DiagCode::IntLiteralNotExact => &["value"],
+            DiagCode::DestructureNotStruct => &["type"],
             DiagCode::FnNotSaveable => &["type", "what"],
             DiagCode::TooDeep | DiagCode::BlockTooDeep | DiagCode::TooManyRegisters => &["limit"],
             DiagCode::MissingReturnValue => &["expected"],
-            DiagCode::AmbiguousIdentity => &["name", "candidates"],
+            DiagCode::AmbiguousIdentity | DiagCode::AmbiguousMethod => &["name", "candidates"],
             DiagCode::UnknownPosition => &["position"],
             DiagCode::UnknownLabelLiteral => &["label"],
             DiagCode::DeprecatedCommandName => &["name", "new"],
@@ -454,7 +562,18 @@ impl DiagCode {
             | DiagCode::OnceWithoutId
             | DiagCode::EmptyChoice
             | DiagCode::UnreachablePattern
+            | DiagCode::QuestionOutsideFn
+            | DiagCode::LetElseNotDiverging
+            | DiagCode::RefutablePattern
+            | DiagCode::IfWithoutElse
+            | DiagCode::ValueBlockWithoutValue
             | DiagCode::CannotInferType => &[],
+            DiagCode::NotAllowedInValueBlock => &["what"],
+            DiagCode::OrPatternBindings | DiagCode::AssignToConst | DiagCode::AssignInLambda => {
+                &["name"]
+            }
+            DiagCode::ConstCycle => &["names"],
+            DiagCode::ConstEvalFailed => &["error"],
         }
     }
 
@@ -489,6 +608,20 @@ impl DiagCode {
             DiagCode::StatementOutsideLabel => "statement_outside_label",
             DiagCode::NotConstant => "not_constant",
             DiagCode::NotYetSupported => "not_yet_supported",
+            DiagCode::NotCallable => "not_callable",
+            DiagCode::UnusedTypeParam => "unused_type_param",
+            DiagCode::GenericFnValue => "generic_fn_value",
+            DiagCode::ConstraintNotMet => "constraint_not_met",
+            DiagCode::MissingImplMethod => "missing_impl_method",
+            DiagCode::UnknownImplMethod => "unknown_impl_method",
+            DiagCode::ImplSignatureMismatch => "impl_signature_mismatch",
+            DiagCode::InvalidImplTarget => "invalid_impl_target",
+            DiagCode::OrphanImpl => "orphan_impl",
+            DiagCode::DuplicateImpl => "duplicate_impl",
+            DiagCode::InvalidDyn => "invalid_dyn",
+            DiagCode::DynPatternType => "dyn_pattern_type",
+            DiagCode::PrivateItem => "private_item",
+            DiagCode::PrivateNotAllowed => "private_not_allowed",
             DiagCode::TooDeep => "too_deep",
             DiagCode::UnexpectedEol => "unexpected_eol",
             DiagCode::BlockTooDeep => "block_too_deep",
@@ -550,8 +683,23 @@ impl DiagCode {
             DiagCode::CannotInferType => "cannot_infer_type",
             DiagCode::UnknownMethod => "unknown_method",
             DiagCode::StatementMethodInExpression => "statement_method_in_expression",
+            DiagCode::AmbiguousMethod => "ambiguous_method",
+            DiagCode::QuestionOutsideFn => "question_outside_fn",
+            DiagCode::QuestionReturnType => "question_return_type",
+            DiagCode::LetElseNotDiverging => "let_else_not_diverging",
+            DiagCode::RefutablePattern => "refutable_pattern",
+            DiagCode::IfWithoutElse => "if_without_else",
+            DiagCode::ValueBlockWithoutValue => "value_block_without_value",
+            DiagCode::NotAllowedInValueBlock => "not_allowed_in_value_block",
+            DiagCode::OrPatternBindings => "or_pattern_bindings",
+            DiagCode::ConstCycle => "const_cycle",
+            DiagCode::ConstEvalFailed => "const_eval_failed",
+            DiagCode::AssignToConst => "assign_to_const",
+            DiagCode::AssignInLambda => "assign_in_lambda",
             DiagCode::UnsupportedElementType => "unsupported_element_type",
             DiagCode::InvalidMapKey => "invalid_map_key",
+            DiagCode::IntLiteralNotExact => "int_literal_not_exact",
+            DiagCode::DestructureNotStruct => "destructure_not_struct",
             DiagCode::NotAllowedInFn => "not_allowed_in_fn",
             DiagCode::AssignInFn => "assign_in_fn",
             DiagCode::UnknownFunction => "unknown_function",

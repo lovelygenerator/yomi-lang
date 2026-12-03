@@ -1,0 +1,24 @@
+fn find_age(m: map<str, int>, k: str) -> Option<int> {
+  let v = m.get(k)?
+  return Some(v)
+}
+
+fn bad_return(a: Option<int>) -> int {
+  let v = a?
+  return v
+}
+
+fn lambda_try(a: Option<int>) -> Option<int> {
+  return Some(a.map(|x| Some(x)?).unwrap_or(0))
+}
+
+label start {
+  let a: Option<int> = Some(1)
+  let b = a?
+  let Some(x) = a else {
+    ${x}
+  }
+  ${x}
+  ${b}
+  end
+}

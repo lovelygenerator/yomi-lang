@@ -15,7 +15,7 @@ pub fn generate(item: &Item) -> String {
     };
     let mut out = String::new();
     out.push_str(&format!(
-        "impl {Y}::YomiType for {name} {{ fn ty() -> {Y}::Ty {{ {Y}::Ty::{ty_ctor}(::std::string::ToString::to_string({full_lit})) }} }}\n"
+        "impl {Y}::YomiType for {name} {{ fn ty() -> {Y}::Ty {{ {Y}::Ty::{ty_ctor}(::std::string::ToString::to_string({full_lit}), ::std::vec::Vec::new()) }} }}\n"
     ));
     let (decl_kind, into_body, from_body) = match &item.kind {
         ItemKind::Struct(fields) => {
@@ -124,7 +124,7 @@ pub fn generate(item: &Item) -> String {
         }
     };
     out.push_str(&format!(
-        "impl {Y}::YomiDecl for {name} {{ fn decl() -> {Y}::TypeDecl {{ {Y}::TypeDecl {{ name: ::std::string::ToString::to_string({full_lit}), kind: {decl_kind} }} }} }}\n"
+        "impl {Y}::YomiDecl for {name} {{ fn decl() -> {Y}::TypeDecl {{ {Y}::TypeDecl {{ name: ::std::string::ToString::to_string({full_lit}), params: ::std::vec::Vec::new(), kind: {decl_kind} }} }} }}\n"
     ));
     out.push_str(&format!(
         "impl {Y}::IntoValue for {name} {{ fn into_value(self) -> {Y}::Value {{ {into_body} }} }}\n"

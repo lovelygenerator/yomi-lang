@@ -1,0 +1,12 @@
+fn double(n: int) -> int {
+    return n * 2
+}
+fn make() -> fn(int) -> int {
+    return |x| x + 100
+}
+label start {
+    let fs = [double, |x| x * 10]
+    let m = map { "a": double }
+    ${fs[0](1)} ${fs[1](2)} ${make()(3)} ${(double)(5)} ${m["a"](6)} ${fs[0](fs[1](1))}
+    end
+}

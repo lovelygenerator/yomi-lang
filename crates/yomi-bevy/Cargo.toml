@@ -1,16 +1,18 @@
 [package]
 name = "yomi-bevy"
-version = "0.20.0"
+version = "0.2.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/lovelygenerator/yomi-lang"
 description = "Bevy plugin for running yomi scripts"
-publish = false
+readme = "README.md"
+keywords = ["bevy", "scripting", "dialogue", "save", "gamedev"]
+categories = ["game-development"]
 
 [dependencies]
-yomi-core = { path = "../yomi-core" }
-yomi-std = { path = "../yomi-std" }
+yomi-core = { path = "../yomi-core", version = "=0.2.0" }
+yomi-std = { path = "../yomi-std", version = "=0.2.0" }
 bevy_app = "0.20"
 bevy_ecs = "0.20"
 bevy_asset = "0.20"
@@ -37,3 +39,7 @@ required-features = ["window"]
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+
+# `bevy` is used only by the windowed examples (feature `window`), so cargo sees it as unused in the library.
+[lints.cargo]
+unused_dependencies = "allow"

@@ -1,0 +1,11 @@
+trait Describe {
+    fn name(self) -> str
+}
+
+struct Sword {
+    power: int,
+}
+
+fn show<T: Describe>(x: T) -> str {
+    return x.name()
+}

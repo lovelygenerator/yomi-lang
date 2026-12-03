@@ -39,12 +39,3 @@ pub(crate) fn unexpected_char<T>(c: Option<char>, pos: Pos) -> PResult<T> {
         None => unexpected_eol(pos),
     }
 }
-
-/// Makes an error for syntax that cannot be used yet.
-pub(crate) fn not_yet<T>(what: &str, pos: Pos) -> PResult<T> {
-    err(
-        DiagCode::NotYetSupported,
-        vec![("what", DiagArg::Str(what.to_string()))],
-        pos,
-    )
-}

@@ -1,8 +1,9 @@
-//! Persistent data (the values of `persistent var`s and the passed stop points `seen`). A byte string separate from saves,
+//! Persistent data (the values of `persistent var`s and the passed stop points `seen` and `read`). A byte string separate from saves,
 //! shared by all saves.
 
 use serde::{Deserialize, Serialize};
 
+use super::save::prints::{SIMILAR_DISTANCE, stop_print};
 use super::save::{Compat, SavedSlice, SavedValue, type_signatures, unwrap, wrap};
 use super::{LoadError, LoadErrorKind};
 use super::{LoadPolicy, State, Vm};
@@ -14,8 +15,10 @@ const MAGIC: &[u8; 4] = b"YOMP";
 /// The format version. Version 2 added host-declared variables (`Kind::Persistent`) and packages' persistent slices,
 /// version 3 changed the value format to the same as save version 7 and added `struct` and `enum` declarations, and
 /// version 4 matched the value format to save version 8 (which added `map` nodes), and version 5 added the schema
-/// (`schema_version`, `var_types`) (versions 1 to 4 cannot be read).
-const FORMAT_VERSION: u32 = 5;
+/// (`schema_version`, `var_types`) (versions 1 to 4 cannot be read), and version 6 added `read` (the passed stop points
+/// without a stable ID, as fingerprints; version 5 is read as having none), and version 7 added `Result` value nodes (the
+/// body is the same, so version 6 is read as is).
+const FORMAT_VERSION: u32 = 7;
 
 /// The body of persistent data.
 #[derive(Serialize, Deserialize)]
@@ -34,6 +37,53 @@ pub(super) struct PersistentBody {
     slices: Vec<SavedSlice>,
     /// Passed stop points (`module.label#id`, in ascending order).
     seen: Vec<String>,
+    /// Passed stop points without a stable ID.
+    read: Vec<LabelRead>,
+}
+
+/// The body of version 5 (without `read`).
+#[derive(Deserialize)]
+struct PersistentBodyV5 {
+    schema_version: u32,
+    types: Vec<(String, String)>,
+    var_types: Vec<(String, String)>,
+    vars: Vec<(String, SavedValue)>,
+    host_vars: Vec<(String, SavedValue)>,
+    slices: Vec<SavedSlice>,
+    seen: Vec<String>,
+}
+
+impl From<PersistentBodyV5> for PersistentBody {
+    fn from(v: PersistentBodyV5) -> Self {
+        PersistentBody {
+            schema_version: v.schema_version,
+            types: v.types,
+            var_types: v.var_types,
+            vars: v.vars,
+            host_vars: v.host_vars,
+            slices: v.slices,
+            seen: v.seen,
+            read: Vec::new(),
+        }
+    }
+}
+
+/// The passed stop points without a stable ID of one label (in script order).
+#[derive(Serialize, Deserialize)]
+pub(super) struct LabelRead {
+    module: String,
+    label: String,
+    points: Vec<ReadPoint>,
+}
+
+/// The fingerprint of a passed stop point.
+#[derive(Serialize, Deserialize)]
+struct ReadPoint {
+    hash: u64,
+    /// How many earlier stop points of the label have the same `hash`.
+    nth: u32,
+    kind: u8,
+    sim: Option<u64>,
 }
 
 /// A report from reading persistent data. Compatibility of variables follows the same rules as save variables (only
@@ -64,14 +114,26 @@ pub struct PersistentReport {
     pub migrated_vars: Vec<String>,
     /// Variables whose `migrate` conversion failed and were reset to their initial values under `LoadPolicy::Lenient`.
     pub migrate_failed_vars: Vec<String>,
+    /// Passed stop points without a stable ID that moved to a similar stop point (the old and the new derived key).
+    pub remapped_read: Vec<(String, String)>,
+    /// Passed stop points without a stable ID that no longer exist, and are unread again (derived keys).
+    pub dropped_read: Vec<String>,
+}
+
+/// The schema inside a save or persistent data.
+pub(crate) struct Embedded {
+    pub version: u32,
+    pub types: Vec<(String, String)>,
+    /// The script variables (`module.variable`, type).
+    pub var_types: Vec<(String, String)>,
 }
 
 /// The schema inside persistent data (see `save::embedded_schema`).
-pub(crate) fn embedded_schema(bytes: &[u8]) -> Result<crate::schema_file::Embedded, LoadError> {
+pub(crate) fn embedded_schema(bytes: &[u8]) -> Result<Embedded, LoadError> {
     let body = parse(bytes)?;
     let mut var_types = body.var_types;
     var_types.truncate(body.vars.len());
-    Ok(crate::schema_file::Embedded {
+    Ok(Embedded {
         version: body.schema_version,
         types: body.types,
         var_types,
@@ -80,14 +142,20 @@ pub(crate) fn embedded_schema(bytes: &[u8]) -> Result<crate::schema_file::Embedd
 
 /// Reads persistent data bytes (checks the magic, version and checksum, and deserializes the body).
 pub(super) fn parse(bytes: &[u8]) -> Result<PersistentBody, LoadError> {
-    let body_bytes = unwrap(bytes, MAGIC, FORMAT_VERSION)?;
-    let body: PersistentBody = match postcard::from_bytes(body_bytes) {
-        Ok(b) => b,
-        Err(_) => {
-            return Err(LoadError {
-                kind: LoadErrorKind::Corrupt,
-            });
+    let corrupt = || LoadError {
+        kind: LoadErrorKind::Corrupt,
+    };
+    let body: PersistentBody = match unwrap(bytes, MAGIC, FORMAT_VERSION) {
+        Ok(body_bytes) => postcard::from_bytes(body_bytes).map_err(|_| corrupt())?,
+        Err(e) if matches!(e.kind, LoadErrorKind::UnsupportedVersion(6)) => {
+            postcard::from_bytes(unwrap(bytes, MAGIC, 6)?).map_err(|_| corrupt())?
         }
+        Err(e) if matches!(e.kind, LoadErrorKind::UnsupportedVersion(5)) => {
+            let old: PersistentBodyV5 =
+                postcard::from_bytes(unwrap(bytes, MAGIC, 5)?).map_err(|_| corrupt())?;
+            old.into()
+        }
+        Err(e) => return Err(e),
     };
     if !super::save::schema_consistent(&body.var_types, &body.vars, &body.host_vars) {
         return Err(LoadError {
@@ -114,7 +182,8 @@ struct Backup {
     host_vars: Vec<crate::value::Value>,
     persist: Vec<crate::package::SliceBox>,
     seen: std::collections::BTreeSet<String>,
-    rng: super::rng::Rng,
+    read: ReadSet,
+    rng: crate::rng::Rng,
     pc: usize,
     stack: Vec<crate::value::Value>,
     current: Option<super::Yield>,
@@ -130,6 +199,13 @@ impl<'a> Vm<'a> {
     /// Can be called even when not stopped. Managing where it is stored (atomic writes and so on) is the host's job.
     /// Persistent slices that cannot be serialized (a bug in the implementation of `Persistent`) are skipped.
     pub fn save_persistent(&self) -> Vec<u8> {
+        self.persistent_bytes(true, true)
+    }
+
+    /// The persistent data bytes. `with_read` is false for what identifies a state (the passed stop points without a stable
+    /// ID cannot be seen by scripts, so they must not tell states apart); `with_seen` is false for a state of a script that
+    /// does not read the passed stop points.
+    pub(super) fn persistent_bytes(&self, with_read: bool, with_seen: bool) -> Vec<u8> {
         let program = &self.program;
         let var_types = program
             .globals
@@ -174,7 +250,16 @@ impl<'a> Vm<'a> {
                 .map(|(d, v)| (d.name.clone(), SavedValue::from_value(v)))
                 .collect(),
             slices: self.save_slices(true).unwrap_or_default(),
-            seen: self.seen.iter().cloned().collect(),
+            seen: if with_seen {
+                self.seen.iter().cloned().collect()
+            } else {
+                Vec::new()
+            },
+            read: if with_read {
+                self.read_labels()
+            } else {
+                Vec::new()
+            },
         };
         let body = postcard::to_stdvec(&body).expect("メモリへの直列化は失敗しない");
         wrap(MAGIC, FORMAT_VERSION, &body)
@@ -201,6 +286,7 @@ impl<'a> Vm<'a> {
             host_vars: self.host_vars.clone(),
             persist: self.persist.clone(),
             seen: self.seen.clone(),
+            read: self.read.clone(),
             rng: self.rng.clone(),
             pc: self.pc,
             stack: self.stack.clone(),
@@ -221,6 +307,7 @@ impl<'a> Vm<'a> {
                 self.host_vars = backup.host_vars;
                 self.persist = backup.persist;
                 self.seen = backup.seen;
+                self.read = backup.read;
                 self.rng = backup.rng;
                 self.pc = backup.pc;
                 self.stack = backup.stack;
@@ -242,7 +329,8 @@ impl<'a> Vm<'a> {
     ) -> Result<PersistentReport, LoadError> {
         let program_ref = self.program.clone();
         let program: &Program = &program_ref;
-        let registry = self.registry;
+        let registry_ref = self.registry.clone();
+        let registry: &crate::registry::Registry = &registry_ref;
         self.total_valid = false;
         // Do the parts that can fail (version and schema checks, restoring slices) first
         super::save::check_schema_version(program, body.schema_version)?;
@@ -352,6 +440,141 @@ impl<'a> Vm<'a> {
                 .map(|(n, _)| n.clone()),
         );
         self.seen = body.seen.into_iter().collect();
+        let (read, remapped, dropped) = remap_read(program, &body.read);
+        self.read = read;
+        report.remapped_read = remapped;
+        report.dropped_read = dropped;
         Ok(report)
     }
+
+    /// The passed stop points without a stable ID, grouped by label in script order.
+    fn read_labels(&self) -> Vec<LabelRead> {
+        let program = &self.program;
+        let mut entries: Vec<(&(u32, u64, u32), &ReadMeta)> = self.read.iter().collect();
+        entries.sort_by_key(|(k, m)| (k.0, m.stop));
+        let mut out: Vec<LabelRead> = Vec::new();
+        let mut current = None;
+        for ((label, hash, nth), meta) in entries {
+            if current != Some(*label) {
+                let code = &program.labels[*label as usize];
+                out.push(LabelRead {
+                    module: program.modules[code.module as usize].clone(),
+                    label: code.name.clone(),
+                    points: Vec::new(),
+                });
+                current = Some(*label);
+            }
+            if let Some(last) = out.last_mut() {
+                last.points.push(ReadPoint {
+                    hash: *hash,
+                    nth: *nth,
+                    kind: meta.kind,
+                    sim: meta.sim,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// The text of a derived key (`module.label@hash`, with `~n` for the second and later of the same hash).
+fn key_text(path: &str, hash: u64, nth: u32) -> String {
+    match nth {
+        0 => format!("{path}@{hash:016x}"),
+        n => format!("{path}@{hash:016x}~{}", n + 1),
+    }
+}
+
+/// The passed stop points without a stable ID, keyed by (label index, `hash`, `nth`).
+pub(super) type ReadSet = std::collections::BTreeMap<(u32, u64, u32), ReadMeta>;
+
+/// What `read_labels` needs of a passed stop point, kept from the moment it is passed so that saving does not recompute it.
+#[derive(Debug, Clone)]
+pub(super) struct ReadMeta {
+    stop: u32,
+    kind: u8,
+    sim: Option<u64>,
+}
+
+impl ReadMeta {
+    pub(super) fn new(stop: usize, print: &super::save::prints::StopPrint) -> ReadMeta {
+        ReadMeta {
+            stop: stop as u32,
+            kind: print.kind,
+            sim: print.sim,
+        }
+    }
+}
+
+type Remapped = (ReadSet, Vec<(String, String)>, Vec<String>);
+
+/// Fits saved fingerprints of passed stop points to the current script: those with the same `hash` and `nth` stay, and the
+/// rest go to a similar stop point of the same kind (the nearest body). The others are dropped (read again).
+fn remap_read(program: &Program, saved: &[LabelRead]) -> Remapped {
+    let mut set = ReadSet::new();
+    let mut remapped = Vec::new();
+    let mut dropped = Vec::new();
+    for lr in saved {
+        let path = format!("{}.{}", lr.module, lr.label);
+        let found = program
+            .labels
+            .iter()
+            .position(|l| l.name == lr.label && program.modules[l.module as usize] == lr.module);
+        let Some(li) = found else {
+            dropped.extend(lr.points.iter().map(|p| key_text(&path, p.hash, p.nth)));
+            continue;
+        };
+        let stops = &program.labels[li].stops;
+        let candidates: Vec<(usize, super::save::prints::StopPrint, u32)> = stops
+            .iter()
+            .enumerate()
+            .filter(|(_, st)| st.id.is_none())
+            .map(|(si, st)| (si, stop_print(st), super::read_key(program, li, si).2))
+            .collect();
+        let mut taken = vec![false; candidates.len()];
+        let mut found_at: Vec<Option<usize>> = vec![None; lr.points.len()];
+        for (pi, p) in lr.points.iter().enumerate() {
+            let same = candidates
+                .iter()
+                .enumerate()
+                .position(|(ci, (_, sp, nth))| !taken[ci] && sp.hash == p.hash && *nth == p.nth);
+            if let Some(ci) = same {
+                taken[ci] = true;
+                found_at[pi] = Some(ci);
+                let (si, sp, _) = &candidates[ci];
+                set.insert((li as u32, p.hash, p.nth), ReadMeta::new(*si, sp));
+            }
+        }
+        for (pi, p) in lr.points.iter().enumerate() {
+            if found_at[pi].is_some() {
+                continue;
+            }
+            let Some(sim) = p.sim else { continue };
+            let nearest = candidates
+                .iter()
+                .enumerate()
+                .filter(|(ci, (_, sp, _))| !taken[*ci] && sp.kind == p.kind)
+                .filter_map(|(ci, (_, sp, _))| {
+                    let d = (sp.sim? ^ sim).count_ones();
+                    (d <= SIMILAR_DISTANCE).then_some((d, ci))
+                })
+                .min();
+            if let Some((_, ci)) = nearest {
+                taken[ci] = true;
+                found_at[pi] = Some(ci);
+                let (si, sp, nth) = &candidates[ci];
+                set.insert((li as u32, sp.hash, *nth), ReadMeta::new(*si, sp));
+                remapped.push((
+                    key_text(&path, p.hash, p.nth),
+                    key_text(&path, sp.hash, *nth),
+                ));
+            }
+        }
+        for (pi, p) in lr.points.iter().enumerate() {
+            if found_at[pi].is_none() {
+                dropped.push(key_text(&path, p.hash, p.nth));
+            }
+        }
+    }
+    (set, remapped, dropped)
 }

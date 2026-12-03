@@ -20,7 +20,7 @@
 ## 6.2 重大度
 
 - **エラー**：台本を実行できない。1 つでもあれば、コンパイルは失敗する。
-- **警告**：実行はできるが、書き間違いの可能性がある。ホストは、返された警告を見て、エラーとして扱うかを自分で決める。コアの API は、成功したコンパイルの結果とともに、警告を返す（`compile_with_warnings`）。ホストが外から開始するラベルを知らせる設定（`CompileOptions`）つきの版もある（`compile_modules_with_options`。4.5）。エラーがあって失敗したときは、診断に、警告も含む（位置の順）。
+- **警告**：実行はできるが、書き間違いの可能性がある。ホストは、返された警告を見て、エラーとして扱うかを自分で決める。コアの API は、成功したコンパイルの結果とともに、警告を返す（`compile_with_warnings`）。ホストが外から開始するラベルを知らせる設定（`CompileOptions`）つきの版もある（`compile_modules_with_options`。4.5）。同じ入力を何度もコンパイルするホストのために、直近の結果をメモリに持つ `ProgramCache` がある。レジストリ（`Registry::revision`）・モジュールの名前と本文・`CompileOptions` が前と同じなら、前の結果を返す。エラーがあって失敗したときは、診断に、警告も含む（位置の順）。
 - 警告の一覧は、6.5 の表の「警告」のコードである（組み込み関数と同じ名前の変数 3.8、素の行の typo 警告 2.5、どこからも `call`・`jump` されず開始ラベルでもなく `jump` / `return` / `end` で終わらないラベル 4.5、存在しない位置・ラベルを渡した `seen` / `visited` のリテラル 5.7、到達しない `match` のアーム 3.6、旧名のコマンド host/02 2.2）。
 
 ## 6.3 型検査
@@ -34,7 +34,7 @@
 - `read_only` の変数への代入は、エラー（4.6）。
 - `require_text_ids` が有効なとき、安定 ID のない素の行・引用行・選択肢の文と、訳せる引数を文字列リテラルで書いた `@` のコマンドの行は、エラー `missing_text_id`（host/05-texts.md の 5.5）。
 - ラベルに戻り値の型があるとき、`return` の式の型が合わなければ、エラー（4.5）。
-- 複合値（`list`・`Option`・`struct`・`enum`。3.1、3.7）：要素の型がそろわないリテラル・フィールドの型が合わない値・型の合わないパターンは `type_mismatch`。空の `[]`・`None` の型が決まらないときは `cannot_infer_type`。無いフィールド・バリアント・メソッドは、`unknown_field`・`unknown_variant`・`unknown_method`。`struct` のリテラルのフィールドの過不足・繰り返しは `missing_field`・`duplicate_field`。型の再帰は `recursive_type`。
+- 複合値（`list`・`Option`・`struct`・`enum`。3.1、3.7）：要素の型がそろわないリテラル・フィールドの型が合わない値・型の合わないパターンは `type_mismatch`。空の `[]`・`None` の型が決まらないときは `cannot_infer_type`。無いフィールド・バリアント・メソッドは、`unknown_field`・`unknown_variant`・`unknown_method`。`struct` のリテラルのフィールドの過不足・繰り返しは `missing_field`・`duplicate_field`。既定値が作れない型の再帰は `recursive_type`。
 - `match` は、網羅しているかを検査する（`non_exhaustive_match`）。到達しないアームは、警告（`unreachable_pattern`。3.6）。
 
 ## 6.4 未宣言の名前と、近い綴り
@@ -76,9 +76,22 @@
 | `unknown_field` | `name`、`type`、`suggestions` | エラー | 3.2、3.7 | `struct` に無いフィールド（読み出し・代入・リテラル。3.2、3.7）。`type` は `モジュール.型名` |
 | `unknown_variant` | `name`、`type`、`suggestions` | エラー | 3.2、3.6 | `enum` に無いバリアント |
 | `unknown_method` | `name`、`type`、`suggestions` | エラー | 3.2 | その型に無いメソッド |
+| `ambiguous_method` | `name`、`candidates` | エラー | 3.2 | メソッドの形で呼べる可視の関数・トレイトのメソッドが複数ある |
+| `question_outside_fn` | なし | エラー | 3.2 | `?` を、`Option` を返す `fn` の本体の外（ラベル・ラムダ式・初期値）に書いた |
+| `question_return_type` | `name` | エラー | 3.2 | `?` を、戻り値の型が合わない `fn` の中に書いた（`Option` の `?` は戻り値が `Option`、`Result` の `?` は戻り値が `Result` の `fn`） |
+| `let_else_not_diverging` | なし | エラー | 3.3 | `let … else` の `else` に、抜けない経路がある |
+| `refutable_pattern` | なし | エラー | 3.3 | `else` のない構造体の分解に、合わない場合があるパターンを書いた |
+| `if_without_else` | なし | エラー | 3.2 | 式の `if` に `else` がない |
+| `value_block_without_value` | なし | エラー | 3.2 | 値のブロックの最後が式でない |
+| `not_allowed_in_value_block` | `what` | エラー | 3.2 | 値のブロックに、停止点になる文・`jump`・`end` を書いた |
+| `or_pattern_bindings` | `name` | エラー | 3.6 | `|` の選択肢で、束縛する名前か型がそろわない |
+| `const_cycle` | `names`（文字列の並び） | エラー | 3.4 | `const` どうしが循環している |
+| `const_eval_failed` | `error` | エラー | 3.4 | `const` の計算が実行時エラーになる |
+| `assign_to_const` | `name` | エラー | 3.4 | `const` に代入・更新した |
+| `assign_in_lambda` | `name` | エラー | 3.2 | ラムダ式の値のブロックで、引数か捕捉した変数に代入・更新した |
 | `missing_field` | `name`、`type` | エラー | 3.7 | `struct` のリテラルに無いフィールド |
 | `duplicate_field` | `name` | エラー | 3.7 | `struct` のリテラルで、同じフィールドが重なっている |
-| `recursive_type` | `name` | エラー | 3.1 | 自分自身を含む型の宣言 |
+| `recursive_type` | `name` | エラー | 3.1 | 既定値を作るのに自分自身が要る型の宣言（`struct A { a: A }` など。`list`・`map`・`Option` を通す再帰と、`enum` の最初でないバリアントの再帰は許す） |
 | `cannot_infer_type` | なし | エラー | 3.1 | 空の `[]`・`None`・ラムダ式の引数の型が決まらない |
 | `statement_method_in_expression` | `name` | エラー | 3.3 | `push`・`insert`・`remove`・`clear`・`shuffle` を式の中で使った |
 | `non_exhaustive_match` | `missing`（文字列の並び） | エラー | 3.6 | `match` が、すべての値を網羅していない。足りないパターンの一覧 |
@@ -105,9 +118,25 @@
 | `declaration_not_allowed` | `what`（先頭の語） | エラー | 4.3 | ラベルの中に書けない宣言（`save var`・`persistent var`・`label` など） |
 | `outside_loop` | `what`（`break` か `continue`） | エラー | 3.3 | ループ（`while`・`for`）の外の `break` / `continue` |
 | `unsupported_element_type` | `method`、`type` | エラー | 3.5 | 並べ替え・最小・最大のキー（`sort` は要素）が `int`・`float`・`str`・`bool` でない、または `sum` の要素が `int`・`float` でない |
+| `destructure_not_struct` | `type` | エラー | 3.3 | `let { … } = 式` の右辺が `struct` でない |
+| `int_literal_not_exact` | `value` | エラー | 3.1 | `float` として扱う整数リテラルの絶対値が 2^53 を超える（`float` で正確に表せない。3.1） |
 | `invalid_map_key` | `type` | エラー | 3.1 | `map` のキーにできない型（`float`・`list`・`map`・`Option`、それを含む型。3.1） |
-| `not_constant` | なし | エラー | 4.6 | 定数でない初期値 |
-| `not_yet_supported` | `what` | エラー | 3.5 | 関数として呼べない `名前(…)`（関数の型でない変数・ラベルの名前を呼ぶ、式の結果を呼ぶ `(式)(…)` など。`what` は `call` か `postfix expression`） |
+| `not_constant` | なし | エラー | 3.4 | 定数式でない初期値・`const` の右辺・引数の既定値 |
+| `not_yet_supported` | `what` | エラー | 3.5 | 関数として呼べない `名前(…)`（関数の型でない変数・ラベルの名前を呼ぶなど。`what` は `call`） |
+| `not_callable` | `type` | エラー | 3.5 | 関数の型でない式の値を `(…)` で呼んだ |
+| `unused_type_param` | `name` | エラー | 3.5、3.7 | `fn` の型引数が引数の型に、`struct`・`enum` の型引数がフィールド・引数の型に現れない |
+| `generic_fn_value` | `name` | エラー | 3.5、3.10 | 型引数を持つ `fn`・トレイトのメソッドを、関数の値にした |
+| `constraint_not_met` | `name`、`type`、`constraint` | エラー | 3.5、3.10 | 型引数に入る型が、制約（`Eq`・`Ord`・`Key`・トレイト）を満たさない。`Eq` を満たさない型に `impl Ord` を書いた |
+| `missing_impl_method` | `trait`、`name`、`type` | エラー | 3.10 | `impl` に、トレイトの本体のないメソッドがない |
+| `unknown_impl_method` | `trait`、`name` | エラー | 3.10 | `impl` に、トレイトにないメソッドを書いた |
+| `impl_signature_mismatch` | `name` | エラー | 3.10 | `impl` のメソッドの引数・戻り値の型が、トレイトの宣言と違う |
+| `invalid_impl_target` | `type` | エラー | 3.10 | 実装できない型（`list`・`map`・`Option`・`Result`・関数の型・`dyn`）に `impl` を書いた。型引数に型を入れた形（`Pair<int, B>`）に書いた。`Key` を実装しようとした |
+| `orphan_impl` | `trait`、`type` | エラー | 3.10 | 型のモジュールでもトレイトのモジュールでもない場所に `impl` を書いた |
+| `duplicate_impl` | `trait`、`type` | エラー | 3.10 | 同じトレイトと型の組の `impl` が 2 つある |
+| `invalid_dyn` | `trait` | エラー | 3.10 | `self` 以外の位置に `Self` を使うトレイトを `dyn` にした |
+| `dyn_pattern_type` | `type` | エラー | 3.6、3.10 | 型のパターンを `dyn` でない対象に書いた。型のパターンの型が、トレイトを実装していない、または型引数を持つ |
+| `private_item` | `name` | エラー | 4.8 | ほかのモジュールの非公開の宣言を使った |
+| `private_not_allowed` | `what` | エラー | 4.8 | `private` を書けない宣言の前に書いた |
 | `fn_not_saveable` | `type`・`what`（`var`・`field`・`stop`・`call`・`repl`） | エラー | 3.5 | 関数の型を含む値を、セーブに入る場所に置いた（モジュールの変数・`struct` のフィールド・REPL の `let`、停止点か `call` のあとで使う関数の型のローカル変数） |
 | `not_allowed_in_fn` | `what` | エラー | 3.5 | `fn` の本体に書けない文（素の行・引用行・`choice`・`jump`・`call`・`end`・副作用型か停止型のコマンド。3.5） |
 | `assign_in_fn` | `name` | エラー | 3.5 | `fn` の中での、モジュール変数・永続変数・ホスト変数への書き込み |
@@ -171,7 +200,7 @@
 <!-- codes:vm -->
 | コード | 引数 | 重大度 | 章 | 意味 |
 | --- | --- | --- | --- | --- |
-| `step_limit_exceeded` | なし | エラー | host/01 1.9 | 命令数の上限を超えた |
+| `cost_limit_exceeded` | なし | エラー | host/01 1.9 | 仕事の量の上限を超えた |
 | `interrupted` | なし | エラー | host/01 1.9a | 中断のトークンで、中断が求められた |
 | `call_depth_exceeded` | なし | エラー | host/01 1.9 | 呼び出しの深さ（`call` の入れ子・再帰）が上限を超えた |
 | `value_too_large` | なし | エラー | host/01 1.9 | 値（文字列・`list`・`struct` など）が大きさの上限を超えた |
@@ -198,6 +227,7 @@
 | `unknown_variable` | `name` | エラー | host/02 2.7 | `get_var`・`set_var` に渡した名前の変数が、登録されていない。`name` はその名前 |
 | `slice_serialize` | `name` | エラー | host/03 3.2 | パッケージの状態スライスを直列化できなかった。`name` はパッケージの名前 |
 | `decl_only_registry` | なし | エラー | host/02 2.8 | 宣言ファイルから作った登録表（コマンドを実行する関数を持たない）で、VM を作ろうとした |
+| `value_too_deep` | `limit` | エラー | host/01 1.9 | 値の入れ子が上限（64 段）を超えた。台本が作った値と、ホストから入る値（コマンドの戻り値・`resume` の入力・`set_var` など）の両方 |
 
 ## 6.7 ロードエラーのコード
 
@@ -238,8 +268,9 @@
 <!-- codes:text-issue -->
 | コード | 引数 | 重大度 | 章 | 意味 |
 | --- | --- | --- | --- | --- |
-| `missing` | `key` | 警告 | host/05 5.4 | 台本の、安定 ID つきの本文にあって、表にないキー（足りない訳） |
+| `missing` | `key` | 警告 | host/05 5.4 | 台本の本文にあって、表にないキー（足りない訳）。安定 ID のない行は導出キー |
 | `unused` | `key` | 警告 | host/05 5.4 | 表にあって、台本にないキー（余った訳） |
+| `stale` | `key` | 警告 | host/05 5.4 | 表の項目が持つ原文の指紋と、台本の同じキーの本文の指紋が違う（古い訳） |
 | `bad_number` | `key`、`number`、`count` | エラー | host/05 5.4 | 訳文の `${n}` の `n` が、原文の `${式}` の個数を超える。`number` は超えている最大の `n`、`count` は原文の個数 |
 
 ## 6.9 宣言ファイルのコード
@@ -253,7 +284,7 @@
 | `too_large` | なし | エラー | host/02 2.8 | 入力が大きすぎる（16 MiB を超える） |
 | `too_deep` | なし | エラー | host/02 2.8 | JSON か型の名前の入れ子が深すぎる（128 を超える） |
 | `not_decls` | なし | エラー | host/02 2.8 | 宣言ファイルではない（全体がオブジェクトでない、`format` が `"yomi-decls"` でない） |
-| `unsupported_version` | `version` | エラー | host/02 2.8 | 読めない版数の宣言ファイル。`version` は書かれた版数（読めるのは 1 だけ） |
+| `unsupported_version` | `version` | エラー | host/02 2.8 | 読めない版数の宣言ファイル。`version` は書かれた版数（読めるのは 1 と 2） |
 | `missing_field` | なし | エラー | host/02 2.8 | 必要な項目がない |
 | `wrong_type` | なし | エラー | host/02 2.8 | 項目の JSON の型が合わない |
 | `invalid_type` | `found` | エラー | host/02 2.8 | 型の名前が正しくない（登録されていない型・読めない書き方）。`found` は書かれた文字列 |

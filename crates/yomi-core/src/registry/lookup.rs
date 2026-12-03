@@ -31,6 +31,7 @@ impl Registry {
             version: e.version,
             persistent_version: e.persistent_version,
             depends: e.depends.iter().map(|d| (*d).to_string()).collect(),
+            namespace: e.namespace.clone(),
         })
     }
 
@@ -201,9 +202,35 @@ impl Registry {
         self.vars.iter().position(|v| v.name == name)
     }
 
-    /// Whether it is a standard package (`import std::name`).
-    pub(crate) fn is_std_package(&self, name: &str) -> bool {
-        self.packages.iter().any(|e| e.name == name && e.std)
+    /// The namespace of a package in `import` (`std` for standard packages). `None` for a package without one, or if there
+    /// is no such package.
+    pub(crate) fn package_namespace(&self, name: &str) -> Option<&str> {
+        self.packages
+            .iter()
+            .find(|e| e.name == name)
+            .and_then(|e| e.namespace.as_deref())
+    }
+
+    /// Whether a module named `name` collides with the registry: a package without a namespace or a standard package
+    /// (`ui`, `audio`), or a namespace in which the host declared variables or types. A package in another namespace
+    /// (`sketch::gfx`) does not collide with the module `gfx`, since their `import` paths differ.
+    pub(crate) fn module_collides(&self, name: &str) -> bool {
+        if !self.has_namespace(name) {
+            return false;
+        }
+        match self.packages.iter().find(|e| e.name == name) {
+            Some(e) => !matches!(e.namespace.as_deref(), Some(ns) if ns != "std"),
+            None => true,
+        }
+    }
+
+    /// Whether `path` is the `import` path of a package with a namespace (`sketch::gfx`).
+    pub(crate) fn is_package_path(&self, path: &str) -> bool {
+        path.split_once("::").is_some_and(|(ns, name)| {
+            self.packages
+                .iter()
+                .any(|e| e.name == name && e.namespace.as_deref() == Some(ns))
+        })
     }
 
     /// Whether the name can be `import`ed (a package, a namespace in which the host declared variables or types, or the

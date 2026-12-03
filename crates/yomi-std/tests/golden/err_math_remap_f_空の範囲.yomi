@@ -1,0 +1,7 @@
+import std::math
+
+label start {
+  前
+  let _x = math.remap_f(1, 2, 2, 0, 1)
+  後
+}

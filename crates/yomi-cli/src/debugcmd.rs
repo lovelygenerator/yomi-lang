@@ -1,18 +1,24 @@
 //! `yomi debug`: runs a script a source line at a time, with breakpoints and inspection (`spec/host/06-cli.md`, 6.18;
 //! `spec/host/09-debug.md`).
 
+use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use lingokit::{FluentArgs, Localizer};
 use yomi_core::{
-    DebugYield, Debugger, FrameInfo, Input, Program, Registry, StepMode, Value, Variable, Vm,
-    VmConfig, VmError, Yield,
+    DebugYield, Debugger, EvalCache, FrameInfo, Input, Program, Registry, StepMode, Value,
+    Variable, Vm, VmConfig, VmError, Yield,
 };
 use yomi_std::audio::Audio;
 use yomi_std::image::Image;
 use yomi_std::screen::Screen;
 
+use crate::dap::cond::{CondError, Condition};
+use crate::dap::eval_failure;
+use crate::dap::hit::HitCondition;
+use crate::dap::logmsg::LogMessage;
+use crate::dap::setvalue::{ValueError, evaluate_value};
 use crate::diag::{error_line, vm_error_message};
 use crate::modules::{self, SourceFile};
 use crate::session::{
@@ -62,12 +68,16 @@ enum Cmd {
     Break,
     Delete,
     Breaks,
+    Condition,
+    Hits,
+    Log,
     Bt,
     Frame,
     Up,
     Down,
     Vars,
     Print,
+    Set,
     List,
     Quit,
 }
@@ -81,12 +91,16 @@ fn parse_command(name: &str) -> Option<Cmd> {
         "break" | "b" => Cmd::Break,
         "delete" | "d" => Cmd::Delete,
         "breaks" => Cmd::Breaks,
+        "condition" => Cmd::Condition,
+        "hits" => Cmd::Hits,
+        "log" => Cmd::Log,
         "bt" | "where" => Cmd::Bt,
         "frame" | "f" => Cmd::Frame,
         "up" => Cmd::Up,
         "down" => Cmd::Down,
         "vars" | "v" => Cmd::Vars,
         "print" | "p" => Cmd::Print,
+        "set" => Cmd::Set,
         "list" | "l" => Cmd::List,
         "quit" | "q" => Cmd::Quit,
         _ => return None,
@@ -111,6 +125,8 @@ enum Fatal {
     /// An input line that is not a valid answer (the Fluent key and the text).
     BadInput(&'static str, String),
     EventInputEnded,
+    /// A runtime error that was already reported (and inspected).
+    Reported,
 }
 
 impl From<VmError> for Fatal {
@@ -135,6 +151,12 @@ struct Breakpoint {
     number: u32,
     module: String,
     line: u32,
+    /// The condition and its source text.
+    condition: Option<(Condition, String)>,
+    /// The hit condition, its source text and the hits so far.
+    hit: Option<(HitCondition, String, u64)>,
+    /// The log message and its source text. A breakpoint with one prints it and does not stop.
+    log: Option<(LogMessage, String)>,
 }
 
 /// Runs the scripts under the debugger. Returns the exit code.
@@ -148,7 +170,7 @@ pub fn run_script<R: BufRead, O: Write, E: Write>(
     err: &mut E,
 ) -> i32 {
     let reg = session::registry();
-    let Some(program) = session::compile_files(loc, &reg, files, start, err) else {
+    let Some(program) = session::compile_files(loc, &reg, files, start, true, err) else {
         return 1;
     };
     let mut session = Session {
@@ -158,10 +180,12 @@ pub fn run_script<R: BufRead, O: Write, E: Write>(
         reg: &reg,
         interactive: options.interactive,
         breakpoints: Vec::new(),
+        eval_cache: RefCell::new(EvalCache::new()),
         next_number: 1,
         frame: 0,
         last_motion: Motion::Step,
         last_pause: None,
+        failed: false,
         input,
         out,
         err,
@@ -194,6 +218,7 @@ pub fn run_script<R: BufRead, O: Write, E: Write>(
                     &modules::path_of(files, start_module),
                     &loc.fmt("run-event-input-ended", None),
                 ),
+                Fatal::Reported => return 1,
             };
             let _ = writeln!(err, "{line}");
             1
@@ -208,6 +233,8 @@ struct Session<'a, R, O, E> {
     reg: &'a Registry,
     interactive: bool,
     breakpoints: Vec<Breakpoint>,
+    /// The expressions of conditions and `print`, compiled once for each kind of frame.
+    eval_cache: RefCell<EvalCache>,
     next_number: u32,
     /// The frame the inspection commands look at. 0 is the innermost; reset whenever the script runs.
     frame: usize,
@@ -215,6 +242,8 @@ struct Session<'a, R, O, E> {
     last_motion: Motion,
     /// Where the last shown pause was (module, line, name, depth), to skip the second pause on the line a call returns to.
     last_pause: Option<(String, u32, String, usize)>,
+    /// Stopped at a runtime error: the script cannot go on, only be inspected.
+    failed: bool,
     input: &'a mut R,
     out: &'a mut O,
     err: &'a mut E,
@@ -243,8 +272,19 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         dbg.set_mode(StepMode::In);
         loop {
             self.frame = 0;
-            match vm.run_debug(&mut dbg)? {
+            let outcome = match vm.run_debug(&mut dbg) {
+                Ok(o) => o,
+                Err(e) if vm.call_stack().is_ok() => {
+                    return self.inspect_failure(&mut vm, &mut dbg, &e);
+                }
+                Err(e) => return Err(e.into()),
+            };
+            match outcome {
                 DebugYield::Paused => {
+                    if !self.breakpoints_stop(&vm)? {
+                        dbg.set_mode(self.last_motion.mode());
+                        continue;
+                    }
                     if self.is_return_to_last_pause(&vm)? {
                         dbg.set_mode(self.last_motion.mode());
                         continue;
@@ -326,6 +366,27 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         Ok(())
     }
 
+    /// Stops at a runtime error: reports it, shows where it happened and reads inspecting commands until `quit` or the end
+    /// of input. The session then ends with exit code 1.
+    fn inspect_failure(
+        &mut self,
+        vm: &mut Vm<'a>,
+        dbg: &mut Debugger,
+        e: &VmError,
+    ) -> Result<(), Fatal> {
+        let start_module = self.files.first().map_or("", |f| f.module.as_str());
+        let file = modules::path_of(self.files, e.module.as_deref().unwrap_or(start_module));
+        writeln!(
+            self.err,
+            "{}",
+            error_line(self.loc, &file, &vm_error_message(self.loc, e))
+        )?;
+        self.failed = true;
+        self.show_frame(vm)?;
+        self.paused_loop(vm, dbg)?;
+        Err(Fatal::Reported)
+    }
+
     /// Reads debugger commands at a pause until one runs the script on.
     fn paused_loop(&mut self, vm: &mut Vm<'a>, dbg: &mut Debugger) -> Result<Flow, Fatal> {
         loop {
@@ -335,7 +396,10 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 return Ok(Flow::Quit);
             }
             let line = line.trim();
-            let flow = if line.is_empty() {
+            let flow = if line.is_empty() && self.failed {
+                self.complain("debug-failed", None)?;
+                Flow::Stay
+            } else if line.is_empty() {
                 self.run_motion(dbg, self.last_motion);
                 Flow::Go
             } else {
@@ -434,6 +498,10 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             self.complain("debug-unknown-command", Some(&args))?;
             return Ok(Flow::Stay);
         };
+        if self.failed && matches!(cmd, Cmd::Motion(_) | Cmd::Set) {
+            self.complain("debug-failed", None)?;
+            return Ok(Flow::Stay);
+        }
         // At a stop point the script cannot run on before the answer, so a motion only sets how it goes on afterwards.
         let at_pause = vm.is_paused();
         match cmd {
@@ -445,6 +513,9 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             Cmd::Break => self.cmd_break(vm, dbg, arg).map(|()| Flow::Stay),
             Cmd::Delete => self.cmd_delete(dbg, arg).map(|()| Flow::Stay),
             Cmd::Breaks => self.cmd_breaks().map(|()| Flow::Stay),
+            Cmd::Condition => self.cmd_attach("condition", arg).map(|()| Flow::Stay),
+            Cmd::Hits => self.cmd_attach("hits", arg).map(|()| Flow::Stay),
+            Cmd::Log => self.cmd_attach("log", arg).map(|()| Flow::Stay),
             Cmd::Bt => self.cmd_bt(vm).map(|()| Flow::Stay),
             Cmd::Frame => self.cmd_frame(vm, arg).map(|()| Flow::Stay),
             Cmd::Up => {
@@ -464,10 +535,13 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 if arg.is_empty() {
                     self.complain("debug-print-usage", None)?;
                     Ok(Flow::Stay)
-                } else {
+                } else if crate::dap::is_plain_name(arg) {
                     self.cmd_vars(vm, Some(arg)).map(|()| Flow::Stay)
+                } else {
+                    self.cmd_eval(vm, arg).map(|()| Flow::Stay)
                 }
             }
+            Cmd::Set => self.cmd_set(vm, arg).map(|()| Flow::Stay),
             Cmd::List => self.cmd_list(vm, arg).map(|()| Flow::Stay),
         }
     }
@@ -556,6 +630,75 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         Ok(())
     }
 
+    /// `print <expression>`: the value of an expression in the selected frame, written as `expression = value`.
+    fn cmd_eval(&mut self, vm: &mut Vm<'a>, text: &str) -> Result<(), Fatal> {
+        let result = vm.evaluate_cached(&mut self.eval_cache.borrow_mut(), self.frame, text);
+        match result {
+            Ok(e) => writeln!(self.out, "{text} = {}", e.value.to_repl_text())?,
+            Err(yomi_core::EvalError::Runtime(e)) => {
+                writeln!(self.err, "{}", vm_error_message(self.loc, &e))?;
+            }
+            Err(yomi_core::EvalError::Misuse(e)) => return Err(e.into()),
+            Err(_) => return self.complain_text("debug-set-bad-value", text),
+        }
+        Ok(())
+    }
+
+    /// `set <name> <value>`: writes a local variable of the selected frame, or a module variable.
+    fn cmd_set(&mut self, vm: &mut Vm<'a>, arg: &str) -> Result<(), Fatal> {
+        let (name, text) = match arg.split_once(char::is_whitespace) {
+            Some((n, t)) if !t.trim().is_empty() => (n, t.trim()),
+            _ => return self.complain("debug-set-usage", None),
+        };
+        let local = vm
+            .frame_variables(self.frame)?
+            .into_iter()
+            .find(|v| v.name == name);
+        let target = match local {
+            Some(v) => (v.value, None),
+            None => {
+                let found = vm.variables().into_iter().find(|v| {
+                    !v.local
+                        && (v.name == name
+                            || v.module
+                                .as_deref()
+                                .is_some_and(|m| format!("{m}.{}", v.name) == name))
+                });
+                match found {
+                    Some(v) => {
+                        let module = v.module.clone().unwrap_or_default();
+                        if !self.program.module_names().any(|m| m == module) {
+                            return self.complain("debug-set-host", None);
+                        }
+                        (v.value, Some((module, v.name)))
+                    }
+                    None => return self.complain_text("debug-var-unknown", name),
+                }
+            }
+        };
+        let value = match evaluate_value(vm, self.frame, &target.0, text) {
+            Ok(v) => v,
+            Err(ValueError::Bad) => return self.complain_text("debug-set-bad-value", text),
+            Err(ValueError::Runtime(e)) => {
+                let message = vm_error_message(self.loc, &e);
+                writeln!(self.err, "{message}")?;
+                return Ok(());
+            }
+        };
+        let plain = target.1.as_ref().map_or(name, |(_, n)| n.as_str());
+        let written = match &target.1 {
+            None => vm.set_frame_variable(self.frame, plain, value.clone()),
+            Some((module, n)) => vm.set_module_variable(module, n, value.clone()),
+        };
+        if let Err(e) = written {
+            let message = vm_error_message(self.loc, &e);
+            writeln!(self.err, "{message}")?;
+            return Ok(());
+        }
+        writeln!(self.out, "{name} = {}", value.to_repl_text())?;
+        Ok(())
+    }
+
     fn cmd_list(&mut self, vm: &Vm<'a>, arg: &str) -> Result<(), Fatal> {
         let context = if arg.is_empty() {
             LIST_CONTEXT
@@ -630,6 +773,9 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             number,
             module: module.clone(),
             line,
+            condition: None,
+            hit: None,
+            log: None,
         });
         self.sync_breakpoints(dbg, &module);
         args.set("number", number as i64);
@@ -667,8 +813,154 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             return self.say("debug-breaks-none", None);
         }
         for b in &self.breakpoints {
-            writeln!(self.out, "{} {}:{}", b.number, b.module, b.line)?;
+            write!(self.out, "{} {}:{}", b.number, b.module, b.line)?;
+            if let Some((_, text)) = &b.condition {
+                write!(self.out, " condition {text}")?;
+            }
+            if let Some((_, text, count)) = &b.hit {
+                write!(self.out, " hits {text} ({count})")?;
+            }
+            if let Some((_, text)) = &b.log {
+                write!(self.out, " log {text}")?;
+            }
+            writeln!(self.out)?;
         }
         Ok(())
     }
+
+    /// `condition`, `hits` and `log`: `<number> [text]`. Without the text, it is taken off the breakpoint.
+    fn cmd_attach(&mut self, what: &str, arg: &str) -> Result<(), Fatal> {
+        let (number_text, text) = match arg.split_once(char::is_whitespace) {
+            Some((n, t)) => (n, t.trim()),
+            None => (arg, ""),
+        };
+        let Ok(number) = number_text.parse::<u32>() else {
+            let args = one_arg("command", what);
+            return self.complain("debug-attach-usage", Some(&args));
+        };
+        let Some(i) = self.breakpoints.iter().position(|b| b.number == number) else {
+            return self.complain_text("debug-delete-unknown", number_text);
+        };
+        let text = (!text.is_empty()).then(|| text.to_string());
+        match what {
+            "condition" => {
+                let parsed = match &text {
+                    Some(t) => Condition::parse(t).map(|c| (c, t.clone())),
+                    None => None,
+                };
+                self.breakpoints[i].condition = parsed;
+            }
+            "hits" => {
+                let parsed = match &text {
+                    Some(t) => match HitCondition::parse(t) {
+                        Some(h) => Some((h, t.clone(), 0)),
+                        None => return self.complain("dap-hit-condition-syntax", None),
+                    },
+                    None => None,
+                };
+                self.breakpoints[i].hit = parsed;
+            }
+            _ => {
+                let parsed = match &text {
+                    Some(t) => match LogMessage::parse(t) {
+                        Some(m) => Some((m, t.clone())),
+                        None => return self.complain("dap-log-syntax", None),
+                    },
+                    None => None,
+                };
+                self.breakpoints[i].log = parsed;
+            }
+        }
+        Ok(())
+    }
+
+    /// Decides what the breakpoints on the line of this pause do: conditions are checked, hits counted, log messages
+    /// printed. Returns whether the pause stands. After `continue`, a pause on a line whose breakpoints do not stop (a false
+    /// condition, a hit that does not count, a log message) is skipped; while stepping it stands as a step.
+    fn breakpoints_stop(&mut self, vm: &Vm<'a>) -> Result<bool, Fatal> {
+        let frames = self.frames(vm)?;
+        let Some(f) = frames.first() else {
+            return Ok(true);
+        };
+        let here: Vec<usize> = (0..self.breakpoints.len())
+            .filter(|&i| {
+                self.breakpoints[i].module == f.module && self.breakpoints[i].line == f.line
+            })
+            .collect();
+        if here.is_empty() {
+            return Ok(true);
+        }
+        let mut stops = false;
+        for i in here {
+            let b = &self.breakpoints[i];
+            if b.condition.is_none() && b.hit.is_none() && b.log.is_none() {
+                stops = true;
+                continue;
+            }
+            if let Some((condition, _)) = &b.condition {
+                match condition.eval(&|name| find_variable(vm, name), &|text| {
+                    vm.evaluate_cached(&mut self.eval_cache.borrow_mut(), 0, text)
+                        .map(|e| e.value)
+                        .map_err(|e| CondError::Failed(eval_failure(self.loc, &e, text)))
+                }) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(e) => {
+                        let (key, args) = match e {
+                            CondError::Failed(message) => {
+                                writeln!(self.err, "{message}")?;
+                                stops = true;
+                                continue;
+                            }
+                            CondError::Unknown(name) => {
+                                ("debug-var-unknown", Some(one_arg("text", &name)))
+                            }
+                            CondError::Type => ("dap-condition-type", None),
+                        };
+                        self.complain(key, args.as_ref())?;
+                        stops = true;
+                        continue;
+                    }
+                }
+            }
+            if let Some((hit, _, count)) = &mut self.breakpoints[i].hit {
+                *count += 1;
+                if !hit.stops_at(*count) {
+                    continue;
+                }
+            }
+            match &self.breakpoints[i].log {
+                Some((message, _)) => {
+                    let text = message.render(
+                        &|name| find_variable(vm, name).map(|v| v.to_repl_text()),
+                        &|name| {
+                            self.loc
+                                .fmt("dap-log-undefined", Some(&one_arg("name", name)))
+                        },
+                    );
+                    writeln!(self.out, "{text}")?;
+                }
+                None => stops = true,
+            }
+        }
+        Ok(stops || self.last_motion != Motion::Continue)
+    }
+}
+
+/// The value of a variable visible in the innermost frame: a local, a module variable or a host variable.
+fn find_variable(vm: &Vm<'_>, name: &str) -> Option<Value> {
+    let locals = vm.frame_variables(0).ok()?;
+    locals
+        .into_iter()
+        .find(|v| v.name == name)
+        .or_else(|| {
+            vm.variables().into_iter().find(|v| {
+                !v.local
+                    && (v.name == name
+                        || v.module
+                            .as_deref()
+                            .is_some_and(|m| format!("{m}.{}", v.name) == name))
+            })
+        })
+        .map(|v| v.value)
 }

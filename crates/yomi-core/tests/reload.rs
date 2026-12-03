@@ -123,7 +123,7 @@ fn reload_keeps_persistent_data() {
 }
 
 #[test]
-fn reload_resolves_by_ordinal_when_the_id_and_text_are_gone() {
+fn reload_resolves_by_rank_when_the_ids_and_texts_are_gone() {
     let reg = registry();
     let p1 = compile(V1, "main", &reg).unwrap();
     let p2 = compile(
@@ -134,7 +134,7 @@ fn reload_resolves_by_ordinal_when_the_id_and_text_are_gone() {
     .unwrap();
     let vm = at_two(&p1, &reg);
     let (next, report) = vm.reload(&p2).unwrap();
-    assert_eq!(report.resolved_by, ResolvedBy::Ordinal);
+    assert_eq!(report.resolved_by, ResolvedBy::Gap);
     assert_eq!(text(next.current().unwrap()), Value::Str("乙".into()));
 }
 

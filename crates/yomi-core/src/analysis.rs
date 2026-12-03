@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 
 use crate::syntax::ast::{
-    AssignOp, ChoiceOpt, Expr, IdentRef, LabelDecl, LabelRef, Module, Param, PathElem, Pattern,
-    Pos, Stmt, StrPart, TyName, TypeDeclKind,
+    AssignOp, ChoiceOpt, Expr, IdentRef, ImplDecl, LabelDecl, LabelRef, MethodAst, Module, Param,
+    PathElem, Pattern, Pos, Stmt, StrPart, TyName, TypeDeclKind,
 };
 use crate::syntax::parser::{IdentMap, parse_with, scan_identities};
 
@@ -19,7 +19,7 @@ pub enum SymbolKind {
     Label,
     /// A `fn`.
     Fn,
-    /// A module variable (`var`, `save var`, `persistent var`).
+    /// A module variable (`var`, `save var`, `persistent var`) or a `const`.
     Var,
     /// An `identity`.
     Identity,
@@ -35,6 +35,12 @@ pub enum SymbolKind {
     Param,
     /// A name bound by `let`, `for` or `match`.
     Local,
+    /// A `trait`.
+    Trait,
+    /// An `impl Trait for Type` (its name is that line).
+    Impl,
+    /// A method of a `trait` or `impl` (its container is the trait or the `impl`).
+    Method,
 }
 
 /// A range in the source (within one line).
@@ -68,7 +74,8 @@ pub struct Symbol {
     pub span: Span,
     /// A one-line description of the declaration (such as `label start(n: int) -> str`).
     pub detail: String,
-    /// The enclosing name (the type name for fields and variants, the label name for locals and parameters).
+    /// The enclosing name (the type name for fields and variants, the trait or `impl` for methods, the label name for
+    /// locals and parameters).
     pub container: Option<String>,
 }
 

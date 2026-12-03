@@ -24,12 +24,15 @@ pub(super) fn value_json(v: &Value) -> Json {
         ),
         Value::Option(None) => Json::Null,
         Value::Option(Some(inner)) => obj(vec![("some".into(), value_json(inner))]),
-        Value::Struct(st) => Json::Object(
-            st.fields
-                .iter()
-                .map(|(n, v)| (n.clone(), value_json(v)))
-                .collect(),
-        ),
+        Value::Result(r) => match &**r {
+            Ok(v) => obj(vec![("ok".into(), value_json(v))]),
+            Err(v) => obj(vec![("err".into(), value_json(v))]),
+        },
+        Value::Struct(st) => obj(st
+            .fields
+            .iter()
+            .map(|(n, v)| (n.clone(), value_json(v)))
+            .collect()),
         Value::Enum(e) => obj(vec![
             ("variant".into(), s(&e.variant)),
             (
@@ -46,7 +49,7 @@ pub(super) fn json_value(j: &Json, ty: &Ty, types: &[TypeDecl], path: &str) -> J
     let invalid = || err(DeclErrorKind::InvalidValue, path);
     Ok(match ty {
         // Declaration files cannot have values of function types
-        Ty::Fn(..) => return Err(wrong()),
+        Ty::Fn(..) | Ty::Param(_) | Ty::Dyn(_) => return Err(wrong()),
         Ty::Unit => match j {
             Json::Null => Value::Unit,
             _ => return Err(wrong()),
@@ -119,6 +122,16 @@ pub(super) fn json_value(j: &Json, ty: &Ty, types: &[TypeDecl], path: &str) -> J
             }
             _ => return Err(wrong()),
         },
+        Ty::Result(t, e) => match (j.get("ok"), j.get("err")) {
+            (Some(v), None) if j.is_object() => {
+                Value::Result(Box::new(Ok(json_value(v, t, types, &join(path, "ok"))?)))
+            }
+            (None, Some(v)) if j.is_object() => {
+                Value::Result(Box::new(Err(json_value(v, e, types, &join(path, "err"))?)))
+            }
+            _ if j.is_object() => return Err(err(DeclErrorKind::MissingField, &join(path, "ok"))),
+            _ => return Err(wrong()),
+        },
         Ty::Option(t) => match j {
             Json::Null => Value::Option(None),
             Json::Object(_) => match j.get("some") {
@@ -132,7 +145,7 @@ pub(super) fn json_value(j: &Json, ty: &Ty, types: &[TypeDecl], path: &str) -> J
             },
             _ => return Err(wrong()),
         },
-        Ty::Struct(n) => {
+        Ty::Struct(n, _) => {
             let Json::Object(_) = j else {
                 return Err(wrong());
             };
@@ -154,7 +167,7 @@ pub(super) fn json_value(j: &Json, ty: &Ty, types: &[TypeDecl], path: &str) -> J
                 fields: out,
             }))
         }
-        Ty::Enum(n) => {
+        Ty::Enum(n, _) => {
             let Json::Object(_) = j else {
                 return Err(wrong());
             };

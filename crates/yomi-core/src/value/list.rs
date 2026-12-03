@@ -36,6 +36,14 @@ impl std::fmt::Debug for ListData {
 pub(super) const CONSISTENCY_CHECK_MAX_LEN: usize = 256;
 
 impl ListData {
+    /// The contents to change, copied first if shared (the copy is recorded for the cost).
+    fn inner_mut(&mut self) -> &mut ListInner {
+        if Arc::strong_count(&self.0) > 1 {
+            note_copy(self.0.items.len());
+        }
+        Arc::make_mut(&mut self.0)
+    }
+
     /// An empty `list`.
     pub fn new() -> Self {
         Self::default()
@@ -56,7 +64,7 @@ impl ListData {
 
     /// Appends to the end (copies the contents first if shared).
     pub fn push(&mut self, value: Value) {
-        let inner = Arc::make_mut(&mut self.0);
+        let inner = self.inner_mut();
         inner.bytes += value.approx_bytes();
         inner.items.push(value);
         inner.debug_check();
@@ -64,7 +72,7 @@ impl ListData {
 
     /// Inserts at position `at` (`at <= len()`; shifts the rest; proportional to the number of elements).
     pub fn insert(&mut self, at: usize, value: Value) {
-        let inner = Arc::make_mut(&mut self.0);
+        let inner = self.inner_mut();
         inner.bytes += value.approx_bytes();
         inner.items.insert(at, value);
         inner.debug_check();
@@ -73,7 +81,7 @@ impl ListData {
     /// Removes and returns the element at position `at` (`at < len()`; shifts the rest; proportional to the number of
     /// elements).
     pub fn remove(&mut self, at: usize) -> Value {
-        let inner = Arc::make_mut(&mut self.0);
+        let inner = self.inner_mut();
         let v = inner.items.remove(at);
         inner.bytes = inner.bytes.saturating_sub(v.approx_bytes());
         inner.debug_check();
@@ -83,7 +91,7 @@ impl ListData {
     /// Swaps the elements at positions `a` and `b` (copies the contents first if shared; the total size is unchanged).
     pub fn swap(&mut self, a: usize, b: usize) {
         if a != b {
-            Arc::make_mut(&mut self.0).items.swap(a, b);
+            self.inner_mut().items.swap(a, b);
         }
     }
 
@@ -103,13 +111,13 @@ impl ListData {
         if i >= self.0.items.len() {
             return None;
         }
-        Arc::make_mut(&mut self.0).items.get_mut(i)
+        self.inner_mut().items.get_mut(i)
     }
 
     /// After modifying elements (including inside nesting), corrects the total size as having decreased by `shrink` and
     /// increased by `grow`.
     pub(crate) fn adjust_bytes(&mut self, shrink: usize, grow: usize) {
-        let inner = Arc::make_mut(&mut self.0);
+        let inner = self.inner_mut();
         inner.bytes = (inner.bytes + grow).saturating_sub(shrink);
         inner.debug_check();
     }

@@ -1,7 +1,9 @@
 //! The standard form of expressions (section 3.9 of `spec/language/03-statements.md`): one string decided by the syntax
 //! tree alone. It is the input of the position hash, so a change of its rules also changes the format version.
 
-use super::ast::{BinOp, Expr, StrPart, TyName, UnOp};
+use super::ast::{
+    BinOp, Expr, IfCond, IfExpr, Pattern, Stmt, StrPart, TyName, TypeParamAst, UnOp, ValueBlock,
+};
 
 /// Binding strength. A larger value binds tighter.
 const LAMBDA: u8 = 0;
@@ -52,9 +54,11 @@ fn level(e: &Expr) -> u8 {
         Expr::Unary(..) => UNARY,
         Expr::Lambda(_) => LAMBDA,
         Expr::Index(..)
+        | Expr::Try(..)
         | Expr::Field(..)
         | Expr::Method(..)
         | Expr::Call(..)
+        | Expr::CallValue(..)
         | Expr::QueryCall(..) => POSTFIX,
         _ => ATOM,
     }
@@ -65,6 +69,62 @@ pub(crate) fn expr(e: &Expr) -> String {
     let mut out = String::new();
     write_expr(e, &mut out);
     out
+}
+
+/// The standard form of an expression in the head of `if`, `while`, `match` and `for` (where `{` opens the block): a struct
+/// literal that is not inside brackets is enclosed in `( )`. Used by the formatter only (not by the position hash).
+pub(crate) fn header(e: &Expr) -> String {
+    let mut out = String::new();
+    write_header(e, &mut out);
+    out
+}
+
+fn write_header(e: &Expr, out: &mut String) {
+    let child = |x: &Expr, needs: bool, out: &mut String| {
+        if needs {
+            write_child(x, true, out);
+        } else {
+            write_header(x, out);
+        }
+    };
+    match e {
+        Expr::StructLit(..) => write_child(e, true, out),
+        Expr::Binary(op, l, r, _) => {
+            let me = binary_level(*op);
+            child(
+                l,
+                level(l) < me || (non_associative(*op) && level(l) == me),
+                out,
+            );
+            out.push(' ');
+            out.push_str(binary_text(*op));
+            out.push(' ');
+            child(r, level(r) <= me, out);
+        }
+        Expr::Unary(op, x, _) => {
+            out.push(match op {
+                UnOp::Neg => '-',
+                UnOp::Not => '!',
+            });
+            child(x, level(x) < UNARY, out);
+        }
+        Expr::Index(t, _, _)
+        | Expr::Try(t, _)
+        | Expr::Field(t, _, _)
+        | Expr::Method(t, _, _, _)
+            if matches!(**t, Expr::StructLit(..)) || level(t) >= POSTFIX =>
+        {
+            // Write the base in head form, then the rest as usual
+            let mut base = String::new();
+            write_expr(t, &mut base);
+            let mut whole = String::new();
+            write_expr(e, &mut whole);
+            let rest = whole[base.len()..].to_string();
+            write_header(t, out);
+            out.push_str(&rest);
+        }
+        _ => write_expr(e, out),
+    }
 }
 
 /// The standard forms of arguments, joined with `, `.
@@ -116,6 +176,25 @@ fn write_child(e: &Expr, needs: bool, out: &mut String) {
 }
 
 /// The standard form of a type name.
+/// Type parameters in the standard form (`<T: Ord + Key, U>`; empty if there are none).
+pub(crate) fn type_params(tps: &[TypeParamAst]) -> String {
+    if tps.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = tps
+        .iter()
+        .map(|p| {
+            let cs: Vec<&str> = p.constraints.iter().map(|(c, _)| c.name()).collect();
+            if cs.is_empty() {
+                p.name.clone()
+            } else {
+                format!("{}: {}", p.name, cs.join(" + "))
+            }
+        })
+        .collect();
+    format!("<{}>", parts.join(", "))
+}
+
 pub(crate) fn ty(t: &TyName) -> String {
     let mut out = String::new();
     write_ty(t, &mut out);
@@ -134,6 +213,13 @@ fn write_ty(t: &TyName, out: &mut String) {
         }
         out.push_str(") -> ");
         write_ty(ret, out);
+        return;
+    }
+    if t.name == "dyn"
+        && let [inner] = t.args.as_slice()
+    {
+        out.push_str("dyn ");
+        out.push_str(&inner.name);
         return;
     }
     out.push_str(&t.name);
@@ -198,6 +284,10 @@ fn write_expr(e: &Expr, out: &mut String) {
             write_expr(index, out);
             out.push(']');
         }
+        Expr::Try(target, _) => {
+            write_child(target, level(target) < POSTFIX, out);
+            out.push('?');
+        }
         Expr::Field(target, name, _) => {
             write_child(target, level(target) < POSTFIX, out);
             out.push('.');
@@ -250,6 +340,17 @@ fn write_expr(e: &Expr, out: &mut String) {
             write_list(a, out);
             out.push(')');
         }
+        Expr::CallValue(target, a, _) => {
+            // `f(…)`, `m.f(…)` and `x.f(…)` would be read as other calls
+            let named = matches!(
+                **target,
+                Expr::Name(..) | Expr::Qualified(..) | Expr::Field(..)
+            );
+            write_child(target, named || level(target) < POSTFIX, out);
+            out.push('(');
+            write_list(a, out);
+            out.push(')');
+        }
         Expr::QueryCall(package, name, a, _) => {
             out.push_str(package);
             out.push('.');
@@ -277,7 +378,7 @@ fn write_expr(e: &Expr, out: &mut String) {
             out.push_str(": ");
             write_expr(x, out);
         }
-        Expr::Default(..) => {}
+        Expr::Default(..) | Expr::Compiled(..) => {}
         Expr::Lambda(l) => {
             out.push('|');
             for (i, p) in l.params.iter().enumerate() {
@@ -292,6 +393,186 @@ fn write_expr(e: &Expr, out: &mut String) {
             }
             out.push_str("| ");
             write_expr(&l.body, out);
+        }
+        Expr::If(i) => write_if(i, out),
+        Expr::Match(m) => {
+            out.push_str("match ");
+            write_header(&m.scrutinee, out);
+            if m.arms.is_empty() {
+                out.push_str(" {}");
+                return;
+            }
+            out.push_str(" { ");
+            for (i, a) in m.arms.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_pattern(&a.pattern, out);
+                if let Some(g) = &a.guard {
+                    out.push_str(" if ");
+                    write_expr(g, out);
+                }
+                out.push_str(" => ");
+                if a.body.stmts.is_empty() {
+                    write_expr(&a.body.value, out);
+                } else {
+                    write_block(&a.body, out);
+                }
+            }
+            out.push_str(" }");
+        }
+    }
+}
+
+fn write_if(i: &IfExpr, out: &mut String) {
+    out.push_str("if ");
+    match &i.cond {
+        IfCond::Expr(c) => write_header(c, out),
+        IfCond::Let(p, e) => {
+            out.push_str("let ");
+            write_pattern(p, out);
+            out.push_str(" = ");
+            write_header(e, out);
+        }
+    }
+    out.push(' ');
+    write_block(&i.then, out);
+    out.push_str(" else ");
+    match (&i.otherwise.stmts[..], &i.otherwise.value) {
+        ([], Expr::If(inner)) => write_if(inner, out),
+        _ => write_block(&i.otherwise, out),
+    }
+}
+
+/// The standard form of a value block on one line.
+pub(crate) fn block(b: &ValueBlock) -> String {
+    let mut out = String::new();
+    write_block(b, &mut out);
+    out
+}
+
+/// The standard form of the condition of an `if` expression (`cond` or `let pattern = expr`).
+pub(crate) fn if_cond(c: &IfCond) -> String {
+    let mut out = String::new();
+    match c {
+        IfCond::Expr(e) => write_header(e, &mut out),
+        IfCond::Let(p, e) => {
+            out.push_str("let ");
+            write_pattern(p, &mut out);
+            out.push_str(" = ");
+            write_header(e, &mut out);
+        }
+    }
+    out
+}
+
+/// A value block on one line (only `let` statements can be written there).
+fn write_block(b: &ValueBlock, out: &mut String) {
+    out.push_str("{ ");
+    for st in &b.stmts {
+        if let Stmt::Let { name, ty, init, .. } = st {
+            out.push_str("let ");
+            out.push_str(name);
+            if let Some(t) = ty {
+                out.push_str(": ");
+                write_ty(t, out);
+            }
+            out.push_str(" = ");
+            write_expr(init, out);
+            out.push_str("; ");
+        } else {
+            out.push_str("…; ");
+        }
+    }
+    write_expr(&b.value, out);
+    out.push_str(" }");
+}
+
+/// The standard form of a pattern (section 8.4 of `spec/language/08-format.md`).
+pub(crate) fn pattern(p: &Pattern) -> String {
+    let mut out = String::new();
+    write_pattern(p, &mut out);
+    out
+}
+
+fn write_pattern(p: &Pattern, out: &mut String) {
+    match p {
+        Pattern::Wild(_) => out.push('_'),
+        Pattern::Int(n, _) => out.push_str(&n.to_string()),
+        Pattern::Str(t, _) => {
+            out.push('"');
+            for c in t.chars() {
+                match c {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '$' => out.push_str("\\$"),
+                    '\n' => out.push_str("\\n"),
+                    '\t' => out.push_str("\\t"),
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+        }
+        Pattern::Bool(b, _) => out.push_str(if *b { "true" } else { "false" }),
+        Pattern::None(_) => out.push_str("None"),
+        Pattern::Some(inner, _) => {
+            out.push_str("Some(");
+            write_pattern(inner, out);
+            out.push(')');
+        }
+        Pattern::Name(n, _) | Pattern::Bind(n, _) => out.push_str(n),
+        Pattern::Type { name, ty: t, .. } => {
+            out.push_str(name.as_deref().unwrap_or("_"));
+            out.push_str(": ");
+            write_ty(t, out);
+        }
+        Pattern::Variant { name, args, .. } => {
+            out.push_str(name);
+            out.push('(');
+            for (i, a) in args.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                write_pattern(a, out);
+            }
+            out.push(')');
+        }
+        Pattern::Struct { ty, fields, .. } => {
+            if let Some(t) = ty {
+                out.push_str(&t.written());
+                out.push(' ');
+            }
+            if fields.is_empty() {
+                out.push_str("{}");
+                return;
+            }
+            out.push_str("{ ");
+            for (i, f) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&f.field);
+                match &f.pattern {
+                    Pattern::Bind(n, _) if *n == f.field => {}
+                    Pattern::Bind(n, _) => {
+                        out.push_str(" as ");
+                        out.push_str(n);
+                    }
+                    other => {
+                        out.push_str(": ");
+                        write_pattern(other, out);
+                    }
+                }
+            }
+            out.push_str(" }");
+        }
+        Pattern::Or(alts, _) => {
+            for (i, a) in alts.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(" | ");
+                }
+                write_pattern(a, out);
+            }
         }
     }
 }

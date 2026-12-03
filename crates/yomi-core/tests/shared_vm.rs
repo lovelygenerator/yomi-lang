@@ -1,0 +1,123 @@
+//! A VM that holds its program and registry through `Arc`s (`spec/host/01-execution.md`, 1.1b).
+
+use std::sync::Arc;
+
+use yomi_core::{
+    Input, Program, Registry, Repl, ResolvedBy, Sugar, Ty, Value, Vm, VmConfig, Yield, compile,
+};
+
+fn registry() -> Arc<Registry> {
+    let mut r = Registry::new();
+    r.stop::<(String,), ()>("ui.say").unwrap();
+    r.bind(Sugar::Plain, "ui.say").unwrap();
+    Arc::new(r)
+}
+
+const V1: &str =
+    "save var n: int = 0\nlabel start {\n  n = n + 1\n  一行目 #one\n  二行目 #two\n}\n";
+const V2: &str =
+    "save var n: int = 0\nlabel start {\n  n = n + 1\n  一行目 #one\n  直した二行目 #two\n}\n";
+
+fn text(y: &Yield) -> Value {
+    match y {
+        Yield::Stop { args, .. } => args[0].clone(),
+        _ => panic!("not a stop"),
+    }
+}
+
+fn program(source: &str, reg: &Registry) -> Arc<Program> {
+    Arc::new(compile(source, "main", reg).unwrap())
+}
+
+/// Built in a function, so nothing it returns borrows from its frame.
+fn started(program: Arc<Program>, reg: Arc<Registry>) -> Vm<'static> {
+    let mut vm = Vm::new_shared(program, reg, VmConfig::default()).unwrap();
+    vm.run().unwrap();
+    vm
+}
+
+#[test]
+fn a_shared_vm_runs_without_borrowing() {
+    let reg = registry();
+    let mut vm = started(program(V1, &reg), reg);
+    assert_eq!(text(vm.current().unwrap()), Value::Str("一行目".into()));
+    vm.resume(Input::Return(Value::Unit)).unwrap();
+    assert_eq!(text(&vm.run().unwrap()), Value::Str("二行目".into()));
+}
+
+#[test]
+fn a_shared_vm_moves_to_another_thread() {
+    let reg = registry();
+    let vm = started(program(V1, &reg), reg);
+    let handle = std::thread::spawn(move || {
+        let mut vm = vm;
+        vm.resume(Input::Return(Value::Unit)).unwrap();
+        text(&vm.run().unwrap())
+    });
+    assert_eq!(handle.join().unwrap(), Value::Str("二行目".into()));
+}
+
+#[test]
+fn reload_shared_frees_the_old_program_with_the_last_vm() {
+    let reg = registry();
+    let p1 = program(V1, &reg);
+    let old = Arc::downgrade(&p1);
+    let mut vm = started(p1, reg.clone());
+    vm.resume(Input::Return(Value::Unit)).unwrap();
+    vm.run().unwrap();
+    let (next, report) = vm.reload_shared(program(V2, &reg)).unwrap();
+    assert_eq!(report.resolved_by, ResolvedBy::Id);
+    assert_eq!(
+        text(next.current().unwrap()),
+        Value::Str("直した二行目".into())
+    );
+    assert!(old.upgrade().is_some(), "the old VM still holds it");
+    drop(vm);
+    assert!(old.upgrade().is_none());
+    drop(next);
+    assert_eq!(Arc::strong_count(&reg), 1, "the VMs dropped the registry");
+}
+
+#[test]
+fn load_shared_restores_a_save() {
+    let reg = registry();
+    let p = program(V1, &reg);
+    let mut vm = started(p.clone(), reg.clone());
+    vm.resume(Input::Return(Value::Unit)).unwrap();
+    vm.run().unwrap();
+    let bytes = vm.save().unwrap();
+    drop(vm);
+    let (loaded, _) = Vm::load_shared(p, reg, VmConfig::default(), &bytes).unwrap();
+    assert_eq!(text(loaded.current().unwrap()), Value::Str("二行目".into()));
+}
+
+#[test]
+fn shared_and_borrowed_vms_save_the_same_bytes() {
+    let reg = registry();
+    let p = program(V1, &reg);
+    let mut shared = started(p.clone(), reg.clone());
+    let mut borrowed = Vm::new(&p, &reg, VmConfig::default()).unwrap();
+    borrowed.run().unwrap();
+    for vm in [&mut shared, &mut borrowed] {
+        vm.resume(Input::Return(Value::Unit)).unwrap();
+        vm.run().unwrap();
+    }
+    assert_eq!(shared.save().unwrap(), borrowed.save().unwrap());
+    let (from_borrowed, _) = Vm::load_shared(
+        p.clone(),
+        reg.clone(),
+        VmConfig::default(),
+        &borrowed.save().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(from_borrowed.save().unwrap(), shared.save().unwrap());
+}
+
+#[test]
+fn a_repl_attaches_to_a_shared_vm() {
+    let reg = registry();
+    let vm = started(program(V1, &reg), reg);
+    let repl = Repl::attach(&vm).unwrap();
+    assert_eq!(repl.type_of("n").unwrap(), Ty::Int);
+    assert_eq!(vm.evaluate(0, "n + 1").unwrap().value, Value::Int(2));
+}

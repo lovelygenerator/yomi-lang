@@ -10,6 +10,8 @@
 //!
 //! To rewrite the expectations: `BLESS=1 cargo test -p yomi-cli --test mini_game` (after checking the output by eye).
 
+#[path = "../common/scratch.rs"]
+mod common;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
@@ -60,6 +62,12 @@ const PLAYS: &[Play] = &[
         ending_ja: "【次の依頼も】",
         ending_en: "[The Next Quest, Too]",
     },
+    Play {
+        name: "end_quest",
+        after: None,
+        ending_ja: "【帰り道】",
+        ending_en: "[The Way Back]",
+    },
 ];
 
 /// The random seed (fixed for all plays).
@@ -91,10 +99,7 @@ fn bless() -> bool {
 fn scratch(test: &str) -> PathBuf {
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir =
-        std::env::temp_dir().join(format!("yomi-mini-game-{}-{test}-{n}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    common::scratch(&format!("{test}-{n}"))
 }
 
 fn yomi_command(dir: &Path, args: &[&str]) -> Command {
@@ -145,5 +150,6 @@ mod english;
 mod playthrough;
 mod repl;
 mod save_load;
+mod status;
 
 use answers::*;

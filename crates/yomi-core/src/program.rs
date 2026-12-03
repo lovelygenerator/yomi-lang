@@ -2,6 +2,10 @@
 
 use std::sync::Arc;
 
+pub use crate::ops::StopKind;
+pub(crate) use crate::ops::{
+    Action, ArithOp, ChoiceInfo, ChoiceOptInfo, PathStep, PlaceRef, StopInfo, TextArg, TextPart,
+};
 use crate::pool::{Idx, Pool};
 use crate::value::{Ty, TypeDecl, Value};
 
@@ -44,6 +48,17 @@ pub(crate) enum RegOp {
     },
     /// Copies to a temporary (the size is not counted).
     Move {
+        dst: Reg,
+        src: Reg,
+    },
+    /// Copies to a temporary, leaving the source as it is even if it is a temporary (a value tested again by a pattern).
+    Dup {
+        dst: Reg,
+        src: Reg,
+    },
+    /// Moves the value of a local variable into a temporary on its last read (the size taken out is not counted any more;
+    /// the variable becomes `()`).
+    Take {
         dst: Reg,
         src: Reg,
     },
@@ -310,6 +325,17 @@ pub(crate) enum RegOp {
         dst: Reg,
         a: Reg,
     },
+    /// `Ok(a)` (`ok`) or `Err(a)`.
+    MakeResult {
+        dst: Reg,
+        a: Reg,
+        ok: bool,
+    },
+    /// Fails with `ValueTooDeep` unless the value is nested at most `limit` deep.
+    CheckDepth {
+        a: Reg,
+        limit: u16,
+    },
     MakeStruct {
         dst: Reg,
         start: Reg,
@@ -388,6 +414,13 @@ pub(crate) enum RegOp {
         keys: Reg,
         max: bool,
     },
+    /// Whether `key` is strictly less (or greater, if `greater`) than `best`, ordered as `ListSortBy` orders keys.
+    KeyBetter {
+        dst: Reg,
+        key: Reg,
+        best: Reg,
+        greater: bool,
+    },
     /// Moves to `next` if `src` is not equal to the constant.
     MatchLit {
         src: Reg,
@@ -402,7 +435,19 @@ pub(crate) enum RegOp {
         src: Reg,
         next: u32,
     },
+    /// Moves to `next` unless `src` is `Ok` (`ok`) or `Err`.
+    MatchResult {
+        src: Reg,
+        ok: bool,
+        next: u32,
+    },
     MatchVariant {
+        src: Reg,
+        name: Idx<String>,
+        next: u32,
+    },
+    /// Moves to `next` unless the kind of `src` ([`dispatch_key`]) is `name`.
+    MatchKind {
         src: Reg,
         name: Idx<String>,
         next: u32,
@@ -411,7 +456,7 @@ pub(crate) enum RegOp {
     Clear {
         r: Reg,
     },
-    /// The `i`-th content of `src` (a `Some` or an `enum`).
+    /// The `i`-th content of `src` (a `Some`, `Ok`, `Err` or an `enum`).
     Payload {
         dst: Reg,
         src: Reg,
@@ -491,6 +536,12 @@ pub(crate) enum RegOp {
     },
     MarkSeen {
         key: Idx<String>,
+        /// The stop point (ordinal in the label) being entered.
+        stop: u32,
+    },
+    /// Records that a stop point without a stable ID was entered (as a fingerprint in `Vm::read`).
+    MarkRead {
+        stop: u32,
     },
     MarkOnce {
         key: Idx<String>,
@@ -517,6 +568,13 @@ pub(crate) enum RegOp {
         start: Reg,
         n: u16,
         f: u32,
+    },
+    /// Calls the `fn` of the trait method `slot` chosen by the kind of the first argument (`Program::trait_dispatch`).
+    CallTrait {
+        dst: Reg,
+        start: Reg,
+        n: u16,
+        slot: u32,
     },
     /// Calls a function value (`callee`). The `n` registers from `start` are the arguments. The return value goes into `dst`.
     CallValue {
@@ -581,130 +639,6 @@ pub(crate) struct RegCode {
     pub tables: Pool<Vec<u32>>,
 }
 
-/// The variable of the place to update.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PlaceRef {
-    Local(u32),
-    Global(u32),
-    Host(u32),
-}
-
-/// One step of the path to a place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PathStep {
-    /// The `i`-th field of a `struct`.
-    Field(u32),
-    /// An index into a `list` (the value is taken from the stack).
-    Index,
-    /// A key of a `map` (the value is taken from the stack). A `Set` at the last step appends the key if it is missing.
-    Key,
-}
-
-/// The kind of update to a place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Action {
-    /// Assignment.
-    Set,
-    /// `place op= value` (`op` is `ArithOp::Add` and so on).
-    Arith(ArithOp),
-    /// Appends to the end of a `list`.
-    Push,
-    /// Inserts at an index of a `list` (`0 <= i <= len`). The operands are the value (top) and the index (below it).
-    Insert,
-    /// Removes the element at an index of a `list` (for a `map`, removes the pair with the key; does nothing if missing).
-    Remove,
-    /// Empties a `list` or `map`.
-    Clear,
-    /// Shuffles the elements of a `list` with the core's random generator (Fisher–Yates).
-    Shuffle,
-}
-
-/// The operation of a compound assignment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ArithOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Rem,
-}
-
-/// The kind of stop point: a sugar (plain line, quote line, choice) or a command written with `@`. Text tables
-/// (`spec/host/05-texts.md`) replace only the bodies of sugar.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum StopKind {
-    /// A stop command called with `@` (its arguments are not replaced).
-    #[default]
-    Command,
-    /// A plain line (argument 0 is the body).
-    Plain,
-    /// A quote line (argument 1 is the body).
-    Quote,
-    /// A choice (argument 0 is the `list` of option texts, argument 1 the `list` of stable IDs).
-    Choice,
-}
-
-impl StopKind {
-    /// The stable English name.
-    pub fn code(self) -> &'static str {
-        match self {
-            StopKind::Command => "command",
-            StopKind::Plain => "plain",
-            StopKind::Quote => "quote",
-            StopKind::Choice => "choice",
-        }
-    }
-}
-
-/// A part of the original text of a body (`${expr}` is only a number; the expression itself is not kept).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TextPart {
-    /// Characters (after unescaping).
-    Lit(String),
-    /// One `${expr}`.
-    Interp,
-}
-
-/// Information about a stop point.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct StopInfo {
-    /// The kind of sugar (`@` commands are `Command`).
-    pub kind: StopKind,
-    /// The original text of the body of a plain or quote line (empty otherwise). For a command with `text_arg`, the original
-    /// text of that argument.
-    pub text: Vec<TextPart>,
-    /// A stop point of a command whose arguments can be translated by a text table (when an argument that is a `text_param`
-    /// in the registry is written as a string literal). The argument number, and its number in the record of `${expr}` values
-    /// (`StopRecord::values`).
-    pub text_arg: Option<TextArg>,
-    /// The start of the instructions that compute the arguments.
-    pub args_pc: u32,
-    /// The position of the stopping instruction.
-    pub pc: u32,
-    /// The stable ID.
-    pub id: Option<String>,
-    /// The content hash (command name + original text of the arguments).
-    pub hash: u64,
-    /// Line.
-    pub line: u32,
-    /// For a choice stop point, information about its options.
-    pub choice: Option<ChoiceInfo>,
-    /// Whether the stop point receives the return value in a variable (`let name = @command(...)`, `name = @command(...)`).
-    /// If true, the resume value (`resume`) is pushed onto the stack, and the instruction after the stop stores it in the
-    /// variable.
-    pub binds: bool,
-}
-
-/// An argument of a command that can be translated by a text table (section 5.2a of `spec/host/05-texts.md`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TextArg {
-    /// The argument number.
-    pub arg: u32,
-    /// The number in the record of `${expr}` values (only string literal arguments are counted).
-    pub values: u32,
-}
-
 /// One identity declaration (the display name can be translated by a text table; section 5.2a of
 /// `spec/host/05-texts.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -717,23 +651,6 @@ pub(crate) struct IdentityInfo {
     pub display: String,
     /// The display name as parts of the original text of a body (has no `${expr}`).
     pub parts: Vec<TextPart>,
-}
-
-/// Information about the options of a choice stop point (in the order written).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ChoiceInfo {
-    pub options: Vec<ChoiceOptInfo>,
-}
-
-/// Information about one option.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ChoiceOptInfo {
-    /// The stable ID.
-    pub id: Option<String>,
-    /// The original text of the option.
-    pub text: Vec<TextPart>,
-    /// The line of the option.
-    pub line: u32,
 }
 
 /// A local variable.
@@ -870,9 +787,9 @@ pub struct Program {
     /// The variables of all modules (in module order, then declaration order).
     pub(crate) globals: Vec<GlobalInfo>,
     /// The labels of all modules (in module order, then declaration order).
-    pub(crate) labels: Vec<LabelCode>,
+    pub(crate) labels: Vec<Arc<LabelCode>>,
     /// The `fn`s of all modules (in module order, then declaration order).
-    pub(crate) fns: Vec<FnCode>,
+    pub(crate) fns: Vec<Arc<FnCode>>,
     /// The names of the stop commands used.
     pub(crate) commands: Vec<String>,
     /// The names of the effect and query commands used.
@@ -888,10 +805,28 @@ pub struct Program {
     /// The compiled sources (in the same order, from the start of `modules`). Kept so that the REPL can build an extended
     /// program with added declarations. In the REPL's extended program, the `<repl>` module is not included (shorter than
     /// `modules`).
-    pub(crate) sources: Vec<String>,
+    pub(crate) sources: Arc<[String]>,
     pub(crate) schema_version: u32,
     pub(crate) min_save_version: u32,
     pub(crate) migrate: MigrateCode,
+    pub(crate) shared_fns: SharedFns,
+    /// For each trait method, the `fn` to call for each kind of value ([`dispatch_key`]).
+    pub(crate) trait_dispatch: Vec<std::collections::HashMap<String, u32>>,
+    /// (trait, kind of values) → the type parameters of the `impl` with the traits they must implement.
+    pub(crate) dyn_impls: DynImpls,
+    /// The `eq` of each kind of value that implements `Eq` (used by `==` and `contains`).
+    pub(crate) eq_impls: std::collections::HashMap<String, u32>,
+    /// The `cmp` of each kind of value that implements `Ord` (used to order sort keys).
+    pub(crate) ord_impls: std::collections::HashMap<String, u32>,
+}
+
+/// The hidden `fn`s the compiler made once and shares between the places that need them (indices into `Program::fns`).
+/// Kept so that code compiled on top of the program (an expression the debugger evaluates) reuses them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct SharedFns {
+    pub hofs: std::collections::HashMap<crate::ops::Hof, u32>,
+    pub options: std::collections::HashMap<crate::ops::OptMethod, u32>,
+    pub results: std::collections::HashMap<crate::ops::ResMethod, u32>,
 }
 
 /// One line that can have a stable ID (a plain line, quote line, option text or stop command line).
@@ -926,49 +861,55 @@ impl Program {
         &self.types
     }
 
-    /// Keys and original text parts of the bodies to be replaced. In script order: display names of identities
-    /// (`identity:module.name`, in declaration order), followed by, in the order of modules, labels, stop points and options
-    /// as written, plain lines, quote lines and option texts with stable IDs, and stop command lines whose translatable
-    /// arguments (such as input prompts) are written as string literals.
-    pub(crate) fn text_entries(&self) -> Vec<(String, &[TextPart])> {
+    /// The bodies that a text table can replace, in script order: display names of identities (`identity:module.name`, in
+    /// declaration order), followed by, in the order of modules, labels, stop points and options as written, plain lines,
+    /// quote lines and options, and stop command lines whose translatable arguments (such as input prompts) are written as
+    /// string literals. Each has the explicit key (when it has a stable ID) and the derived key.
+    pub(crate) fn text_items(&self) -> Vec<TextItem<'_>> {
         let mut out = Vec::new();
         for d in &self.identities {
-            out.push((
-                identity_key(&self.modules[d.module as usize], &d.name),
-                d.parts.as_slice(),
-            ));
+            out.push(TextItem {
+                keys: vec![identity_key(&self.modules[d.module as usize], &d.name)],
+                parts: d.parts.as_slice(),
+            });
         }
         for l in &self.labels {
             let path = format!("{}.{}", self.modules[l.module as usize], l.name);
+            let mut seen: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
             for st in &l.stops {
-                if let Some(choice) = &st.choice {
-                    for o in &choice.options {
-                        if let Some(id) = &o.id {
-                            out.push((format!("{path}#{id}"), o.text.as_slice()));
-                        }
+                let n = item_count(st);
+                for oi in 0..n {
+                    let h = item_hash(st, oi).expect("item_count counts only items");
+                    let c = seen.entry(h).or_insert(0);
+                    *c += 1;
+                    let mut keys = Vec::new();
+                    let (id, parts) = match &st.choice {
+                        Some(ch) => (ch.options[oi].id.as_ref(), ch.options[oi].text.as_slice()),
+                        None => (st.id.as_ref(), st.text.as_slice()),
+                    };
+                    if let Some(id) = id {
+                        keys.push(format!("{path}#{id}"));
                     }
-                } else if (st.kind != StopKind::Command || st.text_arg.is_some())
-                    && let Some(id) = &st.id
-                {
-                    out.push((format!("{path}#{id}"), st.text.as_slice()));
+                    keys.push(derived_key_text(&path, h, *c));
+                    out.push(TextItem { keys, parts });
                 }
             }
         }
         out
     }
 
-    /// Finds the stop point of a command with translatable arguments from one history entry (`module.label` of the label and
-    /// the stable ID of the stop point).
-    pub(crate) fn command_text_arg(&self, label: &str, id: &str) -> Option<TextArg> {
-        let (module, name) = label.split_once('.')?;
-        let l = self
-            .labels
-            .iter()
-            .find(|l| l.name == name && self.modules[l.module as usize] == module)?;
-        l.stops
-            .iter()
-            .find(|st| st.kind == StopKind::Command && st.id.as_deref() == Some(id))
-            .and_then(|st| st.text_arg)
+    /// The derived text key (`module.label@hash`, with `~n` for the second and later with the same hash in the label) of the
+    /// `opt`-th body (an option for a choice, `0` otherwise) of the stop point `stop` of the label `label`.
+    pub(crate) fn derived_key(&self, label: usize, stop: usize, opt: usize) -> Option<String> {
+        let l = self.labels.get(label)?;
+        let h = item_hash(l.stops.get(stop)?, opt)?;
+        let mut count = 1;
+        for (i, st) in l.stops[..=stop].iter().enumerate() {
+            let upto = if i == stop { opt } else { item_count(st) };
+            count += (0..upto).filter(|&o| item_hash(st, o) == Some(h)).count() as u32;
+        }
+        let path = format!("{}.{}", self.modules[l.module as usize], l.name);
+        Some(derived_key_text(&path, h, count))
     }
 
     /// The text table key for the `Identity` of a quote line (the declared name and the original display name). `module` is
@@ -1026,6 +967,57 @@ pub(crate) fn identity_key(module: &str, name: &str) -> String {
     format!("identity:{module}.{name}")
 }
 
+/// One body that a text table can replace ([`Program::text_items`]).
+pub(crate) struct TextItem<'a> {
+    /// The keys it is found by, in order of preference: the explicit key (when it has a stable ID), then the derived key.
+    /// Identities have only one.
+    pub keys: Vec<String>,
+    /// The original text.
+    pub parts: &'a [TextPart],
+}
+
+/// The number of bodies of a stop point that a text table can replace.
+fn item_count(st: &StopInfo) -> usize {
+    match (&st.choice, st.kind) {
+        (Some(c), _) => c.options.len(),
+        (None, StopKind::Command) => usize::from(st.text_arg.is_some()),
+        (None, _) => 1,
+    }
+}
+
+/// The hash a derived key is made from: the `hash` of the stop point, or for an option, the hash of its body.
+fn item_hash(st: &StopInfo, opt: usize) -> Option<u64> {
+    match &st.choice {
+        Some(c) => Some(source_hash(&source_text(&c.options.get(opt)?.text))),
+        None => (opt == 0 && item_count(st) == 1).then_some(st.hash),
+    }
+}
+
+fn derived_key_text(path: &str, hash: u64, nth: u32) -> String {
+    if nth <= 1 {
+        format!("{path}@{hash:016x}")
+    } else {
+        format!("{path}@{hash:016x}~{nth}")
+    }
+}
+
+/// The body of an item as the fingerprint of a translation sees it: its characters, each `${expr}` as U+0001.
+pub(crate) fn source_text(parts: &[TextPart]) -> String {
+    let mut out = String::new();
+    for p in parts {
+        match p {
+            TextPart::Lit(t) => out.push_str(t),
+            TextPart::Interp => out.push('\u{1}'),
+        }
+    }
+    out
+}
+
+/// The fingerprint of the body of an item (`TextTable::source_hash`).
+pub(crate) fn source_hash(text: &str) -> u64 {
+    fnv1a(&[text.as_bytes()])
+}
+
 /// FNV-1a (64 bits). Gives the same value on every platform.
 pub(crate) fn fnv1a(parts: &[&[u8]]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1038,4 +1030,95 @@ pub(crate) fn fnv1a(parts: &[&[u8]]) -> u64 {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     h
+}
+
+/// (trait, kind of values) → the type parameters of the `impl`, each with the traits it must implement.
+pub(crate) type DynImpls = std::collections::HashMap<(String, String), Vec<(String, Vec<String>)>>;
+
+/// The kind of a value that trait implementations are chosen by: the name of a `struct` or `enum`, or the name of a scalar
+/// type. `None` for values that cannot have implementations.
+pub(crate) fn dispatch_key(v: &Value) -> Option<&str> {
+    Some(match v {
+        Value::Int(_) => "int",
+        Value::Float(_) => "float",
+        Value::Bool(_) => "bool",
+        Value::Str(_) => "str",
+        Value::Identity(_) => "Identity",
+        Value::Struct(s) => &s.ty,
+        Value::Enum(e) => &e.ty,
+        _ => return None,
+    })
+}
+
+impl Program {
+    /// Whether the value fits type `ty`: [`Value::matches_in`], and every `dyn` value in it is of a kind that implements
+    /// its trait in this program.
+    pub(crate) fn fits(&self, v: &Value, ty: &crate::value::Ty) -> bool {
+        v.matches_in(ty, &self.types) && self.dyn_fits(v, ty, &[])
+    }
+
+    fn dyn_fits(&self, v: &Value, ty: &crate::value::Ty, params: &[(String, Vec<String>)]) -> bool {
+        use crate::value::{Ty, TypeKind, find_type};
+        match (v, ty) {
+            (_, Ty::Dyn(t)) => self.implements_value(v, t),
+            (_, Ty::Param(p)) => params
+                .iter()
+                .find(|(n, _)| n == p)
+                .is_none_or(|(_, ts)| ts.iter().all(|t| self.implements_value(v, t))),
+            (Value::List(xs), Ty::List(t)) => xs.iter().all(|x| self.dyn_fits(x, t, params)),
+            (Value::Map(m), Ty::Map(_, vt)) => m.iter().all(|(_, x)| self.dyn_fits(x, vt, params)),
+            (Value::Option(Some(x)), Ty::Option(t)) => self.dyn_fits(x, t, params),
+            (Value::Result(r), Ty::Result(a, b)) => match &**r {
+                Ok(x) => self.dyn_fits(x, a, params),
+                Err(x) => self.dyn_fits(x, b, params),
+            },
+            (Value::Struct(sv), Ty::Struct(n, args)) => {
+                match find_type(&self.types, n)
+                    .map(|d| d.kind_with(args))
+                    .as_deref()
+                {
+                    Some(TypeKind::Struct { fields }) => fields
+                        .iter()
+                        .zip(sv.fields.iter())
+                        .all(|((_, t), (_, x))| self.dyn_fits(x, t, params)),
+                    _ => true,
+                }
+            }
+            (Value::Enum(ev), Ty::Enum(n, args)) => {
+                match find_type(&self.types, n)
+                    .map(|d| d.kind_with(args))
+                    .as_deref()
+                {
+                    Some(TypeKind::Enum { variants }) => variants
+                        .iter()
+                        .find(|var| *var.name == *ev.variant)
+                        .is_none_or(|var| {
+                            var.args
+                                .iter()
+                                .zip(ev.args.iter())
+                                .all(|(t, x)| self.dyn_fits(x, t, params))
+                        }),
+                    _ => true,
+                }
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether the value's kind implements the trait `t` (with the constraints of the `impl` met by the values inside).
+    fn implements_value(&self, v: &Value, t: &str) -> bool {
+        let Some(key) = dispatch_key(v) else {
+            return false;
+        };
+        let Some(params) = self.dyn_impls.get(&(t.to_string(), key.to_string())) else {
+            return false;
+        };
+        if params.iter().all(|(_, ts)| ts.is_empty()) {
+            return true;
+        }
+        match crate::value::find_type(&self.types, key) {
+            Some(d) => self.dyn_fits(v, &d.own_ty(), params),
+            None => true,
+        }
+    }
 }

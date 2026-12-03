@@ -531,10 +531,23 @@ fn type_name(ty: &Ty, current: Option<&str>) -> String {
         Ty::List(t) => format!("list<{}>", type_name(t, current)),
         Ty::Map(k, v) => format!("map<{}, {}>", type_name(k, current), type_name(v, current)),
         Ty::Option(t) => format!("Option<{}>", type_name(t, current)),
-        Ty::Struct(n) | Ty::Enum(n) => match n.rsplit_once('.') {
-            Some((m, short)) if m == REPL_MODULE || Some(m) == current => short.to_string(),
-            _ => n.clone(),
-        },
+        Ty::Result(t, e) => format!(
+            "Result<{}, {}>",
+            type_name(t, current),
+            type_name(e, current)
+        ),
+        Ty::Struct(n, args) | Ty::Enum(n, args) => {
+            let base = match n.rsplit_once('.') {
+                Some((m, short)) if m == REPL_MODULE || Some(m) == current => short.to_string(),
+                _ => n.clone(),
+            };
+            if args.is_empty() {
+                base
+            } else {
+                let a: Vec<String> = args.iter().map(|t| type_name(t, current)).collect();
+                format!("{base}<{}>", a.join(", "))
+            }
+        }
         other => other.name(),
     }
 }
@@ -601,7 +614,8 @@ pub fn run_repl<R: BufRead, O: Write, E: Write>(
     let start = script.map(|(_, module)| format!("{module}.start"));
     let program = match script {
         Some((files, _)) => {
-            let Some(p) = compile_files(loc, &reg, files, start.as_deref().unwrap_or(""), err)
+            let Some(p) =
+                compile_files(loc, &reg, files, start.as_deref().unwrap_or(""), false, err)
             else {
                 return 1;
             };

@@ -1,0 +1,21 @@
+[package]
+name = "yomi-sketch"
+description = "Packages for drawing every frame with the yomi scripting language: gfx (shapes and colors) and frame"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["scripting", "creative-coding", "sketch", "graphics", "embedded"]
+categories = ["game-development", "graphics"]
+
+[lints]
+workspace = true
+
+[dependencies]
+yomi-core.workspace = true
+
+[dev-dependencies]
+yomi-std.workspace = true

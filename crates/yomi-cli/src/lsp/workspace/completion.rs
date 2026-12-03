@@ -17,6 +17,7 @@ impl Workspace {
             Context::Label => self.labels(&module),
             Context::Import => self.import_targets(&module),
             Context::Member(q) => self.members(&module, line, &q),
+            Context::Call(name) => self.call_result_members(&module, &name),
             Context::Plain => self.plain(&module, line),
         }
     }
@@ -46,7 +47,7 @@ impl Workspace {
         snap.analysis
             .symbols
             .iter()
-            .filter(|s| s.kind == SymbolKind::Label)
+            .filter(|s| s.kind == SymbolKind::Label && (s.module == module || !is_private(s)))
             .map(|s| {
                 let label = if s.module == module {
                     s.name.clone()
@@ -62,7 +63,13 @@ impl Workspace {
         let mut items: Vec<CompletionItem> = self
             .registry
             .packages()
-            .map(|p| item(format!("std::{}", p.name), CompletionItemKind::MODULE, None))
+            .map(|p| {
+                let path = match &p.namespace {
+                    Some(ns) => format!("{ns}::{}", p.name),
+                    None => p.name.clone(),
+                };
+                item(path, CompletionItemKind::MODULE, None)
+            })
             .collect();
         let snap = self.snapshot();
         items.extend(
@@ -94,7 +101,16 @@ impl Workspace {
                     s.container.as_deref() == Some(qualifier)
                 }
                 SymbolKind::Var | SymbolKind::Fn | SymbolKind::Identity => {
-                    s.module != module && last_segment(&s.module) == qualifier
+                    s.module != module && last_segment(&s.module) == qualifier && !is_private(s)
+                }
+                // `Trait.` (a trait of this module, or `module.Trait.`)
+                SymbolKind::Method => {
+                    s.container.as_deref() == Some(qualifier)
+                        && snap.analysis.symbols.iter().any(|t| {
+                            t.kind == SymbolKind::Trait
+                                && t.name == qualifier
+                                && t.module == s.module
+                        })
                 }
                 _ => false,
             };
@@ -142,6 +158,35 @@ impl Workspace {
                 None => return Vec::new(),
             }
         }
+        self.members_of_type(module, ty)
+    }
+
+    /// Members after `name(…).`: those of the declared return type of the `fn` called.
+    pub(super) fn call_result_members(&mut self, module: &str, name: &str) -> Vec<CompletionItem> {
+        let (qualifier, fn_name) = match name.rsplit_once('.') {
+            Some((q, n)) => (Some(last_segment(q)), n),
+            None => (None, name),
+        };
+        let snap = self.snapshot();
+        let ty = snap.analysis.symbols.iter().find_map(|s| {
+            let found = s.kind == SymbolKind::Fn
+                && s.name == fn_name
+                && match qualifier {
+                    Some(q) => last_segment(&s.module) == q,
+                    None => s.module == module,
+                };
+            found.then(|| return_type(&s.detail)).flatten()
+        });
+        match ty {
+            Some(ty) => self.members_of_type(module, ty),
+            None => Vec::new(),
+        }
+    }
+
+    /// Fields, methods, and callable functions for a value of the type.
+    fn members_of_type(&mut self, module: &str, ty: String) -> Vec<CompletionItem> {
+        let commands = self.registry.commands();
+        let snap = self.snapshot();
         let base = base_type(&ty);
         let methods: &[(&str, &str)] = match base {
             "list" => &[
@@ -177,8 +222,23 @@ impl Workspace {
                 ("remove", "(k)"),
                 ("clear", "()"),
             ],
+            "Option" => &[
+                ("is_some", "() -> bool"),
+                ("is_none", "() -> bool"),
+                ("unwrap_or", "(d) -> T"),
+                ("or", "(p) -> Option"),
+                ("map", "(f) -> Option"),
+                ("and_then", "(f) -> Option"),
+                ("filter", "(f) -> Option"),
+            ],
             _ => &[],
         };
+        let imported: Vec<String> = snap
+            .files
+            .iter()
+            .find(|f| f.module == module)
+            .map(|f| imported_names(&f.source))
+            .unwrap_or_default();
         let mut items: Vec<CompletionItem> = methods
             .iter()
             .map(|(name, sig)| {
@@ -189,6 +249,37 @@ impl Workspace {
                 )
             })
             .collect();
+        // Functions that can be called as `value.f()`: `fn`s of this module and of imported modules, and query commands of
+        // imported packages, whose first parameter has the type of the value
+        items.extend(snap.analysis.symbols.iter().filter_map(|s| {
+            let visible = s.kind == SymbolKind::Fn
+                && (s.module == module
+                    || (!is_private(s) && imported.iter().any(|i| i == last_segment(&s.module))));
+            (visible
+                && first_param_type(&s.detail).is_some_and(|t| t == ty)
+                && !methods.iter().any(|(m, _)| *m == s.name))
+            .then(|| {
+                item(
+                    s.name.clone(),
+                    CompletionItemKind::FUNCTION,
+                    Some(s.detail.clone()),
+                )
+            })
+        }));
+        items.extend(commands.into_iter().filter_map(|c| {
+            let (package, name) = c.name.split_once('.')?;
+            (c.kind == yomi_core::CommandKind::Query
+                && imported.iter().any(|i| i == package)
+                && c.args.first().is_some_and(|a| a.name() == ty)
+                && !methods.iter().any(|(m, _)| *m == name))
+            .then(|| CompletionItem {
+                label: name.to_string(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                detail: Some(command_signature(&c)),
+                documentation: c.doc.clone().map(Documentation::String),
+                ..CompletionItem::default()
+            })
+        }));
         items.extend(
             snap.analysis
                 .symbols
@@ -200,6 +291,41 @@ impl Workspace {
                 })
                 .map(|s| symbol_item(s.name.clone(), s)),
         );
+        // The methods of the visible traits that an `impl` implements for the type (matched by the name of the type)
+        for im in snap
+            .analysis
+            .symbols
+            .iter()
+            .filter(|s| s.kind == SymbolKind::Impl)
+        {
+            let Some((tr, target)) = impl_parts(&im.name) else {
+                continue;
+            };
+            if base_type(target) != base {
+                continue;
+            }
+            let (trait_module, trait_name) = match tr.split_once('.') {
+                Some((m, t)) => match snap.files.iter().find(|f| last_segment(&f.module) == m) {
+                    Some(f) => (f.module.clone(), t),
+                    None => continue,
+                },
+                None => (im.module.clone(), tr),
+            };
+            let visible =
+                trait_module == module || imported.iter().any(|i| i == last_segment(&trait_module));
+            if !visible {
+                continue;
+            }
+            for s in &snap.analysis.symbols {
+                if s.kind == SymbolKind::Method
+                    && s.module == trait_module
+                    && s.container.as_deref() == Some(trait_name)
+                    && !items.iter().any(|i| i.label == s.name)
+                {
+                    items.push(symbol_item(s.name.clone(), s));
+                }
+            }
+        }
         items
     }
 
@@ -272,6 +398,87 @@ pub(super) fn type_of_detail(detail: &str) -> Option<String> {
     (!ty.is_empty()).then(|| ty.to_string())
 }
 
+/// The type of the first parameter in the description of a `fn` (`fn name(a: T, b: U) -> R`).
+pub(super) fn first_param_type(detail: &str) -> Option<&str> {
+    let params = detail.split_once('(')?.1;
+    let first = params.split_once(": ")?.1;
+    let end = first.find([',', ')']).unwrap_or(first.len());
+    let mut depth = 0;
+    for (i, c) in first.char_indices() {
+        match c {
+            '<' | '(' => depth += 1,
+            '>' => depth -= 1,
+            ',' | ')' if depth == 0 => return Some(first[..i].trim()),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    Some(first[..end].trim())
+}
+
+/// The return type in the description of a `fn` (`fn name(a: T) -> R` gives `R`).
+pub(super) fn return_type(detail: &str) -> Option<String> {
+    let open = detail.find('(')?;
+    let mut depth = 0;
+    for (i, c) in detail[open..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    let rest = detail[open + i + 1..].trim_start().strip_prefix("->")?;
+                    let ty = rest.trim();
+                    return (!ty.is_empty()).then(|| ty.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The name of the function called by an expression ending in `)` (`x = m.f(a, g(b))` gives `m.f`).
+pub(super) fn called_name(before: &str) -> Option<String> {
+    let chars: Vec<char> = before.trim_end().chars().collect();
+    if chars.last() != Some(&')') {
+        return None;
+    }
+    let mut depth = 0;
+    let mut open = None;
+    for i in (0..chars.len()).rev() {
+        match chars[i] {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    open = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let open = open?;
+    let name: String = chars[..open]
+        .iter()
+        .rev()
+        .take_while(|c| is_name_char(**c) || **c == '.')
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    (!name.is_empty() && !name.starts_with('.')).then_some(name)
+}
+
+/// The last names of the modules and packages a source imports (`import std::text` gives `text`).
+pub(super) fn imported_names(source: &str) -> Vec<String> {
+    source
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("import "))
+        .map(|rest| last_segment(rest.split_whitespace().next().unwrap_or("")).to_string())
+        .collect()
+}
+
 /// A type name without type arguments (`list<int>` gives `list`).
 pub(super) fn base_type(ty: &str) -> &str {
     ty.split('<').next().unwrap_or(ty).trim()
@@ -288,6 +495,8 @@ pub(super) enum Context {
     Import,
     /// After `name.` (a member name).
     Member(String),
+    /// After `name(…).` (a member of the result of a call).
+    Call(String),
     /// Anything else.
     Plain,
 }
@@ -313,10 +522,13 @@ pub(super) fn context(prefix: &str) -> Context {
     if last_word == "jump" || last_word == "call" {
         return Context::Label;
     }
-    if let Some((q, _)) = word.rsplit_once('.')
-        && !q.is_empty()
-    {
-        return Context::Member(q.to_string());
+    if let Some((q, _)) = word.rsplit_once('.') {
+        if !q.is_empty() {
+            return Context::Member(q.to_string());
+        }
+        if let Some(name) = called_name(before) {
+            return Context::Call(name);
+        }
     }
     Context::Plain
 }
@@ -348,6 +560,35 @@ pub(super) fn symbol_item(label: String, s: &Symbol) -> CompletionItem {
         SymbolKind::Enum => CompletionItemKind::ENUM,
         SymbolKind::Variant => CompletionItemKind::ENUM_MEMBER,
         SymbolKind::Field => CompletionItemKind::FIELD,
+        SymbolKind::Trait => CompletionItemKind::INTERFACE,
+        SymbolKind::Impl => CompletionItemKind::CLASS,
+        SymbolKind::Method => CompletionItemKind::METHOD,
     };
     item(label, kind, Some(s.detail.clone()))
+}
+
+/// Whether a top-level declaration is `private` (other modules cannot use it).
+fn is_private(s: &Symbol) -> bool {
+    s.container.is_none() && s.detail.starts_with("private ")
+}
+
+/// The trait and the target type of an `impl` from its name (`impl<T> Describe for Box<T>`).
+fn impl_parts(name: &str) -> Option<(&str, &str)> {
+    let rest = name.strip_prefix("impl")?;
+    // Skip the type parameters (`<…>` right after `impl`)
+    let rest = if rest.starts_with('<') {
+        let mut depth = 0;
+        let end = rest.char_indices().find(|&(_, c)| {
+            match c {
+                '<' => depth += 1,
+                '>' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        })?;
+        &rest[end.0 + 1..]
+    } else {
+        rest
+    };
+    rest.trim_start().split_once(" for ")
 }

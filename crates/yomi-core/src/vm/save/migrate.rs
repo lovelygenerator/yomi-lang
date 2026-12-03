@@ -145,7 +145,11 @@ pub(in crate::vm) fn apply(
                         return fail(LoadErrorKind::Corrupt);
                     };
                     if evaluator.is_none() {
-                        evaluator = Some(Vm::blank_for_load(program, registry, cfg.clone())?);
+                        evaluator = Some(Vm::blank_for_load(
+                            ProgRef::Borrowed(program),
+                            RegRef::Borrowed(registry),
+                            cfg.clone(),
+                        )?);
                     }
                     let vm = evaluator.as_mut().expect("作った");
                     match vm.eval_label(*label, arg) {

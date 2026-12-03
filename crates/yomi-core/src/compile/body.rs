@@ -29,7 +29,9 @@ impl Compiler<'_> {
     /// Compiles a `fn`. `flat` is an index into `Program::fns`.
     pub(super) fn fn_code(&mut self, f: &LabelDecl, flat: u32) -> FnCode {
         let sig = self.fn_sigs[flat as usize].clone();
+        let outer = self.enter_type_params(&f.type_params, false);
         let (ctx, code, _) = self.body(f, &sig, true);
+        self.type_params = outer;
         FnCode {
             module: self.cur_mod as u32,
             name: f.name.clone(),
@@ -81,7 +83,7 @@ impl Compiler<'_> {
         });
         // Parameters are the first local variables
         for (p, ty) in l.params.iter().zip(&sig.params) {
-            if self.lookup(&p.name).is_some() || self.is_import(&p.name) {
+            if self.lookup(&p.name).is_some() || self.is_import(&p.name) || self.is_const(&p.name) {
                 self.name_error(p.pos, DiagCode::DuplicateName, &p.name);
             }
             self.warn_if_builtin(&p.name, p.pos);
@@ -191,7 +193,11 @@ impl Compiler<'_> {
 
     /// Turns a body into register-based code.
     pub(super) fn lower_body(&mut self, body: &Body, pos: Pos) -> Lowered {
-        match RegBackend.lower(body) {
+        match (RegBackend {
+            keep_variables: self.keep_variables,
+        })
+        .lower(body)
+        {
             Ok(c) => Lowered {
                 reg: Box::new(c.code),
                 lines: c.lines,

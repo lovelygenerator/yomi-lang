@@ -1,13 +1,14 @@
 //! Compilation: turns the syntax tree into bytecode while checking types.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::backend::Backend as _;
 use crate::backend::register::{MAX_REGS, RegBackend, TooManyRegisters};
 use crate::diag::{DiagArg, DiagCode, Diagnostic, Severity};
 use crate::ir::{
     Body, Builtin, Choice, ChoiceOpt as IrChoiceOpt, ExprId, ExprKind, ForKind, IfArm, Ir,
-    MatchArm as IrArm, Method, Operand, PatTest, StmtId, StmtKind, Stop, StopArg, Tail, TextPiece,
+    MatchArm as IrArm, Method, Operand, Pat, StmtId, StmtKind, Stop, StopArg, Tail, TextPiece,
 };
 use crate::program::{
     Action, ArithOp, CallSite, ChoiceInfo, ChoiceOptInfo, FnCode, GlobalInfo, IdSite, IdentityInfo,
@@ -17,14 +18,15 @@ use crate::program::{
 use crate::registry::{Binding, CommandKind, Registry};
 use crate::suggest::suggest;
 use crate::syntax::ast::{
-    AssignOp, BinOp, ChoiceOpt, CommandCall, Expr, FieldInit, IdentRef, IdentityDecl, LabelCall,
-    LabelDecl, LabelRef, MatchArm, Module, PathElem, Pattern, Pos, StableId, Stmt, StrPart, TyName,
-    TypeDeclKind, TypeRef, UnOp, VarDecl,
+    AssignOp, BinOp, ChoiceOpt, CommandCall, Expr, FieldBind, FieldInit, IdentRef, IdentityDecl,
+    ImplDecl, LabelCall, LabelDecl, LabelRef, MatchArm, Module, Param, PathElem, Pattern, Pos,
+    StableId, Stmt, StrPart, TyName, TypeDeclKind, TypeParamAst, TypeRef, UnOp, VarDecl,
 };
 use crate::syntax::keywords::is_reserved;
 use crate::syntax::parser::{IdentMap, parse_with, scan_identities};
 use crate::value::{
-    Identity, MAX_TYPE_DEPTH, Ty, TypeDecl, TypeKind, Value, VariantDecl, find_type, finite_float,
+    Constraint, Identity, MAX_TYPE_DEPTH, Ty, TypeDecl, TypeKind, TypeParam, Value, VariantDecl,
+    find_type, finite_float,
 };
 
 /// Compiles the source of one module. Diagnostics are returned in position order. If there is any error, `Err`.
@@ -64,17 +66,21 @@ pub fn compile_modules(
 }
 
 /// Compile options. Built from `Default` with methods.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CompileOptions {
     /// Labels that the host starts from outside (`module.label`; if there is only one module, just the label name also works).
     /// They are excluded from the warning `label_falls_through` (spec 4.5). When empty, labels named `start` are excluded as
     /// start labels (the default of `VmConfig::start`).
     pub entry_labels: Vec<String>,
-    /// Makes plain lines, quote lines and option texts without a stable ID a compile error (`missing_text_id`). Text
-    /// replacement (localization; `spec/host/05-texts.md`) is keyed by stable IDs, so enable this for scripts that will be
-    /// translated. Disabled by default. It is checked as a writing rule even with a registry that ignores the sugar.
+    /// Makes plain lines, quote lines and option texts without a stable ID a compile error (`missing_text_id`). Without
+    /// it, text replacement (localization; `spec/host/05-texts.md`) finds such lines by derived keys, which change when the
+    /// text is edited; enable it to require explicit keys. Disabled by default. It is checked as a writing rule even with a
+    /// registry that ignores the sugar.
     pub require_text_ids: bool,
+    /// Keeps every local variable's value until the end of its scope, so a debugger can show it. By default, the value of a
+    /// variable that is never read again may be moved out (faster, but the variable looks empty while stopped in a `fn`).
+    pub keep_variables: bool,
     /// The content of `migrations.yomi` (`spec/language/07-migrate.md`).
     pub migrations: Option<String>,
     /// Frozen schema files (path such as `schema/v2.yomi`, content).
@@ -82,6 +88,12 @@ pub struct CompileOptions {
 }
 
 impl CompileOptions {
+    /// Sets whether every local variable keeps its value ([`CompileOptions::keep_variables`]).
+    pub fn keep_variables(mut self, on: bool) -> Self {
+        self.keep_variables = on;
+        self
+    }
+
     /// Sets whether text lines without a stable ID are errors ([`CompileOptions::require_text_ids`]).
     pub fn require_text_ids(mut self, on: bool) -> Self {
         self.require_text_ids = on;
@@ -154,6 +166,81 @@ pub fn compile_modules_with_options(
     options: &CompileOptions,
 ) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
     compile_modules_impl(modules, registry, options, &mut Vec::new())
+}
+
+/// The result of [`ProgramCache::compile`]: the program and the warnings, or the diagnostics.
+pub type CachedCompile = Result<(std::sync::Arc<Program>, Vec<Diagnostic>), Vec<Diagnostic>>;
+
+/// Keeps the results of recent compilations in memory, and returns the same result when the registry, the sources and the
+/// options are the same as in an earlier call. For hosts that compile the same sources many times (editors, tools).
+///
+/// The registry is identified by [`Registry::revision`], so a registry that was changed or built again is compiled again.
+/// Nothing is written to disk.
+#[derive(Debug, Default)]
+pub struct ProgramCache {
+    /// The most recently used entry is first.
+    entries: Vec<CacheEntry>,
+}
+
+#[derive(Debug)]
+struct CacheEntry {
+    revision: u64,
+    sources: Vec<(String, String)>,
+    options: CompileOptions,
+    result: CachedCompile,
+}
+
+/// The number of results kept.
+const CACHE_ENTRIES: usize = 8;
+
+impl ProgramCache {
+    /// An empty cache.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Compiles `modules` as [`compile_modules_with_options`] does, or returns the result kept from an earlier call.
+    pub fn compile(
+        &mut self,
+        modules: &[(&str, &str)],
+        registry: &Registry,
+        options: &CompileOptions,
+    ) -> CachedCompile {
+        let found = self.entries.iter().position(|e| {
+            e.revision == registry.revision()
+                && e.options == *options
+                && e.sources.len() == modules.len()
+                && e.sources
+                    .iter()
+                    .zip(modules)
+                    .all(|((m, s), (m2, s2))| m == m2 && s == s2)
+        });
+        if let Some(i) = found {
+            self.entries[..=i].rotate_right(1);
+            return self.entries[0].result.clone();
+        }
+        let result = compile_modules_with_options(modules, registry, options)
+            .map(|(program, warnings)| (std::sync::Arc::new(program), warnings));
+        self.entries.insert(
+            0,
+            CacheEntry {
+                revision: registry.revision(),
+                sources: modules
+                    .iter()
+                    .map(|(m, s)| (m.to_string(), s.to_string()))
+                    .collect(),
+                options: options.clone(),
+                result: result.clone(),
+            },
+        );
+        self.entries.truncate(CACHE_ENTRIES);
+        result
+    }
+
+    /// Forgets all results.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
 }
 
 /// The result of compilation, and the lines that can have stable IDs when it failed.
@@ -298,6 +385,20 @@ impl Compiler<'_> {
         self.ctx().ir.expr(kind, line)
     }
 
+    /// Adds the depth check to an expression that makes a value of type `ty`, when values of that type may nest deeply.
+    /// `room` is the number of levels above the place where the value goes (0 for a value of its own).
+    fn depth_checked(&mut self, (ty, id): Typed, room: u32) -> Typed {
+        match &ty {
+            Some(t) if t.may_nest_deeply(&self.types) => {
+                let line = self.ctx().ir.exprs[id].line;
+                let limit = crate::value::MAX_VALUE_DEPTH.saturating_sub(room);
+                let checked = self.node(ExprKind::CheckDepth { expr: id, limit }, line);
+                (ty, checked)
+            }
+            _ => (ty, id),
+        }
+    }
+
     /// An expression that produced a diagnostic (not turned into code).
     fn error_node(&mut self) -> ExprId {
         self.node(ExprKind::Error, 0)
@@ -319,21 +420,30 @@ impl Compiler<'_> {
 }
 
 mod body;
+mod branch;
 mod call;
+mod chain;
 mod command;
+mod consts;
 mod declare;
+mod exhaust;
 mod expr;
+mod generic;
 mod lambda;
 mod migrate;
+mod result;
 pub(crate) use migrate::signature as signature_of;
 mod model;
 mod modules;
+mod option;
 mod pattern;
 pub(crate) mod repl;
 mod shape;
 mod stmt;
 mod text;
+mod traits;
 mod types;
+mod ufcs;
 
 use crate::program::MigrateCode;
 use model::*;

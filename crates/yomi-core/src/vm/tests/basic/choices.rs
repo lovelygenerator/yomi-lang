@@ -113,14 +113,14 @@ fn choice_saves_restore_without_panic_when_choices_change() {
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let bytes = vm.save().unwrap();
-    // Change the text of an option (the hash changes). Either it is found by position (ordinal), or it goes back to the start
-    // of the label
+    // Change the text of an option (the hash changes). Either it is found by comparing the fingerprints, or it goes back to the
+    // start of the label
     let edited = CHOICE_SRC.replace("「a」", "「あ」");
     let prog2 = compile(&edited, "main", &reg).unwrap();
     let (vm2, report) = Vm::load(&prog2, &reg, VmConfig::default(), &bytes).unwrap();
     assert!(matches!(
         report.resolved_by,
-        ResolvedBy::Ordinal | ResolvedBy::LabelStart
+        ResolvedBy::Similar | ResolvedBy::Gap | ResolvedBy::LabelStart
     ));
     assert!(vm2.current().is_some() || report.resolved_by == ResolvedBy::LabelStart);
     // A script with the option removed

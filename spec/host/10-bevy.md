@@ -27,8 +27,9 @@ App::new()
 - `YomiPlugin::new(f)` の `f` は、`Registry` に、ゲームのコマンド・型・糖衣の束縛を登録する関数（`Result<(), RegistryError>` を返す）。標準パッケージ（`yomi_std::register_all`）は、`f` の前に登録される（`without_std()` で外せる）。登録に失敗したら、プラグインの組み立てで panic する。
 - 登録表は 1 つのアプリに 1 つで、すべての実行が共有する。
 - `.script(path)` で、台本のファイルを既定のプログラムに足す（`AssetServer` のパス）。モジュール名は、ファイル名の拡張子を除いたもの（`scripts/shop.yomi` は `shop`）。モジュール名が重なる、または識別子でないと、読み込みの失敗として扱う。
-- `.program(name, paths)` で、名前つきのプログラムを足す（10.2）。`name` は空でなく、重ならない（違うと panic する）。
+- `.program(name, paths)` で、名前つきのプログラムを足す（10.2）。`name` は空でなく、重ならない（違うと panic する）。実行時に足すときは、`YomiAddProgram`（10.2a）。
 - `.immediate(names)` で、**止まらずに返すコマンド**を指定する（10.3）。
+- `.config(cfg: VmConfig)` で、実行の設定の既定（実行の上限・値の大きさ・履歴の件数など。host/01-execution.md の 1.9）を決める。既定は `VmConfig::default()`。`start`・`seed`・`persistent_data` は、実行ごとの値（10.3）で置き換える。`load_policy` は、`.load_policy(…)` を呼んだら、その値で置き換える（呼んだ順によらない）。
 
 ## 10.2 台本のアセットとコンパイル
 
@@ -38,12 +39,32 @@ App::new()
 - プログラムのいずれかのファイルが変わった（`AssetEvent::Modified`）ら、そのプログラムだけ、すべてを集め直してコンパイルし直す。成功したら、そのプログラムの実行へ、`Vm::reload` を試す（10.7）。ほかのプログラムの実行には、何も起こらない。
 - 読み込みの失敗（ファイルがない・UTF-8 でない）は、Bevy の `AssetLoadFailedEvent` のままで、プラグインは別の通知を出さない。
 
+## 10.2a 実行時に足すプログラム
+
+```rust
+writer.write(YomiAddProgram {
+    name: "dlc1".to_string(),
+    paths: vec!["dlc1/quest.yomi".to_string()],
+});
+```
+
+- ゲームは、`YomiAddProgram { name, paths }` を出して、名前つきのプログラムを実行時に足す（DLC・MOD など）。足したプログラムは、`.program` で定義したものと同じに扱う（10.2 の読み込み・コンパイル・診断、10.7 の差し替え）。
+- 次のときは、足さない：`name` が空、同じ名前のプログラムがすでにある（組み立てで定義したもの・前に足したものを含む）、`paths` が空。
+- プラグインは、メッセージを受けたフレームの `YomiSet` の中で、実行を進める前に、プログラムを定義する。それ以後、その名前を選んだ実行（10.3）は、コンパイルを待って始まる。定義する前に、その名前を選んだ実行が進もうとすると、定義にない名前として `YomiFailed` で止まる。
+- 結果は、`YomiAddProgram` 1 つにつき 1 回、`YomiProgramAdded { program, result }` で知らせる。
+  - 足さなかったとき：受けたフレームで `Err`（理由）。
+  - 足したとき：すべてのファイルが読み込めて、最初のコンパイルが終わったフレームで、成功なら `Ok(())`、失敗なら `Err`（診断は `YomiDiagnostics` でも出す）。失敗しても、プログラムは定義されたままで、ファイルが変われば、10.2 のとおりコンパイルし直す。
+  - ファイルの読み込みの失敗は、10.2 と同じで、`YomiProgramAdded` は出ない。
+- プログラムを取り除くことはできない（10.11）。
+
 ## 10.3 実行（`YomiRunner`）
 
 ```rust
 commands.spawn(YomiRunner::new().start("main.start").seed(7));
 ```
 
+- `YomiRunner::config(cfg: VmConfig)` で、その実行だけの設定にする（プラグインの `.config` の代わりに使う。`start`・`seed`・`load_policy`・`persistent_data` の扱いは、プラグインの `.config` と同じ）。
+- `YomiRunner::persistent(bytes: Vec<u8>)` で、その実行が最初に持つ永続データ（`save_persistent` で書き出したもの。host/04-save.md の 4.5）を渡す。アプリを起動し直したあと、クリアの記録・既読を戻すのに使う。読めない永続データ（形式の誤りなど）を渡した実行は、`YomiFailed` で止まる。永続データを持つ実行は、そのあとのロード・やり直しで、自分が持つ永続データを引き継ぐ（10.8。`persistent` で渡したものではなく、その時点のもの）。
 - `YomiRunner::program(name)` で、使うプログラムを選ぶ（選ばなければ既定のプログラム）。実行を作るときに選び、あとから変えない。定義にない名前（または、台本のない既定のプログラム）を選んだ実行は、`YomiFailed` で止まる。
 - `YomiRunner` を持つエンティティができると、その実行が使うプログラムが用意でき次第、`Vm` を作って、開始ラベル（既定は `start`。host/01-execution.md）から実行を始める。
 - 実行は、`Update` の `YomiSet`（システムセット）の中で進める。1 フレームの中で、止まるところ（待ち）まで、次を繰り返す。`vm.run()` が返した結果に応じて、
@@ -72,6 +93,8 @@ commands.spawn(YomiRunner::new().start("main.start").seed(7));
 | `YomiEnded { runner }` | 台本 → ゲーム | 実行が終わった |
 | `YomiFailed { runner, error: String }` | 台本 → ゲーム | 実行時エラーで止まった（メッセージは、診断と同じ文面） |
 | `YomiDiagnostics { program: String, diagnostics: Vec<Diagnostic> }` | プラグイン → ゲーム | コンパイルの診断（10.2）。`program` は、既定のプログラムでは空 |
+| `YomiAddProgram { name: String, paths: Vec<String> }` | ゲーム → プラグイン | 名前つきのプログラムを足す（10.2a） |
+| `YomiProgramAdded { program: String, result: Result<(), String> }` | プラグイン → ゲーム | `YomiAddProgram` の結果（10.2a） |
 | `YomiReloaded { runner, result: Result<(), String> }` | プラグイン → ゲーム | 差し替えの結果（10.7） |
 | `YomiLoaded { runner, result: Result<(), String> }` | プラグイン → ゲーム | `YomiRunner::load` の結果（10.8） |
 | `YomiSetTexts { runner: Entity, texts: Option<Handle<YomiTexts>> }` | ゲーム → 台本 | 本文の差し替え表を切り替える。`None` は原文（10.10） |
@@ -110,7 +133,7 @@ commands.spawn(YomiRunner::new().start("main.start").seed(7));
 
 ## 10.9 プログラムの寿命
 
-`Vm` は、`Program` と `Registry` を参照で持つので、`Component` に置くため、プラグインは、`Registry` と、コンパイルに成功した `Program` を、アプリが終わるまで解放しない（リークさせて持つ）。差し替え（10.7）のたびに、前の `Program` が 1 つ残る（ゲームの開発中の、手で数回の保存を想定している）。
+プラグインは、`Registry` と、コンパイルに成功した `Program` を `Arc` で持ち、実行の `Vm` は、`Vm::new_shared`・`load_shared`・`reload_shared`（host/01-execution.md の 1.1b）で作る。差し替え（10.7）で使われなくなった `Program` は、それを使う実行がなくなったときに解放される（`reload` に失敗して前のプログラムで続ける実行は、前の `Program` を持ち続ける）。`Registry` は、プラグインのリソースと実行が持ち、アプリの終わりまで残る。
 
 ## 10.10 本文の差し替え表
 
@@ -124,6 +147,6 @@ commands.spawn(YomiRunner::new().start("main.start").seed(7));
 
 ## 10.11 対象外
 
-- 実行時にプログラムを足すこと、実行中にプログラムを切り替えること。プログラムは、プラグインの組み立てで決め、実行は、作るときに選ぶ。
+- プログラムを取り除くこと、実行中にプログラムを切り替えること。実行は、作るときにプログラムを選ぶ。
 - 本文・選択肢の表示（UI）の部品。窓つきの例（`examples/dialogue_ui.rs`。機能 `window`）が、`bevy_ui` での表示の一例。
 - Web（`wasm32`）での `AssetServer` 経由の読み込みの確認。

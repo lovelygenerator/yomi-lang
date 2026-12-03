@@ -1,0 +1,5 @@
+3:14 question_return_type name="a"
+8:13 type_mismatch expected="int" found="str"
+12:13 cannot_infer_type
+14:13 non_exhaustive_match missing=["Err(_)"]
+17:13 unknown_method name="bogus" type="Result<int, str>"

@@ -10,6 +10,7 @@ use super::keywords::is_reserved;
 use crate::diag::{DiagArg, DiagCode};
 use crate::value::finite_float;
 
+mod branch;
 mod call;
 mod error;
 mod line;
@@ -428,8 +429,22 @@ impl<'a> ExprParser<'a> {
                     self.expect_char(']')?;
                     e = Expr::Index(Box::new(e), Box::new(idx), at);
                 }
-                // Calls are read only right after a name (parse_primary)
-                Some('(') => return not_yet("postfix expression", self.here()),
+                Some('?') => {
+                    let at = self.here();
+                    self.node(at)?;
+                    self.bump();
+                    e = Expr::Try(Box::new(e), at);
+                }
+                // A call of the value of the expression (calls right after a name are read by parse_primary)
+                Some('(') => {
+                    let at = self.here();
+                    self.node(at)?;
+                    self.nest_in(at)?;
+                    self.bump();
+                    let args = self.parse_call_args();
+                    self.nest -= 1;
+                    e = Expr::CallValue(Box::new(e), args?, at);
+                }
                 _ => return Ok(e),
             }
         }
@@ -556,7 +571,10 @@ impl<'a> ExprParser<'a> {
                         self.expect_char(')')?;
                         Ok(Expr::Some(Box::new(inner), p))
                     }
-                    n if is_reserved(n) => unexpected(n, p),
+                    "if" => self.parse_if_expr(p),
+                    "match" => self.parse_match_expr(p),
+                    // `self` is the first parameter of a method (a variable)
+                    n if is_reserved(n) && n != "self" => unexpected(n, p),
                     _ if self.peek() == Some('.')
                         && self.rest()[1..].chars().next().is_some_and(is_ident_start) =>
                     {

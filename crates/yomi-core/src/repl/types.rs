@@ -35,7 +35,7 @@ pub enum Completeness {
 /// Decides whether input is complete by syntax alone (independent of the environment; 7.5).
 ///
 /// Each time a line is added, the host calls this on the whole input so far (lines joined with newlines, including empty
-/// lines). If the only causes are `unterminated_block` and `unterminated_quote`, `Incomplete`. Lines starting with `:`
+/// lines). If the only causes are `unterminated_block`, `unterminated_quote` and `unclosed_bracket`, `Incomplete`. Lines starting with `:`
 /// (commands) and strings of only whitespace are `Complete`. Input starting with `save var`, `persistent var` or `label`
 /// is `Invalid` with `repl_not_allowed`. Since the environment is unknown and it cannot tell whether a name is an
 /// identity, a line starting with `name「` whose `「` is not closed is treated as a quote line.
@@ -48,6 +48,8 @@ pub fn completeness(input: &str) -> Completeness {
             let total = input.split('\n').count();
             let open = |d: &Diagnostic| match d.code {
                 DiagCode::UnterminatedBlock => true,
+                // A bracket left open at the end of a statement line (2.8), up to 256 continuation lines
+                DiagCode::UnclosedBracket => total.saturating_sub(d.line as usize) <= 256,
                 // Up to 256 continuation lines. A quote line still not closed beyond that cannot be fixed by writing more (invalid)
                 DiagCode::UnterminatedQuote => total.saturating_sub(d.line as usize) <= 256,
                 _ => false,
@@ -135,6 +137,16 @@ pub enum Declared {
         /// The name of the module (package).
         name: String,
     },
+    /// `trait`.
+    Trait {
+        /// The name.
+        name: String,
+    },
+    /// `impl` (its name is the line `impl Trait for Type`).
+    Impl {
+        /// The name.
+        name: String,
+    },
     /// `identity`.
     Identity {
         /// The name.
@@ -170,6 +182,16 @@ pub enum Def {
         /// The name of the module (package).
         name: String,
     },
+    /// `trait`.
+    Trait {
+        /// The name.
+        name: String,
+    },
+    /// `impl` (its name is the line `impl Trait for Type`).
+    Impl {
+        /// The name.
+        name: String,
+    },
     /// `identity`.
     Identity {
         /// The name.
@@ -196,6 +218,8 @@ impl std::fmt::Display for Def {
             Def::Struct { name } => write!(f, "struct {name}"),
             Def::Enum { name } => write!(f, "enum {name}"),
             Def::Import { name } => write!(f, "import {name}"),
+            Def::Trait { name } => write!(f, "trait {name}"),
+            Def::Impl { name } => write!(f, "{name}"),
             Def::Identity { name } => write!(f, "identity {name}"),
         }
     }

@@ -12,7 +12,7 @@ pub(super) fn random_translation(rng: &mut Rng, max: usize) -> String {
         if max > 0 && rng.chance(1, 3) {
             write!(out, "${{{}}}", rng.range(1, max as i64)).unwrap();
         } else {
-            out.push_str(rng.pick(&pieces));
+            out.push_str(rng.pick::<&str>(&pieces));
         }
     }
     out
@@ -270,7 +270,7 @@ fn reading_random_table_files_does_not_panic() {
     for _ in 0..case_count() * 10 {
         let mut src = String::new();
         for _ in 0..rng.below(8) {
-            src.push_str(rng.pick(&pieces));
+            src.push_str(rng.pick::<&str>(&pieces));
             src.push(if rng.chance(1, 5) { '\r' } else { '\n' });
         }
         // If it could be read, it can be written and read back

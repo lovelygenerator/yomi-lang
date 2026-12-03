@@ -1,6 +1,7 @@
 //! The component that runs a script, and the logic that drives it (independent of the schedule).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bevy_asset::{Assets, Handle};
 use bevy_ecs::component::Component;
@@ -40,20 +41,22 @@ pub(crate) enum Wait {
 /// One program: the compiled one, and a counter bumped when a new one is compiled.
 #[derive(Default)]
 pub(crate) struct Slot {
-    pub program: Option<&'static Program>,
+    pub program: Option<Arc<Program>>,
     pub generation: u64,
 }
 
 /// The things shared by every runner: the registry and the program.
 pub(crate) struct Shared {
-    pub registry: &'static Registry,
+    pub registry: Arc<Registry>,
     /// The programs by name (the default program is `""`). Only those with scripts are here.
     pub programs: HashMap<String, Slot>,
     /// The commands that resume at once with `()`.
     pub immediate: HashSet<CommandId>,
     pub flow_wait: Option<CommandId>,
     pub event_wait: Option<CommandId>,
-    pub policy: LoadPolicy,
+    /// Set only when [`crate::YomiPlugin::load_policy`] is called; it then replaces the policy of every config.
+    pub policy: Option<LoadPolicy>,
+    pub config: VmConfig,
     pub max_steps_per_frame: usize,
 }
 
@@ -66,6 +69,9 @@ pub(crate) struct Shared {
 pub struct YomiRunner {
     start: String,
     seed: u64,
+    config: Option<VmConfig>,
+    /// The persistent data for the next `Vm` this runner makes (given with `persistent`, or kept over a restart).
+    persistent: Option<Vec<u8>>,
     pub(crate) vm: Option<Vm<'static>>,
     pub(crate) wait: Wait,
     pub(crate) generation: u64,
@@ -96,6 +102,8 @@ impl YomiRunner {
         Self {
             start: "start".to_string(),
             seed: 0,
+            config: None,
+            persistent: None,
             vm: None,
             wait: Wait::Starting,
             generation: 0,
@@ -161,6 +169,21 @@ impl YomiRunner {
     /// Sets the seed of the random numbers.
     pub fn seed(mut self, seed: u64) -> Self {
         self.seed = seed;
+        self
+    }
+
+    /// The settings of this run, in place of [`crate::YomiPlugin::config`] (the start label, the seed, the load policy and
+    /// the persistent data are handled the same way).
+    pub fn config(mut self, config: VmConfig) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    /// The persistent data the run starts with (what [`YomiRunner::save_persistent`] wrote, such as from an earlier launch
+    /// of the app). If it cannot be read, the run stops with `YomiFailed`. Loads and restarts afterwards keep the
+    /// persistent data the run has then.
+    pub fn persistent(mut self, bytes: Vec<u8>) -> Self {
+        self.persistent = Some(bytes);
         self
     }
 
@@ -430,10 +453,16 @@ fn apply_request(
 }
 
 fn config(state: &YomiRunner, shared: &Shared) -> VmConfig {
-    VmConfig::default()
+    let mut cfg = state
+        .config
+        .clone()
+        .unwrap_or_else(|| shared.config.clone())
         .start(&state.start)
-        .seed(state.seed)
-        .load_policy(shared.policy)
+        .seed(state.seed);
+    if let Some(policy) = shared.policy {
+        cfg = cfg.load_policy(policy);
+    }
+    cfg
 }
 
 /// Runs the script until it waits for something, or the cap of this frame is reached.
@@ -485,12 +514,14 @@ pub(crate) fn step(
         }
         return;
     };
-    let Some(program) = slot.program else {
+    let Some(program) = slot.program.clone() else {
         return;
     };
     if state.restart {
         state.restart = false;
-        state.vm = None;
+        if let Some(vm) = state.vm.take() {
+            state.persistent = Some(vm.save_persistent());
+        }
         state.wait = Wait::Starting;
     }
     // A new program: replace the one of a runner that is stopped.
@@ -501,7 +532,7 @@ pub(crate) fn step(
             Wait::Command | Wait::Timer(_) | Wait::Event { .. }
         );
         if let (Some(vm), true) = (state.vm.as_ref(), stopped) {
-            let result = match vm.reload(program) {
+            let result = match vm.reload_shared(program.clone()) {
                 Ok((mut new, _)) => {
                     reapply_table(out, runner, &mut new, &mut state.texts_table);
                     state.vm = Some(new);
@@ -528,7 +559,7 @@ pub(crate) fn step(
         if let Some(p) = persistent {
             cfg = cfg.persistent_data(p);
         }
-        match Vm::load(program, shared.registry, cfg, &bytes) {
+        match Vm::load_shared(program.clone(), shared.registry.clone(), cfg, &bytes) {
             Ok((mut vm, _)) => {
                 reapply_table(out, runner, &mut vm, &mut state.texts_table);
                 // The stop of a load is made without the table
@@ -551,7 +582,11 @@ pub(crate) fn step(
         }
     }
     if state.wait == Wait::Starting {
-        match Vm::new(program, shared.registry, config(state, shared)) {
+        let mut cfg = config(state, shared);
+        if let Some(p) = state.persistent.take() {
+            cfg = cfg.persistent_data(p);
+        }
+        match Vm::new_shared(program, shared.registry.clone(), cfg) {
             Ok(vm) => {
                 state.vm = Some(vm);
                 state.wait = Wait::Running;

@@ -76,28 +76,28 @@ fn instruction_limit_counts_instructions_inside_fn() {
     // A loop that never ends
     let t = texts_with(
         &format!("{f}label start {{\n  ${{spin()}}\n}}\n"),
-        VmConfig::default().max_steps_per_run(Some(10_000)),
+        VmConfig::default().max_cost_per_run(Some(10_000)),
     );
-    assert_eq!(t, ["<step_limit_exceeded>"]);
+    assert_eq!(t, ["<cost_limit_exceeded>"]);
     // Even if the calling label has few instructions, the `fn`'s instructions reach the limit
     let src = format!("{f}label start {{\n  ${{work(1000)}}\n}}\n");
     assert_eq!(
-        texts_with(&src, VmConfig::default().max_steps_per_run(Some(500))),
-        ["<step_limit_exceeded>"]
+        texts_with(&src, VmConfig::default().max_cost_per_run(Some(500))),
+        ["<cost_limit_exceeded>"]
     );
     assert_eq!(
-        texts_with(&src, VmConfig::default().max_steps_per_run(Some(100_000))),
+        texts_with(&src, VmConfig::default().max_cost_per_run(Some(100_000))),
         ["499500", "<end>"]
     );
     // Recounted for each `run`
     let src = format!("{f}label start {{\n  ${{work(100)}} 一 #a\n  ${{work(100)}} 二 #b\n}}\n");
-    let t = texts_with(&src, VmConfig::default().max_steps_per_run(Some(2500)));
+    let t = texts_with(&src, VmConfig::default().max_cost_per_run(Some(2500)));
     assert_eq!(t, ["4950 一", "4950 二", "<end>"]);
 }
 
 #[test]
 fn default_instruction_limit_is_50_million() {
-    assert_eq!(VmConfig::default().max_steps_per_run, Some(50_000_000));
+    assert_eq!(VmConfig::default().max_cost_per_run, Some(50_000_000));
 }
 
 #[test]
@@ -108,10 +108,10 @@ fn non_terminating_recursive_fn_stops_at_instruction_or_depth_limit() {
         &format!("{f}label start {{\n  ${{deep(0)}}\n}}\n"),
         VmConfig::default()
             .max_call_depth(u32::MAX)
-            .max_steps_per_run(Some(100_000))
+            .max_cost_per_run(Some(100_000))
             .max_total_bytes(None),
     );
-    assert_eq!(t, ["<step_limit_exceeded>"]);
+    assert_eq!(t, ["<cost_limit_exceeded>"]);
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn total_limit_counts_locals_and_fn_frames() {
     );
     // Push an argument with a large value on each recursion (each frame fits the limit for small values, but the total
     // exceeds the limit)
-    let src = "fn grow(xs: list<int>, n: int) -> int {\n  if n == 0 {\n    return xs.len()\n  }\n  return grow(xs, n - 1)\n}\nlabel start {\n  let xs = range(0, 100)\n  ${grow(xs, 200)}\n}\n";
+    let src = "fn grow(xs: list<int>, n: int) -> int {\n  if n == 0 {\n    return xs.len()\n  }\n  return grow(xs, n - 1) + xs.len() - xs.len()\n}\nlabel start {\n  let xs = range(0, 100)\n  ${grow(xs, 200)}\n}\n";
     // About 824 bytes per frame (100-element list = 24 + 800). About 165 KB at 200 levels
     assert_eq!(
         texts_with(src, VmConfig::default().max_total_bytes(Some(50_000))),

@@ -100,7 +100,7 @@ fn return_point_is_found_by_ordinal_even_if_caller_line_changed() {
     // The arguments of `call a(1)` in `start` changed (the hash changes)
     let edited = compile_ok(&CALL_SRC.replace("call a(1)", "call a(2)"));
     let (mut vm2, report) = Vm::load(&edited, &reg, VmConfig::default(), &bytes).unwrap();
-    assert_eq!(report.resolved_by, ResolvedBy::Ordinal);
+    assert_eq!(report.resolved_by, ResolvedBy::Gap);
     assert_eq!(vm2.call_depth(), 1);
     vm2.resume(Input::Return(Value::Unit)).unwrap();
     assert_eq!(next_text(&mut vm2).as_deref(), Some("戻った"));
@@ -232,7 +232,7 @@ fn recursive_call_does_not_use_rust_stack() {
         compile_ok("label start {\n  call f(0)\n}\n\nlabel f(n: int) {\n  call f(n + 1)\n}\n");
     let cfg = VmConfig::default()
         .max_call_depth(100_000)
-        .max_steps_per_run(None);
+        .max_cost_per_run(None);
     let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
     assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::CallDepthExceeded);
     // It also stops at the instruction limit
@@ -241,10 +241,10 @@ fn recursive_call_does_not_use_rust_stack() {
         &reg,
         VmConfig::default()
             .max_call_depth(u32::MAX)
-            .max_steps_per_run(Some(10_000)),
+            .max_cost_per_run(Some(10_000)),
     )
     .unwrap();
-    assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::StepLimitExceeded);
+    assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::CostLimitExceeded);
 }
 
 #[test]
@@ -376,14 +376,14 @@ fn save_with_missing_saved_module_is_module_mismatch_error() {
 }
 
 #[test]
-fn saves_of_versions_1_to_11_cannot_be_read() {
+fn saves_of_versions_1_to_14_cannot_be_read() {
     let reg = registry();
     let prog = compile_ok("label start {\n  あ\n}\n");
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let mut bytes = vm.save().unwrap();
-    assert_eq!(&bytes[4..8], &12u32.to_le_bytes());
-    for old in 1u32..=11 {
+    assert_eq!(&bytes[4..8], &15u32.to_le_bytes());
+    for old in 1u32..=14 {
         bytes[4..8].copy_from_slice(&old.to_le_bytes());
         let n = bytes.len() - 4;
         let crc = crate::vm::save::crc32(&bytes[..n]);

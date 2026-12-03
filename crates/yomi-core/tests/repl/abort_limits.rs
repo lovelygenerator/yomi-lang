@@ -66,7 +66,7 @@ fn abort_discards_running_input_and_restores_state_except_shown_stop_points() {
 fn instruction_limit_is_recounted_per_input_and_endless_loops_are_aborted() {
     let reg = registry();
     let prog = program(&reg);
-    let cfg = VmConfig::default().max_steps_per_run(Some(2_000));
+    let cfg = VmConfig::default().max_cost_per_run(Some(2_000));
     let mut repl = Repl::from_program(&prog, &reg, cfg).unwrap();
     for _ in 0..5 {
         // Each input is within the limit (the total exceeds the limit)
@@ -74,7 +74,7 @@ fn instruction_limit_is_recounted_per_input_and_endless_loops_are_aborted() {
     }
     exec(&mut repl, "favor = 5");
     repl.submit("while true {\n  favor += 1\n}").unwrap();
-    assert_eq!(repl.run().unwrap_err().kind, VmErrorKind::StepLimitExceeded);
+    assert_eq!(repl.run().unwrap_err().kind, VmErrorKind::CostLimitExceeded);
     assert_eq!(eval(&mut repl, "favor"), "5");
 }
 

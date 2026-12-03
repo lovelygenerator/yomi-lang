@@ -8,11 +8,11 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use super::rng::Rng;
 use super::{ChoiceBuild, Frame, State, StopRecord, StopSrc, Vm, VmError, VmErrorKind, Yield};
 use crate::package::SliceBox;
 use crate::program::Program;
 use crate::registry::Kind;
+use crate::rng::Rng;
 use crate::value::Value;
 
 /// A snapshot of the state at a stop point. Can only be restored into a VM of the same program.

@@ -293,6 +293,39 @@ fn completion_after_value_lists_fields_and_methods_of_declared_type() {
 }
 
 #[test]
+fn completion_after_call_uses_declared_return_type() {
+    let mut ws = Workspace::new(
+        Some(PathBuf::from("/virtual")),
+        crate::session::registry(),
+        Localizer::from_env(&crate::LOCALES, Some("en")),
+    );
+    let path = PathBuf::from("/virtual/t.yomi");
+    let head = "struct Item { name: str, qty: int }\nfn make(n: int) -> Item {\n  return Item { name: \"a\", qty: n }\n}\nfn all(n: int) -> list<Item> {\n  return []\n}\n\nlabel start {\n";
+    let labels = |ws: &mut Workspace, tail: &str| -> Vec<String> {
+        ws.set_document(path.clone(), format!("{head}{tail}"));
+        let line = head.matches('\n').count() as u32;
+        let col = tail.encode_utf16().count() as u32;
+        ws.completion(&path, Position::new(line, col))
+            .into_iter()
+            .map(|i| i.label)
+            .collect()
+    };
+    let fields = labels(&mut ws, "  let q = make(1).");
+    assert!(
+        fields.contains(&"qty".to_string()) && !fields.contains(&"push".to_string()),
+        "{fields:?}"
+    );
+    let nested = labels(&mut ws, "  let q = make(all(2).len()).na");
+    assert!(nested.contains(&"name".to_string()), "{nested:?}");
+    let list = labels(&mut ws, "  let q = all(1).");
+    assert!(
+        list.contains(&"len".to_string()) && !list.contains(&"qty".to_string()),
+        "{list:?}"
+    );
+    assert!(labels(&mut ws, "  let q = nothing(1).").is_empty());
+}
+
+#[test]
 fn untyped_let_gets_completion_and_hover_with_inferred_type() {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
@@ -327,4 +360,354 @@ fn untyped_let_gets_completion_and_hover_with_inferred_type() {
         panic!("markup")
     };
     assert!(m.value.contains("item: Item"), "{}", m.value);
+}
+
+#[test]
+fn option_methods_and_functions_taking_the_value_are_completed_after_a_dot() {
+    let mut ws = Workspace::new(
+        Some(PathBuf::from("/virtual")),
+        crate::session::registry(),
+        Localizer::from_env(&crate::LOCALES, Some("en")),
+    );
+    let path = PathBuf::from("/virtual/m.yomi");
+    let head = "import std::text\n\nfn shout(s: str) -> str {\n  return s\n}\nfn twice(n: int) -> int {\n  return n * 2\n}\n\nlabel start {\n  let name: str = \"a\"\n  let found: Option<int> = None\n";
+    let complete = |ws: &mut Workspace, tail: &str| -> Vec<String> {
+        ws.set_document(path.clone(), format!("{head}{tail}"));
+        ws.completion(
+            &path,
+            Position::new(
+                head.matches('\n').count() as u32,
+                tail.encode_utf16().count() as u32,
+            ),
+        )
+        .into_iter()
+        .map(|i| i.label)
+        .collect()
+    };
+    let labels = complete(&mut ws, "  found.");
+    assert!(labels.contains(&"unwrap_or".to_string()), "{labels:?}");
+    assert!(labels.contains(&"and_then".to_string()), "{labels:?}");
+    assert!(!labels.contains(&"push".to_string()), "{labels:?}");
+    let labels = complete(&mut ws, "  name.");
+    // A `fn` of this module and a query command of an imported package, both taking a `str` first
+    assert!(labels.contains(&"shout".to_string()), "{labels:?}");
+    assert!(labels.contains(&"trim".to_string()), "{labels:?}");
+    assert!(!labels.contains(&"twice".to_string()), "{labels:?}");
+}
+
+const CHOICE: &str = "\
+label start {
+  choice {
+    「はい」 once => jump a
+    「いいえ」 => jump a
+  }
+}
+
+label a {
+  end
+}
+";
+
+fn workspace_with(source: &str) -> (Workspace, PathBuf) {
+    let path = PathBuf::from("/virtual/main.yomi");
+    let mut ws = Workspace::new(
+        Some(PathBuf::from("/virtual")),
+        crate::session::registry(),
+        Localizer::from_env(&crate::LOCALES, Some("en")),
+    );
+    ws.set_document(path.clone(), source.to_string());
+    (ws, path)
+}
+
+#[allow(clippy::mutable_key_type)]
+fn apply_edit(source: &str, action: &lsp_types::CodeAction) -> String {
+    let changes = action.edit.as_ref().unwrap().changes.as_ref().unwrap();
+    let mut edits: Vec<&TextEdit> = changes.values().flatten().collect();
+    edits.sort_by_key(|e| std::cmp::Reverse((e.range.start.line, e.range.start.character)));
+    let mut lines: Vec<String> = source.split('\n').map(str::to_string).collect();
+    for e in edits {
+        let line = &mut lines[e.range.start.line as usize];
+        let at: usize = line
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([line.len()])
+            .nth(e.range.start.character as usize)
+            .unwrap();
+        line.insert_str(at, &e.new_text);
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn a_missing_id_gets_a_quick_fix_that_makes_the_scripts_compile() {
+    let (mut ws, path) = workspace_with(CHOICE);
+    let diags = ws.diagnostics().remove(0).1;
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    let actions = ws.code_actions(&path, &diags);
+    let fix = actions
+        .iter()
+        .find(|a| a.kind == Some(lsp_types::CodeActionKind::QUICKFIX))
+        .expect("a quick fix");
+    assert_eq!(fix.diagnostics.as_ref().unwrap(), &diags);
+    let fixed = apply_edit(CHOICE, fix);
+    assert!(fixed.contains("once #"), "{fixed}");
+    ws.set_document(path, fixed);
+    assert!(ws.diagnostics().remove(0).1.is_empty());
+}
+
+#[test]
+fn the_same_scripts_always_get_the_same_ids() {
+    let (mut ws, path) = workspace_with(CHOICE);
+    let diags = ws.diagnostics().remove(0).1;
+    let a = apply_edit(CHOICE, &ws.code_actions(&path, &diags)[0]);
+    let b = apply_edit(CHOICE, &ws.code_actions(&path, &diags)[0]);
+    assert_eq!(a, b);
+}
+
+#[test]
+fn an_action_adds_ids_to_every_line_without_one() {
+    let (mut ws, path) = workspace();
+    let actions = ws.code_actions(&path, &[]);
+    assert_eq!(actions.len(), 1);
+    assert_eq!(
+        actions[0].kind.as_ref().unwrap().as_str(),
+        "source.assignIds"
+    );
+    let done = apply_edit(MAIN, &actions[0]);
+    assert!(done.contains("案内人「こんにちは」 #"), "{done}");
+    ws.set_document(path.clone(), done);
+    assert!(ws.code_actions(&path, &[]).is_empty());
+}
+
+#[test]
+fn nothing_is_offered_when_other_errors_remain() {
+    let (mut ws, path) = workspace_with("label start {\n  jump nowhere\n}\n");
+    let diags = ws.diagnostics().remove(0).1;
+    assert!(!diags.is_empty());
+    assert!(ws.code_actions(&path, &diags).is_empty());
+}
+
+const CALLS: &str = "\
+fn add(a: int, b: int) -> int {
+  return a + b
+}
+
+label start {
+  let x = add(1, 2)
+  let y: int = add(x, 3)
+  let a = 5
+  let z = add(a, add(4, 5))
+  @flow.wait(1.0)
+  end
+}
+";
+
+fn calls_workspace() -> (Workspace, PathBuf) {
+    let path = PathBuf::from("/virtual/calls.yomi");
+    let mut ws = Workspace::new(
+        Some(PathBuf::from("/virtual")),
+        crate::session::registry(),
+        Localizer::from_env(&crate::LOCALES, Some("en")),
+    );
+    ws.set_document(path.clone(), CALLS.to_string());
+    (ws, path)
+}
+
+#[test]
+fn signature_help_names_the_function_and_the_argument_being_written() {
+    let (mut ws, path) = calls_workspace();
+    // Just after `add(` on line 6 (0-based 5), then after the comma.
+    let at = |col| Position::new(5, col);
+    let first = ws.signature_help(&path, at(14)).unwrap();
+    assert_eq!(first.signatures[0].label, "fn add(a: int, b: int) -> int");
+    assert_eq!(first.active_parameter, Some(0));
+    assert_eq!(
+        ws.signature_help(&path, at(16)).unwrap().active_parameter,
+        Some(1)
+    );
+    // Nested call: the inner one answers.
+    let inner = ws.signature_help(&path, Position::new(8, 21)).unwrap();
+    assert_eq!(inner.active_parameter, Some(0));
+    let params = inner.signatures[0].parameters.as_ref().unwrap();
+    assert_eq!(params.len(), 2);
+    // A command.
+    let wait = ws.signature_help(&path, Position::new(9, 13)).unwrap();
+    assert!(
+        wait.signatures[0].label.starts_with("@flow.wait("),
+        "{wait:?}"
+    );
+    // Outside any call.
+    assert!(ws.signature_help(&path, Position::new(5, 5)).is_none());
+}
+
+#[test]
+fn inlay_hints_show_parameter_names_and_inferred_let_types() {
+    let (mut ws, path) = calls_workspace();
+    let hints = ws.inlay_hints(&path, 0, 20);
+    let labels: Vec<(u32, u32, String)> = hints
+        .iter()
+        .map(|h| {
+            let lsp_types::InlayHintLabel::String(s) = &h.label else {
+                panic!("文字列のラベル")
+            };
+            (h.position.line, h.position.character, s.clone())
+        })
+        .collect();
+    // `add(1, 2)`: both names. `add(x, 3)`: only `b:` for 3 is not hidden, `a:` is shown for x too (x != a).
+    assert!(labels.contains(&(5, 14, "a:".into())), "{labels:?}");
+    assert!(labels.contains(&(5, 17, "b:".into())), "{labels:?}");
+    // `add(a, add(4, 5))`: the argument named like the parameter has no hint.
+    assert!(!labels.iter().any(|l| l.0 == 8 && l.1 == 14), "{labels:?}");
+    // Types of `let` without a type.
+    assert!(labels.contains(&(5, 7, ": int".into())), "{labels:?}");
+    // `let y: int` has its type already.
+    assert!(
+        !labels.iter().any(|l| l.0 == 6 && l.2 == ": int"),
+        "{labels:?}"
+    );
+}
+
+const MULTI: &str = "\
+fn add(a: int, b: int) -> int {
+  return a + b
+}
+
+label start {
+  let x = add(
+    1,
+    add(2, 3) // comment (
+  )
+  let xs = [1, 2]
+  for v in xs {
+    let w = add(v, 1)
+  }
+  案内人「ええと(笑)」
+  end
+}
+";
+
+fn multi_workspace() -> (Workspace, PathBuf) {
+    let path = PathBuf::from("/virtual/multi.yomi");
+    let mut ws = Workspace::new(
+        Some(PathBuf::from("/virtual")),
+        crate::session::registry(),
+        Localizer::from_env(&crate::LOCALES, Some("en")),
+    );
+    ws.set_document(path.clone(), MULTI.to_string());
+    (ws, path)
+}
+
+#[test]
+fn calls_that_continue_on_the_next_lines_get_hints() {
+    let (mut ws, path) = multi_workspace();
+    let hints = ws.inlay_hints(&path, 0, 20);
+    let at: Vec<(u32, u32, String)> = hints
+        .iter()
+        .map(|h| {
+            let lsp_types::InlayHintLabel::String(s) = &h.label else {
+                panic!("文字列のラベル")
+            };
+            (h.position.line, h.position.character, s.clone())
+        })
+        .collect();
+    // `1` and the inner call are on their own lines.
+    assert!(at.contains(&(6, 4, "a:".into())), "{at:?}");
+    assert!(at.contains(&(7, 4, "b:".into())), "{at:?}");
+    assert!(at.contains(&(7, 8, "a:".into())), "{at:?}");
+    // The type of a `for` variable.
+    assert!(at.contains(&(10, 7, ": int".into())), "{at:?}");
+    // A bracket in a text line does not swallow the lines after it.
+    assert!(!at.iter().any(|h| h.0 >= 13), "{at:?}");
+}
+
+#[test]
+fn signature_help_works_on_a_line_inside_a_multi_line_call() {
+    let (mut ws, path) = multi_workspace();
+    // After the `,` of `1,` on the second line of the call: the second argument.
+    let help = ws.signature_help(&path, Position::new(6, 6)).unwrap();
+    assert_eq!(help.active_parameter, Some(1));
+    // After the call is closed, nothing.
+    assert!(ws.signature_help(&path, Position::new(9, 3)).is_none());
+}
+
+#[test]
+fn traits_appear_in_symbols_hover_completion_and_rename() {
+    let src = "\
+trait Describe {
+  fn name(self) -> str
+}
+
+struct Item {
+  title: str,
+}
+
+impl Describe for Item {
+  fn name(self) -> str {
+    return self.title
+  }
+}
+
+label start {
+  let it: Item = Item { title: \"剣\" }
+  ${Describe.name(it)}
+  end
+}
+";
+    let path = PathBuf::from("/virtual/main.yomi");
+    let mut ws = Workspace::new(
+        Some(PathBuf::from("/virtual")),
+        crate::session::registry(),
+        Localizer::from_env(&crate::LOCALES, Some("en")),
+    );
+    ws.set_document(path.clone(), src.to_string());
+    let tree = ws.document_symbols(&path);
+    let names: Vec<&str> = tree.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["Item", "Describe", "impl Describe for Item", "start"]
+    );
+    let methods = |i: usize| -> Vec<String> {
+        tree[i]
+            .children
+            .iter()
+            .flatten()
+            .map(|c| c.name.clone())
+            .collect()
+    };
+    assert_eq!(methods(1), ["name"]);
+    assert_eq!(methods(2), ["name"]);
+    let hover = ws.hover(&path, Position::new(0, 7)).expect("トレイトの上");
+    assert!(format!("{hover:?}").contains("trait Describe"));
+    // Completion after a value of a type with an `impl`, and after `Trait.`
+    let labels = |items: Vec<CompletionItem>| -> Vec<String> {
+        items.into_iter().map(|i| i.label).collect()
+    };
+    ws.set_document(
+        path.clone(),
+        format!("{src}label more {{\n  let x: Item = Item {{ title: \"盾\" }}\n  ${{x."),
+    );
+    let items = labels(ws.completion(&path, Position::new(21, 6)));
+    assert!(
+        items.contains(&"name".to_string()) && items.contains(&"title".to_string()),
+        "{items:?}"
+    );
+    ws.set_document(path.clone(), format!("{src}label more {{\n  ${{Describe."));
+    let items = labels(ws.completion(&path, Position::new(20, 13)));
+    assert!(items.contains(&"name".to_string()), "{items:?}");
+    // Renaming the trait's method also renames the method of the `impl` and `Trait.method(…)`
+    ws.set_document(path.clone(), src.to_string());
+    let edit = ws.rename(&path, Position::new(1, 6), "label_text").unwrap();
+    let mut lines: Vec<u32> = edit
+        .changes
+        .iter()
+        .flat_map(|c| c.values())
+        .flatten()
+        .map(|e| e.range.start.line)
+        .collect();
+    lines.sort();
+    assert_eq!(lines, [1, 9, 16]);
+    assert!(
+        ws.prepare_rename(&path, Position::new(8, 1)).is_none(),
+        "impl は名前でない"
+    );
 }

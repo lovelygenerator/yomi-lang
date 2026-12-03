@@ -60,6 +60,23 @@ pub fn registry_for(loc: &Localizer, decls: Option<&Path>) -> Result<Registry, S
 
 /// Reads a declaration file into a registry. On failure, returns a line to write to standard error.
 pub fn read_decls(loc: &Localizer, path: &Path) -> Result<Registry, String> {
+    let (shown, source) = read_decls_source(loc, path)?;
+    Registry::from_decls(&source).map_err(|e| error_line(loc, &shown, &decl_error_message(loc, &e)))
+}
+
+/// The CLI's registry, with the declarations of a declaration file added (`Registry::add_decls`) so that scripts using the
+/// host's commands can run. On failure, returns a line to write to standard error.
+pub fn runnable_registry_for(loc: &Localizer, decls: Option<&Path>) -> Result<Registry, String> {
+    let mut reg = registry();
+    if let Some(path) = decls {
+        let (shown, source) = read_decls_source(loc, path)?;
+        reg.add_decls(&source)
+            .map_err(|e| error_line(loc, &shown, &decl_error_message(loc, &e)))?;
+    }
+    Ok(reg)
+}
+
+fn read_decls_source(loc: &Localizer, path: &Path) -> Result<(String, String), String> {
     let shown = path.display().to_string();
     let source = std::fs::read_to_string(path).map_err(|e| {
         let mut args = FluentArgs::new();
@@ -67,7 +84,7 @@ pub fn read_decls(loc: &Localizer, path: &Path) -> Result<Registry, String> {
         args.set("reason", e.to_string());
         error_line(loc, &shown, &loc.fmt("run-read-error", Some(&args)))
     })?;
-    Registry::from_decls(&source).map_err(|e| error_line(loc, &shown, &decl_error_message(loc, &e)))
+    Ok((shown, source))
 }
 
 /// `yomi check <script> [--decls <file>]`. Writes diagnostics to standard error and counts to standard output. 1 if there

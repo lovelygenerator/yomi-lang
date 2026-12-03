@@ -33,16 +33,23 @@ fn release_freezes_when_every_check_passes_and_dry_run_writes_nothing() {
 }
 
 #[test]
-fn release_stops_without_writing_on_missing_ids_or_formatting() {
+fn release_requires_ids_only_with_the_option_and_stops_on_formatting() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("main.yomi"),
         "label start {\n    one\n    end\n}\n",
     )
     .unwrap();
-    let out = yomi(dir.path(), &["release"]);
+    let out = yomi(dir.path(), &["release", "--require-ids"]);
     assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("no stable ID"));
     assert!(!dir.path().join("schema").exists());
+    // Without the option, lines without an ID are only reported
+    let out = yomi(dir.path(), &["release"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("no stable ID"));
+    assert!(dir.path().join("schema/v1.yomi").exists());
+    std::fs::remove_dir_all(dir.path().join("schema")).unwrap();
     std::fs::write(
         dir.path().join("main.yomi"),
         "label start {\n  one #a1\n  end\n}\n",

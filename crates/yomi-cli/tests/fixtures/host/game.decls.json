@@ -1,0 +1,17 @@
+{
+  "format": "yomi-decls",
+  "version": 2,
+  "packages": [ { "name": "game", "version": 1, "depends": [] } ],
+  "commands": [
+    { "name": "game.give", "kind": "effect", "package": "game", "params": [ { "type": "str" } ], "returns": null },
+    { "name": "game.gold", "kind": "query", "package": "game", "params": [], "returns": "int" },
+    { "name": "game.say", "kind": "stop", "params": [ { "type": "str" } ], "returns": null },
+    { "name": "game.ask", "kind": "stop", "params": [ { "type": "str" } ], "returns": "bool" },
+    { "name": "game.mood", "kind": "stop", "params": [], "returns": "game.Mood" },
+    { "name": "game.name", "kind": "stop", "params": [], "returns": "str" }
+  ],
+  "variables": [ { "name": "game.level", "type": "int", "kind": "save", "default": 3 } ],
+  "types": [ { "name": "game.Mood", "kind": "enum",
+               "variants": [ { "name": "Happy", "fields": [] }, { "name": "Angry", "fields": [] } ] } ],
+  "sugar": { "plain": "game.say" }
+}

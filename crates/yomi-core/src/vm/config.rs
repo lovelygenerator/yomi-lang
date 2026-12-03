@@ -24,8 +24,9 @@ pub enum LoadPolicy {
 #[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct VmConfig {
-    /// The number of instructions one `run` can execute. `None` means no limit.
-    pub max_steps_per_run: Option<u64>,
+    /// The cost (amount of work) one `run` can do: 1 per instruction, plus amounts that grow with the size of the values
+    /// an operation goes through (`spec/host/01-execution.md`, 1.9). `None` means no limit.
+    pub max_cost_per_run: Option<u64>,
     /// The maximum depth of calls in scripts. Label `call`s (call stack frames) and `fn` calls (including recursion) are
     /// counted together. Trying to go beyond this is a runtime error (`CallDepthExceeded`).
     pub max_call_depth: u32,
@@ -65,7 +66,7 @@ pub struct VmConfig {
 impl Default for VmConfig {
     fn default() -> Self {
         Self {
-            max_steps_per_run: Some(50_000_000),
+            max_cost_per_run: Some(50_000_000),
             max_call_depth: 256,
             start: "start".to_string(),
             max_value_bytes: 16 * 1024 * 1024,
@@ -145,9 +146,9 @@ impl VmConfig {
         self
     }
 
-    /// Sets the maximum number of instructions in one `run`.
-    pub fn max_steps_per_run(mut self, steps: Option<u64>) -> Self {
-        self.max_steps_per_run = steps;
+    /// Sets the maximum cost of one `run`.
+    pub fn max_cost_per_run(mut self, cost: Option<u64>) -> Self {
+        self.max_cost_per_run = cost;
         self
     }
 }

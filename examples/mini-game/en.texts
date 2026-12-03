@@ -7,6 +7,7 @@ identity:chara.受付	Guild Clerk
 ending.finish#nt2857	-- Ending ${1}/04 --
 ending.finish#9pnseb	Gold: ${1} (best: ${2})
 ending.finish#5o06kx	${1}
+ending.finish#q_done	Quests done: ${1}/${2} (rewards received: ${3})
 ending.finish#d98jle	Endings seen: ${1}
 ending.sealed#3albcf	When I raised the amulet, blue light poured out of the shrine.
 ending.sealed#z5ltr4	"We sealed it...! I'm glad we came prepared."
@@ -52,6 +53,7 @@ main.square#archery	"Go to the archery range"
 main.square#elder	"Greet the village elder"
 main.square#fishing	"Fish at the pond"
 main.square#83j1e2	"Head for the forest"
+main.square#board	"Check the quests at the guild"
 main.square#t9z0ys	"A big one! Let's have it for dinner."
 main.greet_elder#e92s4l	"Ah, ${1} and Rion. A fine team."
 main.greet_elder#hfw81l	"Yes, I'm counting on my partner."
@@ -74,3 +76,10 @@ shop.store#jgelwf	"Now we can handle a few scrapes."
 shop.store#zwvrj0	"With these, even a long road is no worry."
 shop.store#8olq3g	"A ward amulet. We can use it to seal the shrine."
 shop.store#s86r5x	"Aww, just looking?"
+quest.accept#q_accept	"Here are ${1} quests for you. I'll pay the rewards when they're done."
+quest.accept#q_title	- ${1}
+quest.board#q_board	"Here is how your quests are going."
+quest.board#q_line	${1}
+quest.board#q_paid	"The reward for '${1}': ${2} gold."
+quest.board#q_nothing	"There are no rewards to hand over right now."
+shop.buy#notsold	"Sorry, we don't carry ${1}."

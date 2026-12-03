@@ -7,6 +7,10 @@ Guild Clerk"Please write your name on the quest roster."
 [input] Your name?（文字列。6 文字まで。Enter で既定値: ゆうと）
 [input] みなと, is that right?（y/n。Enter で「はい」）
 Rion"みなと... there. Let's go!"
+Guild Clerk"Here are 3 quests for you. I'll pay the rewards when they're done."
+- 護符を手に入れる
+- 練習場の景品を 2 つ集める
+- 長老に挨拶する
 [audio] bgm = village_evening 音量 1（フェード 1.5 秒）
 [image] hide bg（フェード 0.5 秒）
 [image] show bg = village_square (0, 0)（フェード 1 秒）
@@ -17,6 +21,7 @@ Rion looks a little uneasy. (Trust 0)
 3: "Greet the village elder"
 4: "Fish at the pond"
 5: "Head for the forest"
+6: "Check the quests at the guild"
 Shopkeeper"Welcome! Here's what we have today."
 回復薬　　　 400 gold
 携帯食　　　 250 gold
@@ -35,6 +40,7 @@ Rion looks a little uneasy. (Trust 1)
 3: "Greet the village elder"
 4: "Fish at the pond"
 5: "Head for the forest"
+6: "Check the quests at the guild"
 Shopkeeper"Welcome! Here's what we have today."
 回復薬　　　 400 gold
 携帯食　　　 250 gold
@@ -53,6 +59,7 @@ Rion looks as usual. (Trust 3)
 3: "Greet the village elder"
 4: "Fish at the pond"
 5: "Head for the forest"
+6: "Check the quests at the guild"
 [audio] se coin（効果音）
 Shopkeeper"Thank you! One 釣り竿, 300 gold."
 Rion"A big one! Let's have it for dinner."
@@ -62,6 +69,7 @@ Rion looks as usual. (Trust 5)
 2: "Go to the archery range"
 3: "Greet the village elder"
 4: "Head for the forest"
+5: "Check the quests at the guild"
 Shopkeeper"Welcome! Here's what we have today."
 回復薬　　　 400 gold
 携帯食　　　 250 gold
@@ -76,6 +84,7 @@ Rion looks as usual. (Trust 5)
 2: "Go to the archery range"
 3: "Greet the village elder"
 4: "Head for the forest"
+5: "Check the quests at the guild"
 [image] show elder = elder_house (0.2, 0.5)（フェード 0.5 秒）
 Village Elder"Ah, みなと and Rion. A fine team."
 Rion"Yes, I'm counting on my partner."
@@ -100,5 +109,6 @@ Gold:   250 (best: 250)
 回復薬　　　× 1
 携帯食　　　× 1
 釣り竿　　　× 1
+Quests done: 1/3 (rewards received: 0)
 Endings seen: 帰り道
 （おわり）

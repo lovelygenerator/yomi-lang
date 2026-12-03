@@ -289,15 +289,15 @@ fn load_without_position_reruns_that_let_from_label_start() {
 }
 
 #[test]
-fn save_version_is_12() {
+fn save_version_is_15() {
     let reg = registry();
     let prog = compile_ok(BASIC, &reg);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let mut bytes = vm.save().unwrap();
-    assert_eq!(&bytes[4..8], &12u32.to_le_bytes());
-    // Version 11 is not read
-    bytes[4..8].copy_from_slice(&11u32.to_le_bytes());
+    assert_eq!(&bytes[4..8], &15u32.to_le_bytes());
+    // Version 14 is not read
+    bytes[4..8].copy_from_slice(&14u32.to_le_bytes());
     let e = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap_err();
     assert_eq!(e.kind.code(), "unsupported_version");
 }

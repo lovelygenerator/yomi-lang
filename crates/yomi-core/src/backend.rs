@@ -13,6 +13,7 @@
 
 use crate::ir::Body;
 
+mod last_use;
 pub(crate) mod register;
 
 /// Turns an IR body (a label or `fn`) into code that the VM runs.

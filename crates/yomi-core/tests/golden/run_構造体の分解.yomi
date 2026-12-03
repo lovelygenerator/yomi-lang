@@ -1,0 +1,14 @@
+struct Quest { title: str, reward: int, done: bool }
+
+fn summary(q: Quest) -> str {
+  let { title, reward as gold } = q
+  return "${title}（${gold} G）"
+}
+
+label start {
+  let q = Quest { title: "薬草集め", reward: 30, done: false }
+  let Quest { done } = q
+  let { title, } = q
+  ${summary(q)} ${done} ${title}
+  end
+}

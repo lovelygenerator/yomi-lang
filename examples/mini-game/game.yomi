@@ -3,15 +3,8 @@ import std::audio
 import std::flow
 import chara
 
-// まだ倒れていない的のうち、いちばん先頭のもの
-fn first_left(prizes: list<chara.Prize>) -> Option<chara.Prize> {
-    for p in prizes {
-        if p.hp > 0 {
-            return Some(p)
-        }
-    }
-    return None
-}
+// 射てる矢の数
+const SHOTS = 3
 
 // 3 本射って、倒した的の景品の名前を返す
 label archery() -> list<str> {
@@ -19,13 +12,14 @@ label archery() -> list<str> {
     prizes.push(chara.Prize { name: "木の盾", hp: 10 })
     prizes.push(chara.Prize { name: "銀の指輪", hp: 16 })
     let won: list<str> = []
-    let shots = 3
+    let shots = SHOTS
     // 相棒の助言（信頼度）が多いほど、ねらいが正確になる
     let aim = chara.trust / 3
     店主「矢は 3 本。的を倒したら、景品はお客さんのものだ」 #t4oio5
     相棒「落ち着いて、よく狙って！」 #iq2fwr
     while shots > 0 && won.len() < 2 {
-        match first_left(prizes) {
+        // まだ倒れていない的のうち、いちばん先頭のもの
+        match chara.find_first(prizes, |p| p.hp > 0) {
             Some(p) => {
                 ${p.name}の的が、いちばん近い。 #9rapne
             }
@@ -44,11 +38,12 @@ label archery() -> list<str> {
         @audio.se("arrow")
         prizes[target].hp -= dmg
         ${dmg} ダメージ！（出目 ${roll}、残り ${shots} 本） #13pghs
-        if prizes[target].hp <= 0 {
-            店主「おっ、${prizes[target].name}の的が倒れた！」 #45jqrw
-            won.push(prizes[target].name)
+        let { name, hp } = prizes[target]
+        if hp <= 0 {
+            店主「おっ、${name}の的が倒れた！」 #45jqrw
+            won.push(name)
         } else {
-            店主「惜しい！　${prizes[target].name}の的は、あと ${prizes[target].hp} だ」 #3ry93q
+            店主「惜しい！　${name}の的は、あと ${hp} だ」 #3ry93q
         }
         @flow.wait(0.5) #44avl3
     }

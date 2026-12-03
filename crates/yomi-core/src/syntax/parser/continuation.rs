@@ -1,6 +1,7 @@
 //! Statements whose expressions continue over several physical lines (an open bracket at the end of a line).
 
 use super::*;
+use crate::syntax::ast::{Src, SrcLines};
 
 /// The most continuation lines after the first line.
 const MAX_CONTINUATION_LINES: usize = 256;
@@ -11,6 +12,8 @@ pub(super) struct Joined {
     pub segs: Vec<Seg>,
     /// The comments of the physical lines (dropped from `text`), in order.
     pub comments: Vec<Cmt>,
+    /// The blocks read line by line, by the position of their mark in `text`.
+    pub blocks: Vec<(usize, VBlock)>,
 }
 
 /// A comment inside a statement over several lines.
@@ -24,11 +27,26 @@ pub(super) struct Cmt {
 /// Whether the first line of a block statement: its `{` at the outermost level opens the block, not a literal.
 pub(super) fn is_block_header(t: &str) -> bool {
     let word = first_word(t);
-    word == "else" || starts_block(word)
+    word == "else" || starts_block(word) || is_let_else_header(t)
+}
+
+/// Whether the line is `let pattern = expr else {` (the `{` at the end opens the `else` block).
+pub(super) fn is_let_else_header(t: &str) -> bool {
+    if first_word(t) != "let" {
+        return false;
+    }
+    let Some(head) = strip_comment(t).trim_end().strip_suffix('{') else {
+        return false;
+    };
+    head.trim_end().strip_suffix("else").is_some_and(|r| {
+        !r.chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
 }
 
 /// Whether a line is classified as a statement line (②③ of 2.1), so that its brackets are counted.
-fn is_statement_line(t: &str) -> bool {
+pub(super) fn is_statement_line(t: &str) -> bool {
     if t.starts_with('@') {
         return true;
     }
@@ -62,12 +80,30 @@ fn has_assignment(s: &str) -> bool {
 
 /// Counts the brackets of `text[from..to]` into `open` (the unclosed ones, with byte positions). Strings (including the
 /// `${ }` in them) and comments are skipped. With `header`, a `{` while nothing is open (and the `{` of `.each {`) opens a
-/// block and is not counted.
+/// block and is not counted; with `all`, every bracket is counted.
+///
+/// A `{` that opens a value block (after `if`, `if let … =`, `else` or `=>`) is kept as `b`, the `{` of a `match`
+/// expression as `m`, and other ones as `{`.
 fn count_brackets(text: &str, from: usize, to: usize, header: bool, open: &mut Vec<(char, usize)>) {
+    count(text, from, to, header, false, open);
+}
+
+fn count(
+    text: &str,
+    from: usize,
+    to: usize,
+    header: bool,
+    all: bool,
+    open: &mut Vec<(char, usize)>,
+) {
     let mut in_str = false;
     let mut esc = false;
     // The number of open brackets outside each `${` that is open inside a string
     let mut interps: Vec<usize> = Vec::new();
+    // A pending `if`/`else` (`b`) or `match` (`m`): its depth, kind, and whether the `=` of `if let` is still to come
+    let mut pend: Option<(usize, char, bool)> = None;
+    // The depth of a `=>` right before (only whitespace after it so far)
+    let mut arrow: Option<usize> = None;
     let b = text.as_bytes();
     let mut i = from;
     while i < to {
@@ -85,36 +121,123 @@ fn count_brackets(text: &str, from: usize, to: usize, header: bool, open: &mut V
                 in_str = false;
                 i += 1;
             }
-        } else {
-            match c {
-                b'"' => in_str = true,
-                b'/' if b.get(i + 1) == Some(&b'/') => return,
-                b'(' | b'[' => open.push((c as char, i)),
-                b'{' => {
-                    let each = text[..i].trim_end().ends_with(".each");
-                    if !(open.is_empty() && (header || each)) {
-                        open.push(('{', i));
-                    }
-                }
-                b')' | b']' | b'}' => {
-                    let want = match c {
-                        b')' => '(',
-                        b']' => '[',
-                        _ => '{',
-                    };
-                    if open.last().is_some_and(|(o, _)| *o == want) {
-                        open.pop();
-                        if c == b'}' && interps.last() == Some(&open.len()) {
-                            interps.pop();
-                            in_str = true;
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == b'_' || c >= 0x80 {
+            let prev_word =
+                i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_' || b[i - 1] >= 0x80);
+            let mut end = i;
+            while end < to && (b[end].is_ascii_alphanumeric() || b[end] == b'_' || b[end] >= 0x80) {
+                end += 1;
+            }
+            if !prev_word {
+                let depth = open.len();
+                match &text[i..end] {
+                    "if" | "else" => pend = Some((depth, 'b', false)),
+                    "match" => pend = Some((depth, 'm', false)),
+                    "let" => {
+                        if let Some((d, 'b', false)) = pend
+                            && d == depth
+                        {
+                            pend = Some((d, 'b', true));
                         }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
+            arrow = None;
+            i = end;
+            continue;
+        }
+        match c {
+            b' ' | b'\t' => {}
+            b'"' => {
+                in_str = true;
+                arrow = None;
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => return,
+            b'=' if b.get(i + 1) == Some(&b'>') => {
+                pend = None;
+                arrow = Some(open.len());
+                i += 2;
+                continue;
+            }
+            b'=' => {
+                let compare = matches!(b.get(i + 1), Some(b'='))
+                    || (i > 0 && matches!(b[i - 1], b'=' | b'!' | b'<' | b'>'));
+                if !compare
+                    && let Some((d, k, true)) = pend
+                    && d == open.len()
+                {
+                    pend = Some((d, k, false));
+                }
+                arrow = None;
+            }
+            b'(' | b'[' => {
+                open.push((c as char, i));
+                arrow = None;
+            }
+            b'{' => {
+                let depth = open.len();
+                let kind = if arrow == Some(depth) {
+                    'b'
+                } else {
+                    match pend {
+                        Some((d, k, false)) if d == depth => k,
+                        _ => '{',
+                    }
+                };
+                pend = None;
+                arrow = None;
+                let each = text[..i].trim_end().ends_with(".each");
+                if all || !(open.is_empty() && (header || each)) {
+                    open.push((kind, i));
+                }
+            }
+            b')' | b']' | b'}' => {
+                arrow = None;
+                let want = match c {
+                    b')' => '(',
+                    b']' => '[',
+                    _ => '{',
+                };
+                if open
+                    .last()
+                    .is_some_and(|(o, _)| *o == want || (want == '{' && matches!(o, 'b' | 'm')))
+                {
+                    open.pop();
+                    if c == b'}' && interps.last() == Some(&open.len()) {
+                        interps.pop();
+                        in_str = true;
+                    }
+                }
+            }
+            _ => arrow = None,
         }
         i += 1;
     }
+}
+
+/// Where the lines of a value block end: the line of its last item (`None` if it has none) and the line of its `}`.
+/// `from` is the line after the `{`.
+fn scan_block(lines: &[&str], from: usize) -> Option<(Option<usize>, usize)> {
+    let mut stack = Vec::new();
+    let mut last = None;
+    for (j, raw) in lines.iter().enumerate().skip(from) {
+        let t = raw.trim_start_matches([' ', '\t']);
+        if t.is_empty() || t.starts_with("//") {
+            continue;
+        }
+        if stack.is_empty() {
+            if t.starts_with('}') {
+                return Some((last, j));
+            }
+            last = Some(j);
+        }
+        count(t, 0, t.len(), false, true, &mut stack);
+    }
+    None
 }
 
 impl<'a> Parser<'a> {
@@ -129,7 +252,7 @@ impl<'a> Parser<'a> {
         start: usize,
     ) -> PResult<Option<Joined>> {
         let t = &raw[off..];
-        if !self.join_lines || !is_statement_line(t) {
+        if !(is_statement_line(t) || super::decl::is_const_decl(t)) {
             return Ok(None);
         }
         let mut open = Vec::new();
@@ -146,7 +269,7 @@ impl<'a> Parser<'a> {
         off: usize,
     ) -> PResult<Option<Joined>> {
         let t = &raw[off..];
-        if !self.join_lines || !t.starts_with('「') {
+        if !t.starts_with('「') {
             return Ok(None);
         }
         let mut depth = 0u32;
@@ -185,6 +308,19 @@ impl<'a> Parser<'a> {
         self.join_lines(raw, no, open, true)
     }
 
+    /// Like [`Parser::join_statement`] for a line that is read as an expression (the value of a value block, an arm of a
+    /// `match` expression): every bracket is counted.
+    pub(super) fn join_expr(
+        &mut self,
+        raw: &'a str,
+        no: u32,
+        off: usize,
+    ) -> PResult<Option<Joined>> {
+        let mut open = Vec::new();
+        count_brackets(raw, off, raw.len(), false, &mut open);
+        self.join_lines(raw, no, open, false)
+    }
+
     fn join_lines(
         &mut self,
         raw: &'a str,
@@ -211,6 +347,9 @@ impl<'a> Parser<'a> {
             line: no,
             col_base: 0,
         }];
+        let mut blocks = Vec::new();
+        // The first error inside a block read line by line (the statement is still read to its end)
+        let mut failed = None;
         let first = Line::new(raw, no);
         let unclosed = |at: usize| {
             err(
@@ -220,7 +359,44 @@ impl<'a> Parser<'a> {
             )
         };
         let mut used = 0;
-        while !open.is_empty() {
+        loop {
+            // A value block or the arms of a `match` whose `{` ends the line are read line by line
+            while let Some(&(kind @ ('b' | 'm'), at)) = open.last()
+                && text[at + 1..].trim().is_empty()
+            {
+                let pos = Line::joined(&text, no, segs.clone()).pos(at);
+                open.pop();
+                let (block, close) = self.read_block_lines(kind == 'm', pos)?;
+                text.truncate(at);
+                text.push(BLOCK_MARK);
+                match block {
+                    Ok(b) => blocks.push((at, b)),
+                    Err(e) => {
+                        failed.get_or_insert(e);
+                    }
+                }
+                let tail = &close.raw[close.off..];
+                let body = strip_comment(tail).trim_end();
+                let rest = &tail[strip_comment(tail).len()..];
+                if !rest.is_empty() {
+                    comments.push(Cmt {
+                        line: close.no,
+                        text: rest.trim_end().to_string(),
+                        only: false,
+                    });
+                }
+                segs.push(Seg {
+                    start: text.len(),
+                    line: close.no,
+                    col_base: close.raw[..close.off].chars().count() as u32,
+                });
+                let at = text.len();
+                text.push_str(body);
+                count_brackets(&text, at, text.len(), header, &mut open);
+            }
+            if open.is_empty() {
+                break;
+            }
             if self.i >= self.lines.len() || used >= MAX_CONTINUATION_LINES {
                 return unclosed(first_open.1);
             }
@@ -259,10 +435,209 @@ impl<'a> Parser<'a> {
             text.push_str(body);
             count_brackets(&text, at, text.len(), header, &mut open);
         }
+        if let Some(e) = failed {
+            return Err(e);
+        }
         Ok(Some(Joined {
             text,
             segs,
             comments,
+            blocks,
         }))
+    }
+
+    /// Reads, line by line, a value block (`arms` false) or the arms of a `match` expression whose `{` (at `open`) ended the
+    /// line before. Returns them and the line of the closing `}`.
+    /// The outer error is for a block that does not end; the inner one for an error in a block that ends.
+    fn read_block_lines(&mut self, arms: bool, open: Pos) -> PResult<(PResult<VBlock>, Close<'a>)> {
+        if self.depth >= MAX_BLOCK_DEPTH {
+            self.i = self.lines.len();
+            self.aborted = true;
+            return err(
+                DiagCode::BlockTooDeep,
+                vec![("limit", DiagArg::Int(i64::from(MAX_BLOCK_DEPTH)))],
+                open,
+            );
+        }
+        self.depth += 1;
+        let r = if arms {
+            self.arm_lines(open)
+        } else {
+            self.value_block_lines(open)
+        };
+        self.depth -= 1;
+        r
+    }
+
+    fn value_block_lines(&mut self, open: Pos) -> PResult<(PResult<VBlock>, Close<'a>)> {
+        let start = self.i;
+        let Some((last, close)) = scan_block(&self.lines, self.i) else {
+            self.i = self.lines.len();
+            return err(DiagCode::UnterminatedBlock, vec![], open);
+        };
+        let closed = |p: &mut Self| {
+            p.i = close + 1;
+            let raw = p.lines[close];
+            Close {
+                raw,
+                no: close as u32 + 1,
+                off: indent_len(raw) + 1,
+            }
+        };
+        let Some(last) = last else {
+            let c = closed(self);
+            return Ok((err(DiagCode::ValueBlockWithoutValue, vec![], open), c));
+        };
+        let mut stmts = Vec::new();
+        while self.i < last {
+            let raw = self.lines[self.i];
+            let no = self.i as u32 + 1;
+            self.i += 1;
+            let off = indent_len(raw);
+            let t = &raw[off..];
+            if t.is_empty() || t.starts_with("//") {
+                continue;
+            }
+            let joined = match self.join_statement(raw, no, off, off) {
+                Ok(j) => j,
+                Err(e) => {
+                    self.push(e);
+                    continue;
+                }
+            };
+            let end = self.lines[self.i - 1];
+            let line = match &joined {
+                Some(j) => Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks),
+                None => Line::new(raw, no),
+            };
+            match self.parse_stmt(&line, off) {
+                Ok(Some(s)) => stmts.push(s),
+                Ok(None) => {}
+                Err(e) => {
+                    if starts_block(first_word(t)) && opens_block(end) {
+                        self.skip_block();
+                    }
+                    self.push(e);
+                }
+            }
+        }
+        if self.i != last {
+            let c = closed(self);
+            return Ok((err(DiagCode::ValueBlockWithoutValue, vec![], open), c));
+        }
+        let raw = self.lines[last];
+        let no = last as u32 + 1;
+        self.i = last + 1;
+        let off = indent_len(raw);
+        let t = &raw[off..];
+        let word = first_word(t);
+        if !matches!(word, "let" | "if" | "match") && is_statement_line(t) {
+            let c = closed(self);
+            return Ok((
+                err(
+                    DiagCode::ValueBlockWithoutValue,
+                    vec![],
+                    Line::new(raw, no).pos(off),
+                ),
+                c,
+            ));
+        }
+        let joined = match self.join_expr(raw, no, off) {
+            Ok(j) => j,
+            Err(e) => {
+                let c = closed(self);
+                return Ok((Err(e), c));
+            }
+        };
+        let line = match &joined {
+            Some(j) => Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks),
+            None => Line::new(raw, no),
+        };
+        let mut ep = ExprParser::new(&line, off);
+        let item = ep
+            .block_items(open)
+            .and_then(|b| ep.expect_end().map(|()| b));
+        let stray = self.i;
+        let c = closed(self);
+        let mut b = match item {
+            Ok(b) => b,
+            Err(e) => return Ok((Err(e), c)),
+        };
+        if stray != close {
+            let raw = self.lines[stray];
+            let off = indent_len(raw);
+            let e = unexpected(
+                first_word(&raw[off..]),
+                Line::new(raw, stray as u32 + 1).pos(off),
+            );
+            return Ok((e, c));
+        }
+        let lets = stmts.len();
+        stmts.append(&mut b.stmts);
+        b.stmts = stmts;
+        b.pos = open;
+        b.src = Src(Some(SrcLines {
+            start,
+            last,
+            close,
+            lets,
+        }));
+        Ok((Ok(VBlock::Block(b)), c))
+    }
+
+    fn arm_lines(&mut self, open: Pos) -> PResult<(PResult<VBlock>, Close<'a>)> {
+        let start = self.i;
+        let mut arms = Vec::new();
+        while self.i < self.lines.len() {
+            let raw = self.lines[self.i];
+            let no = self.i as u32 + 1;
+            self.i += 1;
+            let off = indent_len(raw);
+            let t = &raw[off..];
+            if t.is_empty() || t.starts_with("//") {
+                continue;
+            }
+            if t.starts_with('}') {
+                let lines = SrcLines {
+                    start,
+                    last: start,
+                    close: self.i - 1,
+                    lets: 0,
+                };
+                return Ok((
+                    Ok(VBlock::Arms(arms, lines)),
+                    Close {
+                        raw,
+                        no,
+                        off: off + 1,
+                    },
+                ));
+            }
+            let joined = match self.join_expr(raw, no, off) {
+                Ok(j) => j,
+                Err(e) => {
+                    self.push(e);
+                    continue;
+                }
+            };
+            let line = match &joined {
+                Some(j) => Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks),
+                None => Line::new(raw, no),
+            };
+            let mut ep = ExprParser::new(&line, off);
+            match ep.arms_to_end() {
+                Ok(mut a) => arms.append(&mut a),
+                Err(e) => self.push(e),
+            }
+        }
+        if !self.aborted {
+            self.push(PErr {
+                code: DiagCode::UnterminatedBlock,
+                args: vec![],
+                pos: open,
+            });
+        }
+        self.aborted = true;
+        err(DiagCode::UnterminatedBlock, vec![], open)
     }
 }

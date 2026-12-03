@@ -1,6 +1,6 @@
 //! `yomi lsp` (a Language Server that talks over standard input and output).
 //!
-//! Diagnostics, completion, definition, references, hover, formatting. Scripts are analyzed as one unit: all `.yomi` under the
+//! Diagnostics, completion, definition, references, hover, signature help, inlay hints, formatting. Scripts are analyzed as one unit: all `.yomi` under the
 //! workspace root (module names follow the same rules as `yomi run`). Synchronization is full text.
 
 mod text;
@@ -77,6 +77,23 @@ fn handle_request(ws: &mut Workspace, method: &str, params: Value) -> Result<Val
             let p: DocumentSymbolParams = serde_json::from_value(params).map_err(bad)?;
             let path = path_of(&p.text_document.uri)?;
             serde_json::to_value(ws.document_symbols(&path)).map_err(bad)
+        }
+        "textDocument/codeAction" => {
+            let p: lsp_types::CodeActionParams = serde_json::from_value(params).map_err(bad)?;
+            let path = path_of(&p.text_document.uri)?;
+            serde_json::to_value(ws.code_actions(&path, &p.context.diagnostics)).map_err(bad)
+        }
+        "textDocument/signatureHelp" => {
+            let p: lsp_types::SignatureHelpParams = serde_json::from_value(params).map_err(bad)?;
+            let at = p.text_document_position_params;
+            let path = path_of(&at.text_document.uri)?;
+            serde_json::to_value(ws.signature_help(&path, at.position)).map_err(bad)
+        }
+        "textDocument/inlayHint" => {
+            let p: lsp_types::InlayHintParams = serde_json::from_value(params).map_err(bad)?;
+            let path = path_of(&p.text_document.uri)?;
+            serde_json::to_value(ws.inlay_hints(&path, p.range.start.line, p.range.end.line))
+                .map_err(bad)
         }
         "textDocument/formatting" => {
             let p: lsp_types::DocumentFormattingParams =
@@ -165,12 +182,26 @@ fn capabilities() -> Value {
             trigger_characters: Some(vec![".".into(), "@".into()]),
             ..CompletionOptions::default()
         }),
+        signature_help_provider: Some(lsp_types::SignatureHelpOptions {
+            trigger_characters: Some(vec!["(".into(), ",".into()]),
+            ..Default::default()
+        }),
+        inlay_hint_provider: Some(OneOf::Left(true)),
         hover_provider: Some(HoverProviderCapability::Simple(true)),
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
         document_highlight_provider: Some(OneOf::Left(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
         document_formatting_provider: Some(OneOf::Left(true)),
+        code_action_provider: Some(lsp_types::CodeActionProviderCapability::Options(
+            lsp_types::CodeActionOptions {
+                code_action_kinds: Some(vec![
+                    lsp_types::CodeActionKind::QUICKFIX,
+                    lsp_types::CodeActionKind::new(workspace::ASSIGN_IDS_KIND),
+                ]),
+                ..Default::default()
+            },
+        )),
         workspace_symbol_provider: Some(OneOf::Left(true)),
         rename_provider: Some(OneOf::Right(RenameOptions {
             prepare_provider: Some(true),

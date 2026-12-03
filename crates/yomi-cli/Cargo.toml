@@ -23,12 +23,13 @@ default = ["mcp", "lsp"]
 # `yomi mcp`（MCP サーバー）。切ると rmcp・tokio などの依存が入らない
 # `yomi lsp`（Language Server。標準入出力で話す）
 lsp = ["dep:lsp-server", "dep:lsp-types"]
-mcp = ["dep:rmcp", "dep:schemars", "dep:serde", "dep:tokio", "dep:tempfile", "dep:job-limits", "lingokit/rmcp"]
+mcp = ["dep:rmcp", "dep:schemars", "dep:serde", "dep:tokio", "dep:tempfile", "dep:job-limits", "dep:base64", "lingokit/rmcp"]
 
 [dependencies]
 serde_json = "1"
 yomi-core.workspace = true
 yomi-std.workspace = true
+yomi-sketch.workspace = true
 clap = { version = "4", features = ["derive"] }
 notify = "9"
 lingokit = { version = "0.1", features = ["clap"] }
@@ -39,6 +40,7 @@ schemars = { version = "1", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 tempfile = { version = "3", optional = true }
 job-limits = { version = "0.1", features = ["tokio"], optional = true }
+base64 = { version = "0.23", optional = true }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "io-util", "process", "time"], optional = true }
 
 [build-dependencies]

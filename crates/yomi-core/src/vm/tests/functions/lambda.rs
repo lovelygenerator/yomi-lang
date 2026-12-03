@@ -475,3 +475,234 @@ fn lambda_literals_written_in_higher_order_methods_keep_their_meaning() {
     let t = texts("label start {\n  let xs = [9223372036854775807]\n  ${xs.map(|x| x + 1)}\n}\n");
     assert_eq!(t, ["<integer_overflow>"]);
 }
+
+/// The same body with every parameter annotated (so no chain is fused) and without annotations (the chain is fused).
+fn fused_and_plain(body: &str) -> (String, String) {
+    (one("", &body.replace(": int", "")), one("", body))
+}
+
+#[test]
+fn fused_chains_give_the_same_results_as_chains_that_are_not_fused() {
+    let head = "  let k = 3\n  let xs = [5, 2, 8, 3, 9, 1, 4, 3]\n  let e: list<int> = []\n";
+    let chains = [
+        "xs.map(|x: int| x * k).filter(|y: int| y % 2 == 0)",
+        "xs.filter(|x: int| x > 2).map(|x: int| x + 1).filter(|y: int| y < 9)",
+        "xs.map(|x: int| x * 2).map(|y: int| y + k).fold(0, |a: int, z: int| a + z)",
+        "xs.filter(|x: int| x != 3).count(|x: int| x > 2)",
+        "xs.map(|x: int| x * x).any(|y: int| y == 64)",
+        "xs.map(|x: int| x * x).all(|y: int| y < 70)",
+        "xs.map(|x: int| x * x).all(|y: int| y < 80)",
+        "xs.map(|x: int| x + k).find(|y: int| y > 10)",
+        "xs.map(|x: int| x + k).find(|y: int| y > 99)",
+        "xs.map(|x: int| x % 5).sum()",
+        "xs.filter(|x: int| x > 3).map(|x: int| x * 2).sort_by(|y: int| 0 - y)",
+        "xs.map(|x: int| x % 4).sort_by(|y: int| y)",
+        "xs.filter(|x: int| x > 2).min_by(|x: int| (x - k) * (x - k))",
+        "xs.map(|x: int| x * 2).max_by(|y: int| y % 7)",
+        "xs.map(|x: int| x * 2).min_by(|y: int| y % 7)",
+        "xs.min_by(|x: int| x % 4)",
+        "xs.max_by(|x: int| x % 4)",
+        "xs.max_by(|x: int| 0 - x)",
+        "e.min_by(|x: int| x)",
+        "xs.filter(|x: int| x > 100).max_by(|x: int| x)",
+        "e.map(|x: int| x * 2).filter(|y: int| y > 1).sort_by(|y: int| y)",
+        "e.map(|x: int| x * 2).filter(|y: int| y > 1).min_by(|y: int| y)",
+        "e.map(|x: int| x * 2).sum()",
+        "e.map(|x: int| x * 2).filter(|y: int| y > 1).fold(7, |a: int, z: int| a + z)",
+        // A stage whose parameter has the name of a variable that another stage captures
+        "xs.map(|x: int| x + k).filter(|y: int| y > k).map(|k: int| k * 2).filter(|z: int| z > xs.len())",
+    ];
+    for c in chains {
+        let (plain, fused) = fused_and_plain(&format!("{head}  ${{{c}}}"));
+        assert_eq!(fused, plain, "{c}");
+    }
+    assert_eq!(
+        one(
+            "",
+            &format!("{head}  ${{xs.map(|x| x * k).filter(|y| y % 2 == 0)}}")
+        ),
+        "[6, 24, 12]"
+    );
+    assert_eq!(
+        one(
+            "",
+            &format!("{head}  ${{xs.map(|x| x * 2).map(|y| y + k).fold(0, |a, z| a + z)}}")
+        ),
+        "94"
+    );
+    assert_eq!(
+        one(
+            "",
+            &format!("{head}  ${{xs.filter(|x| x > 3).map(|x| x * 2).sort_by(|y| 0 - y)}}")
+        ),
+        "[18, 16, 10, 8]"
+    );
+}
+
+#[test]
+fn fused_chains_cover_other_element_types_and_receivers() {
+    // `float` sums keep the order of additions; `str` keys; a field of a variable and a call as the receiver
+    let src = "fn xs() -> list<int> {\n  return [3, 1, 2]\n}\nlabel start {\n  let fs = [0.5, 1.5, 2.25]\n  let names = [\"b\", \"a\", \"c\"]\n  ${fs.map(|f| f * 2.0).filter(|f| f > 1.0).sum()} ${names.map(|n| \"<${n}>\").sort_by(|n| n)} ${names.filter(|n| n != \"a\").min_by(|n| n)} ${xs().map(|x| x * 2).filter(|x| x > 2)}\n}\n";
+    assert_eq!(texts(src), ["7.5 [<a>, <b>, <c>] Some(b) [6, 4]", "<end>"]);
+    // Ties keep the first element; `bool` keys; `float` keys
+    let ties = "label start {\n  let xs = [3, 1, 4, 1, 5, 9, 2, 6]\n  let zs = [0.0, -0.0, 1.0]\n  ${xs.min_by(|x| x % 3)} ${xs.max_by(|x| x % 3)} ${xs.map(|x| x * 10).max_by(|x| x > 40)} ${xs.map(|x| x + 0).min_by(|x| x > 4)} ${zs.map(|z| z).min_by(|z| z)} ${zs.map(|z| z).max_by(|z| z)}\n}\n";
+    assert_eq!(
+        texts(ties),
+        [
+            "Some(3) Some(5) Some(50) Some(3) Some(0.0) Some(1.0)",
+            "<end>"
+        ]
+    );
+    // The receiver of a chain that is not a `list` is reported as it was (not fused)
+    let codes =
+        compile_codes("label start {\n  let n = 5\n  ${n.map(|x| x).filter(|y| y > 1)}\n}\n");
+    assert_eq!(
+        codes,
+        ["unknown_method", "cannot_infer_type", "cannot_infer_type"]
+    );
+}
+
+#[test]
+fn errors_in_fused_chains_are_reported_as_before() {
+    let overflow = "label start {\n  let xs = [9223372036854775807, 1]\n  ${xs.filter(|x| x > 0).map(|x| x + 1).sum()}\n}\n";
+    assert_eq!(texts(overflow), ["<integer_overflow>"]);
+    let codes = compile_codes(
+        "label start {\n  let xs = [1, 2]\n  ${xs.map(|x| x + 1).filter(|y| y + 1)}\n}\n",
+    );
+    assert_eq!(codes, ["type_mismatch"]);
+    let codes =
+        compile_codes("label start {\n  let xs = [1, 2]\n  ${xs.map(|x| [x]).sort_by(|y| y)}\n}\n");
+    assert_eq!(codes, ["unsupported_element_type"]);
+    let codes = compile_codes("label start {\n  let xs = [\"a\"]\n  ${xs.map(|x| x).sum()}\n}\n");
+    assert_eq!(codes, ["unsupported_element_type"]);
+}
+
+#[test]
+fn option_methods() {
+    let head = "fn double(x: int) -> int {\n  return x * 2\n}\nfn half(x: int) -> Option<int> {\n  if x % 2 == 0 {\n    return Some(x / 2)\n  }\n  return None\n}\n";
+    let body = "  let a: Option<int> = Some(4)\n  let n: Option<int> = None\n  ${a.is_some()} ${a.is_none()} ${n.is_some()} ${n.is_none()}\n  ${a.unwrap_or(9)} ${n.unwrap_or(9)} ${a.or(Some(1))} ${n.or(Some(1))} ${n.or(None)}\n  ${a.map(|x| x + 1)} ${n.map(|x| x + 1)} ${a.map(double)} ${a.map(|x| \"<${x}>\")}\n  ${a.and_then(half)} ${Some(3).and_then(half)} ${n.and_then(half)} ${a.and_then(|x| Some(x * 3))}\n  ${a.filter(|x| x > 3)} ${a.filter(|x| x > 4)} ${n.filter(|x| x > 3)}\n  ${a.map(|x| x * 2).filter(|x| x > 5).unwrap_or(0)}";
+    assert_eq!(
+        one(head, body),
+        "true false false true|4 9 Some(4) Some(1) None|Some(5) None Some(8) Some(<4>)|Some(2) None None Some(12)|Some(4) None None|8"
+    );
+}
+
+#[test]
+fn option_method_errors() {
+    let pre = "label start {\n  let a: Option<int> = Some(1)\n";
+    assert_eq!(
+        compile_codes(&format!("{pre}  ${{a.unwrap_or(\"x\")}}\n}}\n")),
+        ["type_mismatch"]
+    );
+    assert_eq!(
+        compile_codes(&format!("{pre}  ${{a.or(1)}}\n}}\n")),
+        ["type_mismatch"]
+    );
+    assert_eq!(
+        compile_codes(&format!("{pre}  ${{a.and_then(|x| x + 1)}}\n}}\n")),
+        ["type_mismatch"]
+    );
+    assert_eq!(
+        compile_codes(&format!("{pre}  ${{a.filter(|x| x + 1)}}\n}}\n")),
+        ["type_mismatch"]
+    );
+    assert_eq!(
+        compile_codes(&format!("{pre}  ${{a.unwrap()}}\n}}\n")),
+        ["unknown_method"]
+    );
+    assert_eq!(
+        compile_codes(&format!("{pre}  ${{a.is_some(1)}}\n}}\n")),
+        ["arg_count"]
+    );
+}
+
+#[test]
+fn functions_can_be_called_with_the_method_syntax() {
+    let src = "fn double(x: int) -> int {\n  return x * 2\n}\nfn add(x: int, n: int = 1) -> int {\n  return x + n\n}\nfn first(xs: list<int>) -> int {\n  return xs[0]\n}\nstruct P {\n  x: int\n}\nfn px(p: P) -> int {\n  return p.x\n}\nlabel start {\n  let k = 5\n  ${k.double()} ${k.double().add()} ${k.add(n: 10)} ${[7, 8].first()} ${P { x: 3 }.px()} ${[1, 2].map(|x| x.double()).first()}\n}\n";
+    assert_eq!(texts(src), ["10 11 15 7 3 2", "<end>"]);
+}
+
+#[test]
+fn builtin_methods_win_over_functions_and_missing_ones_are_unknown() {
+    // A `fn` named like a built-in method is not used with the method syntax
+    let src = "fn len(xs: list<int>) -> int {\n  return 99\n}\nlabel start {\n  let xs = [1, 2]\n  ${xs.len()} ${len(xs)}\n}\n";
+    assert_eq!(texts(src), ["2 99", "<end>"]);
+    // The receiver's type must be the same as the first parameter's
+    let codes = compile_codes(
+        "fn double(x: int) -> int {\n  return x * 2\n}\nlabel start {\n  let s = \"a\"\n  ${s.double()}\n}\n",
+    );
+    assert_eq!(codes, ["unknown_method"]);
+}
+
+#[test]
+fn question_mark_returns_none_early_from_a_fn() {
+    let src = "struct U {\n  name: str,\n  age: int,\n}\nfn find(us: list<U>, n: str) -> Option<U> {\n  return us.find(|u| u.name == n)\n}\nfn age_of(us: list<U>, n: str) -> Option<int> {\n  let u = find(us, n)?\n  return Some(u.age)\n}\nfn name_len(us: list<U>, a: str, b: str) -> Option<int> {\n  return Some(find(us, a)?.age + find(us, b)?.age)\n}\nfn chained(m: map<str, int>, k: str) -> Option<int> {\n  let v = m.get(k)?\n  return Some(v * 2)\n}\nfn plain(x: int) -> int {\n  return x\n}\nlabel start {\n  let us = [U { name: \"a\", age: 3 }, U { name: \"b\", age: 5 }]\n  let m = map { \"x\": 4 }\n  ${age_of(us, \"b\")} ${age_of(us, \"z\")} ${name_len(us, \"a\", \"b\")} ${name_len(us, \"a\", \"q\")} ${chained(m, \"x\")} ${chained(m, \"y\")} ${plain(1)}\n}\n";
+    assert_eq!(
+        texts(src),
+        ["Some(5) None Some(8) None Some(8) None 1", "<end>"]
+    );
+}
+
+#[test]
+fn question_mark_errors() {
+    assert_eq!(
+        compile_codes("label start {\n  let a: Option<int> = Some(1)\n  let b = a?\n}\n"),
+        ["question_outside_fn"]
+    );
+    assert_eq!(
+        compile_codes(
+            "fn f(a: Option<int>) -> int {\n  let v = a?\n  return v\n}\nlabel start {\n  ${f(None)}\n}\n"
+        ),
+        ["question_return_type"]
+    );
+    assert_eq!(
+        compile_codes(
+            "fn f(a: Option<int>) -> Option<int> {\n  return Some(a.map(|x| Some(x)?).unwrap_or(0))\n}\nlabel start {\n  ${f(None)}\n}\n"
+        ),
+        ["question_outside_fn"]
+    );
+    assert_eq!(
+        compile_codes(
+            "fn f(a: int) -> Option<int> {\n  let v = a?\n  return Some(v)\n}\nlabel start {\n  ${f(1)}\n}\n"
+        ),
+        ["type_mismatch"]
+    );
+}
+
+#[test]
+fn if_let_binds_the_payload_and_falls_through_to_else() {
+    let src = "fn show(a: Option<int>) -> str {\n  if let Some(x) = a {\n    return \"some ${x}\"\n  } else {\n    return \"none\"\n  }\n}\nfn pick(a: Option<int>, b: Option<int>) -> str {\n  if let Some(x) = a {\n    return \"a${x}\"\n  } else if let Some(y) = b {\n    return \"b${y}\"\n  } else if b == None {\n    return \"both none\"\n  }\n  return \"unreachable\"\n}\nlabel start {\n  ${show(Some(3))} ${show(None)} ${pick(Some(1), None)} ${pick(None, Some(2))} ${pick(None, None)}\n  let m = map { \"k\": 7 }\n  if let Some(v) = m.get(\"k\") {\n    ${v}\n  }\n  if let None = m.get(\"z\") {\n    miss\n  }\n}\n";
+    assert_eq!(
+        texts(src),
+        ["some 3 none a1 b2 both none", "7", "miss", "<end>"]
+    );
+}
+
+#[test]
+fn let_else_binds_in_the_enclosing_scope_and_must_diverge() {
+    let src = "fn half(a: Option<int>) -> str {\n  let Some(x) = a else {\n    return \"none\"\n  }\n  return \"half ${x / 2}\"\n}\nlabel start {\n  ${half(Some(8))} ${half(None)}\n  let m = map { \"k\": 5 }\n  let n = 0\n  while true {\n    let Some(v) = m.get(\"k\") else {\n      break\n    }\n    n += v\n    if n > 9 {\n      break\n    }\n  }\n  ${n}\n  let Some(w) = m.get(\"z\") else {\n    gone\n    end\n  }\n  unreachable ${w}\n}\n";
+    assert_eq!(texts(src), ["half 4 none", "10", "gone", "<end>"]);
+    assert_eq!(
+        compile_codes(
+            "label start {\n  let a: Option<int> = Some(1)\n  let Some(x) = a else {\n    nope\n  }\n  ${x}\n}\n"
+        ),
+        ["let_else_not_diverging"]
+    );
+}
+
+#[test]
+fn if_let_on_a_single_variant_enum_has_no_unreachable_warning() {
+    let src = "enum Only { One(int) }\nlabel start {\n  let o = Only.One(3)\n  if let One(n) = o {\n    ${n}\n  } else {\n    none\n  }\n}\n";
+    assert!(
+        !warning_codes(src).contains(&"unreachable_pattern"),
+        "{:?}",
+        warning_codes(src)
+    );
+    // A `_` arm written by the user is still reported
+    let src = "enum Only { One(int) }\nlabel start {\n  let o = Only.One(3)\n  match o {\n    One(n) => {\n      ${n}\n    }\n    _ => {\n      none\n    }\n  }\n}\n";
+    assert!(
+        warning_codes(src).contains(&"unreachable_pattern"),
+        "{:?}",
+        warning_codes(src)
+    );
+}

@@ -149,8 +149,22 @@ fn kind(v: &Value) -> &'static str {
     }
 }
 
-fn dump(v: &Value) -> Option<String> {
-    (depth(v) <= MAX_DEPTH).then(|| v.to_string())
+// Keys are sorted here rather than relying on `serde_json`'s map: a crate elsewhere in the build may turn on its
+// `preserve_order` feature, which keeps insertion order instead.
+fn dump(v: Value) -> Option<String> {
+    (depth(&v) <= MAX_DEPTH).then(|| sorted(v).to_string())
+}
+
+fn sorted(v: Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            let mut entries: Vec<(String, Value)> = m.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(entries.into_iter().map(|(k, v)| (k, sorted(v))).collect())
+        }
+        Value::Array(a) => Value::Array(a.into_iter().map(sorted).collect()),
+        other => other,
+    }
 }
 
 fn set(s: &str, path: &str, value: &str) -> Option<String> {
@@ -158,7 +172,7 @@ fn set(s: &str, path: &str, value: &str) -> Option<String> {
     let new = parse_doc(value)?;
     let segs = parse_path(path)?;
     let Some((last, parents)) = segs.split_last() else {
-        return dump(&new);
+        return dump(new);
     };
     let parent = parents.iter().try_fold(&mut doc, |v, seg| match seg {
         Seg::Key(k) => v.as_object_mut()?.get_mut(k),
@@ -177,7 +191,7 @@ fn set(s: &str, path: &str, value: &str) -> Option<String> {
             }
         }
     }
-    dump(&doc)
+    dump(doc)
 }
 
 fn remove(s: &str, path: &str) -> Option<String> {
@@ -200,11 +214,13 @@ fn remove(s: &str, path: &str) -> Option<String> {
             a.remove(*n);
         }
     }
-    dump(&doc)
+    dump(doc)
 }
 
 fn keys(m: &Map<String, Value>) -> Vec<String> {
-    m.keys().cloned().collect()
+    let mut keys: Vec<String> = m.keys().cloned().collect();
+    keys.sort();
+    keys
 }
 
 impl Package for Json {
@@ -217,16 +233,19 @@ impl Package for Json {
         reg.query("json.valid", |_: &Ctx<Json>, s: String| {
             parse_doc(&s).is_some()
         })
+        .charge_by_size()
         .doc("文字列が、ちょうど 1 つの正しい JSON の値か")
         .param_names(&["s"]);
         reg.query("json.has", |_: &Ctx<Json>, s: String, path: String| {
             at(&s, &path).is_some()
         })
+        .charge_by_size()
         .doc("パスに値があるか（null も値）")
         .param_names(&["s", "path"]);
         reg.query("json.kind", |_: &Ctx<Json>, s: String, path: String| {
             at(&s, &path).map(|v| kind(&v).to_string())
         })
+        .charge_by_size()
         .doc("値の種類（null・bool・number・string・array・object）")
         .param_names(&["s", "path"]);
         reg.query(
@@ -236,11 +255,13 @@ impl Package for Json {
                 _ => None,
             },
         )
+        .charge_by_size()
         .doc("文字列の値を取り出す")
         .param_names(&["s", "path"]);
         reg.query("json.get_int", |_: &Ctx<Json>, s: String, path: String| {
             at(&s, &path)?.as_i64()
         })
+        .charge_by_size()
         .doc("整数の値を取り出す（小数点・指数のある書き方と範囲の外は None）")
         .param_names(&["s", "path"]);
         reg.query(
@@ -249,16 +270,19 @@ impl Package for Json {
                 at(&s, &path)?.as_f64().filter(|x| x.is_finite())
             },
         )
+        .charge_by_size()
         .doc("数の値を取り出す（整数も含む）")
         .param_names(&["s", "path"]);
         reg.query("json.get_bool", |_: &Ctx<Json>, s: String, path: String| {
             at(&s, &path)?.as_bool()
         })
+        .charge_by_size()
         .doc("真偽の値を取り出す")
         .param_names(&["s", "path"]);
         reg.query("json.get_raw", |_: &Ctx<Json>, s: String, path: String| {
-            dump(&at(&s, &path)?)
+            dump(at(&s, &path)?)
         })
+        .charge_by_size()
         .doc("値を、コンパクトな JSON の文字列として取り出す")
         .param_names(&["s", "path"]);
         reg.query(
@@ -269,6 +293,7 @@ impl Package for Json {
                 _ => None,
             },
         )
+        .charge_by_size()
         .doc("配列の要素数、またはオブジェクトのキーの数")
         .param_names(&["s", "path"]);
         reg.query(
@@ -278,22 +303,26 @@ impl Package for Json {
                 _ => None,
             },
         )
+        .charge_by_size()
         .doc("オブジェクトのキー（コードポイント順）")
         .param_names(&["s", "path"]);
         reg.query("json.quote", |_: &Ctx<Json>, s: String| {
             Value::String(s).to_string()
         })
+        .charge_by_size()
         .doc("文字列を JSON の文字列のリテラルにする")
         .param_names(&["s"]);
         reg.query(
             "json.set",
             |_: &Ctx<Json>, s: String, path: String, value: String| set(&s, &path, &value),
         )
+        .charge_by_size()
         .doc("パスの値を、JSON の文字列 value で置き換えた文書を返す")
         .param_names(&["s", "path", "value"]);
         reg.query("json.remove", |_: &Ctx<Json>, s: String, path: String| {
             remove(&s, &path)
         })
+        .charge_by_size()
         .doc("パスの値を消した文書を返す")
         .param_names(&["s", "path"]);
     }

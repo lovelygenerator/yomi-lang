@@ -1,0 +1,21 @@
+struct P { x: float, y: float }
+
+save var speed: float = 2
+
+fn area(r: float, k: float = 3) -> float {
+  return r * r * k
+}
+
+label start {
+  let a: float = 1
+  let b = 2.5
+  b += 1
+  b = 3
+  let p = P { x: 1, y: -2 }
+  let xs: list<float> = [1, 2.5, -3]
+  let o: Option<float> = Some(4)
+  let n = 10
+  ${a} ${b * 2} ${2 * b} ${-4 + b} ${p.x} ${p.y}
+  ${xs} ${o} ${area(3)} ${speed}
+  ${10 < b} ${b == 3} ${3 == b} ${n} ${1 + 2} ${-0 * b}
+}

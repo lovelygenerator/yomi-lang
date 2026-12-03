@@ -103,16 +103,17 @@ impl Compiler<'_> {
         }
     }
 
-    /// If the path of an `import` points to a package, its name. Standard packages are `std::name`; host packages (and
-    /// namespaces in which the host declared variables or types) are `name`.
+    /// If the path of an `import` points to a package, its name. Packages with a namespace are `namespace::name` (standard
+    /// packages are `std::name`); other packages (and namespaces in which the host declared variables or types) are `name`.
     fn package_path<'p>(&self, path: &'p str) -> Option<&'p str> {
         match path.split_once("::") {
-            Some((ns, name)) if ns == STD_NAMESPACE => {
-                self.registry.is_std_package(name).then_some(name)
+            Some((ns, name)) if !name.contains("::") => {
+                (self.registry.package_namespace(name) == Some(ns)).then_some(name)
             }
             Some(_) => None,
-            None => (self.registry.has_namespace(path) && !self.registry.is_std_package(path))
-                .then_some(path),
+            None => (self.registry.has_namespace(path)
+                && self.registry.package_namespace(path).is_none())
+            .then_some(path),
         }
     }
 
@@ -127,11 +128,23 @@ impl Compiler<'_> {
             || m.pkg_imports.contains(name)
             || m.identities.contains_key(name)
             || m.type_map.contains_key(name)
+            || m.trait_map.contains_key(name)
+            || m.consts.contains_key(name)
     }
 
     /// Decides the parameter and return types of a label (emits diagnostics if type names are invalid).
     pub(super) fn signature(&mut self, l: &LabelDecl) -> Sig {
+        let outer = self.enter_type_params(&l.type_params, true);
         let params: Vec<Option<Ty>> = l.params.iter().map(|p| self.ty_from_name(&p.ty)).collect();
+        // The methods of traits and `impl`s (named `Trait.method`) take their type parameters from the declaration, which
+        // reports unused ones itself
+        let method = l.name.contains('.');
+        for tp in &l.type_params {
+            let used = params.iter().flatten().any(|t| t.mentions_param(&tp.name));
+            if !used && !method && params.iter().all(Option::is_some) {
+                self.name_error(tp.pos, DiagCode::UnusedTypeParam, &tp.name);
+            }
+        }
         let names = l.params.iter().map(|p| p.name.clone()).collect();
         let mut defaults = Vec::with_capacity(l.params.len());
         let mut seen_default = false;
@@ -139,6 +152,13 @@ impl Compiler<'_> {
             // If a default value is invalid (a diagnostic was emitted), fill in the default value of the type (so that calls do not
             // also report missing arguments)
             let value = match (&p.default, ty) {
+                // A type parameter has no constant of its own
+                (Some(e), Some(ty)) if ty.contains_param() => {
+                    if let Some(v) = self.const_value(e, None) {
+                        self.type_mismatch(e.pos(), &ty.name(), &v.ty().name());
+                    }
+                    Some(Value::Unit)
+                }
                 (Some(e), Some(ty)) => match self.const_value(e, Some(ty)) {
                     Some(v) if v.matches_in(ty, &self.types) => Some(v),
                     Some(v) => {
@@ -168,11 +188,13 @@ impl Compiler<'_> {
                 None => RetTy::Bad,
             },
         };
+        let type_params = std::mem::replace(&mut self.type_params, outer);
         Sig {
             params,
             names,
             defaults,
             ret,
+            type_params,
         }
     }
 
@@ -259,6 +281,10 @@ impl Compiler<'_> {
                 Decl::Fn(i, f) => {
                     let flat = fn_base + i;
                     self.fn_sigs[flat] = self.signature(f);
+                    // The methods of traits and `impl`s are called by their traits, not by name
+                    if f.name.contains('.') {
+                        continue;
+                    }
                     // A name cannot be the same as a command (calls of `@name(...)` would become confusing)
                     let command = self.registry.find_command(&f.name).is_some()
                         || self.registry.command_id(&f.name).is_some();
@@ -326,18 +352,17 @@ impl Compiler<'_> {
         } else {
             self.module_last.keys().cloned().collect()
         };
-        for ns in self.registry.namespaces() {
-            // Standard packages are `std::name` in `import`s, and `name` inside scripts
-            if full && self.registry.is_std_package(&ns) {
-                names.push(format!("{STD_NAMESPACE}::{ns}"));
-            } else {
-                names.push(ns);
+        for n in self.registry.namespaces() {
+            // Packages with a namespace are `namespace::name` in `import`s, and `name` inside scripts
+            match self.registry.package_namespace(&n) {
+                Some(ns) if full => names.push(format!("{ns}::{n}")),
+                _ => names.push(n),
             }
         }
         let mut found = suggest(name, names.iter().map(String::as_str));
-        // When `std::` was forgotten, as in `import audio`, make that the first candidate
-        if full && self.registry.is_std_package(name) {
-            found.insert(0, format!("{STD_NAMESPACE}::{name}"));
+        // When the namespace was forgotten, as in `import audio`, make that the first candidate
+        if full && let Some(ns) = self.registry.package_namespace(name) {
+            found.insert(0, format!("{ns}::{name}"));
             found.truncate(3);
         }
         self.error(pos, DiagCode::UnknownModule, name_args(name, found));
@@ -426,6 +451,9 @@ impl Compiler<'_> {
             None => self.cur_mod,
         };
         if let Some(&flat) = self.modules[midx].label_map.get(&target.name) {
+            if self.private_use(midx, &target.name, pos) {
+                return None;
+            }
             return Some((flat, self.sigs[flat as usize].clone()));
         }
         if !self.modules[midx].poisoned.contains(&target.name) {
@@ -471,18 +499,108 @@ impl Compiler<'_> {
     /// If it is not a constant, emits a diagnostic and returns `None`.
     pub(super) fn const_value(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
         let before = self.diags.len();
+        let quiet = std::mem::replace(&mut self.const_quiet, false);
         let v = self.const_rec(e, hint);
+        let used_failed = std::mem::replace(&mut self.const_quiet, quiet);
         // If no diagnostic was emitted inside, the whole expression is not a constant
-        if v.is_none() && self.diags.len() == before {
+        if v.is_none() && self.diags.len() == before && !used_failed {
             self.error(e.pos(), DiagCode::NotConstant, vec![]);
         }
         v
     }
 
+    /// An `if` expression as a constant: the condition and the values must be constants, and the blocks hold no statements.
+    /// The branch not taken is evaluated only to check its type.
+    fn const_if(&mut self, i: &crate::syntax::ast::IfExpr, hint: Option<&Ty>) -> Option<Value> {
+        let crate::syntax::ast::IfCond::Expr(c) = &i.cond else {
+            self.error(i.pos, DiagCode::NotConstant, vec![]);
+            return None;
+        };
+        for b in [&i.then, &i.otherwise] {
+            if !b.stmts.is_empty() {
+                self.error(b.pos, DiagCode::NotConstant, vec![]);
+                return None;
+            }
+        }
+        let cv = self.const_rec(c, None)?;
+        let Value::Bool(cond) = cv else {
+            self.error(
+                c.pos(),
+                DiagCode::ConditionNotBool,
+                vec![("found", s(&cv.ty().name()))],
+            );
+            return None;
+        };
+        let (taken, other) = if cond {
+            (&i.then, &i.otherwise)
+        } else {
+            (&i.otherwise, &i.then)
+        };
+        let v = self.const_rec(&taken.value, hint)?;
+        let before = self.diags.len();
+        let quiet = self.const_quiet;
+        let vt = v.ty();
+        let o = self.const_rec(&other.value, Some(hint.unwrap_or(&vt)));
+        self.diags.truncate(before);
+        self.const_quiet = quiet;
+        if let Some(o) = o
+            && !o.matches_in(&vt, &self.types)
+            && !v.matches_in(&o.ty(), &self.types)
+        {
+            self.type_mismatch(other.value.pos(), &vt.name(), &o.ty().name());
+            return None;
+        }
+        Some(v)
+    }
+
+    /// An integer literal where a `float` is expected, as a constant (`negate` for `-n`). A literal that a `float` cannot hold
+    /// exactly is `int_literal_not_exact`.
+    fn const_int_as_float(&mut self, n: i64, negate: bool, p: Pos) -> Option<Value> {
+        if n.unsigned_abs() > 1 << 53 {
+            let written = if negate {
+                format!("-{n}")
+            } else {
+                n.to_string()
+            };
+            self.error(
+                p,
+                DiagCode::IntLiteralNotExact,
+                vec![("value", s(&written))],
+            );
+            return None;
+        }
+        let x = if negate { -(n as f64) } else { n as f64 };
+        Some(Value::Float(if x == 0.0 { 0.0 } else { x }))
+    }
+
     /// Turns an expression that can be evaluated as a constant into a value. If it is not a constant, emits a diagnostic and
     /// returns `None`. `hint` is the expected type (for deciding the type of `[]` and `map {}`).
+    /// The contents of `decl` for a value made in a constant expression. The type arguments of a declaration with type
+    /// parameters come only from the expected type.
+    fn const_kind(&mut self, decl: &TypeDecl, hint: Option<&Ty>, pos: Pos) -> Option<TypeKind> {
+        if decl.params.is_empty() {
+            return Some(decl.kind.clone());
+        }
+        match hint {
+            Some(Ty::Struct(n, args) | Ty::Enum(n, args)) if *n == decl.name => {
+                Some(decl.kind_with(args).into_owned())
+            }
+            _ => {
+                self.error(pos, DiagCode::CannotInferType, vec![]);
+                None
+            }
+        }
+    }
+
     pub(super) fn const_rec(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
+        if hint == Some(&Ty::Float)
+            && let Expr::Unary(UnOp::Neg, inner, p) = e
+            && let Expr::Int(n, _) = &**inner
+        {
+            return self.const_int_as_float(*n, true, *p);
+        }
         match e {
+            Expr::Int(n, p) if hint == Some(&Ty::Float) => self.const_int_as_float(*n, false, *p),
             Expr::Int(n, _) => Some(Value::Int(*n)),
             Expr::Float(x, _) => Some(Value::Float(*x)),
             Expr::Bool(b, _) => Some(Value::Bool(*b)),
@@ -491,23 +609,34 @@ impl Compiler<'_> {
                 for p in parts {
                     match p {
                         StrPart::Text(t, _) => out.push_str(t),
-                        StrPart::Interp(_) => {
-                            self.error(e.pos(), DiagCode::NotConstant, vec![]);
-                            return None;
+                        StrPart::Interp(x) => {
+                            let v = self.const_rec(x, None)?;
+                            out.push_str(&v.to_text());
                         }
                     }
                 }
                 Some(Value::Str(out.into()))
             }
-            Expr::Unary(UnOp::Neg, inner, _) => match &**inner {
-                Expr::Int(n, _) => n.checked_neg().map(Value::Int),
-                Expr::Float(x, _) => finite_float(-x).map(Value::Float),
-                _ => None,
-            },
-            Expr::Unary(UnOp::Not, inner, _) => match &**inner {
-                Expr::Bool(b, _) => Some(Value::Bool(!b)),
-                _ => None,
-            },
+            Expr::Unary(op, inner, _) => {
+                let h = if *op == UnOp::Neg { hint } else { None };
+                self.const_unary(*op, inner, h)
+            }
+            Expr::Binary(op, a, b, p) => self.const_binary(*op, a, b, *p, hint),
+            Expr::If(i) => self.const_if(i, hint),
+            Expr::Call(n, args, p) if (n == "Ok" || n == "Err") && args.len() == 1 => {
+                let ok = n == "Ok";
+                let Some(Ty::Result(t, e)) = hint else {
+                    self.error(*p, DiagCode::CannotInferType, vec![]);
+                    return None;
+                };
+                let inner = if ok { t } else { e };
+                let v = self.const_rec(&args[0], Some(inner))?;
+                if !v.matches_in(inner, &self.types) {
+                    self.type_mismatch(args[0].pos(), &inner.name(), &v.ty().name());
+                    return None;
+                }
+                Some(Value::Result(Box::new(if ok { Ok(v) } else { Err(v) })))
+            }
             Expr::None(p) => match hint {
                 Some(Ty::Option(_)) => Some(Value::Option(None)),
                 Some(_) => None,
@@ -575,7 +704,7 @@ impl Compiler<'_> {
             Expr::StructLit(tr, fields, p) => {
                 let (idx, plan) = self.struct_lit_plan(tr, fields, *p)?;
                 let decl = self.types[idx as usize].clone();
-                let TypeKind::Struct { fields: decls } = &decl.kind else {
+                let TypeKind::Struct { fields: decls } = &self.const_kind(&decl, hint, *p)? else {
                     return None;
                 };
                 let mut values: Vec<Option<Value>> = vec![None; decls.len()];
@@ -598,6 +727,9 @@ impl Compiler<'_> {
                 })))
             }
             Expr::Name(name, p) => {
+                if let Some(r) = self.const_ref(e) {
+                    return self.const_use(r);
+                }
                 // The name of an identity declaration (an `Identity` constant)
                 let r = IdentRef {
                     module: None,
@@ -611,7 +743,7 @@ impl Compiler<'_> {
                 if let Some(vr) = self.as_variant_ref(e) {
                     let (ty_idx, vi) = self.variant_lookup(&vr)?;
                     let decl = self.types[ty_idx as usize].clone();
-                    let TypeKind::Enum { variants } = &decl.kind else {
+                    let TypeKind::Enum { variants } = &self.const_kind(&decl, hint, vr.pos)? else {
                         return None;
                     };
                     let want = &variants[vi].args;
@@ -639,6 +771,9 @@ impl Compiler<'_> {
                         args,
                     })));
                 }
+                if let Some(r) = self.const_ref(e) {
+                    return self.const_use(r);
+                }
                 // An identity constant of another module (`module.案内人`)
                 if let Expr::Qualified(module, name, p) = e
                     && self.peek_module(module).is_some()
@@ -655,5 +790,75 @@ impl Compiler<'_> {
                 None
             }
         }
+    }
+
+    /// `private_item` when `name` of module `midx` is private and used from another module. Returns whether it is.
+    pub(super) fn private_use(&mut self, midx: usize, name: &str, pos: Pos) -> bool {
+        // The REPL can use every declaration (`spec/host/07-repl.md`)
+        if midx == self.cur_mod || self.repl.is_some() || !self.modules[midx].private.contains(name)
+        {
+            return false;
+        }
+        let written = format!("{}.{name}", self.modules[midx].name);
+        self.name_error(pos, DiagCode::PrivateItem, &written);
+        true
+    }
+
+    /// [`Compiler::private_use`] for the type at `idx` of `types` (whose name is `module.TypeName`).
+    pub(super) fn private_type_use(&mut self, idx: u32, pos: Pos) -> bool {
+        let Some((m, name)) = self.types[idx as usize].name.rsplit_once('.') else {
+            return false;
+        };
+        let (m, name) = (m.to_string(), name.to_string());
+        match self.module_index.get(&m) {
+            Some(&midx) => self.private_use(midx, &name, pos),
+            None => false,
+        }
+    }
+
+    /// [`Compiler::private_use`] for a call or value of a `fn` written `module.name`.
+    pub(super) fn private_fn_use(&mut self, written: &str, pos: Pos) -> bool {
+        let Some((m, name)) = written.rsplit_once('.') else {
+            return false;
+        };
+        match self.peek_module(m) {
+            Some(midx) => self.private_use(midx, name, pos),
+            None => false,
+        }
+    }
+
+    /// Makes the type parameters `tps` visible to type names (`check`: report duplicates). Returns the ones before.
+    pub(super) fn enter_type_params(
+        &mut self,
+        tps: &[TypeParamAst],
+        check: bool,
+    ) -> Vec<TypeParam> {
+        let mut out: Vec<TypeParam> = Vec::new();
+        for tp in tps {
+            if check
+                && (out.iter().any(|o| o.name == tp.name)
+                    || self.md().type_map.contains_key(&tp.name))
+            {
+                self.name_error(tp.pos, DiagCode::DuplicateName, &tp.name);
+            }
+            let mut constraints = Vec::new();
+            for (c, cpos) in &tp.constraints {
+                let c = match c {
+                    Constraint::Trait(written) => match self.resolve_trait(written, *cpos) {
+                        Some(t) => Constraint::Trait(self.traits[t].name.clone()),
+                        None => continue,
+                    },
+                    other => other.clone(),
+                };
+                if !constraints.contains(&c) {
+                    constraints.push(c);
+                }
+            }
+            out.push(TypeParam {
+                name: tp.name.clone(),
+                constraints,
+            });
+        }
+        std::mem::replace(&mut self.type_params, out)
     }
 }

@@ -93,6 +93,9 @@ impl Compiler<'_> {
         args: &[Expr],
         p: Pos,
     ) -> Typed {
+        if let Some(r) = self.qualified_trait_call((None, package), member, args, p) {
+            return r;
+        }
         let name = format!("{package}.{member}");
         // A `fn` of this module or an `import`ed module (`module.name(...)`)
         if let Some(midx) = self.peek_module(package) {
@@ -238,9 +241,9 @@ impl Compiler<'_> {
     pub(super) fn command_call(&mut self, call: &CommandCall, bind: bool) -> Typed {
         let (written, args, id, pos) = (call.name.as_str(), &call.args, call.id.as_ref(), call.pos);
         let found = self.registry.find_command(written);
-        if self.in_fn()
-            && let Some(info) = &found
-            && info.kind != CommandKind::Query
+        if let Some(info) = &found
+            && ((self.in_fn() && info.kind != CommandKind::Query)
+                || (self.value_depth > 0 && info.kind == CommandKind::Stop))
         {
             // Effect and stop commands cannot be called inside a `fn` (errors in arguments are still found)
             self.discard_exprs(args);
@@ -347,7 +350,7 @@ impl Compiler<'_> {
     }
 
     /// Checks that the string literals of `seen` and `visited` point to existing stop points and labels (warnings).
-    pub(super) fn check_literals(&mut self, labels: &[LabelCode], refs: &[LabelRefs]) {
+    pub(super) fn check_literals(&mut self, labels: &[Arc<LabelCode>], refs: &[LabelRefs]) {
         let literals = std::mem::take(&mut self.literals);
         for lit in literals {
             let (target, id) = match lit.text.split_once('#') {

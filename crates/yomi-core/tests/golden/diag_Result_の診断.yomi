@@ -1,0 +1,19 @@
+fn a() -> Option<int> {
+    let r: Result<int, str> = Ok(1)
+    let v = r?
+    return Some(v)
+}
+fn b() -> Result<int, int> {
+    let r: Result<int, str> = Ok(1)
+    let v = r?
+    return Ok(v)
+}
+label start {
+    let x = Ok(1)
+    let r: Result<int, str> = Ok(1)
+    let n = match r {
+        Ok(v) => v
+    }
+    let m = r.bogus()
+    end
+}

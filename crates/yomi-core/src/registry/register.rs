@@ -26,6 +26,7 @@ impl Registry {
         &mut self,
         name: &str,
     ) -> Result<CommandId, RegistryError> {
+        self.touch();
         self.add_stop(name, A::types(), R::ty(), None, None, None)
     }
 
@@ -64,6 +65,7 @@ impl Registry {
         check: Option<StopCheck>,
         ret_check: Option<RetCheck>,
     ) -> Result<CommandId, RegistryError> {
+        self.touch();
         match package {
             Some(p) if member_of(p, name).is_none() => {
                 return Err(RegistryError::InvalidName(name.to_string()));
@@ -90,6 +92,7 @@ impl Registry {
             package: package.map(str::to_string),
             doc: None,
             text_param: None,
+            no_history: false,
         });
         self.stop_checks.push(check);
         self.stop_ret_checks.push(ret_check);
@@ -107,6 +110,7 @@ impl Registry {
         ret: Ty,
         func: NativeFn,
     ) -> Result<(), RegistryError> {
+        self.touch();
         if member_of(&self.packages[package].name, name).is_none() {
             return Err(RegistryError::InvalidName(name.to_string()));
         }
@@ -129,6 +133,7 @@ impl Registry {
             package,
             func,
             doc: None,
+            sized: false,
         });
         Ok(())
     }
@@ -140,6 +145,7 @@ impl Registry {
     /// types used by fields and variants first (`UnknownType` otherwise; registration order makes recursion impossible).
     /// On failure, the registry is unchanged.
     pub fn ty<T: YomiDecl>(&mut self) -> Result<(), RegistryError> {
+        self.touch();
         self.add_type(None, T::decl())
     }
 
@@ -150,6 +156,7 @@ impl Registry {
         package: Option<&str>,
         decl: TypeDecl,
     ) -> Result<(), RegistryError> {
+        self.touch();
         let name = decl.name.clone();
         let valid = match package {
             Some(p) => member_of(p, &name).is_some(),
@@ -168,6 +175,9 @@ impl Registry {
         let mut tys: Vec<&Ty> = Vec::new();
         let mut seen: Vec<&str> = Vec::new();
         let bad = |what: &str| RegistryError::InvalidTypeDecl(format!("{name}: {what}"));
+        if !decl.params.is_empty() {
+            return Err(bad("type parameters"));
+        }
         match &decl.kind {
             TypeKind::Struct { fields } => {
                 for (f, t) in fields {
@@ -194,22 +204,31 @@ impl Registry {
                 }
             }
         }
-        for t in tys {
-            if contains_unit(t) {
-                return Err(bad("()"));
-            }
-            let mut used = Vec::new();
-            t.collect_user(&mut used);
-            if used.contains(&name.as_str()) {
-                return Err(RegistryError::RecursiveType(name));
-            }
-            self.check_ty(&name, t)?;
+        if tys.iter().any(|t| contains_unit(t)) {
+            return Err(bad("()"));
         }
+        if tys.iter().any(|t| t.contains_param()) {
+            return Err(bad("type parameters"));
+        }
+        // A type may contain itself, if its default value does not need itself
+        if decl
+            .default_deps(&[])
+            .iter()
+            .any(|t| matches!(t, Ty::Struct(n, _) | Ty::Enum(n, _) if *n == name))
+        {
+            return Err(RegistryError::RecursiveType(name));
+        }
+        let tys: Vec<Ty> = tys.into_iter().cloned().collect();
         self.types.push(decl);
         self.type_docs.push(None);
+        if let Some(e) = tys.iter().find_map(|t| self.check_ty(&name, t).err()) {
+            self.types.pop();
+            self.type_docs.pop();
+            return Err(e);
+        }
         let me = match &self.types[self.types.len() - 1].kind {
-            TypeKind::Struct { .. } => Ty::Struct(name.clone()),
-            TypeKind::Enum { .. } => Ty::Enum(name.clone()),
+            TypeKind::Struct { .. } => Ty::Struct(name.clone(), Vec::new()),
+            TypeKind::Enum { .. } => Ty::Enum(name.clone(), Vec::new()),
         };
         if me.depth_in(&self.types) > MAX_TYPE_DEPTH {
             self.types.pop();
@@ -230,6 +249,7 @@ impl Registry {
         kind: Kind,
         initial: T,
     ) -> Result<VarHandle<'_>, RegistryError> {
+        self.touch();
         let index = self.add_var(None, name, T::ty(), kind, initial.into_value())?;
         Ok(self.var_handle(Some(index)))
     }
@@ -243,6 +263,7 @@ impl Registry {
         kind: Kind,
         init: Value,
     ) -> Result<usize, RegistryError> {
+        self.touch();
         let valid = match package {
             Some(p) => member_of(p, name).is_some(),
             None => is_qualified_name(name),
@@ -257,6 +278,9 @@ impl Registry {
             return Err(RegistryError::UnsupportedVarType(name.to_string()));
         }
         self.check_ty(name, &ty)?;
+        if !init.depth_within(crate::value::MAX_VALUE_DEPTH) {
+            return Err(RegistryError::InvalidVarValue(name.to_string()));
+        }
         let Some(init) = init.normalized() else {
             return Err(RegistryError::InvalidVarValue(name.to_string()));
         };
@@ -276,6 +300,7 @@ impl Registry {
 
     /// Makes a handle for settings from the position of a variable (with `None`, a handle that changes nothing).
     pub(crate) fn var_handle(&mut self, index: Option<usize>) -> VarHandle<'_> {
+        self.touch();
         VarHandle {
             var: index.map(|i| &mut self.vars[i]),
         }
@@ -288,6 +313,7 @@ impl Registry {
     /// form cycles). On failure, the registry is unchanged. To register a set without caring about order, use
     /// [`Registry::package_set`] (and [`packages!`](crate::packages)).
     pub fn package<P: Package>(&mut self) -> Result<(), RegistryError> {
+        self.touch();
         self.package_set(&[PackageItem::of::<P>()])
     }
 
@@ -299,10 +325,16 @@ impl Registry {
     ///   `InvalidName` if a name is invalid, `DuplicatePackage` if the same name is already registered or repeated in the set.
     /// - On failure, the registry is unchanged from before the call (all are registered, or none).
     pub fn package_set(&mut self, items: &[PackageItem]) -> Result<(), RegistryError> {
+        self.touch();
         // Check names, duplicates and the presence of dependencies in the given order
         for (i, item) in items.iter().enumerate() {
             if !is_plain_ident(item.name) {
                 return Err(RegistryError::InvalidName(item.name.to_string()));
+            }
+            match item.namespace {
+                Ok(None) => {}
+                Ok(Some(ns)) if is_plain_ident(ns) => {}
+                _ => return Err(RegistryError::InvalidName(item.name.to_string())),
             }
             if self.packages.iter().any(|e| e.name == item.name)
                 || items[..i].iter().any(|o| o.name == item.name)

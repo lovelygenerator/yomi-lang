@@ -4,9 +4,11 @@
 
 ## 規則
 
-- 型の多重定義がないので、`int` 用と `float` 用は、別の名前にする。`float` 用には `_f` を付ける。
+- 型の多重定義がないので、`int` 用と `float` 用は、別の名前にする。`float` 用には `_f` を付ける。`float` にしか意味のない関数（`sqrt`・三角関数・`exp`・`ln` など）には、`_f` を付けない。
+- `float` の関数の結果は、環境（OS・CPU）によらず同じである（`pow_f`・`sqrt`・`hypot`・三角関数・逆三角関数・`exp`・`ln` は、どの環境でも同じソフトウェアの計算で求める）。
+- `math` の `RULES_VERSION`（host/03-packages.md の 3.1）は 2（`pow_f` の計算を、環境によらないものにしたため）。版が違うセーブを読むと、`LoadReport::changed_rules` に `math` が出る。
 - 結果が `int` の範囲を超えるとき（`IntegerOverflow`）、`float` の結果が `NaN`・`±∞` になるとき（`NonFiniteFloat`）、`float` が `int` の範囲に収まらないとき（`FloatOutOfRange`）は、実行時エラー（language/03-statements.md の 3.2、3.8）。
-- そのほかの失敗（`clamp` の `lo > hi`、`pow` の `exp < 0`）は、パッケージのエラーコード（末尾の「エラーコード」）を持つ実行時エラー。
+- そのほかの失敗（`clamp` の `lo > hi`、`pow` の `exp < 0`、`remap_f` の空の範囲）は、パッケージのエラーコード（末尾の「エラーコード」）を持つ実行時エラー。
 - 状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。
 
 ## 関数
@@ -22,6 +24,19 @@
 | `ceil(x: float)` | `int` | 切り上げ。範囲外は `FloatOutOfRange` |
 | `wrapping_add(a: int, b: int)` / `wrapping_sub(a: int, b: int)` / `wrapping_mul(a: int, b: int)` | `int` | 足し算・引き算・掛け算。範囲を超えたら、64 ビットの 2 の補数で折り返す（実行時エラーにしない。ハッシュの計算など） |
 | `round(x: float)` | `int` | 四捨五入（半分は、0 から遠いほうへ。`round(2.5)` は 3、`round(-2.5)` は -3）。範囲外は `FloatOutOfRange` |
+| `pi()` | `float` | 円周率 |
+| `tau()` | `float` | 円周率の 2 倍 |
+| `sqrt(x: float)` | `float` | 平方根。負の数は `NonFiniteFloat` |
+| `hypot(x: float, y: float)` | `float` | 原点から点 (x, y) までの距離 |
+| `sin(x: float)` / `cos(x: float)` / `tan(x: float)` | `float` | 三角関数（ラジアン） |
+| `asin(x: float)` / `acos(x: float)` | `float` | 逆正弦・逆余弦。-1 以上 1 以下の外は `NonFiniteFloat` |
+| `atan(x: float)` | `float` | 逆正接 |
+| `atan2(y: float, x: float)` | `float` | 点 (x, y) の角度（ラジアン、-π 以上 π 以下） |
+| `exp(x: float)` | `float` | e の x 乗。結果が有限でなければ `NonFiniteFloat` |
+| `ln(x: float)` | `float` | 自然対数。0 以下は `NonFiniteFloat` |
+| `radians(x: float)` / `degrees(x: float)` | `float` | 度をラジアンに・ラジアンを度にする |
+| `lerp_f(a: float, b: float, t: float)` | `float` | 線形補間 `a + (b - a) * t`（`t` の範囲は問わない） |
+| `remap_f(x: float, from_lo: float, from_hi: float, to_lo: float, to_hi: float)` | `float` | `x` を、`from_lo`〜`from_hi` の範囲から `to_lo`〜`to_hi` の範囲へ写す。`from_lo == from_hi` は実行時エラー（`math.empty_range`） |
 
 「範囲」は、`-9223372036854775808.0` 以上 `9223372036854775808.0` 未満（`to_int` と同じ）。
 
@@ -37,3 +52,4 @@
 | --- | --- | --- |
 | `math.bounds_reversed` | `command`, `lo`, `hi` | `clamp`・`clamp_f` の `lo` が `hi` より大きい。`command` は `math.clamp` か `math.clamp_f` |
 | `math.pow_negative_exp` | `exp` | `pow` の `exp` が負 |
+| `math.empty_range` | `from` | `remap_f` の `from_lo` と `from_hi` が等しい |

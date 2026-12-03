@@ -5,11 +5,11 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
-use crate::program::{Program, StopInfo, StopKind};
+use crate::program::{Program, RegOp, StopInfo, StopKind};
 use crate::registry::Registry;
 use crate::value::{Ty, Value};
 use crate::vm::{
-    DEFAULT_SEED, Input, Snapshot, StateKey, Vm, VmConfig, VmError, VmErrorKind, Yield,
+    DEFAULT_SEED, Input, KeyParts, Snapshot, StateKey, Vm, VmConfig, VmError, VmErrorKind, Yield,
 };
 
 /// The default of [`ExploreConfig::max_states`].
@@ -193,6 +193,7 @@ struct Explorer<'p, 'f> {
     error_keys: BTreeSet<(String, &'static str)>,
     stuck_keys: BTreeSet<String>,
     path_names: HashMap<String, usize>,
+    parts: KeyParts,
 }
 
 /// What a choice adds to a step.
@@ -236,6 +237,7 @@ impl<'p, 'f> Explorer<'p, 'f> {
             error_keys: BTreeSet::new(),
             stuck_keys: BTreeSet::new(),
             path_names: HashMap::new(),
+            parts: key_parts(program),
         }
     }
 
@@ -266,7 +268,7 @@ impl<'p, 'f> Explorer<'p, 'f> {
                 });
                 return Ok(());
             }
-            Ok(_) => vm.state_key()?,
+            Ok(_) => vm.state_key(self.parts)?,
         };
 
         let mut edges: Vec<Edge> = Vec::new();
@@ -314,7 +316,7 @@ impl<'p, 'f> Explorer<'p, 'f> {
                         match r {
                             Err(e) => Arrival::Error(e),
                             Ok(Yield::End) => Arrival::End,
-                            Ok(_) => Arrival::Stop(Box::new(vm.state_key()?)),
+                            Ok(_) => Arrival::Stop(Box::new(vm.state_key(self.parts)?)),
                         }
                     }
                 };
@@ -637,10 +639,33 @@ fn prefix_steps(nodes: &[Node], edges: &[Edge], node: usize) -> Vec<ExploreStep>
         .collect()
 }
 
+/// What of the state the program can read: the labels entered only through `visited`, the passed stop points only through
+/// `seen`. The rest must not tell states apart.
+fn key_parts(program: &Program) -> KeyParts {
+    let mut parts = KeyParts {
+        visited: false,
+        seen: false,
+    };
+    let codes = program
+        .labels
+        .iter()
+        .map(|c| &c.reg)
+        .chain(program.fns.iter().map(|f| &f.reg));
+    for op in codes.flat_map(|r| r.ops.iter()) {
+        match op {
+            RegOp::Visited { .. } => parts.visited = true,
+            RegOp::Seen { .. } => parts.seen = true,
+            _ => {}
+        }
+    }
+    parts
+}
+
 fn hash_key(key: &StateKey) -> u128 {
     let mut a: u64 = 0xcbf2_9ce4_8422_2325;
     let mut b: u64 = 0x8422_2325_cbf2_9ce4 ^ 0x9e37_79b9_7f4a_7c15;
-    for chunk in [&key.save, &key.persistent] {
+    let persistent = key.persistent_cmp.as_ref().unwrap_or(&key.persistent);
+    for chunk in [&key.save, persistent] {
         for &byte in chunk.iter() {
             a = (a ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
             b = (b.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x9e37_79b9_7f4a_7c15);

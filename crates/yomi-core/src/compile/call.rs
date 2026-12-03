@@ -136,13 +136,16 @@ impl Compiler<'_> {
         pos: Pos,
         want_value: bool,
     ) -> (Option<Ty>, ExprId) {
-        if self.impure_use(pos, "fn") {
+        if self.impure_use(pos, "fn") || self.private_fn_use(written, pos) {
             self.discard_exprs(args);
             return self.failed();
         }
         let sig = self.fn_sigs[flat as usize].clone();
         let arranged = self.arrange_args(written, args, &sig.specs(), pos);
         let args = arranged.as_slice();
+        if self.is_generic(flat) {
+            return self.generic_call(flat, written, args, pos, want_value);
+        }
         let (types, ids): (Vec<Option<Ty>>, Vec<ExprId>) = args
             .iter()
             .enumerate()
@@ -193,7 +196,7 @@ impl Compiler<'_> {
         call: &LabelCall,
         want_value: bool,
     ) -> (Option<Ty>, ExprId) {
-        if self.in_fn() {
+        if self.restricted() {
             self.not_allowed_in_fn("call", call.pos);
             return (None, self.error_node());
         }

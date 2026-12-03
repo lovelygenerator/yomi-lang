@@ -91,9 +91,15 @@ pub(super) fn classify(
         line: fi as u32 + 1,
         col: first[..indent].chars().count() as u32 + 1,
     };
+    if crate::syntax::parser::decl_is_const(t) {
+        return Err(vec![not_allowed(pos, "const")]);
+    }
+    if crate::syntax::parser::decl_private_prefix(t).is_some() {
+        return Err(vec![not_allowed(pos, "private")]);
+    }
     match word {
         "save" | "persistent" | "label" => Err(vec![not_allowed(pos, word)]),
-        "fn" | "struct" | "enum" | "import" | "identity" => {
+        "fn" | "struct" | "enum" | "import" | "identity" | "trait" | "impl" => {
             let (m, diags) = parse_with(text, REPL_MODULE, idents);
             if !diags.is_empty() {
                 return Err(diags);
@@ -116,7 +122,30 @@ pub(super) fn classify(
             out.extend(m.imports.into_iter().map(DeclEntry::Import));
             out.extend(m.identities.into_iter().map(DeclEntry::Identity));
             out.extend(m.types.into_iter().map(DeclEntry::Type));
-            out.extend(m.fns.into_iter().map(DeclEntry::Fn));
+            // The bodies of methods go with their `trait` or `impl`
+            let bodies =
+                |methods: &[crate::syntax::ast::MethodAst]| -> Vec<crate::syntax::ast::LabelDecl> {
+                    methods
+                        .iter()
+                        .filter_map(|x| x.body.map(|i| m.fns[i].clone()))
+                        .collect()
+                };
+            let mut used: Vec<usize> = Vec::new();
+            for t in &m.traits {
+                used.extend(t.methods.iter().filter_map(|x| x.body));
+                out.push(DeclEntry::Trait(t.clone(), bodies(&t.methods)));
+            }
+            for d in &m.impls {
+                used.extend(d.methods.iter().filter_map(|x| x.body));
+                out.push(DeclEntry::Impl(d.clone(), bodies(&d.methods)));
+            }
+            out.extend(
+                m.fns
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !used.contains(i))
+                    .map(|(_, f)| DeclEntry::Fn(f.clone())),
+            );
             out.sort_by_key(|d| (d.pos().line, d.pos().col));
             Ok(Parsed::Decls(out))
         }
@@ -154,7 +183,9 @@ fn scan(body: &[Stmt], out: &mut Vec<(Pos, &'static str)>) {
                     out.push((id.pos, "stable_id"));
                 }
             }
-            Stmt::Let { init: value, .. } | Stmt::Assign { value, .. } => {
+            Stmt::Let { init: value, .. }
+            | Stmt::LetStruct { init: value, .. }
+            | Stmt::Assign { value, .. } => {
                 if let Expr::Command(call) = value
                     && let Some(id) = &call.id
                 {
@@ -170,6 +201,7 @@ fn scan(body: &[Stmt], out: &mut Vec<(Pos, &'static str)>) {
                 scan(else_body, out);
             }
             Stmt::While { body, .. } | Stmt::For { body, .. } => scan(body, out),
+            Stmt::LetElse { else_body, .. } => scan(else_body, out),
             Stmt::Match { arms, .. } => {
                 for a in arms {
                     scan(&a.body, out);

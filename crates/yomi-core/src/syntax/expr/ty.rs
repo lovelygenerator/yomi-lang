@@ -11,6 +11,31 @@ impl<'a> ExprParser<'a> {
         if name == "fn" {
             return self.parse_fn_type(pos);
         }
+        if name == "dyn" {
+            // `dyn Trait` is kept as the name `dyn` with the trait as its one argument
+            self.skip_ws()?;
+            let Some((mut tr, tpos)) = self.ident()? else {
+                return unexpected_char(self.peek(), self.here());
+            };
+            if self.peek() == Some('.')
+                && self.rest()[1..].chars().next().is_some_and(is_ident_start)
+            {
+                self.bump();
+                let (member, _) = self.ident()?.expect("識別子の始まりを確かめた");
+                tr.push('.');
+                tr.push_str(&member);
+            }
+            let inner = TyName {
+                name: tr,
+                args: Vec::new(),
+                pos: tpos,
+            };
+            return Ok(TyName {
+                name,
+                args: vec![inner],
+                pos,
+            });
+        }
         self.reject_versioned_name(&name, pos)?;
         if self.schema_names {
             while self.rest().starts_with("::")

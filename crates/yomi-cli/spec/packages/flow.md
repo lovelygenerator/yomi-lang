@@ -9,7 +9,7 @@
 | `flow.wait` | `seconds: float` | `seconds` 秒、止まる。`seconds` が負なら、止まらずに実行時エラー（`flow.negative_seconds`）。`0` は、停止点を作る（セーブできる点になる。ホストは、待たずに `resume` してよい） |
 | `flow.wait_input` | なし | 何かの入力があるまで止まる。「入力」の種類（クリック・キー・タッチ）は、ホストが決める |
 
-- 台本では、`import std::flow` のあと、`@flow.wait(1.5) #pause` のように書く。安定 ID は、行末に付ける。引数の `float` は、`1.5` のように、小数点つきで書く（`int` を渡すと `type_mismatch`。`to_float` で変換する）。
+- 台本では、`import std::flow` のあと、`@flow.wait(1.5) #pause` のように書く。安定 ID は、行末に付ける。引数の `float` には、`1.5` のほか、整数リテラル（`@flow.wait(2)`）も書ける（language/03-statements.md の 3.1）。`int` の変数は、`to_float` で変換する（そのまま渡すと `type_mismatch`）。
 - 負の秒数の検査は、登録の検証（host/02-registry.md の 2.4 の `stop_checked`）で行う。VM は、停止の知らせを返す前に検査し、`Err` なら止まらない。
 - ホストは、`Yield::Stop` のコマンド名（`flow.wait`・`flow.wait_input`）で、処理を分ける。`yomi run`（CLI）は、実際には待たず、何を待つ点かだけを示して、Enter で進む。
 - 待ちを、飛ばせるか（スキップ・オート）は、ホストが決める。飛ばすときは、すぐに `resume` を呼ぶ。

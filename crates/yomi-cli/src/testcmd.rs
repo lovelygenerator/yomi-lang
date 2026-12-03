@@ -1,15 +1,16 @@
 //! `yomi test`: explores the branches of a script and compares what each path shows with golden files
 //! (`spec/host/06-cli.md`, 6.17; `spec/host/08-test.md`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lingokit::{FluentArgs, Localizer};
 use serde_json::{Value as Json, json};
 use yomi_core::{
-    DiagArg, ExploreConfig, ExploreReport, ExploreStep, FromValue, StopKind, Value, VmConfig,
-    VmErrorKind, Yield, explore,
+    DiagArg, EnumValue, ExploreConfig, ExploreReport, ExploreStep, FromValue, StopKind, Ty,
+    TypeKind, Value, VmConfig, VmErrorKind, Yield, explore,
 };
 use yomi_std::event::Outcome;
 
@@ -32,20 +33,33 @@ pub struct Options {
     pub start: Option<String>,
     pub seeds: u64,
     pub max_states: usize,
-    pub max_steps: Option<u64>,
+    pub max_cost: Option<u64>,
     pub events: Vec<(String, String)>,
     pub golden: Option<PathBuf>,
     pub update: bool,
     pub require_coverage: bool,
     pub json: bool,
+    /// A declaration file whose commands are added to the built-in registry.
+    pub decls: Option<PathBuf>,
+    /// Answers to try at the host's stop commands: the command name and a value in JSON.
+    pub answers: Vec<(String, String)>,
 }
 
-/// The line `yomi run --auto` reads for an answer, or `None` for a stop point that reads none.
+impl Options {
+    /// Whether the host's commands are declared (`--decls`, `--answer`): golden files are then not used.
+    fn host_mode(&self) -> bool {
+        self.decls.is_some() || !self.answers.is_empty()
+    }
+}
+
+/// The line `yomi run --auto` reads for an answer, or `None` for a stop point that reads none. With `host` (a registry with
+/// the host's declarations), an answer to any other command is written as its value in JSON.
 fn answer_line(
     kind: StopKind,
     command: &str,
     option_id: Option<&str>,
     answer: &Value,
+    host: Option<&yomi_core::Registry>,
 ) -> Option<String> {
     match (kind, command, answer) {
         (StopKind::Choice, _, Value::Int(k)) => Some(match option_id {
@@ -60,14 +74,17 @@ fn answer_line(
             Outcome::Arrived(name, data) => format!("{name} {data}"),
             Outcome::TimedOut => String::new(),
         }),
-        _ => None,
+        (_, _, Value::Unit) => None,
+        // `yomi run --auto` goes on at sketch frames without reading a line
+        (_, "frame.next", _) => None,
+        _ => host.map(|reg| reg.value_to_json(answer)),
     }
 }
 
-fn answer_lines(steps: &[ExploreStep]) -> Vec<String> {
+fn answer_lines(steps: &[ExploreStep], host: Option<&yomi_core::Registry>) -> Vec<String> {
     steps
         .iter()
-        .filter_map(|s| answer_line(s.kind, &s.command, s.option_id.as_deref(), &s.answer))
+        .filter_map(|s| answer_line(s.kind, &s.command, s.option_id.as_deref(), &s.answer, host))
         .collect()
 }
 
@@ -78,7 +95,7 @@ fn replayable(reg: &yomi_core::Registry, stop: &Yield, value: &Value) -> bool {
         return false;
     };
     let name = reg.command(*command).name.as_str();
-    let Some(line) = answer_line(StopKind::Command, name, None, value) else {
+    let Some(line) = answer_line(StopKind::Command, name, None, value, None) else {
         return false;
     };
     if line.contains(['\n', '\r']) {
@@ -145,8 +162,8 @@ struct Replay {
 }
 
 struct Project<'a> {
-    reg: &'a yomi_core::Registry,
-    program: &'a yomi_core::Program,
+    reg: Arc<yomi_core::Registry>,
+    program: Arc<yomi_core::Program>,
     files: &'a [SourceFile],
     start: &'a str,
     /// The display language of golden files is fixed to English.
@@ -169,8 +186,8 @@ impl Project<'_> {
         let mut stderr = Vec::new();
         let code = session::run_compiled(
             &self.en,
-            self.reg,
-            self.program,
+            self.reg.clone(),
+            self.program.clone(),
             self.files,
             self.start,
             &options,
@@ -190,6 +207,8 @@ impl Project<'_> {
 struct GoldenResult {
     /// The directory was not there (nothing was compared).
     missing_dir: bool,
+    /// Golden files were not used (the host's commands were declared).
+    skipped: bool,
     /// Name and the part of the difference to show.
     mismatched: Vec<(String, String)>,
     stale: Vec<String>,
@@ -291,7 +310,7 @@ fn update(
     let mut keep = BTreeSet::new();
     for path in &report.paths {
         keep.insert(path.name.clone());
-        let answers = answer_lines(&path.steps);
+        let answers = answer_lines(&path.steps, None);
         let replay = project.replay(path.seed, &answers);
         if replay.code != 0 {
             let _ = writeln!(
@@ -327,8 +346,12 @@ fn one(key: &'static str, value: impl Into<String>) -> FluentArgs<'static> {
     a
 }
 
-fn answers_text(loc: &Localizer, steps: &[ExploreStep]) -> String {
-    let lines = answer_lines(steps);
+fn answers_text(
+    loc: &Localizer,
+    steps: &[ExploreStep],
+    host: Option<&yomi_core::Registry>,
+) -> String {
+    let lines = answer_lines(steps, host);
     if lines.is_empty() {
         loc.fmt("test-no-answers", None)
     } else {
@@ -357,6 +380,7 @@ fn error_code_args(kind: &VmErrorKind) -> (String, Json) {
         VmErrorKind::IndexOutOfRange { index, len } => json!({ "index": index, "len": len }),
         VmErrorKind::InvalidRandomRange { min, max } => json!({ "min": min, "max": max }),
         VmErrorKind::ChoiceOutOfRange { index, count } => json!({ "index": index, "count": count }),
+        VmErrorKind::ValueTooDeep { limit } => json!({ "limit": limit }),
         VmErrorKind::BadInput { expected, found } => {
             json!({ "expected": expected.name(), "found": found.name() })
         }
@@ -382,22 +406,52 @@ pub fn run<O: Write, E: Write>(loc: &Localizer, opts: &Options, out: &mut O, err
         }
     };
     let start = modules::start_label(&files, entry, opts.start.clone());
-    let reg = session::registry();
-    let Some(program) = session::compile_files(loc, &reg, &files, &start, err) else {
+    let builtin = session::registry();
+    let host_mode = opts.host_mode();
+    let reg = match crate::decls::runnable_registry_for(loc, opts.decls.as_deref()) {
+        Ok(r) => r,
+        Err(line) => {
+            let _ = writeln!(err, "{line}");
+            return 1;
+        }
+    };
+    let given = match host_answers(loc, &builtin, &reg, &opts.answers) {
+        Ok(g) => g,
+        Err(line) => {
+            let _ = writeln!(err, "{line}");
+            return 1;
+        }
+    };
+    let Some(program) = session::compile_files(loc, &reg, &files, &start, false, err) else {
         return 1;
     };
 
     let mut vm = VmConfig::default().start(&start);
-    if let Some(steps) = opts.max_steps {
-        vm = vm.max_steps_per_run(Some(steps));
+    if let Some(steps) = opts.max_cost {
+        vm = vm.max_cost_per_run(Some(steps));
     }
     let mut config = ExploreConfig::default();
     config.vm = vm;
     config.seeds = (0..opts.seeds).collect();
     config.max_states = opts.max_states;
     let report = match explore(&program, &reg, &config, &mut |y: &Yield| {
+        let Yield::Stop { command, .. } = y else {
+            return None;
+        };
+        let name = &reg.command(*command).name;
+        if builtin.command_id(name).is_none() {
+            return given
+                .get(name.as_str())
+                .cloned()
+                .or_else(|| answers_by_type(&reg, &reg.command(*command).ret));
+        }
+        if let Some(c) = yomi_sketch::test_answers(&reg, y) {
+            return Some(c);
+        }
         let mut c = yomi_std::test_answers_with_events(&reg, y, &opts.events)?;
-        c.retain(|v| replayable(&reg, y, v));
+        if !host_mode {
+            c.retain(|v| replayable(&reg, y, v));
+        }
         Some(c)
     }) {
         Ok(r) => r,
@@ -412,9 +466,10 @@ pub fn run<O: Write, E: Write>(loc: &Localizer, opts: &Options, out: &mut O, err
         }
     };
 
+    let reg = Arc::new(reg);
     let project = Project {
-        reg: &reg,
-        program: &program,
+        reg: reg.clone(),
+        program: Arc::new(program),
         files: &files,
         start: &start,
         en: Localizer::only(&crate::LOCALES, "en"),
@@ -427,7 +482,12 @@ pub fn run<O: Write, E: Write>(loc: &Localizer, opts: &Options, out: &mut O, err
             .join("tests")
             .join("golden")
     });
-    let golden = if opts.update {
+    let golden = if host_mode {
+        Ok(GoldenResult {
+            skipped: true,
+            ..GoldenResult::default()
+        })
+    } else if opts.update {
         update(&project, &report, &dir, err, loc)
     } else if dir.is_dir() {
         compare(&project, &report, &dir)
@@ -458,7 +518,8 @@ pub fn run<O: Write, E: Write>(loc: &Localizer, opts: &Options, out: &mut O, err
         || (opts.require_coverage && coverage_gap);
 
     if opts.json {
-        let doc = json_report(&report, &golden);
+        let host = host_mode.then_some(&*reg);
+        let doc = json_report(&report, &golden, host);
         let _ = writeln!(
             out,
             "{}",
@@ -466,10 +527,66 @@ pub fn run<O: Write, E: Write>(loc: &Localizer, opts: &Options, out: &mut O, err
         );
         mismatch_details(loc, &golden, &dir, err);
     } else {
-        human_report(loc, opts, &report, &golden, &dir, &files, out);
+        human_report(loc, opts, &report, &golden, &dir, &project, out);
         mismatch_details(loc, &golden, &dir, out);
     }
     i32::from(failed)
+}
+
+/// Reads the answers given for the host's stop commands (`--answer`). Each command must be a stop command of `reg` that the
+/// built-in registry does not have. On failure, returns a line to write to standard error.
+fn host_answers(
+    loc: &Localizer,
+    builtin: &yomi_core::Registry,
+    reg: &yomi_core::Registry,
+    answers: &[(String, String)],
+) -> Result<HashMap<String, Vec<Value>>, String> {
+    let mut given: HashMap<String, Vec<Value>> = HashMap::new();
+    for (name, text) in answers {
+        let id = reg
+            .command_id(name)
+            .filter(|_| builtin.command_id(name).is_none())
+            .ok_or_else(|| loc.fmt("test-answer-command", Some(&one("command", name.clone()))))?;
+        let decl = reg.command(id);
+        let value = reg.value_from_json(&decl.ret, text).map_err(|e| {
+            let mut a = one("command", name.clone());
+            a.set("value", text.clone());
+            a.set("reason", crate::decls::decl_error_message(loc, &e));
+            loc.fmt("test-answer-value", Some(&a))
+        })?;
+        let list = given.entry(decl.name.clone()).or_default();
+        if !list.contains(&value) {
+            list.push(value);
+        }
+    }
+    Ok(given)
+}
+
+/// The answers tried at a host's stop command without `--answer`: both values of `bool`, and every variant of an `enum`
+/// whose variants carry no data. `None` for other types (the stop point cannot be answered).
+fn answers_by_type(reg: &yomi_core::Registry, ty: &Ty) -> Option<Vec<Value>> {
+    match ty {
+        Ty::Bool => Some(vec![Value::Bool(true), Value::Bool(false)]),
+        Ty::Enum(name, _) => {
+            let decl = yomi_core::find_type(reg.types(), name)?;
+            let TypeKind::Enum { variants } = &decl.kind else {
+                return None;
+            };
+            variants
+                .iter()
+                .map(|v| {
+                    v.args.is_empty().then(|| {
+                        Value::Enum(Arc::new(EnumValue {
+                            ty: name.as_str().into(),
+                            variant: v.name.as_str().into(),
+                            args: Vec::new(),
+                        }))
+                    })
+                })
+                .collect()
+        }
+        _ => None,
+    }
 }
 
 /// The golden files whose replay differs, with the first differing line and its surroundings.
@@ -491,9 +608,11 @@ fn human_report<O: Write>(
     report: &ExploreReport,
     golden: &GoldenResult,
     dir: &Path,
-    files: &[SourceFile],
+    project: &Project<'_>,
     out: &mut O,
 ) {
+    let files = project.files;
+    let host = opts.host_mode().then_some(&*project.reg);
     let say = |out: &mut O, key: &str, args: Option<&FluentArgs<'_>>| {
         let _ = writeln!(out, "{}", loc.fmt(key, args));
     };
@@ -516,7 +635,7 @@ fn human_report<O: Write>(
     }
     for e in &report.errors {
         let mut a = one("seed", e.seed.to_string());
-        a.set("answers", answers_text(loc, &e.steps));
+        a.set("answers", answers_text(loc, &e.steps, host));
         say(out, "test-error-path", Some(&a));
         let file = modules::path_of(files, e.error.module.as_deref().unwrap_or(""));
         let _ = writeln!(
@@ -527,7 +646,7 @@ fn human_report<O: Write>(
     }
     for s in &report.unanswered {
         let mut a = one("seed", s.seed.to_string());
-        a.set("answers", answers_text(loc, &s.steps));
+        a.set("answers", answers_text(loc, &s.steps, host));
         a.set("stop", s.stop.clone());
         a.set("command", s.command.clone());
         say(out, "test-stuck", Some(&a));
@@ -544,6 +663,9 @@ fn human_report<O: Write>(
         for item in list {
             let _ = writeln!(out, "  {item}");
         }
+    }
+    if golden.skipped {
+        say(out, "test-golden-skipped", None);
     }
     if golden.missing_dir {
         say(
@@ -569,11 +691,15 @@ fn human_report<O: Write>(
     }
 }
 
-fn json_report(report: &ExploreReport, golden: &GoldenResult) -> Json {
+fn json_report(
+    report: &ExploreReport,
+    golden: &GoldenResult,
+    host: Option<&yomi_core::Registry>,
+) -> Json {
     let paths: Vec<Json> = report
         .paths
         .iter()
-        .map(|p| json!({ "name": p.name, "seed": p.seed, "answers": answer_lines(&p.steps) }))
+        .map(|p| json!({ "name": p.name, "seed": p.seed, "answers": answer_lines(&p.steps, host) }))
         .collect();
     let errors: Vec<Json> = report
         .errors
@@ -582,7 +708,7 @@ fn json_report(report: &ExploreReport, golden: &GoldenResult) -> Json {
             let (code, args) = error_code_args(&e.error.kind);
             json!({
                 "seed": e.seed,
-                "answers": answer_lines(&e.steps),
+                "answers": answer_lines(&e.steps, host),
                 "code": code,
                 "args": args,
                 "module": e.error.module,
@@ -597,7 +723,7 @@ fn json_report(report: &ExploreReport, golden: &GoldenResult) -> Json {
         .map(|s| {
             json!({
                 "seed": s.seed,
-                "answers": answer_lines(&s.steps),
+                "answers": answer_lines(&s.steps, host),
                 "stop": s.stop,
                 "command": s.command,
             })

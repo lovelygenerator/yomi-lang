@@ -97,6 +97,7 @@ fn vm_kind_args(loc: &Localizer, kind: &VmErrorKind) -> FluentArgs<'static> {
             args.set("min", *min);
             args.set("max", *max);
         }
+        VmErrorKind::ValueTooDeep { limit } => args.set("limit", *limit),
         _ => {}
     }
     args

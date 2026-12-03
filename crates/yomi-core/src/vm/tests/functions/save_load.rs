@@ -76,3 +76,86 @@ fn can_save_after_calling_fn_from_label_mid_call() {
     assert_eq!(report.resolved_by, ResolvedBy::Hash);
     assert_eq!(run_all(&mut vm2), ["結果 7", "<end>"]);
 }
+
+#[test]
+fn result_values_survive_save_and_load() {
+    let src = "enum E { Lost, Bad(str) }\nsave var a: Result<int, E> = Ok(1)\nsave var b: list<Result<str, E>> = []\nlabel start {\n  a = Err(E.Bad(\"x\"))\n  b.push(Ok(\"y\"))\n  b.push(Err(E.Lost))\n  一 #a\n  ${a} ${b}\n}\n";
+    let reg = registry();
+    let prog = compile_ok(src);
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    assert_eq!(text_of(&vm.run().unwrap()), "一");
+    let bytes = vm.save().unwrap();
+    let (mut vm2, _) = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap();
+    assert_eq!(
+        run_all(&mut vm2),
+        ["Err(E.Bad(x)) [Ok(y), Err(E.Lost)]", "<end>"]
+    );
+}
+
+#[test]
+fn values_of_generic_types_survive_save_and_load() {
+    let src = "struct Pair<A, B> { a: A, b: B }\nenum Tree<T> { Leaf, Node(T, list<Tree<T>>) }\nsave var p: Pair<str, int> = Pair { a: \"\", b: 0 }\nsave var t: Tree<int> = Tree.Leaf\nlabel start {\n  p = Pair { a: \"剣\", b: 3 }\n  t = Tree.Node(1, [Tree.Node(2, [])])\n  一 #a\n  ${p.a}${p.b} ${t}\n}\n";
+    let reg = registry();
+    let prog = compile_ok(src);
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    assert_eq!(text_of(&vm.run().unwrap()), "一");
+    let bytes = vm.save().unwrap();
+    let (mut vm2, report) = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap();
+    assert!(report.type_changed_vars.is_empty() && report.changed_types.is_empty());
+    assert_eq!(
+        run_all(&mut vm2),
+        ["剣3 Tree.Node(1, [Tree.Node(2, [])])", "<end>"]
+    );
+    // Changing a type argument changes the type of the variable
+    let changed: &'static Program = Box::leak(Box::new(compile_ok(
+        &src.replace(
+            "Pair<str, int> = Pair { a: \"\", b: 0 }",
+            "Pair<str, str> = Pair { a: \"\", b: \"\" }",
+        )
+        .replace(
+            "p = Pair { a: \"剣\", b: 3 }",
+            "p = Pair { a: \"剣\", b: \"3\" }",
+        ),
+    )));
+    let Err(e) = Vm::load(changed, &reg, VmConfig::default(), &bytes) else {
+        panic!("型引数が変わった変数は読めない");
+    };
+    let LoadErrorKind::SchemaMismatch(diffs) = e.kind else {
+        panic!("{e:?}");
+    };
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].name, "main.p");
+    assert!(
+        diffs[0]
+            .current
+            .starts_with("main.Pair<str, str> struct<A, B>")
+    );
+}
+
+#[test]
+fn dyn_values_survive_save_and_load_and_lost_impls_are_reported() {
+    let src = "trait Describe {\n  fn name(self) -> str\n}\nstruct Item { title: str }\nimpl Describe for Item {\n  fn name(self) -> str {\n    return self.title\n  }\n}\nimpl Describe for int {\n  fn name(self) -> str {\n    return \"${self}\"\n  }\n}\nsave var shelf: list<dyn Describe> = []\nlabel start {\n  shelf = [Item { title: \"剣\" }, 3]\n  一 #a\n  ${shelf[0].name()}${shelf[1].name()}\n}\n";
+    let reg = registry();
+    let prog = compile_ok(src);
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    assert_eq!(text_of(&vm.run().unwrap()), "一");
+    let bytes = vm.save().unwrap();
+    let (mut vm2, _) = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap();
+    assert_eq!(run_all(&mut vm2), ["剣3", "<end>"]);
+    // Without the `impl` for `int`, the saved `3` no longer fits `dyn Describe`
+    let changed: &'static Program = Box::leak(Box::new(compile_ok(
+        &src.replace(
+            "impl Describe for int {\n  fn name(self) -> str {\n    return \"${self}\"\n  }\n}\n",
+            "",
+        )
+        .replace("[Item { title: \"剣\" }, 3]", "[Item { title: \"剣\" }]")
+        .replace("${shelf[1].name()}", ""),
+    )));
+    let Err(e) = Vm::load(changed, &reg, VmConfig::default(), &bytes) else {
+        panic!("実装のなくなった値は読めない");
+    };
+    let LoadErrorKind::SchemaMismatch(diffs) = e.kind else {
+        panic!("{e:?}");
+    };
+    assert_eq!(diffs[0].name, "main.shelf");
+}

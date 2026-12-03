@@ -59,6 +59,7 @@ mod tests {
     fn all_codes() -> Vec<(&'static str, &'static [&'static str])> {
         yomi_std::error_codes()
             .iter()
+            .chain(yomi_sketch::error_codes())
             .chain(yomi_core::core_command_error_codes())
             .map(|c| (c.code, c.args))
             .collect()

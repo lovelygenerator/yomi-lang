@@ -6,8 +6,8 @@
 //! and elements are placed in consecutive temporaries.
 
 use crate::ir::{
-    Body, Builtin, Choice, ExprId, ExprKind, ForKind, Ir, Method, Operand, PatTest, StmtId,
-    StmtKind, Stop, Tail, TextPiece,
+    Body, Builtin, Choice, ExprId, ExprKind, ForKind, Ir, Method, Operand, Pat, StmtId, StmtKind,
+    Stop, Tail, TextPiece,
 };
 use crate::program::{ArithOp, CallSite, PlaceRef, Reg, RegCode, RegOp, StopInfo};
 use crate::syntax::ast::{BinOp, UnOp};
@@ -17,7 +17,10 @@ use crate::value::Value;
 pub(crate) const MAX_REGS: u32 = 1 << 16;
 
 /// The register backend.
-pub(crate) struct RegBackend;
+pub(crate) struct RegBackend {
+    /// Does not move values out of local variables.
+    pub keep_variables: bool,
+}
 
 /// The register-based code of one body, and the information tied to instruction positions.
 pub(crate) struct RegOut {
@@ -44,7 +47,13 @@ impl super::Backend for RegBackend {
                 stops: Vec::new(),
                 calls: Vec::new(),
             },
+            hash_counts: std::collections::HashMap::new(),
             in_fn: body.in_fn,
+            last_uses: if self.keep_variables {
+                std::collections::HashSet::new()
+            } else {
+                super::last_use::last_uses(body)
+            },
             locals: body.locals,
             next: body.locals,
             max: body.locals,
@@ -69,7 +78,11 @@ struct LoopTargets {
 struct RegGen<'a> {
     ir: &'a Ir,
     out: RegOut,
+    /// How many stop points of the body so far have each `hash` (for `StopInfo::nth`).
+    hash_counts: std::collections::HashMap<u64, u32>,
     in_fn: bool,
+    /// The reads of local variables that move the value out.
+    last_uses: std::collections::HashSet<ExprId>,
     /// The number of local variables (registers after these are temporaries).
     locals: u32,
     /// The next temporary register to use.
@@ -116,7 +129,9 @@ impl RegGen<'_> {
             | RegOp::MatchLit { next: t, .. }
             | RegOp::MatchSome { next: t, .. }
             | RegOp::MatchNone { next: t, .. }
-            | RegOp::MatchVariant { next: t, .. } => *t = to,
+            | RegOp::MatchResult { next: t, .. }
+            | RegOp::MatchVariant { next: t, .. }
+            | RegOp::MatchKind { next: t, .. } => *t = to,
             other => unreachable!("移り先を直せない命令: {other:?}"),
         }
     }
@@ -356,47 +371,17 @@ impl RegGen<'_> {
             }
             StmtKind::Match { scrutinee, arms } => {
                 let s = r(self.expr(*scrutinee, None));
-                let mut next: Option<usize> = None;
+                let mut next: Vec<usize> = Vec::new();
                 let mut ends = Vec::new();
                 for arm in arms {
-                    if let Some(j) = next.take() {
-                        let here = self.here();
+                    let here = self.here();
+                    for j in next.drain(..) {
                         self.patch(j, here);
                     }
-                    if let Some((test, test_line)) = &arm.test {
-                        let op = match test {
-                            PatTest::Lit(v) => RegOp::MatchLit {
-                                src: s,
-                                k: self.konst(v.clone()),
-                                next: 0,
-                            },
-                            PatTest::Some => RegOp::MatchSome { src: s, next: 0 },
-                            PatTest::None => RegOp::MatchNone { src: s, next: 0 },
-                            PatTest::Variant(name) => RegOp::MatchVariant {
-                                src: s,
-                                name: self.out.code.names.intern(name.clone()),
-                                next: 0,
-                            },
-                        };
-                        next = Some(self.emit(op, *test_line));
-                    }
-                    for &(payload, slot, bind_line) in &arm.binds {
-                        let t = r(self.temp());
-                        self.emit(
-                            RegOp::Payload {
-                                dst: t,
-                                src: s,
-                                i: payload,
-                            },
-                            bind_line,
-                        );
-                        self.emit(
-                            RegOp::SetMove {
-                                dst: r(slot),
-                                src: t,
-                            },
-                            bind_line,
-                        );
+                    self.pattern(s, &arm.pat, &mut next);
+                    if let Some(g) = arm.guard {
+                        let c = self.expr(g, None);
+                        next.push(self.emit(RegOp::JumpIfFalse { cond: r(c), to: 0 }, arm.line));
                     }
                     // If the subject is a temporary, discard it on entering the arm (do not leave the variable's value shared)
                     if u32::from(s) >= self.locals {
@@ -405,8 +390,8 @@ impl RegGen<'_> {
                     self.block(&arm.body);
                     ends.push(self.emit(RegOp::Jump { to: 0 }, arm.line));
                 }
-                if let Some(j) = next {
-                    let here = self.here();
+                let here = self.here();
+                for j in next {
                     self.patch(j, here);
                 }
                 if u32::from(s) >= self.locals {
@@ -510,7 +495,12 @@ impl RegGen<'_> {
             ExprKind::Builtin { builtin, .. } => !matches!(builtin, Builtin::Range),
             ExprKind::Method { method, .. } => matches!(
                 method,
-                Method::Len | Method::IsEmpty | Method::ListContains | Method::MapHas
+                Method::Len
+                    | Method::IsEmpty
+                    | Method::ListContains
+                    | Method::KeyLess
+                    | Method::KeyGreater
+                    | Method::MapHas
             ),
             _ => false,
         }
@@ -630,10 +620,27 @@ impl RegGen<'_> {
         let mut info = info.clone();
         info.args_pc = args_pc;
         info.pc = pc;
+        let seen = self.hash_counts.entry(info.hash).or_insert(0);
+        info.nth = *seen;
+        *seen += 1;
         self.out.stops.push(info);
     }
 
     // ---- Expressions ----
+
+    /// Puts the value of `e` in register `d`.
+    fn expr_to(&mut self, e: ExprId, d: u32, line: u32) {
+        let got = self.expr(e, Some(d));
+        if got != d {
+            self.emit(
+                RegOp::Move {
+                    dst: r(d),
+                    src: r(got),
+                },
+                line,
+            );
+        }
+    }
 
     /// Emits instructions that compute the value of an expression and returns the register holding the value. If `want` is
     /// given, puts it there. Otherwise, it may return a local variable as is (without copying).
@@ -652,6 +659,17 @@ impl RegGen<'_> {
                 let d = self.dst(want);
                 let k = self.konst(v.clone());
                 self.emit(RegOp::Const { dst: r(d), k }, line);
+                d
+            }
+            ExprKind::Var(PlaceRef::Local(x)) if self.last_uses.contains(&id) => {
+                let d = self.dst(want);
+                self.emit(
+                    RegOp::Take {
+                        dst: r(d),
+                        src: r(*x),
+                    },
+                    line,
+                );
                 d
             }
             ExprKind::Var(PlaceRef::Local(x)) => match want {
@@ -737,6 +755,141 @@ impl RegGen<'_> {
                 );
                 d
             }
+            ExprKind::Try(inner) => {
+                // Falls through with the content if `Some`, otherwise returns `None`
+                let d = self.dst(want);
+                let s = r(self.expr(*inner, None));
+                let test = self.emit(RegOp::MatchSome { src: s, next: 0 }, line);
+                self.emit(
+                    RegOp::Payload {
+                        dst: r(d),
+                        src: s,
+                        i: 0,
+                    },
+                    line,
+                );
+                let skip = self.emit(RegOp::Jump { to: 0 }, line);
+                let here = self.here();
+                self.patch(test, here);
+                let none = r(self.temp());
+                let k = self.konst(Value::Option(None));
+                self.emit(RegOp::Const { dst: none, k }, line);
+                self.emit(RegOp::ReturnFn { src: Some(none) }, line);
+                let end = self.here();
+                self.patch(skip, end);
+                d
+            }
+            ExprKind::Block { stmts, value } => {
+                self.block(stmts);
+                self.expr(*value, want)
+            }
+            ExprKind::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                let d = self.dst(want);
+                let mark = self.next;
+                let jf = self.jump_unless(*cond, line);
+                self.next = mark;
+                self.expr_to(*then, d, line);
+                self.next = mark;
+                let skip = self.emit(RegOp::Jump { to: 0 }, line);
+                let here = self.here();
+                self.patch(jf, here);
+                self.expr_to(*otherwise, d, line);
+                self.next = mark;
+                let end = self.here();
+                self.patch(skip, end);
+                d
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                let d = self.dst(want);
+                let start = self.next;
+                let s = r(self.expr(*scrutinee, None));
+                let temp = u32::from(s) >= self.locals;
+                let mark = self.next;
+                let mut next: Vec<usize> = Vec::new();
+                let mut ends = Vec::new();
+                for arm in arms {
+                    let here = self.here();
+                    for j in next.drain(..) {
+                        self.patch(j, here);
+                    }
+                    self.pattern(s, &arm.pat, &mut next);
+                    if let Some(g) = arm.guard {
+                        let c = self.expr(g, None);
+                        next.push(self.emit(RegOp::JumpIfFalse { cond: r(c), to: 0 }, arm.line));
+                    }
+                    self.next = mark;
+                    if temp {
+                        self.emit(RegOp::Clear { r: s }, arm.line);
+                    }
+                    self.expr_to(arm.value, d, arm.line);
+                    self.next = mark;
+                    ends.push(self.emit(RegOp::Jump { to: 0 }, arm.line));
+                }
+                let here = self.here();
+                for j in next {
+                    self.patch(j, here);
+                }
+                if temp {
+                    self.emit(RegOp::Clear { r: s }, line);
+                }
+                let end = self.here();
+                for j in ends {
+                    self.patch(j, end);
+                }
+                self.next = start;
+                d
+            }
+            ExprKind::TryResult(inner) => {
+                // Falls through with the content if `Ok`, otherwise returns the `Err` as it is
+                let d = self.dst(want);
+                let s = r(self.expr(*inner, None));
+                let test = self.emit(
+                    RegOp::MatchResult {
+                        src: s,
+                        ok: true,
+                        next: 0,
+                    },
+                    line,
+                );
+                self.emit(
+                    RegOp::Payload {
+                        dst: r(d),
+                        src: s,
+                        i: 0,
+                    },
+                    line,
+                );
+                let skip = self.emit(RegOp::Jump { to: 0 }, line);
+                let here = self.here();
+                self.patch(test, here);
+                self.emit(RegOp::ReturnFn { src: Some(s) }, line);
+                let end = self.here();
+                self.patch(skip, end);
+                d
+            }
+            ExprKind::Result { ok, value } => {
+                let d = self.dst(want);
+                let a = r(self.expr(*value, None));
+                self.emit(
+                    RegOp::MakeResult {
+                        dst: r(d),
+                        a,
+                        ok: *ok,
+                    },
+                    line,
+                );
+                d
+            }
+            ExprKind::CheckDepth { expr, limit } => {
+                let d = self.expr(*expr, want);
+                let limit = *limit as u16;
+                self.emit(RegOp::CheckDepth { a: r(d), limit }, line);
+                d
+            }
             ExprKind::Some(inner) => {
                 let d = self.dst(want);
                 let a = r(self.expr(*inner, None));
@@ -801,6 +954,20 @@ impl RegGen<'_> {
                         start: r(start),
                         n: args.len() as u16,
                         f: *f,
+                    },
+                    line,
+                );
+                d
+            }
+            ExprKind::CallTrait { slot, args } => {
+                let d = self.dst(want);
+                let start = self.block_of(args);
+                self.emit(
+                    RegOp::CallTrait {
+                        dst: r(d),
+                        start: r(start),
+                        n: args.len() as u16,
+                        slot: *slot,
                     },
                     line,
                 );
@@ -872,6 +1039,92 @@ impl RegGen<'_> {
     }
 
     /// `expr.field`. If it only follows fields from a variable, reads directly from the variable.
+    /// Tests the value in `src` against a pattern, putting its bindings in place. Jumps that leave on a mismatch go to
+    /// `fails` (to be patched to the next arm).
+    fn pattern(&mut self, src: Reg, pat: &Pat, fails: &mut Vec<usize>) {
+        match pat {
+            Pat::Wild => {}
+            Pat::Bind(slot, line) => {
+                self.emit(RegOp::Set { dst: r(*slot), src }, *line);
+            }
+            Pat::Lit(v, line) => {
+                let k = self.konst(v.clone());
+                fails.push(self.emit(RegOp::MatchLit { src, k, next: 0 }, *line));
+            }
+            Pat::None(line) => fails.push(self.emit(RegOp::MatchNone { src, next: 0 }, *line)),
+            Pat::Some(inner, line) => {
+                fails.push(self.emit(RegOp::MatchSome { src, next: 0 }, *line));
+                self.sub_pattern(src, 0, inner, *line, fails);
+            }
+            Pat::Result(ok, inner, line) => {
+                let ok = *ok;
+                fails.push(self.emit(RegOp::MatchResult { src, ok, next: 0 }, *line));
+                self.sub_pattern(src, 0, inner, *line, fails);
+            }
+            Pat::Kind(key, inner, line) => {
+                let name = self.out.code.names.intern(key.clone());
+                fails.push(self.emit(RegOp::MatchKind { src, name, next: 0 }, *line));
+                self.pattern(src, inner, fails);
+            }
+            Pat::Variant(name, args, line) => {
+                let name = self.out.code.names.intern(name.clone());
+                fails.push(self.emit(RegOp::MatchVariant { src, name, next: 0 }, *line));
+                for (i, a) in args.iter().enumerate() {
+                    self.sub_pattern(src, i as u32, a, *line, fails);
+                }
+            }
+            Pat::Struct(fields, line) => {
+                for (field, p) in fields {
+                    if matches!(p, Pat::Wild) {
+                        continue;
+                    }
+                    // `GetField` takes a temporary apart, so it works on a copy (the value may be tested again)
+                    let t = r(self.temp());
+                    self.emit(RegOp::Dup { dst: t, src }, *line);
+                    self.emit(
+                        RegOp::GetField {
+                            dst: t,
+                            src: t,
+                            field: *field,
+                        },
+                        *line,
+                    );
+                    self.pattern(t, p, fails);
+                }
+            }
+            Pat::Or(alts, line) => {
+                let mut oks = Vec::new();
+                for (i, alt) in alts.iter().enumerate() {
+                    if i + 1 == alts.len() {
+                        self.pattern(src, alt, fails);
+                        break;
+                    }
+                    let mut alt_fails = Vec::new();
+                    self.pattern(src, alt, &mut alt_fails);
+                    oks.push(self.emit(RegOp::Jump { to: 0 }, *line));
+                    let here = self.here();
+                    for j in alt_fails {
+                        self.patch(j, here);
+                    }
+                }
+                let here = self.here();
+                for j in oks {
+                    self.patch(j, here);
+                }
+            }
+        }
+    }
+
+    /// The pattern of content `i` (the argument of a variant, or the value in `Some`).
+    fn sub_pattern(&mut self, src: Reg, i: u32, pat: &Pat, line: u32, fails: &mut Vec<usize>) {
+        if matches!(pat, Pat::Wild) {
+            return;
+        }
+        let t = r(self.temp());
+        self.emit(RegOp::Payload { dst: t, src, i }, line);
+        self.pattern(t, pat, fails);
+    }
+
     fn field(&mut self, base: ExprId, field: u32, want: Option<u32>, line: u32) -> u32 {
         if let Some((place, mut path)) = self.var_path(base) {
             path.push(field);
@@ -942,6 +1195,12 @@ impl RegGen<'_> {
                 list: b,
                 keys: arg(0),
                 max: method == Method::ListMaxBy,
+            },
+            Method::KeyLess | Method::KeyGreater => RegOp::KeyBetter {
+                dst,
+                key: b,
+                best: arg(0),
+                greater: method == Method::KeyGreater,
             },
             Method::MapHas => RegOp::MapHas {
                 dst,
@@ -1203,9 +1462,12 @@ impl RegGen<'_> {
         let start = self.temps(stop.args.len());
         let args_pc = self.here();
         self.emit(RegOp::ArgsBegin, line);
+        let entered = self.out.stops.len() as u32;
         if let Some(id) = &stop.mark_seen {
             let key = self.out.code.names.intern(id.clone());
-            self.emit(RegOp::MarkSeen { key }, line);
+            self.emit(RegOp::MarkSeen { key, stop: entered }, line);
+        } else {
+            self.emit(RegOp::MarkRead { stop: entered }, line);
         }
         for (i, a) in stop.args.iter().enumerate() {
             if a.text {

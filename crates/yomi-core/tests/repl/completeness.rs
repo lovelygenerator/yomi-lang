@@ -83,6 +83,12 @@ fn completeness_marks_unclosed_blocks_and_quotes_incomplete() {
         "案内人「こんにちは\n\n",
         "choice {\n  「a",
         "choice {\n  「a」 => {",
+        "x = [1, 2",
+        "let x = (1 +",
+        "@flow.wait(",
+        "let v = if a {",
+        "let v = if a {\n  1\n} else {",
+        "let m = match x {\n  1 => \"a\"",
     ] {
         assert_eq!(
             kind(input),
@@ -97,7 +103,6 @@ fn completeness_marks_unclosed_blocks_and_quotes_incomplete() {
 fn completeness_marks_unfixable_input_invalid() {
     for (input, code) in [
         ("let x =", "unexpected_eol"),
-        ("x = [1, 2", "unexpected_eol"),
         ("x = \"abc", "unterminated_string"),
         ("}", "unexpected_close"),
         ("if x {\n}\n}", "unexpected_close"),
@@ -121,7 +126,7 @@ fn completeness_marks_unfixable_input_invalid() {
 
 #[test]
 fn completeness_invalid_diagnostics_are_in_input_position_order() {
-    let Completeness::Invalid(d) = completeness("if x {\n  y = (\n  z = (\n}") else {
+    let Completeness::Invalid(d) = completeness("if x {\n  y = 1 +\n  z = 2 *\n}") else {
         panic!()
     };
     assert!(d.len() >= 2);
@@ -191,4 +196,21 @@ fn submit_returns_unterminated_diagnostics_for_incomplete_input() {
     );
     // Even if `submit` returns diagnostics, the state does not change
     assert_eq!(eval(&mut repl, "favor"), "3");
+}
+
+#[test]
+fn value_blocks_and_brackets_can_span_lines() {
+    let reg = registry();
+    let prog = program(&reg);
+    let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    exec(
+        &mut repl,
+        "let v = if true {\n  let n = 2\n  n * 3\n} else {\n  0\n}",
+    );
+    assert_eq!(eval(&mut repl, "v"), "6");
+    exec(
+        &mut repl,
+        "let w = [\n  v,\n  match v {\n    6 => 1\n    _ => 0\n  },\n]",
+    );
+    assert_eq!(eval(&mut repl, "w"), "[6, 1]");
 }

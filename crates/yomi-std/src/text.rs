@@ -80,53 +80,63 @@ impl Package for Text {
         reg.query("text.to_int", |_: &Ctx<Text>, s: String| -> Option<i64> {
             parse_int(&s)
         })
+        .charge_by_size()
         .doc("文字列を整数として読む（符号と ASCII の数字だけ。読めなければ None）")
         .param_names(&["s"]);
         reg.query("text.to_float", |_: &Ctx<Text>, s: String| -> Option<f64> {
             parse_float(&s)
         })
+        .charge_by_size()
         .doc("文字列を小数として読む（10 進の小数・指数の形。有限でなければ None）")
         .param_names(&["s"]);
         reg.query("text.len", |_: &Ctx<Text>, s: String| {
             grapheme_count(&s) as i64
         })
+        .charge_by_size()
         .doc("文字列の長さ（書記素クラスタの数）")
         .param_names(&["s"]);
         reg.query("text.contains", |_: &Ctx<Text>, s: String, part: String| {
             s.contains(part.as_str())
         })
+        .charge_by_size()
         .doc("文字列に part が含まれるか")
         .param_names(&["s", "part"]);
         reg.query(
             "text.starts_with",
             |_: &Ctx<Text>, s: String, prefix: String| s.starts_with(prefix.as_str()),
         )
+        .charge_by_size()
         .doc("文字列が prefix で始まるか")
         .param_names(&["s", "prefix"]);
         reg.query("text.trim", |_: &Ctx<Text>, s: String| s.trim().to_string())
+            .charge_by_size()
             .doc("文字列の前後の空白を取り除く")
             .param_names(&["s"]);
         reg.query(
             "text.ends_with",
             |_: &Ctx<Text>, s: String, suffix: String| ends_with(&s, &suffix),
         )
+        .charge_by_size()
         .doc("文字列が suffix で終わるか")
         .param_names(&["s", "suffix"]);
         reg.query(
             "text.replace",
             |_: &Ctx<Text>, s: String, from: String, to: String| replace(&s, &from, &to),
         )
+        .charge_by_size()
         .doc("from の一致をすべて to に置き換える（from が空なら実行時エラー）")
         .param_names(&["s", "from", "to"]);
         reg.query("text.split", |_: &Ctx<Text>, s: String, sep: String| {
             split(&s, &sep)
         })
+        .charge_by_size()
         .doc("sep で区切って list にする（sep が空なら実行時エラー）")
         .param_names(&["s", "sep"]);
         reg.query(
             "text.join",
             |_: &Ctx<Text>, parts: Vec<String>, sep: String| join(&parts, &sep),
         )
+        .charge_by_size()
         .doc("parts を sep でつなぐ")
         .param_names(&["parts", "sep"])
         .defaults(&[("sep", Value::Str("".into()))]);
@@ -134,16 +144,19 @@ impl Package for Text {
             "text.slice",
             |_: &Ctx<Text>, s: String, start: i64, end: i64| slice(&s, start, end),
         )
+        .charge_by_size()
         .doc("書記素の位置 start から end の手前までを取り出す（範囲外は実行時エラー）")
         .param_names(&["s", "start", "to"]);
         reg.query("text.find", |_: &Ctx<Text>, s: String, part: String| {
             find(&s, &part)
         })
+        .charge_by_size()
         .doc("part が最初に現れる書記素の位置（なければ None）")
         .param_names(&["s", "part"]);
         reg.query("text.repeat", |_: &Ctx<Text>, s: String, n: i64| {
             repeat(&s, n)
         })
+        .charge_by_size()
         .doc("s を n 回くり返す（n が負、または結果が大きすぎるなら実行時エラー）")
         .param_names(&["s", "n"]);
         reg.query(
@@ -152,6 +165,7 @@ impl Package for Text {
                 pad("text.pad_left", &s, width, &fill, true)
             },
         )
+        .charge_by_size()
         .doc("書記素 width 個になるまで、左に fill をくり返して埋める")
         .param_names(&["s", "width", "fill"])
         .defaults(&[("fill", Value::Str(" ".into()))]);
@@ -161,17 +175,20 @@ impl Package for Text {
                 pad("text.pad_right", &s, width, &fill, false)
             },
         )
+        .charge_by_size()
         .doc("書記素 width 個になるまで、右に fill をくり返して埋める")
         .param_names(&["s", "width", "fill"])
         .defaults(&[("fill", Value::Str(" ".into()))]);
         reg.query("text.upper", |_: &Ctx<Text>, s: String| {
             s.to_ascii_uppercase()
         })
+        .charge_by_size()
         .doc("ASCII の英字だけを大文字にする")
         .param_names(&["s"]);
         reg.query("text.lower", |_: &Ctx<Text>, s: String| {
             s.to_ascii_lowercase()
         })
+        .charge_by_size()
         .doc("ASCII の英字だけを小文字にする")
         .param_names(&["s"]);
     }

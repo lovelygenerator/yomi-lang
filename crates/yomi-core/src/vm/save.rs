@@ -4,6 +4,7 @@
 
 mod container;
 mod migrate;
+pub(in crate::vm) mod prints;
 mod resolve;
 mod schema;
 mod value;
@@ -12,6 +13,7 @@ mod value;
 pub(crate) use container::crc32;
 pub(super) use container::{unwrap, wrap};
 pub(super) use migrate::{apply as apply_migrations, migrated_types};
+use prints::{LabelPrint, label_stops};
 pub(super) use resolve::find_label;
 use resolve::*;
 pub use schema::SchemaDiff;
@@ -27,13 +29,13 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::persistent::PersistentReport;
-use super::rng::Rng;
 use super::{
     Frame, Inner, LoadPolicy, Rebuilt, State, StopRecord, Vm, VmConfig, VmError, VmErrorKind,
     Yield, default_locals,
 };
 use crate::program::{LabelCode, ProgRef, Program, StopInfo, StopKind};
-use crate::registry::{Kind, Registry};
+use crate::registry::{Kind, RegRef, Registry};
+use crate::rng::Rng;
 use crate::value::{Identity, MAX_VALUE_DEPTH, Value, finite_float};
 
 /// The marker of save bytes (the first 4 bytes).
@@ -45,9 +47,11 @@ const MAGIC: &[u8; 4] = b"YOMS";
 /// and shapes), version 8 added `map` values (nodes in insertion order), version 9 added the label and kind of stop points
 /// to the history, version 10 added packages' rule versions (`rules`), and version 11 changed the random generator to
 /// xoshiro256++ (the state is 4 `u64`s), and version 12 added the schema (`schema_version`, `var_types`) and changed the
-/// position hash to the canonical form (versions 1 to 11 cannot be read). `persistent var`s, passed stop points and
-/// persistent slices are not included (they are persistent data; `YOMP`).
-pub(super) const FORMAT_VERSION: u32 = 12;
+/// position hash to the canonical form, and version 13 added the fingerprints of the stop points of the current label
+/// (`prints`; versions 1 to 12 cannot be read), version 14 the hashes of the `call` lines of each frame (`calls`), and
+/// version 15 `Result` values (`Ok` and `Err` nodes). `persistent var`s, passed stop points and persistent slices are not
+/// included (they are persistent data; `YOMP`).
+pub(super) const FORMAT_VERSION: u32 = 15;
 
 /// One history entry.
 #[derive(Serialize, Deserialize)]
@@ -57,6 +61,10 @@ struct SavedRecord {
     /// The kind of stop point (`StopKind`; `0` is an `@` command, `1` a plain line, `2` a quote line, `3` a choice; added in
     /// version 9).
     kind: u8,
+    /// The content hash and the ordinal of the stop point (added in version 13; they find the stop point again to render
+    /// bodies without a stable ID).
+    hash: u64,
+    ordinal: u32,
     key: Option<String>,
     command: String,
     args: Vec<SavedValue>,
@@ -76,6 +84,8 @@ impl SavedRecord {
                 StopKind::Choice => 3,
                 _ => 0,
             },
+            hash: r.hash,
+            ordinal: r.ordinal,
             key: r.key.clone(),
             command: r.command.clone(),
             args: r.args.iter().map(SavedValue::from_value).collect(),
@@ -95,6 +105,8 @@ impl SavedRecord {
                 3 => StopKind::Choice,
                 _ => return None,
             },
+            hash: self.hash,
+            ordinal: self.ordinal,
             key: self.key,
             command: self.command,
             args: self
@@ -116,6 +128,8 @@ pub(super) fn type_signatures(program: &Program) -> Vec<(String, String)> {
     program
         .types
         .iter()
+        // The built-in types (`Ordering`; without a module) are the same in every program
+        .filter(|t| t.name.contains('.'))
         .map(|t| (t.name.clone(), t.signature()))
         .collect()
 }
@@ -124,7 +138,7 @@ pub(super) fn type_signatures(program: &Program) -> Vec<(String, String)> {
 /// declaration differs from the current one (and types containing them) are not accepted, even if the values fit
 /// structurally.
 pub(super) struct Compat<'p> {
-    types: &'p [crate::value::TypeDecl],
+    program: &'p Program,
     /// The names of types whose declarations changed (including types that contain changed types).
     pub changed: std::collections::BTreeSet<String>,
 }
@@ -155,17 +169,14 @@ impl<'p> Compat<'p> {
                 break;
             }
         }
-        Self {
-            types: &program.types,
-            changed,
-        }
+        Self { program, changed }
     }
 
     /// Whether the value can be accepted as type `ty`.
     pub(super) fn ok(&self, v: &Value, ty: &crate::value::Ty) -> bool {
         let mut used = Vec::new();
         ty.collect_user(&mut used);
-        !used.iter().any(|n| self.changed.contains(*n)) && v.matches_in(ty, self.types)
+        !used.iter().any(|n| self.changed.contains(*n)) && self.program.fits(v, ty)
     }
 }
 
@@ -184,6 +195,9 @@ struct Position {
 struct FrameBody {
     /// The position of the call line. Call lines have no stable ID, so `id` is always `None` (searched by hash and ordinal).
     position: Position,
+    /// The hashes of all the `call` lines of the caller's label, in script order (matched against the current ones when the
+    /// call line itself has changed).
+    calls: Vec<u64>,
     locals: Vec<(u32, String, SavedValue)>,
 }
 
@@ -228,6 +242,9 @@ struct SaveBody {
     rng: [u64; 4],
     /// The history of stop points (oldest first; up to the newest `history_limit` entries).
     history: Vec<SavedRecord>,
+    /// The fingerprints of the stop points of the label of the saved position (empty in `state_key`). They find the stop
+    /// point again when its stable ID is missing from the script.
+    prints: Vec<LabelPrint>,
     /// The rule versions of the registered packages (`Package::RULES_VERSION`; in registration order; all of them, with or
     /// without state).
     rules: Vec<(String, u32)>,
@@ -241,8 +258,10 @@ pub enum ResolvedBy {
     Id,
     /// Label + hash.
     Hash,
-    /// Label + ordinal (the nearest stop point).
-    Ordinal,
+    /// Matched by comparing the fingerprints of the stop points: the body is similar to the saved one.
+    Similar,
+    /// Matched by comparing the fingerprints of the stop points: the same rank inside a gap of the same size.
+    Gap,
     /// The start of the label (the stop point could not be determined). In this case the VM is not stopped and starts with
     /// `run`.
     LabelStart,
@@ -444,10 +463,22 @@ impl std::error::Error for ReloadError {}
 
 /// The bytes that identify a state ([`Vm::state_key`]).
 pub(crate) struct StateKey {
-    /// The save without the history.
+    /// The save without the history (and without the labels entered, when the script does not read them).
     pub save: Vec<u8>,
-    /// The persistent data.
+    /// The persistent data (all of it: it is also what is put back when the search returns to the state).
     pub persistent: Vec<u8>,
+    /// The persistent data to compare, when it differs from `persistent` (without the passed stop points, when the script
+    /// does not read them).
+    pub persistent_cmp: Option<Vec<u8>>,
+}
+
+/// What of the state the script can read (the rest does not tell states apart).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct KeyParts {
+    /// The labels entered (`visited`).
+    pub visited: bool,
+    /// The passed stop points (`seen`).
+    pub seen: bool,
 }
 
 impl<'a> Vm<'a> {
@@ -466,11 +497,23 @@ impl<'a> Vm<'a> {
     /// Works like saving and loading, but the persistent data is carried over from this VM, and a position that can only be
     /// resolved as the start of a label is an error. This VM is not changed.
     pub fn reload(&self, program: &'a Program) -> Result<(Vm<'a>, LoadReport), ReloadError> {
+        self.reload_inner(ProgRef::Borrowed(program))
+    }
+
+    /// [`Vm::reload`] to a program shared through an `Arc` (the new VM holds it; see [`Vm::new_shared`]).
+    pub fn reload_shared(
+        &self,
+        program: Arc<Program>,
+    ) -> Result<(Vm<'a>, LoadReport), ReloadError> {
+        self.reload_inner(ProgRef::Shared(program))
+    }
+
+    fn reload_inner(&self, program: ProgRef<'a>) -> Result<(Vm<'a>, LoadReport), ReloadError> {
         let bytes = self.save().map_err(|_| ReloadError::NotStopped)?;
         let mut cfg = self.cfg.clone();
         cfg.persistent = Some(self.save_persistent());
-        let (vm, report) =
-            Vm::load(program, self.registry, cfg, &bytes).map_err(ReloadError::Load)?;
+        let (vm, report) = Vm::load_inner(program, self.registry.clone(), cfg, &bytes)
+            .map_err(ReloadError::Load)?;
         if report.resolved_by == ResolvedBy::LabelStart || !vm.is_stopped() {
             return Err(ReloadError::PositionLost(report.resolved_by));
         }
@@ -480,11 +523,15 @@ impl<'a> Vm<'a> {
     /// What identifies the state at a stop point: a save without the history, and the persistent data (`persistent var`s,
     /// host persistent variables, persistent slices, passed stop points). Two stop points with the same bytes behave the
     /// same from here on. Used by the exploration (`spec/host/08-test.md`).
-    pub(crate) fn state_key(&self) -> Result<StateKey, VmError> {
-        let body = self.save_body(false)?;
+    pub(crate) fn state_key(&self, parts: KeyParts) -> Result<StateKey, VmError> {
+        let mut body = self.save_body(false)?;
+        if !parts.visited {
+            body.visited.clear();
+        }
         Ok(StateKey {
             save: postcard::to_stdvec(&body).expect("メモリへの直列化は失敗しない"),
-            persistent: self.save_persistent(),
+            persistent: self.persistent_bytes(false, true),
+            persistent_cmp: (!parts.seen).then(|| self.persistent_bytes(false, false)),
         })
     }
 
@@ -514,6 +561,7 @@ impl<'a> Vm<'a> {
                         hash: lc.calls.get(site).map_or(0, |c| c.hash),
                         ordinal: site as u32,
                     },
+                    calls: lc.calls.iter().map(|c| c.hash).collect(),
                     locals: save_locals(lc, &f.locals),
                 }
             })
@@ -599,6 +647,15 @@ impl<'a> Vm<'a> {
             } else {
                 Vec::new()
             },
+            prints: if with_history {
+                vec![LabelPrint {
+                    module: program.modules[code.module as usize].clone(),
+                    label: code.name.clone(),
+                    stops: label_stops(code),
+                }]
+            } else {
+                Vec::new()
+            },
             rules: self
                 .registry
                 .package_entries()
@@ -619,6 +676,22 @@ impl<'a> Vm<'a> {
         cfg: VmConfig,
         bytes: &[u8],
     ) -> Result<(Self, LoadReport), LoadError> {
+        Self::load_inner(
+            ProgRef::Borrowed(program),
+            RegRef::Borrowed(registry),
+            cfg,
+            bytes,
+        )
+    }
+
+    pub(super) fn load_inner(
+        prog: ProgRef<'a>,
+        reg: RegRef<'a>,
+        cfg: VmConfig,
+        bytes: &[u8],
+    ) -> Result<(Self, LoadReport), LoadError> {
+        let program: &Program = &prog;
+        let registry: &Registry = &reg;
         let (mut body, rng, mut history) = decode_save(bytes)?;
         schema::check_version(program, body.schema_version)?;
         let migration = apply_migrations(
@@ -649,7 +722,7 @@ impl<'a> Vm<'a> {
             Some(b) => Some(super::persistent::parse(b)?),
             None => None,
         };
-        let mut vm = Vm::blank_for_load(program, registry, cfg)?;
+        let mut vm = Vm::blank_for_load(prog.clone(), reg.clone(), cfg)?;
         let persistent_report = match persistent_body {
             Some(b) => Some(vm.apply_persistent(b)?),
             None => None,
@@ -727,7 +800,7 @@ impl<'a> Vm<'a> {
         // Resolve the position
         let (ordinal, mut resolved_by) = match (&locals, &stack) {
             (Some(_), Some(_)) if type_changed.is_empty() && migration.failed.is_empty() => {
-                resolve(code, pos)
+                resolve(code, pos, &body.prints)
             }
             _ => (None, ResolvedBy::LabelStart),
         };
@@ -779,12 +852,12 @@ impl<'a> Vm<'a> {
     }
 
     /// An empty VM for loading.
-    fn blank_for_load(
-        program: &'a Program,
-        registry: &'a Registry,
+    pub(super) fn blank_for_load(
+        program: ProgRef<'a>,
+        registry: RegRef<'a>,
         cfg: VmConfig,
     ) -> Result<Self, LoadError> {
-        match Vm::blank(ProgRef::Borrowed(program), registry, cfg) {
+        match Vm::blank(program, registry, cfg) {
             Ok(vm) => Ok(vm),
             Err(VmError {
                 kind: VmErrorKind::CommandMissing(n),
@@ -959,7 +1032,7 @@ struct VarChanges {
 /// of nodes are broken), the random generator or the history are broken.
 /// The schema inside a save: its version, the type declarations, and the types of the script variables (without the
 /// host-declared ones).
-pub(crate) fn embedded_schema(bytes: &[u8]) -> Result<crate::schema_file::Embedded, LoadError> {
+pub(crate) fn embedded_schema(bytes: &[u8]) -> Result<super::persistent::Embedded, LoadError> {
     let body_bytes = unwrap(bytes, MAGIC, FORMAT_VERSION)?;
     let body: SaveBody = match postcard::from_bytes(body_bytes) {
         Ok(b) => b,
@@ -970,7 +1043,7 @@ pub(crate) fn embedded_schema(bytes: &[u8]) -> Result<crate::schema_file::Embedd
     }
     let mut var_types = body.var_types;
     var_types.truncate(body.vars.len());
-    Ok(crate::schema_file::Embedded {
+    Ok(super::persistent::Embedded {
         version: body.schema_version,
         types: body.types,
         var_types,

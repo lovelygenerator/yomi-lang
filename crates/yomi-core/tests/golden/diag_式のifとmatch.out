@@ -1,0 +1,7 @@
+2:13 if_without_else
+3:21 value_block_without_value
+4:21 value_block_without_value
+9:23 type_mismatch expected="str" found="int"
+11:9 not_allowed_in_value_block what="jump"
+16:9 assign_in_lambda name="n"
+19:13 non_exhaustive_match missing=["_"]

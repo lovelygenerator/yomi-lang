@@ -37,6 +37,10 @@ pub(in crate::vm) enum SavedNode {
         variant: String,
         n: u32,
     },
+    /// An `Ok` wrapping the previous value.
+    Ok,
+    /// An `Err` wrapping the previous value.
+    Err,
 }
 
 /// A value put into saves.
@@ -72,6 +76,16 @@ pub(super) fn encode(v: &Value, out: &mut Vec<SavedNode>) {
             encode(inner, out);
             out.push(SavedNode::Some);
         }
+        Value::Result(r) => match &**r {
+            Ok(v) => {
+                encode(v, out);
+                out.push(SavedNode::Ok);
+            }
+            Err(v) => {
+                encode(v, out);
+                out.push(SavedNode::Err);
+            }
+        },
         Value::Struct(st) => {
             let StructValue { ty, fields } = &**st;
             fields.iter().for_each(|(_, v)| encode(v, out));
@@ -123,6 +137,14 @@ impl SavedValue {
                 SavedNode::Some => {
                     let (inner, d) = stack.pop()?;
                     (Value::Option(Some(Box::new(inner))), d + 1)
+                }
+                SavedNode::Ok => {
+                    let (inner, d) = stack.pop()?;
+                    (Value::Result(Box::new(Ok(inner))), d + 1)
+                }
+                SavedNode::Err => {
+                    let (inner, d) = stack.pop()?;
+                    (Value::Result(Box::new(Err(inner))), d + 1)
                 }
                 SavedNode::List(n) => {
                     let (items, d) = take_children(&mut stack, *n as usize)?;

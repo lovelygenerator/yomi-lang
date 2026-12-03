@@ -20,13 +20,14 @@ use std::sync::Arc;
 
 use crate::compile::compile_modules;
 use crate::compile::repl::{
-    DeclEntry, InputAst, REPL_MODULE, ReplCompile, ReplVar, VarKind, compile_repl,
+    DeclEntry, Incremental, InputAst, REPL_MODULE, ReplCompile, ReplVar, VarKind, compile_repl,
+    parse_program,
 };
 use crate::diag::{DiagArg, DiagCode, Diagnostic, Severity};
 use crate::package::Package;
 use crate::program::{ProgRef, Program};
-use crate::registry::{CommandId, Kind, Registry};
-use crate::syntax::ast::{Pos, TypeDeclKind};
+use crate::registry::{CommandId, Kind, RegRef, Registry};
+use crate::syntax::ast::{Module, Pos, TypeDeclKind};
 use crate::syntax::parser::{
     ANY_IDENTITY, IdentMap, parse_expr_line, scan_identities, scan_imports,
 };
@@ -69,10 +70,78 @@ struct Pending<'a> {
     declared: Vec<Declared>,
 }
 
+/// The value of an expression evaluated by [`Vm::evaluate`], and its type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Evaluated {
+    /// The value.
+    pub value: Value,
+    /// The type of the expression.
+    pub ty: Ty,
+}
+
+/// An expression compiled in the environment of a frame.
+#[derive(Debug, Clone)]
+struct CompiledExpr {
+    program: Arc<Program>,
+    input_label: usize,
+    ty: Ty,
+}
+
+/// Compiled expressions kept for [`Vm::evaluate_cached`]. Use one cache for one VM (one registry); it forgets everything when
+/// the program of the VM changes (`reload`).
+#[derive(Debug, Default)]
+pub struct EvalCache {
+    base: u64,
+    exprs: std::collections::HashMap<String, CompiledExpr>,
+    /// The syntax trees of the program's modules, so that a new expression does not parse them again.
+    asts: Option<Arc<Vec<Module>>>,
+}
+
+impl EvalCache {
+    /// The most expressions kept (all are dropped when more come).
+    const LIMIT: usize = 256;
+
+    /// Creates an empty cache.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Drops what was compiled for another program (told apart by the hash of its sources, so a program that `reload`
+    /// replaced is never mistaken for the old one).
+    fn check_base(&mut self, program: &Program) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        program.modules.hash(&mut h);
+        program.sources.hash(&mut h);
+        let id = h.finish();
+        if id != self.base {
+            self.exprs.clear();
+            self.asts = None;
+            self.base = id;
+        }
+    }
+}
+
+/// Why [`Vm::evaluate`] gave no value.
+#[non_exhaustive]
+#[derive(Debug)]
+pub enum EvalError {
+    /// The VM is not stopped, or the frame is out of range.
+    Misuse(VmError),
+    /// The text is not an expression that type-checks (the diagnostics are in position order).
+    Invalid(Vec<Diagnostic>),
+    /// The text is a statement or a declaration, not an expression.
+    NotExpression,
+    /// The expression reached a stop command (a stop command is not evaluated).
+    Stops,
+    /// A runtime error while the expression ran.
+    Runtime(VmError),
+}
+
 /// A REPL.
 #[derive(Debug)]
 pub struct Repl<'a> {
-    registry: &'a Registry,
+    registry: RegRef<'a>,
     /// The script's program (before declarations are added).
     base: ProgRef<'a>,
     /// The name of the current module.
@@ -85,6 +154,11 @@ pub struct Repl<'a> {
     pending: Option<Pending<'a>>,
     /// The number of the `attach`ed VM, and how many times it has advanced past stop points.
     attached: Option<(u64, u64)>,
+    /// Compiles without the warnings of the whole program (an expression evaluated for the debugger).
+    quiet: bool,
+    /// The syntax trees of the base program's modules (set for an expression evaluated for the debugger, which declares
+    /// nothing, so only the `<input>` label is compiled).
+    base_asts: Option<Arc<Vec<Module>>>,
 }
 
 /// Turns a misuse of the API into a `VmError`.
@@ -97,12 +171,33 @@ fn misuse(kind: VmErrorKind) -> VmError {
     }
 }
 
+impl<'a> Vm<'a> {
+    /// Evaluates the expression `source` in the environment of frame `frame` of [`Vm::call_stack`] (its local variables, the
+    /// module variables, and what its module declares). Available while paused or at a stop point. The expression runs on a
+    /// copy, so the VM is unchanged; host functions it calls do run. A statement, a declaration or a stop command is an error.
+    pub fn evaluate(&self, frame: usize, source: &str) -> Result<Evaluated, EvalError> {
+        Repl::evaluate_at(self, &mut EvalCache::new(), frame, source)
+    }
+
+    /// [`Vm::evaluate`] that keeps the compiled expression in `cache`. An expression that is evaluated again in the same kind
+    /// of frame (as the condition of a breakpoint is) is not compiled again, which takes much less time for a big script.
+    pub fn evaluate_cached(
+        &self,
+        cache: &mut EvalCache,
+        frame: usize,
+        source: &str,
+    ) -> Result<Evaluated, EvalError> {
+        Repl::evaluate_at(self, cache, frame, source)
+    }
+}
+
 impl<'a> Repl<'a> {
     /// Starts with an empty environment without a script.
     pub fn empty(registry: &'a Registry, cfg: VmConfig) -> Result<Self, VmError> {
         let program = compile_modules(&[], registry).map_err(|_| misuse(VmErrorKind::Poisoned))?;
         let base = ProgRef::Shared(Arc::new(program));
-        let vm = Vm::new_inner(base.clone(), registry, cfg, false)?;
+        let registry = RegRef::Borrowed(registry);
+        let vm = Vm::new_inner(base.clone(), registry.clone(), cfg, false)?;
         Self::build(registry, base, vm, None, Vec::new(), None)
     }
 
@@ -115,7 +210,8 @@ impl<'a> Repl<'a> {
     ) -> Result<Self, VmError> {
         let base = ProgRef::Borrowed(program);
         let cur = start_module(program, &cfg.start).map(|i| program.modules[i].clone());
-        let vm = Vm::new_inner(base.clone(), registry, cfg, false)?;
+        let registry = RegRef::Borrowed(registry);
+        let vm = Vm::new_inner(base.clone(), registry.clone(), cfg, false)?;
         Self::build(registry, base, vm, cur, Vec::new(), None)
     }
 
@@ -127,7 +223,7 @@ impl<'a> Repl<'a> {
         let base = vm.program_ref().clone();
         let (cur, locals) = Self::stop_context(&base, vm);
         Self::build(
-            vm.registry(),
+            vm.registry().clone(),
             base,
             vm.fork(),
             Some(cur),
@@ -155,16 +251,130 @@ impl<'a> Repl<'a> {
         (module, locals)
     }
 
+    /// Evaluates `source` as an expression in the environment of frame `frame` of the stopped (or paused) `vm`: its local
+    /// variables, the module variables, and the declarations of its module. `vm` is not changed (the expression runs on a
+    /// copy). The compiled expressions are kept in `cache`, so the same expression in the same kind of frame is not
+    /// compiled again.
+    pub(crate) fn evaluate_at(
+        vm: &Vm<'a>,
+        cache: &mut EvalCache,
+        frame: usize,
+        source: &str,
+    ) -> Result<Evaluated, EvalError> {
+        let (module, locals) = vm.frame_env(frame).map_err(EvalError::Misuse)?;
+        let base = vm.program_ref().clone();
+        cache.check_base(&base);
+        let signature: String = locals
+            .iter()
+            .map(|(n, t, _)| format!("{n}:{t:?};"))
+            .collect();
+        let key = format!("{module}\0{signature}\0{source}");
+        let compiled = match cache.exprs.get(&key) {
+            Some(c) => c.clone(),
+            None => {
+                let asts = cache
+                    .asts
+                    .get_or_insert_with(|| Arc::new(parse_program(&base)))
+                    .clone();
+                let c = Self::compile_expression(vm, &base, asts, &module, &locals, source)?;
+                if cache.exprs.len() >= EvalCache::LIMIT {
+                    cache.exprs.clear();
+                }
+                cache.exprs.insert(key, c.clone());
+                c
+            }
+        };
+        let mut run = vm.fork();
+        let repl_idx = base.modules.len() as u32;
+        let cur = base
+            .modules
+            .iter()
+            .position(|x| *x == module)
+            .map(|c| (repl_idx, c as u32));
+        run.set_program(ProgRef::Shared(compiled.program), cur)
+            .map_err(EvalError::Misuse)?;
+        let n_base = base.globals.len();
+        for (i, (_, _, v)) in locals.into_iter().enumerate() {
+            run.set_global(n_base + i, v);
+        }
+        run.begin_input(compiled.input_label);
+        match run.run().map_err(EvalError::Runtime)? {
+            Yield::Stop { .. } => Err(EvalError::Stops),
+            _ => match run.stack_top() {
+                Some(value) if run.label_index() == compiled.input_label => Ok(Evaluated {
+                    value,
+                    ty: compiled.ty,
+                }),
+                _ => Err(EvalError::NotExpression),
+            },
+        }
+    }
+
+    /// Compiles `source` as an expression in the environment of a frame (the first time of an expression).
+    fn compile_expression(
+        vm: &Vm<'a>,
+        base: &ProgRef<'a>,
+        asts: Arc<Vec<Module>>,
+        module: &str,
+        locals: &[(String, Ty, Value)],
+        source: &str,
+    ) -> Result<CompiledExpr, EvalError> {
+        // The environment is made without compiling the program first: the expression is compiled once, with the local
+        // variables as REPL variables (their values are set when it runs).
+        let vars: Vec<ReplVar> = locals
+            .iter()
+            .map(|(n, t, _)| ReplVar {
+                name: n.clone(),
+                ty: t.clone(),
+                kind: VarKind::StopLocal,
+            })
+            .collect();
+        let core = Core {
+            vm: vm.fork(),
+            decls: Vec::new(),
+            vars,
+        };
+        let baseline = core.fork();
+        let mut repl = Self {
+            registry: vm.registry().clone(),
+            base: base.clone(),
+            cur_module: Some(module.to_string()),
+            core,
+            baseline,
+            pending: None,
+            attached: None,
+            quiet: true,
+            base_asts: Some(asts),
+        };
+        let submitted = repl.submit(source).map_err(EvalError::Invalid)?;
+        let ty = match submitted.kind {
+            InputKind::Expression(ty) => ty,
+            _ => {
+                repl.abort();
+                return Err(EvalError::NotExpression);
+            }
+        };
+        let p = repl.pending.as_ref().ok_or(EvalError::NotExpression)?;
+        let ProgRef::Shared(program) = p.core.vm.program_ref().clone() else {
+            return Err(EvalError::NotExpression);
+        };
+        Ok(CompiledExpr {
+            program,
+            input_label: p.input_label,
+            ty,
+        })
+    }
+
     /// Builds the environment that runs REPL input.
     fn build(
-        registry: &'a Registry,
+        registry: RegRef<'a>,
         base: ProgRef<'a>,
         vm: Vm<'a>,
         cur_module: Option<String>,
         locals: Vec<(String, Ty, Value)>,
         attached: Option<(u64, u64)>,
     ) -> Result<Self, VmError> {
-        let core = Self::initial_core(registry, &base, vm, cur_module.as_deref(), locals)?;
+        let core = Self::initial_core(&registry, &base, vm, cur_module.as_deref(), locals)?;
         let baseline = core.fork();
         Ok(Self {
             registry,
@@ -174,12 +384,14 @@ impl<'a> Repl<'a> {
             baseline,
             pending: None,
             attached,
+            quiet: false,
+            base_asts: None,
         })
     }
 
     /// The initial environment without declarations (the local variables of the stop point are held as REPL variables).
     fn initial_core(
-        registry: &'a Registry,
+        registry: &Registry,
         base: &ProgRef<'a>,
         mut vm: Vm<'a>,
         cur_module: Option<&str>,
@@ -199,6 +411,8 @@ impl<'a> Repl<'a> {
             decls: &[],
             vars: &vars,
             input: &input,
+            quiet: false,
+            incremental: None,
         };
         let (program, outcome, _) =
             compile_repl(base, registry, &rc).map_err(|_| misuse(VmErrorKind::Poisoned))?;
@@ -222,7 +436,7 @@ impl<'a> Repl<'a> {
     /// REPL declarations).
     fn idents(&self) -> IdentMap {
         let mut map = IdentMap::new();
-        for (name, src) in self.base.modules.iter().zip(&self.base.sources) {
+        for (name, src) in self.base.modules.iter().zip(self.base.sources.iter()) {
             map.insert(name.clone(), scan_identities(src));
         }
         let mut usable: HashSet<String> = HashSet::new();
@@ -294,6 +508,10 @@ impl<'a> Repl<'a> {
                         DeclEntry::Fn(f) => Declared::Fn {
                             name: f.name.clone(),
                         },
+                        DeclEntry::Trait(t, _) => Declared::Trait {
+                            name: t.name.clone(),
+                        },
+                        DeclEntry::Impl(d, _) => Declared::Impl { name: impl_name(d) },
                     });
                     match &e {
                         // A REPL `fn` with the same name replaces the body (only when the types are the same; checked later)
@@ -306,6 +524,17 @@ impl<'a> Repl<'a> {
                                     replaced.push((f.name.clone(), f.pos));
                                     cand[i] = e;
                                 }
+                                None => cand.push(e),
+                            }
+                        }
+                        // A REPL `impl` of the same trait for the same type replaces it
+                        DeclEntry::Impl(d, _) => {
+                            let name = impl_target(d);
+                            let old = cand.iter().position(
+                                |x| matches!(x, DeclEntry::Impl(g, _) if impl_target(g) == name),
+                            );
+                            match old {
+                                Some(i) => cand[i] = e,
                                 None => cand.push(e),
                             }
                         }
@@ -329,8 +558,17 @@ impl<'a> Repl<'a> {
             decls: &cand,
             vars: &self.core.vars,
             input: &ast,
+            quiet: self.quiet,
+            incremental: match (&self.base_asts, cand.is_empty(), &ast) {
+                (Some(asts), true, InputAst::Expr(_)) => Some(Incremental {
+                    base: &self.base,
+                    asts,
+                    declined: std::cell::Cell::new(false),
+                }),
+                _ => None,
+            },
         };
-        let (program, outcome, diags) = match compile_repl(&self.base, self.registry, &rc) {
+        let (program, outcome, diags) = match compile_repl(&self.base, &self.registry, &rc) {
             Ok(x) => x,
             Err(d) => return Err(only_repl(d)),
         };
@@ -489,8 +727,10 @@ impl<'a> Repl<'a> {
             decls: &self.core.decls,
             vars: &self.core.vars,
             input: &ast,
+            quiet: false,
+            incremental: None,
         };
-        match compile_repl(&self.base, self.registry, &rc) {
+        match compile_repl(&self.base, &self.registry, &rc) {
             Ok((_, outcome, _)) => Ok(outcome.input_ty.unwrap_or(Ty::Unit)),
             Err(d) => Err(only_repl(d)),
         }
@@ -543,6 +783,10 @@ impl<'a> Repl<'a> {
                         name: t.name.clone(),
                     },
                 },
+                DeclEntry::Trait(t, _) => Def::Trait {
+                    name: t.name.clone(),
+                },
+                DeclEntry::Impl(d, _) => Def::Impl { name: impl_name(d) },
                 DeclEntry::Fn(f) => {
                     let code = program
                         .fns
@@ -665,7 +909,7 @@ impl<'a> Repl<'a> {
         // Make the base of `reset` a copy of the script after applying (the REPL declarations are discarded)
         let (cur, locals) = Self::stop_context(&self.base, vm);
         if let Ok(core) =
-            Self::initial_core(self.registry, &self.base, vm.fork(), Some(&cur), locals)
+            Self::initial_core(&self.registry, &self.base, vm.fork(), Some(&cur), locals)
         {
             self.baseline = core;
         }
@@ -707,4 +951,19 @@ fn fn_signature(program: &Program, name: &str) -> Option<(Vec<Ty>, Option<Ty>)> 
                 c.ret.clone(),
             )
         })
+}
+
+/// The line naming an `impl` (`impl<T: Describe> Describe for Box<T>`).
+fn impl_name(d: &crate::syntax::ast::ImplDecl) -> String {
+    format!(
+        "impl{} {} for {}",
+        crate::syntax::canon::type_params(&d.type_params),
+        d.trait_name,
+        crate::syntax::canon::ty(&d.target)
+    )
+}
+
+/// The trait and the type an `impl` is for (an `impl` of the same pair replaces it).
+fn impl_target(d: &crate::syntax::ast::ImplDecl) -> (String, String) {
+    (d.trait_name.clone(), d.target.name.clone())
 }

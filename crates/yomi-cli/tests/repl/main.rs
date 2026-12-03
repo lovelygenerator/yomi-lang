@@ -2,8 +2,10 @@
 //!
 //! Standard input is fed through a pipe (it is not a terminal, so no prompts are shown).
 
+#[path = "../common/scratch.rs"]
+mod common;
+use common::{fixture, scratch};
 use std::io::Write;
-use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The result of running.
@@ -11,37 +13,6 @@ struct Output {
     stdout: String,
     stderr: String,
     code: i32,
-}
-
-/// Copies a sample script to a directory separate from other samples and returns its path
-/// (because all `.yomi` in the same directory as the entry file are read as modules).
-fn fixture(name: &str) -> PathBuf {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
-    let dir = std::env::temp_dir().join(format!(
-        "yomi-cli-repl-fixture-{}-{}",
-        std::process::id(),
-        name.trim_end_matches(".yomi")
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let to = dir.join(name);
-    // Tests that use the same sample run in parallel. Prepare samples one at a time so that other tests do not read files
-    // being written or renamed (Windows sometimes cannot open a file while it is being renamed)
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if !to.exists() {
-        std::fs::copy(&from, &to).unwrap();
-    }
-    to
-}
-
-/// A working directory for each test.
-fn scratch(test: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("yomi-cli-repl-test-{}-{test}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
 }
 
 /// Runs `yomi <args>` with standard input.

@@ -11,12 +11,10 @@ mod debug;
 mod error;
 mod exec;
 mod inspect;
-mod interrupt;
 mod mutate;
 pub(crate) mod persistent;
 mod regexec;
 pub(crate) mod repl;
-mod rng;
 pub(crate) mod save;
 mod slices;
 mod snapshot;
@@ -31,10 +29,11 @@ use crate::package::{Env, Package, SliceBox};
 use crate::program::{
     Action, ArithOp, LabelCode, PathStep, PlaceRef, ProgRef, Program, RegOp, StopInfo, StopKind,
 };
-use crate::registry::{CommandId, Kind, Registry};
+use crate::registry::{CommandId, Kind, RegRef, Registry};
 use crate::texts::TextTable;
 use crate::value::{ListData, MapData, Ty, TypeKind, Value, finite_float};
 
+pub use crate::interrupt::InterruptHandle;
 pub use config::*;
 pub use debug::{
     DebugHook, DebugYield, Debugger, FrameInfo, HookAction, LineEvent, PauseHandle, StepMode,
@@ -42,15 +41,14 @@ pub use debug::{
 };
 pub use error::*;
 pub use inspect::CueRef;
-pub use interrupt::InterruptHandle;
 pub use persistent::PersistentReport;
-pub(crate) use save::StateKey;
+pub(crate) use save::{KeyParts, StateKey};
 pub use save::{
     LoadError, LoadErrorKind, LoadReport, PendingStop, ReloadError, ResolvedBy, pending_stop,
 };
 pub use snapshot::{Snapshot, SnapshotLog};
 
-pub use rng::Rng;
+pub use crate::rng::Rng;
 pub use types::*;
 
 /// The original (before replacement) arguments of the current stop point, and the evaluated values of `${expr}` for each
@@ -82,6 +80,8 @@ enum Inner {
     Reached,
     /// One instruction was run in single-step mode (`Vm::dbg_single`).
     Stepped,
+    /// The `fn` called by [`Vm::call_sync`] returned.
+    SyncDone,
 }
 
 /// A frame of the call stack (the return point of the side that did `call`).
@@ -122,7 +122,7 @@ pub(crate) struct ChoiceBuild {
 #[derive(Debug)]
 pub struct Vm<'a> {
     program: ProgRef<'a>,
-    registry: &'a Registry,
+    registry: RegRef<'a>,
     cfg: VmConfig,
     /// The token that `run` watches. The same as `cfg.interrupt` if given; forks share it.
     interrupt: InterruptHandle,
@@ -159,6 +159,10 @@ pub struct Vm<'a> {
     cur_fn: Option<usize>,
     /// Makes `exec` run one instruction and return (the debug run).
     dbg_single: bool,
+    /// The depths of `fn_frames` of the `fn`s called from inside instructions (`call_sync`), innermost last.
+    sync_marks: Vec<usize>,
+    /// The value returned by the innermost of those.
+    sync_value: Option<Value>,
     /// The code and line of the instruction run last in a debug run. Not part of the state.
     dbg_last: Option<debug::DbgKey>,
     /// The total size of values held in variables ([`VmConfig::max_total_bytes`]). Correct only when `total_valid` is true.
@@ -175,6 +179,10 @@ pub struct Vm<'a> {
     once_done: BTreeSet<(u32, String)>,
     /// Passed stop points (`module.label#id`; `seen`). Not included in saves.
     seen: BTreeSet<String>,
+    /// Passed stop points without a stable ID, as `(label, hash, nth)` (see `read_key`). Not included in saves.
+    read: persistent::ReadSet,
+    /// The stop point entered last (label, ordinal) and whether it had been passed before this entry (`Vm::is_read`).
+    entry: Option<(usize, u32, bool)>,
     choice: ChoiceBuild,
     /// The random generator. Included in saves and undone by rollback.
     rng: Rng,
@@ -268,6 +276,10 @@ fn normalize_result(v: Value, budget: &mut usize) -> Result<Value, VmErrorKind> 
         Value::Option(Some(inner)) => {
             Value::Option(Some(Box::new(normalize_result(*inner, budget)?)))
         }
+        Value::Result(r) => Value::Result(Box::new(match *r {
+            Ok(v) => Ok(normalize_result(v, budget)?),
+            Err(v) => Err(normalize_result(v, budget)?),
+        })),
         other => other,
     })
 }
@@ -367,6 +379,13 @@ fn seen_key_in(program: &Program, module: u32, label: &str, id: &str) -> String 
     format!("{module}.{label}#{id}")
 }
 
+/// The key of a passed stop point without a stable ID: the index of the label, the `hash` of the stop point, and how many
+/// earlier stop points of the label have the same `hash`.
+fn read_key(program: &Program, label: usize, stop: usize) -> (u32, u64, u32) {
+    let info = &program.labels[label].stops[stop];
+    (label as u32, info.hash, info.nth)
+}
+
 /// The key of a passed stop point (`module.label#id`).
 fn seen_key(program: &Program, label: usize, id: &str) -> String {
     format!("{}#{id}", label_path(program, label))
@@ -398,6 +417,39 @@ fn resolve_ids(program: &Program, registry: &Registry) -> Result<ResolvedIds, Vm
     Ok((cmd_ids, native_ids, host_var_ids))
 }
 
+impl Vm<'static> {
+    /// [`Vm::new`] with the program and the registry shared through `Arc`s. The VM holds them, so it does not borrow
+    /// anything (`Vm<'static>`) and can be kept where a borrow cannot (an ECS component, a long-lived task). A program
+    /// replaced by [`Vm::reload_shared`] is freed when the last VM that holds it is dropped.
+    pub fn new_shared(
+        program: Arc<Program>,
+        registry: Arc<Registry>,
+        cfg: VmConfig,
+    ) -> Result<Self, VmError> {
+        Self::new_inner(
+            ProgRef::Shared(program),
+            RegRef::Shared(registry),
+            cfg,
+            true,
+        )
+    }
+
+    /// [`Vm::load`] with the program and the registry shared through `Arc`s (see [`Vm::new_shared`]).
+    pub fn load_shared(
+        program: Arc<Program>,
+        registry: Arc<Registry>,
+        cfg: VmConfig,
+        bytes: &[u8],
+    ) -> Result<(Self, LoadReport), LoadError> {
+        Self::load_inner(
+            ProgRef::Shared(program),
+            RegRef::Shared(registry),
+            cfg,
+            bytes,
+        )
+    }
+}
+
 impl<'a> Vm<'a> {
     /// Creates a VM. It starts from the start label. If `cfg` has persistent data ([`VmConfig::persistent`]), the
     /// `persistent var`s and passed stop points are replaced with it (`PersistentData` if it cannot be read).
@@ -406,14 +458,19 @@ impl<'a> Vm<'a> {
         registry: &'a Registry,
         cfg: VmConfig,
     ) -> Result<Self, VmError> {
-        Self::new_inner(ProgRef::Borrowed(program), registry, cfg, true)
+        Self::new_inner(
+            ProgRef::Borrowed(program),
+            RegRef::Borrowed(registry),
+            cfg,
+            true,
+        )
     }
 
     /// The body of `new`. If `require_start` is false, the start label may be missing (the REPL; section 7.1 of
     /// `spec/host/07-repl.md`).
     pub(crate) fn new_inner(
         program: ProgRef<'a>,
-        registry: &'a Registry,
+        registry: RegRef<'a>,
         cfg: VmConfig,
         require_start: bool,
     ) -> Result<Self, VmError> {
@@ -458,7 +515,7 @@ impl<'a> Vm<'a> {
     /// declaration file, the error `DeclOnlyRegistry`.
     pub(crate) fn blank(
         program: ProgRef<'a>,
-        registry: &'a Registry,
+        registry: RegRef<'a>,
         cfg: VmConfig,
     ) -> Result<Self, VmError> {
         if registry.is_decl_only() {
@@ -469,11 +526,15 @@ impl<'a> Vm<'a> {
                 line: None,
             });
         }
-        let (cmd_ids, native_ids, host_var_ids) = resolve_ids(&program, registry)?;
+        let (cmd_ids, native_ids, host_var_ids) = resolve_ids(&program, &registry)?;
         let seen = cfg.seen_points.iter().cloned().collect();
         let cfg_seed = cfg.seed;
         let interrupt = cfg.interrupt.clone().unwrap_or_default();
         let globals = program.globals.iter().map(|g| g.init.clone()).collect();
+        let host_vars = registry.vars().iter().map(|v| v.init.clone()).collect();
+        let entries = registry.package_entries();
+        let states = entries.iter().map(|e| (e.new_state)()).collect();
+        let persist = entries.iter().map(|e| (e.new_persistent)()).collect();
         Ok(Self {
             program,
             registry,
@@ -482,18 +543,10 @@ impl<'a> Vm<'a> {
             cmd_ids,
             native_ids,
             host_var_ids,
-            host_vars: registry.vars().iter().map(|v| v.init.clone()).collect(),
+            host_vars,
             cue_order: Vec::new(),
-            states: registry
-                .package_entries()
-                .iter()
-                .map(|e| (e.new_state)())
-                .collect(),
-            persist: registry
-                .package_entries()
-                .iter()
-                .map(|e| (e.new_persistent)())
-                .collect(),
+            states,
+            persist,
             globals,
             label: 0,
             pc: 0,
@@ -504,6 +557,8 @@ impl<'a> Vm<'a> {
             scratch_idxs: Vec::new(),
             cur_fn: None,
             dbg_single: false,
+            sync_marks: Vec::new(),
+            sync_value: None,
             dbg_last: None,
             total: 0,
             total_valid: false,
@@ -513,6 +568,8 @@ impl<'a> Vm<'a> {
             visited: BTreeSet::new(),
             once_done: BTreeSet::new(),
             seen,
+            read: persistent::ReadSet::new(),
+            entry: None,
             choice: ChoiceBuild::default(),
             rng: Rng::from_seed(cfg_seed),
             args_rng: Rng::from_seed(cfg_seed),
@@ -544,7 +601,8 @@ impl<'a> Vm<'a> {
     fn err(&mut self, kind: VmErrorKind) -> VmError {
         let (module, label, line) = {
             let (module, name, lines) = self.cur_code();
-            let line = self.pc.checked_sub(1).and_then(|i| lines.get(i).copied());
+            // After a jump back to the first instruction, `pc` is 0: the line of that instruction is the closest
+            let line = lines.get(self.pc.saturating_sub(1)).copied();
             (
                 self.program.modules[module as usize].clone(),
                 name.to_string(),
@@ -577,11 +635,14 @@ impl<'a> Vm<'a> {
         };
         let label = label_path(&self.program, self.label);
         let key = id.as_ref().map(|id| format!("{label}#{id}"));
-        let kind = self.program.labels[self.label].stops[ordinal as usize].kind;
+        let stop = &self.program.labels[self.label].stops[ordinal as usize];
+        let (kind, hash) = (stop.kind, stop.hash);
         let record = StopRecord {
             label,
             kind,
             key,
+            hash,
+            ordinal,
             command: self.registry.command(*command).name.clone(),
             args: args.clone(),
             values: std::mem::take(&mut self.cap),
@@ -633,7 +694,9 @@ impl<'a> Vm<'a> {
         self.clear_cues();
         match self.exec(None)? {
             Inner::Yield(y) => Ok(y),
-            Inner::Reached | Inner::Stepped => unreachable!("終点を指定していない"),
+            Inner::Reached | Inner::Stepped | Inner::SyncDone => {
+                unreachable!("終点を指定していない")
+            }
         }
     }
 
@@ -643,10 +706,14 @@ impl<'a> Vm<'a> {
             return Err(self.misuse(VmErrorKind::NotStopped));
         };
         let Input::Return(v) = input;
+        if !v.depth_within(crate::value::MAX_VALUE_DEPTH) {
+            return Err(self.misuse(VmErrorKind::too_deep()));
+        }
         let Some(Yield::Stop { command, args, .. }) = &self.current else {
             return Err(self.misuse(VmErrorKind::NotStopped));
         };
         let expected = self.registry.command(*command).ret.clone();
+        let no_history = self.registry.command(*command).no_history;
         let v = match v {
             // `NaN` and `±∞`, which never appear as values, are not accepted. `-0.0` becomes `0.0`.
             Value::Float(x) => match finite_float(x) {
@@ -657,8 +724,8 @@ impl<'a> Vm<'a> {
         };
         if !v.matches(&expected) {
             return Err(self.misuse(VmErrorKind::BadInput {
-                found: v.ty(),
-                expected,
+                found: Box::new(v.ty()),
+                expected: Box::new(expected),
             }));
         }
         // Stop commands whose return values are validated (such as `input.*`): values that break the constraints are runtime
@@ -666,7 +733,7 @@ impl<'a> Vm<'a> {
         if let Some(check) = self.registry.stop_ret_check(*command)
             && let Err(e) = check.run(args, &v)
         {
-            return Err(self.err(e.into_vm_kind()));
+            return Err(self.err(VmErrorKind::from(e)));
         }
         // Choice: convert the number in the given list into the number in the order written and push it (used by `JumpTable`)
         if let State::Stopped { ordinal } = self.state
@@ -674,8 +741,8 @@ impl<'a> Vm<'a> {
         {
             let Value::Int(k) = v else {
                 return Err(self.misuse(VmErrorKind::BadInput {
-                    expected: Ty::Int,
-                    found: v.ty(),
+                    expected: Box::new(Ty::Int),
+                    found: Box::new(v.ty()),
                 }));
             };
             let count = self.choice.orig.len();
@@ -710,6 +777,10 @@ impl<'a> Vm<'a> {
         {
             // If shared with a snapshot, copy only this one entry before modifying it
             Arc::make_mut(last).ret = Some(v);
+        }
+        // A stop command not kept in the history: its record was the last entry only while stopped
+        if no_history && self.cfg.history_limit > 0 {
+            self.history.pop();
         }
         self.clear_cues();
         self.state = State::Ready;

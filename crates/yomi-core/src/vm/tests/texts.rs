@@ -629,6 +629,11 @@ fn table_check_returns_missing_extra_and_bad_indices() {
                 crate::Severity::Error
             ),
             (
+                "main.start@3acd6704e89192ce".to_string(),
+                "missing",
+                crate::Severity::Warning
+            ),
+            (
                 "main.start#no".to_string(),
                 "missing",
                 crate::Severity::Warning
@@ -670,6 +675,7 @@ fn full_table_all() -> TextTable {
     let mut t = full_table();
     t.insert("identity:main.案内人", "Imouto").unwrap();
     t.insert("main.start#no", "「No」").unwrap();
+    t.insert("main.start@3acd6704e89192ce", "No ID").unwrap();
     t.insert("main.start#e2", "No reply").unwrap();
     t
 }
@@ -681,7 +687,11 @@ fn template_is_table_with_numbered_interpolations_that_can_be_set_as_is() {
     );
     let t = TextTable::template(&prog, "xx");
     assert_eq!(t.language(), "xx");
-    assert_eq!(t.len(), 2);
+    assert_eq!(t.len(), 3);
+    assert!(
+        t.iter()
+            .any(|(k, v)| k.starts_with("main.start@") && v == "ID なし")
+    );
     assert_eq!(
         t.get("main.start#a"),
         Some("$5 の \\${} と ${1} と ${2} \\\\")

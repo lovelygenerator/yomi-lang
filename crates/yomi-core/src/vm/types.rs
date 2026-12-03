@@ -55,6 +55,11 @@ pub struct StopRecord {
     pub kind: StopKind,
     /// `module.label#id` (`None` for stop points without a stable ID and for choices).
     pub key: Option<String>,
+    /// The content hash of the stop point (host/04-save.md, 4.4). Together with `ordinal`, it finds the stop point in the
+    /// scripts again, so that bodies without a stable ID can be rendered in the current language.
+    pub hash: u64,
+    /// The ordinal of the stop point in its label when it was recorded.
+    pub ordinal: u32,
     /// The name of the command it stopped at (the name in the registry).
     pub command: String,
     /// The arguments of the stop notification (the evaluated original, before replacement).

@@ -6,8 +6,8 @@ use super::*;
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VmErrorKind {
-    /// Exceeded the limit on the number of instructions.
-    StepLimitExceeded,
+    /// Exceeded the limit on the cost of one `run` (`VmConfig::max_cost_per_run`).
+    CostLimitExceeded,
     /// An interrupt was requested through the token ([`crate::vm::InterruptHandle`]).
     Interrupted,
     /// The depth of calls (nesting of `call`) exceeded the limit.
@@ -67,10 +67,10 @@ pub enum VmErrorKind {
     SnapshotMismatch,
     /// The type of the input to `resume` does not match.
     BadInput {
-        /// The expected type.
-        expected: Ty,
+        /// The expected type (boxed to keep errors small).
+        expected: Box<Ty>,
         /// The type given.
-        found: Ty,
+        found: Box<Ty>,
     },
     /// There is no start label.
     StartLabelNotFound(String),
@@ -90,13 +90,18 @@ pub enum VmErrorKind {
     SliceSerialize(String),
     /// Tried to create a VM with a registry made from a declaration file (it has no functions to run commands).
     DeclOnlyRegistry,
+    /// A value nested deeper than the limit ([`crate::MAX_VALUE_DEPTH`]) was made or put in place, or came from the host.
+    ValueTooDeep {
+        /// The limit on the nesting depth.
+        limit: u32,
+    },
 }
 
 impl VmErrorKind {
     /// The stable English name.
     pub fn code(&self) -> &'static str {
         match self {
-            VmErrorKind::StepLimitExceeded => "step_limit_exceeded",
+            VmErrorKind::CostLimitExceeded => "cost_limit_exceeded",
             VmErrorKind::Interrupted => "interrupted",
             VmErrorKind::CallDepthExceeded => "call_depth_exceeded",
             VmErrorKind::ValueTooLarge => "value_too_large",
@@ -123,6 +128,13 @@ impl VmErrorKind {
             VmErrorKind::UnknownVariable(_) => "unknown_variable",
             VmErrorKind::SliceSerialize(_) => "slice_serialize",
             VmErrorKind::DeclOnlyRegistry => "decl_only_registry",
+            VmErrorKind::ValueTooDeep { .. } => "value_too_deep",
+        }
+    }
+
+    pub(crate) fn too_deep() -> Self {
+        VmErrorKind::ValueTooDeep {
+            limit: crate::value::MAX_VALUE_DEPTH,
         }
     }
 
@@ -168,3 +180,18 @@ impl std::fmt::Display for VmError {
 }
 
 impl std::error::Error for VmError {}
+
+impl From<crate::package::CommandError> for VmErrorKind {
+    fn from(e: crate::package::CommandError) -> Self {
+        use crate::package::CommandErrorKind as K;
+        match e.kind().clone() {
+            K::Failed { code, args } => VmErrorKind::CommandFailed { code, args },
+            K::IntegerOverflow => VmErrorKind::IntegerOverflow,
+            K::NonFiniteFloat => VmErrorKind::NonFiniteFloat,
+            K::FloatOutOfRange => VmErrorKind::FloatOutOfRange,
+            K::DivisionByZero => VmErrorKind::DivisionByZero,
+            K::Interrupted => VmErrorKind::Interrupted,
+            K::CostLimitExceeded => VmErrorKind::CostLimitExceeded,
+        }
+    }
+}

@@ -74,6 +74,10 @@ label start {
 
 - 戻り値の `Option` は、`match` で分ける（language/03-statements.md の 3.6）。
 
+## コスト
+
+すべての関数（`valid`・`has`・`kind`・`get_str`・`get_int`・`get_float`・`get_bool`・`get_raw`・`len`・`keys`・`quote`・`set`・`remove`）は、`charge_by_size` の印を持ち、引数と結果の大きさに応じたコスト（文字列のバイト数 ÷ 16 と、`list` の要素の数 ÷ 16 の合計）を、`run` の仕事の量に足す（host/01-execution.md の 1.9、host/02-registry.md の 2.4）。
+
 ## エラーコード
 
 実行時エラーは、ない（取り出せないときは `None`・`false`）。

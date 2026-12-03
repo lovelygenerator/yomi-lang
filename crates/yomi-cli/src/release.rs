@@ -24,6 +24,8 @@ pub struct Options {
     pub decls: Option<PathBuf>,
     /// The saves and persistent data to check loading of.
     pub saves: Vec<PathBuf>,
+    /// Makes lines without a stable ID an error (otherwise they are only reported).
+    pub require_ids: bool,
     /// Only checks (does not write the frozen schema).
     pub dry_run: bool,
 }
@@ -213,7 +215,9 @@ pub fn run<O: Write, E: Write>(
             args.set("kind", kind_name(loc, m.kind));
             let _ = writeln!(err, "{}", loc.fmt("assign-ids-missing-line", Some(&args)));
         }
-        return 1;
+        if options.require_ids {
+            return 1;
+        }
     }
     // 2a. formatting
     let all = modules::all_sources(&files);

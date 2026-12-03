@@ -5,6 +5,7 @@ use super::*;
 use crate::syntax::canon;
 
 mod decl;
+mod flow;
 mod layout;
 pub(crate) mod migrations;
 mod stmt;
@@ -38,6 +39,8 @@ enum Out {
 
 enum Ctx {
     Block,
+    /// The methods of a `trait` or `impl`.
+    Members,
     Match,
     Choice(usize),
 }
@@ -49,6 +52,12 @@ pub(super) struct Formatter<'a> {
     groups: usize,
     /// The multi-line statement being written: its layout and the groups to expand.
     layout: Option<(layout::Layout, Vec<usize>)>,
+    /// The `if` and `match` expressions replaced by markers, by the number in the marker.
+    flows: Vec<Expr>,
+    /// The comments inside the `if` and `match` expressions of the statement being written.
+    pool: Vec<flow::PoolCmt>,
+    /// An error met while formatting the statements of a value block.
+    failed: Option<FormatError>,
 }
 
 type FResult<T> = Result<T, FormatError>;
@@ -93,6 +102,9 @@ impl<'a> Formatter<'a> {
             ctx: Vec::new(),
             groups: 0,
             layout: None,
+            flows: Vec::new(),
+            pool: Vec::new(),
+            failed: None,
         }
     }
 
@@ -103,7 +115,7 @@ impl<'a> Formatter<'a> {
     fn line(&mut self, text: String) {
         let d = self.depth();
         let Some((mut lay, used)) = self.layout.take() else {
-            self.out.push(Out::Line(d, text));
+            self.put(d, text);
             return;
         };
         let mut lines = lay.expand(&text, &used).unwrap_or_else(|_| vec![text]);
@@ -117,7 +129,7 @@ impl<'a> Formatter<'a> {
             }
         }
         for l in lines {
-            self.out.push(Out::Line(d, l));
+            self.put(d, l);
         }
         for c in rest {
             self.out.push(Out::Line(d, c));
@@ -126,27 +138,39 @@ impl<'a> Formatter<'a> {
 
     pub(super) fn run(&mut self) -> FResult<()> {
         while self.p.i < self.p.lines.len() {
-            let raw = self.p.lines[self.p.i];
-            let no = self.p.i as u32 + 1;
-            self.p.i += 1;
-            let off = indent_len(raw);
-            let t = &raw[off..];
-            if t.is_empty() {
-                self.out.push(Out::Blank);
-                continue;
-            }
-            if t.starts_with("//") {
-                self.line(t.trim_end().to_string());
-                continue;
-            }
-            match self.ctx.last() {
-                None => self.top_line(raw, no, off)?,
-                Some(Ctx::Block) => self.block_line(raw, no, off)?,
-                Some(Ctx::Match) => self.arm_line(raw, no, off)?,
-                Some(Ctx::Choice(_)) => self.option_line(raw, no, off)?,
+            self.step()?;
+            if let Some(e) = self.failed.take() {
+                return Err(e);
             }
         }
         Ok(())
+    }
+
+    /// Formats the next line (and the lines of its statement).
+    fn step(&mut self) -> FResult<()> {
+        let raw = self.p.lines[self.p.i];
+        let no = self.p.i as u32 + 1;
+        self.p.i += 1;
+        let off = indent_len(raw);
+        let t = &raw[off..];
+        if t.is_empty() {
+            self.out.push(Out::Blank);
+            return Ok(());
+        }
+        if t.starts_with("//") {
+            self.line(t.trim_end().to_string());
+            return Ok(());
+        }
+        let d = self.depth();
+        let r = match self.ctx.last() {
+            None => self.top_line(raw, no, off),
+            Some(Ctx::Block) => self.block_line(raw, no, off),
+            Some(Ctx::Members) => self.member_line(raw, no, off),
+            Some(Ctx::Match) => self.arm_line(raw, no, off),
+            Some(Ctx::Choice(_)) => self.option_line(raw, no, off),
+        };
+        self.flush_pool(d);
+        r
     }
 
     /// A line in a block: a statement, or the `}` that closes it.
@@ -180,8 +204,8 @@ impl<'a> Formatter<'a> {
         let rest = raw[after_else..].trim_start();
         let text = if rest.starts_with("if") {
             let at = raw.len() - rest.len() + 2;
-            let cond = syntax(self.header_cond(&line, at))?;
-            format!("}} else if {} {{", canon::expr(&cond))
+            let cond = syntax(self.if_head_text(&line, at, true))?;
+            format!("}} else if {cond} {{")
         } else {
             "} else {".to_string()
         };
@@ -189,6 +213,51 @@ impl<'a> Formatter<'a> {
         self.out.push(Out::Line(d, with_comment(text, comment)));
         self.ctx.push(Ctx::Block);
         Ok(())
+    }
+
+    /// Reads the head of `if` / `else if` / `while` in canonical form. With `allow_let`, `let pattern = expr` is accepted (the
+    /// pattern is kept as written, without surrounding spaces).
+    fn if_head_text(
+        &mut self,
+        line: &Line<'_>,
+        after_kw: usize,
+        allow_let: bool,
+    ) -> PResult<String> {
+        let rest = &line.text[after_kw..];
+        let trimmed = rest.trim_start();
+        if allow_let && first_word(trimmed) == "let" {
+            let at = after_kw + (rest.len() - trimmed.len()) + "let".len();
+            let mut ep = ExprParser::new_header(line, at);
+            let pattern = canon::pattern(&ep.parse_pattern()?);
+            ep.expect_char('=')?;
+            let scrutinee = ep.parse_expr()?;
+            ep.expect_char('{')?;
+            return Ok(format!("let {pattern} = {}", canon::header(&scrutinee)));
+        }
+        Ok(canon::header(&self.header_cond(line, after_kw)?))
+    }
+
+    /// Reads `let pattern = expr else {` in canonical form.
+    fn let_else_head_text(&mut self, line: &Line<'_>, off: usize) -> PResult<String> {
+        let mut ep = ExprParser::new_header(line, off + "let".len());
+        let pattern = canon::pattern(&ep.parse_pattern()?);
+        ep.expect_char('=')?;
+        let init = super::parse_value(&mut ep)?;
+        match ep.ident()? {
+            Some((w, _)) if w == "else" => {}
+            Some((w, p)) => return unexpected(&w, p),
+            None => return unexpected_char(ep.peek(), ep.here()),
+        }
+        ep.expect_char('{')?;
+        let value = match &init {
+            Expr::Command(c) => match &c.id {
+                Some(id) => format!("{} #{}", canon::expr(&init), id.id),
+                None => canon::expr(&init),
+            },
+            Expr::MisplacedCommand(_) => format!("({})", canon::expr(&init)),
+            _ => canon::header(&init),
+        };
+        Ok(format!("let {pattern} = {value} else {{"))
     }
 
     /// Reads `expr {` after the keyword.
@@ -298,6 +367,19 @@ pub(super) fn scrub_positions(debug: &str) -> String {
     out
 }
 
+/// The comments of a source, sorted (formatting moves comments but must keep every one).
+fn comments(source: &str) -> Vec<String> {
+    let mut v: Vec<String> = source
+        .lines()
+        .filter_map(|l| {
+            let rest = &l[strip_comment(l).len()..];
+            (!rest.is_empty()).then(|| rest.trim().to_string())
+        })
+        .collect();
+    v.sort();
+    v
+}
+
 /// Formats a module. The result is checked by reading it again: it must say the same as the source (8.1).
 pub(crate) fn format_module(
     source: &str,
@@ -312,6 +394,9 @@ pub(crate) fn format_module(
     f.run()?;
     let text = f.finish();
     let (after, diags) = parse_with(&text, module, idents);
+    if comments(source) != comments(&text) {
+        return Err(FormatError::Unverified);
+    }
     if diags.iter().any(|d| d.severity == Severity::Error)
         || scrub_positions(&format!("{before:?}")) != scrub_positions(&format!("{after:?}"))
     {

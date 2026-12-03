@@ -225,3 +225,58 @@ fn formatting_returns_one_edit_for_unformatted_text() {
     assert_eq!(edits.len(), 1, "{r}");
     assert_eq!(edits[0]["newText"], "label start {\n    end\n}\n");
 }
+
+/// The text of section 6.12 (`yomi lsp`) of the CLI spec, or `None` when the spec is not there.
+fn lsp_spec() -> Option<String> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/host/06-cli.md");
+    let text = std::fs::read_to_string(path).ok()?;
+    let start = text.find("## 6.12")?;
+    let rest = &text[start..];
+    Some(rest[..rest.find("\n## 6.13").unwrap_or(rest.len())].to_string())
+}
+
+#[test]
+fn the_capabilities_are_the_requests_in_the_spec() {
+    let Some(spec) = lsp_spec() else {
+        return;
+    };
+    let mut in_spec: Vec<String> = spec
+        .split('`')
+        .filter(|w| w.starts_with("textDocument/") || w.starts_with("workspace/"))
+        .filter(|w| {
+            // Notifications and requests that come with another capability
+            ![
+                "textDocument/didOpen",
+                "textDocument/didChange",
+                "textDocument/didClose",
+                "textDocument/publishDiagnostics",
+                "textDocument/prepareRename",
+            ]
+            .contains(w)
+        })
+        .map(str::to_string)
+        .collect();
+    in_spec.sort();
+    in_spec.dedup();
+    let mut c = Client::start();
+    let init = c.request(
+        "initialize",
+        json!({ "processId": null, "capabilities": {}, "rootUri": null }),
+    );
+    let mut actual: Vec<String> = init["result"]["capabilities"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(k, v)| k.ends_with("Provider") && !v.is_null() && **v != false)
+        .map(|(k, _)| {
+            let base = k.trim_end_matches("Provider");
+            match base {
+                "documentFormatting" => "textDocument/formatting".to_string(),
+                "workspaceSymbol" => "workspace/symbol".to_string(),
+                other => format!("textDocument/{other}"),
+            }
+        })
+        .collect();
+    actual.sort();
+    assert_eq!(actual, in_spec);
+}

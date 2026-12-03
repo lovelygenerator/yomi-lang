@@ -333,7 +333,7 @@ impl<'r> Gen<'r> {
                 let e = self.str_expr(1);
                 write!(s, "${{{e}}}").unwrap();
             } else {
-                s.push_str(self.rng.pick(TEXT_CHUNKS));
+                s.push_str(self.rng.pick::<&str>(TEXT_CHUNKS));
             }
         }
         // Trailing whitespace is removed, so make sure it does not mix with the separator before a stable ID
@@ -475,7 +475,7 @@ impl<'r> Gen<'r> {
                 let e = self.int_expr(1);
                 write!(s, "${{{e}}}").unwrap();
             } else {
-                s.push_str(self.rng.pick(QUOTE_CHUNKS));
+                s.push_str(self.rng.pick::<&str>(QUOTE_CHUNKS));
             }
         }
         s

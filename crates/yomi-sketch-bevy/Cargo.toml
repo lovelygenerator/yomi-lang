@@ -1,0 +1,56 @@
+[package]
+name = "yomi-sketch-bevy"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.97.1"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/lovelygenerator/yomi-lang"
+description = "Draws yomi sketches (the gfx and frame packages) in Bevy"
+readme = "README.md"
+keywords = ["bevy", "scripting", "creative-coding", "graphics", "gamedev"]
+categories = ["game-development", "graphics"]
+
+[dependencies]
+yomi-core = { path = "../yomi-core", version = "=0.2.0" }
+yomi-sketch = { path = "../yomi-sketch", version = "=0.2.0" }
+yomi-bevy = { path = "../yomi-bevy", version = "=0.2.0" }
+bevy_app = "0.20"
+bevy_ecs = "0.20"
+bevy_asset = "0.20"
+bevy_time = "0.20"
+bevy_mesh = "0.20"
+bevy_color = "0.20"
+bevy_transform = "0.20"
+bevy_sprite_render = "0.20"
+bevy_input = "0.20"
+bevy_window = "0.20"
+bevy_camera = "0.20"
+bevy_math = "0.20"
+bevy_sprite = { version = "0.20", features = ["bevy_text"] }
+bevy_text = "0.20"
+
+# Only for the windowed example (`--features window`). Optional so that the tests do not build the whole engine.
+bevy = { version = "0.20", optional = true, default-features = false, features = ["default_app", "2d_bevy_render", "bevy_winit", "x11", "std", "multi_threaded", "file_watcher", "bevy_text", "default_font", "png"] }
+lyon_tessellation = "1.0.23"
+
+[dev-dependencies]
+yomi-std = { path = "../yomi-std", version = "=0.2.0" }
+bevy_image = "0.20"
+
+[features]
+window = ["dep:bevy"]
+
+[[example]]
+name = "bouncing"
+required-features = ["window"]
+
+# 本体のワークスペースに入れない（Bevy の依存が重く、`cargo build --workspace` に入れないため）。
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+# `bevy` is used only by the windowed examples (feature `window`), so cargo sees it as unused in the library.
+[lints.cargo]
+unused_dependencies = "allow"

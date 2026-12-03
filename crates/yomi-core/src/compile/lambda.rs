@@ -1,27 +1,14 @@
 //! Compilation: function values (references to `fn` and lambdas), their calls, and higher-order methods of `list`.
 
 use super::*;
-use crate::syntax::ast::Lambda;
+
+pub(crate) use crate::ops::Hof;
+use crate::syntax::ast::{IfCond, Lambda, PathElem, Pattern};
 use crate::value::FnValue;
 use std::sync::Arc;
 
 /// The name of a lambda's `fn` (appears as the location of runtime errors).
-const LAMBDA_NAME: &str = "<lambda>";
-
-/// Higher-order methods of `list`. The body is a hidden `fn` made by the compiler (one regardless of the element type).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Hof {
-    Map,
-    Filter,
-    Any,
-    All,
-    Find,
-    Count,
-    Fold,
-    SortBy,
-    MinBy,
-    MaxBy,
-}
+pub(super) const LAMBDA_NAME: &str = "<lambda>";
 
 impl Hof {
     pub(super) const NAMES: &'static [&'static str] = &[
@@ -51,7 +38,7 @@ impl Hof {
 
 /// The lambda literal of a function argument that can be written in the loop of the higher-order method: it has `count`
 /// parameters and none is annotated (an annotation is checked against the expected type by the general path).
-fn inline_lambda(e: &Expr, count: usize) -> Option<&Lambda> {
+pub(super) fn inline_lambda(e: &Expr, count: usize) -> Option<&Lambda> {
     match e {
         Expr::Lambda(l) if l.params.len() == count && l.params.iter().all(|p| p.ty.is_none()) => {
             Some(l)
@@ -100,18 +87,167 @@ struct FnStop {
     loops: Vec<usize>,
 }
 
+fn add_free(n: &str, bound: &[String], out: &mut Vec<String>) {
+    if !bound.iter().any(|b| b == n) && !out.iter().any(|o| o == n) {
+        out.push(n.to_string());
+    }
+}
+
+/// The names a pattern can bind (a bare name may turn out to be a variant; it is counted as bound).
+fn pattern_names(p: &Pattern, out: &mut Vec<String>) {
+    match p {
+        Pattern::Name(n, _) | Pattern::Bind(n, _) => out.push(n.clone()),
+        Pattern::Type { name, .. } => out.extend(name.clone()),
+        Pattern::Some(x, _) => pattern_names(x, out),
+        Pattern::Variant { args, .. } => args.iter().for_each(|a| pattern_names(a, out)),
+        Pattern::Struct { fields, .. } => {
+            fields.iter().for_each(|f| pattern_names(&f.pattern, out))
+        }
+        Pattern::Or(alts, _) => alts.iter().for_each(|a| pattern_names(a, out)),
+        Pattern::Wild(_)
+        | Pattern::Int(..)
+        | Pattern::Str(..)
+        | Pattern::Bool(..)
+        | Pattern::None(_) => {}
+    }
+}
+
+/// [`free_names`] of statements followed by an expression, in a scope of their own.
+fn free_block(
+    stmts: &[Stmt],
+    value: Option<&Expr>,
+    bound: &mut Vec<String>,
+    out: &mut Vec<String>,
+) {
+    let n = bound.len();
+    for st in stmts {
+        free_stmt(st, bound, out);
+    }
+    if let Some(v) = value {
+        free_names(v, bound, out);
+    }
+    bound.truncate(n);
+}
+
+fn free_path(path: &[PathElem], bound: &mut Vec<String>, out: &mut Vec<String>) {
+    for p in path {
+        if let PathElem::Index(e, _) = p {
+            free_names(e, bound, out);
+        }
+    }
+}
+
+fn free_stmt(st: &Stmt, bound: &mut Vec<String>, out: &mut Vec<String>) {
+    match st {
+        Stmt::Let { name, init, .. } => {
+            free_names(init, bound, out);
+            bound.push(name.clone());
+        }
+        Stmt::Assign {
+            module,
+            name,
+            path,
+            value,
+            ..
+        } => {
+            add_free(module.as_ref().map_or(name, |(m, _)| m), bound, out);
+            free_path(path, bound, out);
+            free_names(value, bound, out);
+        }
+        Stmt::ListMethod {
+            module,
+            name,
+            path,
+            args,
+            ..
+        } => {
+            add_free(module.as_ref().map_or(name, |(m, _)| m), bound, out);
+            free_path(path, bound, out);
+            args.iter().for_each(|a| free_names(a, bound, out));
+        }
+        Stmt::If {
+            arms, else_body, ..
+        } => {
+            for (c, b) in arms {
+                free_names(c, bound, out);
+                free_block(b, None, bound, out);
+            }
+            free_block(else_body, None, bound, out);
+        }
+        Stmt::While { cond, body, .. } => {
+            free_names(cond, bound, out);
+            free_block(body, None, bound, out);
+        }
+        Stmt::For {
+            key,
+            var,
+            iter,
+            body,
+            ..
+        } => {
+            free_names(iter, bound, out);
+            let n = bound.len();
+            bound.push(var.clone());
+            if let Some((k, _)) = key {
+                bound.push(k.clone());
+            }
+            free_block(body, None, bound, out);
+            bound.truncate(n);
+        }
+        Stmt::LetStruct { binds, init, .. } => {
+            free_names(init, bound, out);
+            bound.extend(binds.iter().map(|b| b.name.clone()));
+        }
+        Stmt::LetElse {
+            pattern,
+            init,
+            else_body,
+            ..
+        } => {
+            free_names(init, bound, out);
+            free_block(else_body, None, bound, out);
+            pattern_names(pattern, bound);
+        }
+        Stmt::Match {
+            scrutinee, arms, ..
+        } => {
+            free_names(scrutinee, bound, out);
+            for arm in arms {
+                let n = bound.len();
+                pattern_names(&arm.pattern, bound);
+                if let Some(g) = &arm.guard {
+                    free_names(g, bound, out);
+                }
+                free_block(&arm.body, None, bound, out);
+                bound.truncate(n);
+            }
+        }
+        Stmt::Return { value, .. } => {
+            if let Some(v) = value {
+                free_names(v, bound, out);
+            }
+        }
+        Stmt::Command(c) => c.args.iter().for_each(|a| free_names(a, bound, out)),
+        Stmt::Call(c) => c.args.iter().for_each(|a| free_names(a, bound, out)),
+        // Not allowed in a lambda (a diagnostic is emitted)
+        Stmt::Break(_)
+        | Stmt::Continue(_)
+        | Stmt::Jump { .. }
+        | Stmt::End(_)
+        | Stmt::Plain { .. }
+        | Stmt::Quote { .. }
+        | Stmt::Choice { .. } => {}
+    }
+}
+
 /// Collects the outer names that appear in the body of a lambda (names not bound by parameters; in the order written, no
 /// duplicates).
 fn free_names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
-    let mut add = |n: &str, bound: &Vec<String>| {
-        if !bound.iter().any(|b| b == n) && !out.iter().any(|o| o == n) {
-            out.push(n.to_string());
-        }
-    };
+    let add = |n: &str, bound: &Vec<String>, out: &mut Vec<String>| add_free(n, bound, out);
     match e {
-        Expr::Name(n, _) | Expr::Qualified(n, _, _) => add(n, bound),
+        Expr::Name(n, _) | Expr::Qualified(n, _, _) => add(n, bound, out),
         Expr::Call(n, args, _) | Expr::QueryCall(n, _, args, _) => {
-            add(n, bound);
+            add(n, bound, out);
             args.iter().for_each(|a| free_names(a, bound, out));
         }
         Expr::List(xs, _) => xs.iter().for_each(|x| free_names(x, bound, out)),
@@ -124,14 +260,16 @@ fn free_names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
                 free_names(x, bound, out);
             }
         }),
-        Expr::Some(x, _) | Expr::Unary(_, x, _) | Expr::Named(_, x, _) | Expr::Field(x, _, _) => {
-            free_names(x, bound, out)
-        }
+        Expr::Some(x, _)
+        | Expr::Unary(_, x, _)
+        | Expr::Named(_, x, _)
+        | Expr::Try(x, _)
+        | Expr::Field(x, _, _) => free_names(x, bound, out),
         Expr::Index(a, b, _) | Expr::Binary(_, a, b, _) => {
             free_names(a, bound, out);
             free_names(b, bound, out);
         }
-        Expr::Method(x, _, args, _) => {
+        Expr::Method(x, _, args, _) | Expr::CallValue(x, args, _) => {
             free_names(x, bound, out);
             args.iter().for_each(|a| free_names(a, bound, out));
         }
@@ -146,7 +284,37 @@ fn free_names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
             free_names(&l.body, bound, out);
             bound.truncate(n);
         }
-        Expr::Int(..) | Expr::Float(..) | Expr::Bool(..) | Expr::None(_) | Expr::Default(..) => {}
+        Expr::If(i) => {
+            let n = bound.len();
+            match &i.cond {
+                IfCond::Expr(c) => free_names(c, bound, out),
+                IfCond::Let(p, x) => {
+                    free_names(x, bound, out);
+                    pattern_names(p, bound);
+                }
+            }
+            free_block(&i.then.stmts, Some(&i.then.value), bound, out);
+            bound.truncate(n);
+            free_block(&i.otherwise.stmts, Some(&i.otherwise.value), bound, out);
+        }
+        Expr::Match(m) => {
+            free_names(&m.scrutinee, bound, out);
+            for arm in &m.arms {
+                let n = bound.len();
+                pattern_names(&arm.pattern, bound);
+                if let Some(g) = &arm.guard {
+                    free_names(g, bound, out);
+                }
+                free_block(&arm.body.stmts, Some(&arm.body.value), bound, out);
+                bound.truncate(n);
+            }
+        }
+        Expr::Int(..)
+        | Expr::Float(..)
+        | Expr::Bool(..)
+        | Expr::None(_)
+        | Expr::Default(..)
+        | Expr::Compiled(..) => {}
     }
 }
 
@@ -303,7 +471,11 @@ impl Compiler<'_> {
 
     /// Turns the name of a `fn` into a function value (without captures). A `fn` without a return value cannot be a value.
     pub(super) fn fn_ref(&mut self, flat: u32, written: &str, pos: Pos) -> Typed {
-        if self.impure_use(pos, "fn") {
+        if self.impure_use(pos, "fn") || self.private_fn_use(written, pos) {
+            return self.failed();
+        }
+        if self.is_generic(flat) {
+            self.name_error(pos, DiagCode::GenericFnValue, written);
             return self.failed();
         }
         let sig = self.fn_sigs[flat as usize].clone();
@@ -454,7 +626,10 @@ impl Compiler<'_> {
         } else {
             let captures = caps
                 .iter()
-                .map(|(_, place, _)| self.node(ExprKind::Var(*place), line))
+                .map(|(_, place, ty)| {
+                    let var = self.node(ExprKind::Var(*place), line);
+                    self.depth_checked((ty.clone(), var), 1).1
+                })
                 .collect();
             self.node(ExprKind::MakeFn { f, captures }, line)
         };
@@ -467,7 +642,7 @@ impl Compiler<'_> {
 
     /// The names a lambda captures (name, source, type). Only those not visible from a `fn` body (outer local variables and
     /// REPL variables). Module variables are read with their values at the time of the call, the same as for `fn`.
-    fn captures_of(&mut self, l: &Lambda) -> Vec<(String, PlaceRef, Option<Ty>)> {
+    pub(super) fn captures_of(&mut self, l: &Lambda) -> Vec<(String, PlaceRef, Option<Ty>)> {
         let mut bound: Vec<String> = l.params.iter().map(|p| p.name.clone()).collect();
         let mut free = Vec::new();
         free_names(&l.body, &mut bound, &mut free);
@@ -495,7 +670,12 @@ impl Compiler<'_> {
     /// A parameter that receives a function value. For a lambda, the parameter types are decided from `params` (if `ret` is
     /// given, the type of the body is also checked). If the type is not `fn(params) -> ret`, emits a diagnostic. Returns the
     /// return type (`None` if it cannot be decided) and the expression.
-    fn fn_arg(&mut self, e: &Expr, params: &[Ty], ret: Option<&Ty>) -> (Option<Ty>, ExprId) {
+    pub(super) fn fn_arg(
+        &mut self,
+        e: &Expr,
+        params: &[Ty],
+        ret: Option<&Ty>,
+    ) -> (Option<Ty>, ExprId) {
         let (got, id) = match e {
             Expr::Lambda(l) => self.lambda_expr(l, Some(params), ret),
             _ => {
@@ -560,7 +740,7 @@ impl Compiler<'_> {
                 }
                 match r {
                     Some(r) if hof == Hof::Map => Some(Ty::List(Box::new(r))),
-                    Some(k) if hof != Hof::Map && !is_orderable(&k) => {
+                    Some(k) if hof != Hof::Map && !self.meets(&k, &Constraint::Ord) => {
                         self.unsupported_element(hof.name(), &k, pos);
                         None
                     }

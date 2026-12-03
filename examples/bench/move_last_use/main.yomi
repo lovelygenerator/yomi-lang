@@ -1,0 +1,13 @@
+// 負荷用: 関数に list を渡して、足して返す（最後の使用で move できると、コピーが要らない）。
+fn grow(xs: list<int>, n: int) -> list<int> {
+    xs.push(n)
+    return xs
+}
+
+label start {
+    let xs: list<int> = []
+    for i in range(0, 20000) {
+        xs = grow(xs, i)
+    }
+    要素数: ${xs.len()}
+}

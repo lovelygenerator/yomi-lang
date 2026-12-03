@@ -85,7 +85,11 @@ impl Compiler<'_> {
         };
         if let Some((m, mpos)) = &r.module {
             let midx = self.resolve_module(m, *mpos)?;
-            return lookup(self, midx, &r.name).as_ref().map(make);
+            let found = lookup(self, midx, &r.name)?;
+            if self.private_use(midx, &r.name, r.pos) {
+                return None;
+            }
+            return Some(make(&found));
         }
         // Identities declared in the same module come before those of `import`ed modules
         if let Some(display) = lookup(self, self.cur_mod, &r.name) {
@@ -95,6 +99,7 @@ impl Compiler<'_> {
             .md()
             .imports
             .iter()
+            .filter(|(_, i)| !self.modules[**i].private.contains(&r.name))
             .filter_map(|(m, &i)| lookup(self, i, &r.name).map(|d| (m.clone(), d)))
             .collect();
         found.sort();
@@ -267,6 +272,7 @@ impl Compiler<'_> {
             pc: 0,
             id: None,
             hash,
+            nth: 0,
             line: pos.line,
             choice: Some(ChoiceInfo { options: infos }),
             binds: false,
@@ -401,6 +407,7 @@ impl Compiler<'_> {
             pc: 0,
             id: id.map(|i| i.id.clone()),
             hash,
+            nth: 0,
             line: pos.line,
             choice: None,
             binds: bind,

@@ -34,6 +34,8 @@ pub const PARTS: &[(&str, &str)] = parts!(
     "host/08-test",
     "host/09-debug",
     "host/10-bevy",
+    "host/11-sketch-bevy",
+    "host/12-runs",
     "packages/audio",
     "packages/event",
     "packages/json",
@@ -43,6 +45,8 @@ pub const PARTS: &[(&str, &str)] = parts!(
     "packages/math",
     "packages/screen",
     "packages/text",
+    "packages/gfx",
+    "packages/frame",
     ],
     guide: [
     "README",
@@ -54,6 +58,7 @@ pub const PARTS: &[(&str, &str)] = parts!(
     "06-json",
     "07-running-safely",
     "08-test-and-debug",
+    "09-sketch",
     ]
 );
 

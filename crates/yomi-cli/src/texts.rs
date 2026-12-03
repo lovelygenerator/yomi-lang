@@ -148,15 +148,93 @@ pub fn template<O: Write, E: Write>(
     script: &Path,
     root: Option<&Path>,
     language: &str,
+    keys_only: bool,
     out: &mut O,
     err: &mut E,
 ) -> i32 {
     let Some(program) = compile_script(loc, script, root, err) else {
         return 1;
     };
-    let table = TextTable::template(&program, language);
+    let mut table = TextTable::template(&program, language);
+    if keys_only {
+        let mut keys = TextTable::new(language);
+        for (key, _) in table.iter() {
+            let added = match table.source(key) {
+                Some(source) => keys.insert_with_source(key, "", source),
+                None => keys.insert(key, ""),
+            };
+            if added.is_err() {
+                return 1;
+            }
+        }
+        table = keys;
+    }
     match write!(out, "{}", table.to_file()) {
         Ok(()) => 0,
         Err(_) => 1,
+    }
+}
+
+/// `yomi texts update <script> <table>`. Rewrites the table to match the scripts (moves items of edited bodies to their new
+/// keys and adds the missing bodies). With `dry_run`, only prints the changes.
+pub fn update<O: Write, E: Write>(
+    loc: &Localizer,
+    script: &Path,
+    table_path: &Path,
+    root: Option<&Path>,
+    dry_run: bool,
+    out: &mut O,
+    err: &mut E,
+) -> i32 {
+    let Some(program) = compile_script(loc, script, root, err) else {
+        return 1;
+    };
+    let table = match read_table(loc, table_path) {
+        Ok(t) => t,
+        Err(line) => {
+            let _ = writeln!(err, "{line}");
+            return 1;
+        }
+    };
+    let (updated, report) = table.update(&program);
+    for (old, new) in &report.moved {
+        let mut args = FluentArgs::new();
+        args.set("old", old.clone());
+        args.set("new", new.clone());
+        let _ = writeln!(out, "{}", loc.fmt("texts-update-moved", Some(&args)));
+    }
+    for key in &report.added {
+        let mut args = FluentArgs::new();
+        args.set("key", key.clone());
+        let _ = writeln!(out, "{}", loc.fmt("texts-update-added", Some(&args)));
+    }
+    let mut args = FluentArgs::new();
+    args.set("moved", report.moved.len() as i64);
+    args.set("added", report.added.len() as i64);
+    args.set("kept", report.kept.len() as i64);
+    let _ = writeln!(out, "{}", loc.fmt("texts-update-summary", Some(&args)));
+    let text = updated.to_file();
+    let unchanged = std::fs::read_to_string(table_path).is_ok_and(|t| t == text);
+    if dry_run || unchanged {
+        return 0;
+    }
+    match std::fs::write(table_path, text) {
+        Ok(()) => 0,
+        Err(e) => {
+            let shown = table_path.display().to_string();
+            let mut args = FluentArgs::new();
+            args.set("path", shown.clone());
+            args.set("reason", e.to_string());
+            let _ = writeln!(
+                err,
+                "{}",
+                error_line(
+                    loc,
+                    &shown,
+                    &loc.fmt("texts-update-write-error", Some(&args))
+                )
+            );
+            1
+        }
     }
 }

@@ -24,7 +24,8 @@ assert_eq!(vm.run()?, Yield::End);
 ```
 
 - The standard packages (`flow`, `math`, `text`, `json`, `audio`, `image`, `screen`, `input`, `event`) are in `yomi-std`.
-- The `yomi` command (checking, running, REPL, Language Server, MCP server) is in `yomi-cli`.
+- Keeping many sleeping runs in a store and resuming them on events and time limits is `yomi-runs`.
+- The `yomi` command (checking, running, formatting, testing all branches, a debugger, REPL, Language Server, MCP server) is in `yomi-cli`.
 - The specification of the language and the host integration is in `spec/` of the [repository](https://github.com/lovelygenerator/yomi-lang) (written in Japanese).
 
 While the version is 0.x, the grammar, the API and the save format may change.

@@ -23,7 +23,7 @@ pub(super) fn registry() -> Registry {
 
 pub(super) fn config() -> VmConfig {
     VmConfig::default()
-        .max_steps_per_run(Some(100_000))
+        .max_cost_per_run(Some(100_000))
         .start("main.start")
 }
 

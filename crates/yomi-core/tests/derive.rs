@@ -59,8 +59,8 @@ fn chara() -> Chara {
 
 #[test]
 fn derived_type_has_same_declaration_and_values_as_manual_impl() {
-    assert_eq!(Chara::ty(), Ty::Struct("game.Chara".into()));
-    assert_eq!(Team::ty(), Ty::Struct("game.Party".into()));
+    assert_eq!(Chara::ty(), Ty::Struct("game.Chara".into(), Vec::new()));
+    assert_eq!(Team::ty(), Ty::Struct("game.Party".into(), Vec::new()));
     let decl = Chara::decl();
     assert_eq!(decl.name, "game.Chara");
     assert_eq!(
@@ -191,6 +191,12 @@ fn type_registration_errors_are_registration_errors() {
     }
     #[derive(YomiType)]
     #[yomi(namespace = "x")]
+    enum NoDefault {
+        Node(Box<NoDefault>),
+        Leaf,
+    }
+    #[derive(YomiType)]
+    #[yomi(namespace = "x")]
     struct FloatKey {
         m: YomiMap<f64, i64>,
     }
@@ -202,8 +208,9 @@ fn type_registration_errors_are_registration_errors() {
         r.ty::<UsesChara>(),
         Err(RegistryError::UnknownType { .. })
     ));
+    assert_eq!(r.ty::<SelfRef>(), Ok(()));
     assert!(matches!(
-        r.ty::<SelfRef>(),
+        r.ty::<NoDefault>(),
         Err(RegistryError::RecursiveType(_))
     ));
     assert!(matches!(

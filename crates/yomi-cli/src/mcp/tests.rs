@@ -6,7 +6,10 @@ fn server() -> Server {
 
 #[test]
 fn translation_keys_for_tool_descriptions_and_args_are_complete() {
-    lingokit::rmcp::assert_keys(&Server::tool_router(), &crate::LOCALES);
+    lingokit::rmcp::assert_keys(
+        &(Server::tool_router() + Server::play_router() + Server::texts_router()),
+        &crate::LOCALES,
+    );
 }
 
 #[tokio::test]

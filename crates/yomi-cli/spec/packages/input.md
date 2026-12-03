@@ -11,7 +11,7 @@
 | `input.confirm` | `prompt: str` | `bool` | はい・いいえ |
 
 - `prompt` と `default` は、ホストが入力の画面に出す。コアは、意味を持たない。
-- `prompt` は、差し替え表（host/05-texts.md の 5.2a）で訳せる。台本が `prompt` を文字列リテラルで書き、その行に安定 ID を付けたとき（`let name = @input.text("名前は？", "", 8) #name`）、キー `モジュール.ラベル#name` の訳文が、停止の知らせの `prompt` に入る。`default` は、訳さない。
+- `prompt` は、差し替え表（host/05-texts.md の 5.2a）で訳せる。台本が `prompt` を文字列リテラルで書いたとき、その行のキー（安定 ID があれば `モジュール.ラベル#id`、なければ導出キー。host/05-texts.md の 5.2）の訳文が、停止の知らせの `prompt` に入る（`let name = @input.text("名前は？", "", 8) #name` なら、キーは `モジュール.ラベル#name`）。`default` は、訳さない。
 - 引数の制約（`max_len <= 0`・`min > max`・`default` が範囲の外）は、止まる前に実行時エラー（`input.max_len_not_positive`・`input.range_reversed`・`input.default_out_of_range`）。
 - ホストが返す値が、制約（`max_len`・範囲）を満たさないとき、コアは、`resume` で実行時エラー（`input.text_too_long`・`input.integer_out_of_range`。位置は VM が付ける）にする（登録の戻り値の検査。host/02-registry.md の `stop_validated`）。そのあと、VM は、実行時エラーのあとの状態になる（スナップショットから戻せる）。制約を満たす入力にさせるのは、ホストの責務である。
 - コマンド名は `input.integer`（`input.int` ではない）。`int` は型の名前で、台本で読み違えやすいので避けている。

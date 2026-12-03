@@ -8,9 +8,8 @@
 //! The order of evaluation is determined by the order here (arguments, elements and operands in the order written).
 //! Backends do not reorder side-effecting expressions.
 
+use crate::ops::{Action, ArithOp, BinOp, PathStep, PlaceRef, StopInfo, UnOp};
 use crate::pool::{Idx, Pool};
-use crate::program::{Action, ArithOp, PathStep, PlaceRef, StopInfo};
-use crate::syntax::ast::{BinOp, UnOp};
 use crate::value::Value;
 
 pub(crate) type ExprId = Idx<Expr>;
@@ -21,6 +20,9 @@ pub(crate) type StmtId = Idx<Stmt>;
 pub(crate) struct Ir {
     pub exprs: Pool<Expr>,
     pub stmts: Pool<Stmt>,
+    /// Reads of local variables whose type is not a number, boolean or `()`. Only these can be moved out on their last use
+    /// (for the others, a copy costs nothing).
+    pub movable: std::collections::HashSet<ExprId>,
 }
 
 impl Ir {
@@ -98,6 +100,22 @@ pub(crate) enum ExprKind {
     /// Pairs of key and value (in the order written).
     Map(Vec<(ExprId, ExprId)>),
     Some(ExprId),
+    /// Checks that the value of `expr` is nested at most `limit` deep (it makes or puts in place a value whose type may nest
+    /// deeply), then gives it.
+    CheckDepth {
+        expr: ExprId,
+        limit: u32,
+    },
+    /// `e?`: the content of the `Option` `e`, or returns `None` from the `fn` (it is only made inside a `fn` that returns an
+    /// `Option`).
+    Try(ExprId),
+    /// `e?` for a `Result`: the content of `Ok`, or returns the `Err` from the `fn`.
+    TryResult(ExprId),
+    /// `Ok(value)` (`ok`) or `Err(value)`.
+    Result {
+        ok: bool,
+        value: ExprId,
+    },
     /// A `struct` value. `fields` are the values in the order written, and `order` is which field in the declaration each
     /// value is.
     Struct {
@@ -136,6 +154,12 @@ pub(crate) enum ExprKind {
         f: u32,
         args: Vec<ExprId>,
     },
+    /// A call of a trait method, chosen at run time by the kind of the first argument (an index into
+    /// `Program::trait_dispatch`).
+    CallTrait {
+        slot: u32,
+        args: Vec<ExprId>,
+    },
     /// A call of a function value. The function value is evaluated first, then the arguments.
     CallValue {
         callee: ExprId,
@@ -166,6 +190,31 @@ pub(crate) enum ExprKind {
     /// A stop point (a stop command, plain line or quote line). Has a value only when the return value is received
     /// (`info.binds`).
     Stop(Box<Stop>),
+    /// A value block: runs the statements, then gives the value of `value`.
+    Block {
+        stmts: Vec<StmtId>,
+        value: ExprId,
+    },
+    /// An `if` expression.
+    If {
+        cond: ExprId,
+        then: ExprId,
+        otherwise: ExprId,
+    },
+    /// A `match` expression. Arms are tested from top to bottom.
+    Match {
+        scrutinee: ExprId,
+        arms: Vec<ValueArm>,
+    },
+}
+
+/// One arm of a `match` expression.
+#[derive(Debug)]
+pub(crate) struct ValueArm {
+    pub pat: Pat,
+    pub guard: Option<ExprId>,
+    pub value: ExprId,
+    pub line: u32,
 }
 
 /// A stop point.
@@ -268,22 +317,45 @@ pub(crate) struct IfArm {
 /// One arm of a `match`.
 #[derive(Debug)]
 pub(crate) struct MatchArm {
-    /// The condition to enter the arm (`None` for `_`), and its line.
-    pub test: Option<(PatTest, u32)>,
-    /// The bindings to extract (the index of the content, the local variable, the line).
-    pub binds: Vec<(u32, u32, u32)>,
+    pub pat: Pat,
+    /// The condition after the pattern (with its bindings in place).
+    pub guard: Option<ExprId>,
     pub body: Vec<StmtId>,
     pub line: u32,
 }
 
-/// A pattern test.
+/// A pattern: what to test and which parts to put in local variables. The numbers after the contents are lines.
 #[derive(Debug)]
-pub(crate) enum PatTest {
-    Lit(Value),
-    Some,
-    None,
-    /// A variant of an `enum` (by name).
-    Variant(String),
+pub(crate) enum Pat {
+    Wild,
+    /// Puts the value in the local variable.
+    Bind(u32, u32),
+    Lit(Value, u32),
+    None(u32),
+    Some(Box<Pat>, u32),
+    /// `Ok(…)` (true) or `Err(…)` (false) of a `Result`.
+    Result(bool, Box<Pat>, u32),
+    /// A variant of an `enum` (by name) and the patterns of its arguments.
+    Variant(String, Vec<Pat>, u32),
+    /// Patterns of struct fields (by index).
+    Struct(Vec<(u32, Pat)>, u32),
+    /// Alternatives. They bind the same local variables.
+    Or(Vec<Pat>, u32),
+    /// A value of the kind (`crate::program::dispatch_key`), and the pattern for the whole value.
+    Kind(String, Box<Pat>, u32),
+}
+
+impl Pat {
+    /// The local variables the pattern binds.
+    pub(crate) fn binds(&self, out: &mut Vec<u32>) {
+        match self {
+            Pat::Bind(slot, _) => out.push(*slot),
+            Pat::Some(p, _) | Pat::Result(_, p, _) | Pat::Kind(_, p, _) => p.binds(out),
+            Pat::Variant(_, ps, _) | Pat::Or(ps, _) => ps.iter().for_each(|p| p.binds(out)),
+            Pat::Struct(fs, _) => fs.iter().for_each(|(_, p)| p.binds(out)),
+            Pat::Wild | Pat::Lit(..) | Pat::None(_) => {}
+        }
+    }
 }
 
 /// `choice`.
@@ -360,6 +432,10 @@ pub(crate) enum Method {
     ListMinBy,
     /// The element of `base` with the greatest key in the `keys` list (the first argument), as an `Option`.
     ListMaxBy,
+    /// Whether the key `base` is strictly less than the key in the first argument (ordered as `ListSortBy` orders keys).
+    KeyLess,
+    /// Whether the key `base` is strictly greater than the key in the first argument.
+    KeyGreater,
     MapHas,
     MapGet,
     MapKeys,

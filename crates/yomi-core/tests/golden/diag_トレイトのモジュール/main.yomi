@@ -1,0 +1,29 @@
+import 道具
+
+struct Hero {
+    name: str,
+}
+
+impl 道具.Describe for Hero {
+    fn name(self) -> str {
+        return self.name
+    }
+}
+
+impl 道具.Describe for 道具.Sword {
+    fn name(self) -> str {
+        return "剣"
+    }
+}
+
+impl 道具.Describe for int {
+    fn name(self) -> str {
+        return "数"
+    }
+}
+
+label start {
+    let h = Hero { name: "勇者" }
+    ${h.name()} ${道具.Describe.name(h)} ${道具.show(h)}
+    end
+}

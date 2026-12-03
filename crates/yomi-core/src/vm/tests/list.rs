@@ -40,6 +40,9 @@ fn deep_consistent(v: &Value) -> bool {
             }
             Value::Option(None) => 8,
             Value::Option(Some(v)) => 8 + naive(v),
+            Value::Result(r) => match &**r {
+                Ok(v) | Err(v) => 8 + naive(v),
+            },
             Value::Struct(st) => {
                 let fields = &st.fields;
                 24 + fields.iter().map(|(_, v)| naive(v)).sum::<usize>()

@@ -254,7 +254,7 @@ fn map_size_estimate_depends_only_on_entries() {
 fn large_map_insert_lookup_and_update_finish_in_realistic_time() {
     let src = "save var m: map<int, int> = map {}\nlabel start {\n  for i in range(0, 20000) {\n    m[i] = i\n  }\n  let hit = 0\n  for i in range(0, 20000) {\n    if m.has(i * 2) {\n      hit += 1\n    }\n    m[i] += 1\n  }\n  ${m.len()} ${hit} ${m[19999]} ${m.get(5)}\n}\n";
     let t0 = std::time::Instant::now();
-    let t = texts_with(src, VmConfig::default().max_steps_per_run(None));
+    let t = texts_with(src, VmConfig::default().max_cost_per_run(None));
     assert_eq!(t, ["20000 10000 20000 Some(6)", "<end>"]);
     // A linear search would take tens of seconds or more. A loose limit so that slow CI does not fail
     assert!(

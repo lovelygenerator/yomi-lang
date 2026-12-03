@@ -87,8 +87,8 @@ pub(crate) struct PackageEntry {
     /// `Package::RULES_VERSION`.
     pub rules_version: u32,
     pub depends: Vec<String>,
-    /// Whether it is a standard package (written `import std::name` in scripts).
-    pub std: bool,
+    /// The namespace written in `import` (`std` for standard packages; `None` is `import name`).
+    pub namespace: Option<String>,
     /// Whether `State` is `()` (not put into saves).
     pub unit_state: bool,
     /// Whether `Persistent` is `()` (not put into persistent data).
@@ -106,14 +106,19 @@ pub(crate) struct PackageEntry {
 
 impl PackageEntry {
     /// A package without state, made from a declaration file (only for checking; cannot run in a VM).
-    pub(crate) fn decl_only(name: &str, version: u32, depends: Vec<String>, std: bool) -> Self {
+    pub(crate) fn decl_only(
+        name: &str,
+        version: u32,
+        depends: Vec<String>,
+        namespace: Option<String>,
+    ) -> Self {
         Self {
             name: name.to_string(),
             version,
             persistent_version: 1,
             rules_version: 1,
             depends,
-            std,
+            namespace,
             unit_state: true,
             unit_persistent: true,
             new_state: || SliceBox::new(()),
@@ -133,7 +138,7 @@ impl PackageEntry {
             persistent_version: P::PERSISTENT_VERSION,
             rules_version: P::RULES_VERSION,
             depends: P::DEPENDS.iter().map(|d| (*d).to_string()).collect(),
-            std: P::STD,
+            namespace: package_namespace::<P>().map(str::to_string),
             unit_state: std::any::TypeId::of::<P::State>() == std::any::TypeId::of::<()>(),
             unit_persistent: std::any::TypeId::of::<P::Persistent>()
                 == std::any::TypeId::of::<()>(),
@@ -167,4 +172,9 @@ impl PackageEntry {
             },
         }
     }
+}
+
+/// The namespace of package `P` in `import` (`STD` is `std`).
+pub(crate) fn package_namespace<P: Package>() -> Option<&'static str> {
+    if P::STD { Some("std") } else { P::NAMESPACE }
 }

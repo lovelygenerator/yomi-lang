@@ -10,6 +10,7 @@ impl Registry {
     /// registered command. If the old name collides with another command, variable, type or alias, `DuplicateCommand`; if
     /// `command` does not exist, `UnknownCommand`.
     pub fn alias(&mut self, old: &str, command: &str) -> Result<(), RegistryError> {
+        self.touch();
         let valid = is_qualified_name(old);
         if !valid {
             return Err(RegistryError::InvalidName(old.to_string()));
@@ -29,6 +30,7 @@ impl Registry {
     /// Adds a description to a command, variable or type (`doc` in declaration files). `UnknownCommand` if the name does not
     /// exist.
     pub fn doc(&mut self, name: &str, text: &str) -> Result<(), RegistryError> {
+        self.touch();
         let text = Some(text.to_string());
         if let Some(d) = self.stops.iter_mut().find(|d| d.name == name) {
             d.doc = text;
@@ -47,6 +49,7 @@ impl Registry {
     /// Names the parameters of a command (`params[].name` in declaration files; used for completion in tools). The count must
     /// be the same as the parameters (`InvalidParams`).
     pub fn param_names(&mut self, command: &str, names: &[&str]) -> Result<(), RegistryError> {
+        self.touch();
         let slot = if let Some(d) = self.stops.iter_mut().find(|d| d.name == command) {
             &mut d.params
         } else if let Some(d) = self.natives.iter_mut().find(|d| d.name == command) {
@@ -69,6 +72,7 @@ impl Registry {
         command: &str,
         defaults: &[(&str, Value)],
     ) -> Result<(), RegistryError> {
+        self.touch();
         let types = &self.types;
         let (args, params, slot) =
             if let Some(d) = self.stops.iter_mut().find(|d| d.name == command) {
@@ -102,6 +106,7 @@ impl Registry {
     /// section 5.2a of `spec/host/05-texts.md`). Only one per command. `UnknownCommand` if the command does not exist,
     /// `InvalidParams` if `index` is out of range or not `str`.
     pub fn text_param(&mut self, command: &str, index: usize) -> Result<(), RegistryError> {
+        self.touch();
         let Some(d) = self.stops.iter_mut().find(|d| d.name == command) else {
             return Err(RegistryError::UnknownCommand(command.to_string()));
         };
@@ -109,6 +114,40 @@ impl Registry {
             return Err(RegistryError::InvalidParams(command.to_string()));
         }
         d.text_param = Some(index);
+        Ok(())
+    }
+
+    /// Makes an effect or query command one whose cost grows with its input and output: the VM adds the bytes of the
+    /// strings ÷ 16 and the elements of the lists and maps ÷ 16 of the arguments before calling it, and of the result after
+    /// it returns (`spec/host/01-execution.md`, 1.9). `UnknownCommand` if the command does not exist, `InvalidParams` if it
+    /// is a stop command.
+    pub fn charge_by_size(&mut self, command: &str) -> Result<(), RegistryError> {
+        self.touch();
+        let Some(d) = self.natives.iter_mut().find(|d| d.name == command) else {
+            return Err(if self.find_command(command).is_some() {
+                RegistryError::InvalidParams(command.to_string())
+            } else {
+                RegistryError::UnknownCommand(command.to_string())
+            });
+        };
+        d.sized = true;
+        Ok(())
+    }
+
+    /// Makes a stop command one that is not kept in the history: while stopped, its record is the last entry of the history
+    /// (saves, loads and `pending_stop` work as for other stop points), and resuming removes it (for stop points passed
+    /// again and again, such as one per frame). `UnknownCommand` if the command does not exist, `InvalidParams` if it is not
+    /// a stop command.
+    pub fn no_history(&mut self, command: &str) -> Result<(), RegistryError> {
+        self.touch();
+        let Some(d) = self.stops.iter_mut().find(|d| d.name == command) else {
+            return Err(if self.find_command(command).is_some() {
+                RegistryError::InvalidParams(command.to_string())
+            } else {
+                RegistryError::UnknownCommand(command.to_string())
+            });
+        };
+        d.no_history = true;
         Ok(())
     }
 }

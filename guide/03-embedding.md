@@ -10,8 +10,8 @@ cargo run -p yomi-std --example approval
 
 ```toml
 [dependencies]
-yomi-core = "0.1"
-yomi-std = "0.1"
+yomi-core = "0.2"
+yomi-std = "0.2"
 ```
 
 `yomi-core` が、コンパイラと VM とセーブです。`yomi-std` は、標準パッケージ（`event`・`json`・`text` など）です。公開前は、リポジトリのパスを指定します。
@@ -33,11 +33,13 @@ reg.bind(Sugar::Plain, "ui.say")?;
 
 ```rust
 let program = compile(source, "approval", &reg).map_err(|d| format!("{d:?}"))?;
-let config = VmConfig::default().max_steps_per_run(Some(100_000));
+let config = VmConfig::default().max_cost_per_run(Some(100_000));
 let mut vm = Vm::new(&program, &reg, config.clone())?;
 ```
 
 `compile` は、台本を型検査して `Program` にします。誤りは、診断の一覧で返ります。`Vm` は、`Program` と `Registry` を借りて動きます。`VmConfig` は、実行の上限などの設定です（[07 安全に動かす](07-running-safely.md)）。
+
+借りた参照を持てない場所（ゲームエンジンのコンポーネント・長く生きるタスクなど）に `Vm` を置くときは、`Vm::new_shared(Arc<Program>, Arc<Registry>, config)` を使います。できる `Vm` は、何も借りず（`Vm<'static>`）、`Program` と `Registry` は、最後の `Vm` を捨てたときに解放されます。ロードは `Vm::load_shared` です。
 
 `vm.run()` は、次の停止点か、台本の終わりまで進みます。
 

@@ -70,10 +70,29 @@ fn sample_args(code: DiagCode) -> Vec<(&'static str, DiagArg)> {
         DiagCode::DuplicateStableId | DiagCode::InvalidStableId => vec![("id", s("@@"))],
         DiagCode::UnboundSugar => vec![("kind", s("@@"))],
         DiagCode::InvalidCommandUse => vec![("name", s("@@")), ("kind", s("@k"))],
-        DiagCode::AssignToReadOnly => vec![("name", s("@@"))],
+        DiagCode::AssignToReadOnly | DiagCode::QuestionReturnType => vec![("name", s("@@"))],
         DiagCode::DeprecatedCommandName => vec![("name", s("@@")), ("new", s("@new"))],
-        DiagCode::NotYetSupported => vec![("what", s("@@"))],
-        DiagCode::AmbiguousIdentity => vec![
+        DiagCode::NotYetSupported | DiagCode::PrivateNotAllowed => vec![("what", s("@@"))],
+        DiagCode::NotCallable => vec![("type", s("@@"))],
+        DiagCode::MissingImplMethod => {
+            vec![("trait", s("@t")), ("name", s("@@")), ("type", s("@y"))]
+        }
+        DiagCode::UnknownImplMethod => vec![("trait", s("@t")), ("name", s("@@"))],
+        DiagCode::OrphanImpl | DiagCode::DuplicateImpl => {
+            vec![("trait", s("@t")), ("type", s("@@"))]
+        }
+        DiagCode::ImplSignatureMismatch => vec![("name", s("@@"))],
+        DiagCode::InvalidImplTarget | DiagCode::DynPatternType => vec![("type", s("@@"))],
+        DiagCode::InvalidDyn => vec![("trait", s("@@"))],
+        DiagCode::ConstraintNotMet => vec![
+            ("name", s("@@")),
+            ("type", s("@t")),
+            ("constraint", s("@c")),
+        ],
+        DiagCode::UnusedTypeParam | DiagCode::GenericFnValue | DiagCode::PrivateItem => {
+            vec![("name", s("@@"))]
+        }
+        DiagCode::AmbiguousIdentity | DiagCode::AmbiguousMethod => vec![
             ("name", s("@@")),
             (
                 "candidates",
@@ -87,6 +106,12 @@ fn sample_args(code: DiagCode) -> Vec<(&'static str, DiagArg)> {
                 DiagArg::List(vec!["@s1".into(), "@s2".into()]),
             ),
         ],
+        DiagCode::NotAllowedInValueBlock => vec![("what", s("@@"))],
+        DiagCode::OrPatternBindings | DiagCode::AssignToConst | DiagCode::AssignInLambda => {
+            vec![("name", s("@@"))]
+        }
+        DiagCode::ConstCycle => vec![("names", DiagArg::List(vec!["@a".into(), "@b".into()]))],
+        DiagCode::ConstEvalFailed => vec![("error", s("@@"))],
         DiagCode::NonExhaustiveMatch => {
             vec![("missing", DiagArg::List(vec!["@m1".into(), "@m2".into()]))]
         }
@@ -96,6 +121,8 @@ fn sample_args(code: DiagCode) -> Vec<(&'static str, DiagArg)> {
         DiagCode::MissingField => vec![("name", s("@@")), ("type", s("@ty"))],
         DiagCode::UnsupportedElementType => vec![("method", s("@m")), ("type", s("@ty"))],
         DiagCode::InvalidMapKey => vec![("type", s("@ty"))],
+        DiagCode::IntLiteralNotExact => vec![("value", s("@v"))],
+        DiagCode::DestructureNotStruct => vec![("type", s("@ty"))],
         DiagCode::FnNotSaveable => vec![("type", s("@ty")), ("what", s("@w"))],
         DiagCode::DuplicateField
         | DiagCode::RecursiveType
@@ -170,7 +197,7 @@ fn diagnostic_args_appear_in_message() {
 
 fn vm_kinds() -> Vec<VmErrorKind> {
     vec![
-        VmErrorKind::StepLimitExceeded,
+        VmErrorKind::CostLimitExceeded,
         VmErrorKind::Interrupted,
         VmErrorKind::CallDepthExceeded,
         VmErrorKind::ValueTooLarge,
@@ -188,8 +215,8 @@ fn vm_kinds() -> Vec<VmErrorKind> {
         VmErrorKind::Ended,
         VmErrorKind::Poisoned,
         VmErrorKind::BadInput {
-            expected: Ty::Int,
-            found: Ty::Str,
+            expected: Box::new(Ty::Int),
+            found: Box::new(Ty::Str),
         },
         VmErrorKind::NoChoiceAvailable,
         VmErrorKind::ChoiceOutOfRange { index: 9, count: 3 },
@@ -205,6 +232,7 @@ fn vm_kinds() -> Vec<VmErrorKind> {
         VmErrorKind::UnknownVariable("@@".to_string()),
         VmErrorKind::SliceSerialize("@@".to_string()),
         VmErrorKind::DeclOnlyRegistry,
+        VmErrorKind::ValueTooDeep { limit: 64 },
     ]
 }
 
@@ -561,6 +589,7 @@ fn no_prompt_while_waiting_at_stop_point_in_repl() {
 fn packages_list_matches_all_error_codes_and_core_codes_with_descriptions() {
     let expected: Vec<&str> = yomi_std::error_codes()
         .iter()
+        .chain(yomi_sketch::error_codes())
         .chain(yomi_core::core_command_error_codes())
         .map(|c| c.code)
         .collect();
@@ -569,7 +598,7 @@ fn packages_list_matches_all_error_codes_and_core_codes_with_descriptions() {
         .map(|(_, c)| c.code)
         .collect();
     assert_eq!(listed, expected);
-    assert_eq!(expected.len(), 30 + 8);
+    assert_eq!(expected.len(), 39 + 8);
     for lang in LANGS {
         let loc = Localizer::only(&LOCALES, lang);
         for (kind, c) in crate::codes::command_codes() {
@@ -612,7 +641,10 @@ fn packages_json_has_kind_and_differs_from_json_without_packages() {
             .any(|i| i["kind"] == "language" && i["group"] == "diag")
     );
     assert_eq!(of("language"), yomi_core::all_codes().len());
-    assert_eq!(of("package"), yomi_std::error_codes().len());
+    assert_eq!(
+        of("package"),
+        yomi_std::error_codes().len() + yomi_sketch::error_codes().len()
+    );
     assert_eq!(of("core"), yomi_core::core_command_error_codes().len());
     assert_eq!(items.len(), of("language") + of("package") + of("core"));
     // The form without `--packages` has no `kind`

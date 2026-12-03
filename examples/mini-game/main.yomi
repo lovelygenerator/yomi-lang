@@ -7,11 +7,15 @@ import chara
 import shop
 import game
 import ending
+import quest
 
 // 主人公の名前（最初に入力する）
 save var player: str = "ゆうと"
+// 日が暮れるまでに回れる場所の数
+const TURNS = 5
+
 // 日が暮れるまでに回れる残りの場所の数
-save var turns: int = 5
+save var turns: int = TURNS
 // 「次の依頼も一緒に」の約束をしたか
 save var promised: bool = false
 
@@ -40,6 +44,7 @@ label register {
         jump register
     }
     相棒「${player}さん、っと。さあ、行こう！」 #6io7qk
+    call quest.accept()
     @image.hide("bg", 0.5)
     @image.show("bg", "village_square", 0.0, 0.0, 1.0)
     @audio.play("bgm", "village_evening", fade: 1.5)
@@ -90,6 +95,7 @@ label square {
             「そろそろ森へ向かう」 #83j1e2                        => {
                 turns = 0
             }
+            「受付で依頼を確かめる」 #board                       => call quest.board()
         }
     }
     jump forest
@@ -100,6 +106,7 @@ label greet_elder {
     長老「おお、${player}殿とリオンか。よい組み合わせじゃ」 #e92s4l
     相棒「はい、頼りにしてます」 #hfw81l
     chara.trust += 1
+    chara.talked.push("長老")
     @image.hide("elder", 0.5)
 }
 

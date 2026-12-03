@@ -308,7 +308,7 @@ fn render(case: &Case) -> String {
     let second_run = header(&case.sources, "second-run").is_some();
     let rollback_at: Option<usize> = header(&case.sources, "rollback").and_then(|v| v.parse().ok());
     let cfg = VmConfig::default()
-        .max_steps_per_run(Some(100_000))
+        .max_cost_per_run(Some(1_000_000))
         .seen_points(seen)
         .seed(seed)
         .start(start);

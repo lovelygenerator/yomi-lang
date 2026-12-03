@@ -146,7 +146,7 @@ fn play(vm: &mut Vm<'_>, limit: usize) -> Vec<Result<Yield, String>> {
 
 fn config(seed: u64) -> VmConfig {
     VmConfig::default()
-        .max_steps_per_run(Some(100_000))
+        .max_cost_per_run(Some(100_000))
         .seed(seed)
         .start("main.start")
 }

@@ -1,0 +1,58 @@
+enum Tree { Leaf, Node(int, Tree, Tree) }
+enum Dir { North, South }
+struct Ball { hp: int, dir: Dir, o: Option<int> }
+
+fn a(t: Tree) -> int {
+    match t {
+        Leaf => { return 0 }
+        Node(_, Leaf, _) => { return 1 }
+    }
+    return 2
+}
+
+fn b(x: Option<Option<bool>>) -> int {
+    match x {
+        Some(Some(true)) => { return 1 }
+        None => { return 0 }
+    }
+    return 3
+}
+
+fn c(bl: Ball) -> int {
+    match bl {
+        { dir: North, o: Some(n) } => { return n }
+        { dir: South } => { return 1 }
+        { dir: North, o: Some(_) } => { return 2 }
+    }
+    return 4
+}
+
+fn d(o: Option<int>) -> int {
+    match o {
+        Some(n) | None => { return 1 }
+        Some(1) | Some(n) => { return n }
+        _ => { return 2 }
+    }
+}
+
+fn e(bl: Ball) -> int {
+    match bl {
+        { hp: x, hp: y } => { return x }
+        { nope } => { return 1 }
+        Ball { dir: Nrth } => { return 2 }
+        _ => { return 3 }
+    }
+}
+
+fn g(n: int) -> int {
+    match n {
+        k if k > 1 => { return k }
+        3 => { return 3 }
+    }
+    return 0
+}
+
+label start {
+    let { hp: 0 } = Ball { hp: 1, dir: Dir.North, o: None }
+    end
+}

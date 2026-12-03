@@ -2,7 +2,7 @@
 //!
 //! A script runs in a [`YomiRunner`] component. The script talks to the game with messages: a stop command comes as
 //! [`YomiCommand`], and the game answers with [`YomiResume`]. Scripts are Bevy assets (`.yomi` files), and a change of a file
-//! replaces the program of the running scripts.
+//! replaces the program of the running scripts. Named programs can also be added while the app runs ([`YomiAddProgram`]).
 //!
 //! ```ignore
 //! App::new()
@@ -17,24 +17,29 @@
 //!         .immediate(["ui.say"]),
 //!     );
 //! ```
+//!
+//! Saves and loads go through [`YomiRunner::save`] and [`YomiRunner::load`]. The persistent data (`persistent var`, passed
+//! stop points) is written with [`YomiRunner::save_persistent`] and given back to a new runner after the app starts again
+//! with [`YomiRunner::persistent`]. The limits of a run are set with [`YomiPlugin::config`] or [`YomiRunner::config`].
 
 mod asset;
 mod messages;
 mod runner;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use bevy_app::{App, Plugin, Startup, Update};
 use bevy_asset::{AssetApp, AssetEvent, AssetServer, Assets, Handle};
 use bevy_ecs::prelude::*;
 use bevy_time::{Time, Virtual};
-use yomi_core::{LoadPolicy, Registry, RegistryError, Ty, compile_modules};
+use yomi_core::{LoadPolicy, Registry, RegistryError, Ty, VmConfig, compile_modules};
 
 pub use asset::{YomiScript, YomiScriptLoader, YomiTexts, YomiTextsLoader};
 pub use messages::{
-    YomiAudioCue, YomiCommand, YomiDiagnostics, YomiEnded, YomiEvent, YomiFailed, YomiImageCue,
-    YomiLoaded, YomiReloaded, YomiResume, YomiScreenCue, YomiSetTexts, YomiTextsApplied,
+    YomiAddProgram, YomiAudioCue, YomiCommand, YomiDiagnostics, YomiEnded, YomiEvent, YomiFailed,
+    YomiImageCue, YomiLoaded, YomiProgramAdded, YomiReloaded, YomiResume, YomiScreenCue,
+    YomiSetTexts, YomiTextsApplied,
 };
 pub use runner::YomiRunner;
 use runner::{Inbox, Out, Shared, Slot};
@@ -52,7 +57,8 @@ pub struct YomiPlugin {
     programs: Vec<(String, Vec<String>)>,
     immediate: Vec<String>,
     with_std: bool,
-    policy: LoadPolicy,
+    policy: Option<LoadPolicy>,
+    config: VmConfig,
     max_steps_per_frame: usize,
 }
 
@@ -68,7 +74,8 @@ impl YomiPlugin {
             programs: Vec::new(),
             immediate: Vec::new(),
             with_std: true,
-            policy: LoadPolicy::default(),
+            policy: None,
+            config: VmConfig::default(),
             max_steps_per_frame: 1000,
         }
     }
@@ -81,7 +88,8 @@ impl YomiPlugin {
     }
 
     /// Adds a named program: a set of script files compiled together, apart from the other programs. A runner uses it
-    /// by [`YomiRunner::program`]. The registry and [`immediate`](Self::immediate) are shared by every program.
+    /// by [`YomiRunner::program`]. The registry and [`immediate`](Self::immediate) are shared by every program. To add
+    /// one while the app runs, write [`YomiAddProgram`].
     ///
     /// Building the plugin panics if `name` is empty or already used.
     pub fn program<'a>(mut self, name: &str, paths: impl IntoIterator<Item = &'a str>) -> Self {
@@ -124,7 +132,16 @@ impl YomiPlugin {
 
     /// Sets how loads treat a change of the variables (default: strict).
     pub fn load_policy(mut self, policy: LoadPolicy) -> Self {
-        self.policy = policy;
+        self.policy = Some(policy);
+        self
+    }
+
+    /// The settings of the runs (the limits of a run, the size of values, the length of the history and the like;
+    /// `VmConfig::default()` if not given). The start label, the seed and the persistent data come from each
+    /// [`YomiRunner`], and the load policy from [`YomiPlugin::load_policy`] if it is called. A runner can have its own with
+    /// [`YomiRunner::config`].
+    pub fn config(mut self, config: VmConfig) -> Self {
+        self.config = config;
         self
     }
 
@@ -152,6 +169,11 @@ struct ProjectProgram {
     handles: Vec<(String, Handle<YomiScript>)>,
     modules: Vec<(String, String)>,
     dirty: bool,
+    /// Added while the app runs: its files may already be loaded, so they are gathered without waiting for an asset
+    /// event.
+    fresh: bool,
+    /// Added by `YomiAddProgram`, and its first compilation is not reported yet.
+    report_added: bool,
 }
 
 impl Plugin for YomiPlugin {
@@ -176,10 +198,8 @@ impl Plugin for YomiPlugin {
         }
         let flow_wait = registry.command_id("flow.wait");
         let event_wait = registry.command_id("event.wait");
-        // The VM borrows the registry, and lives in a component
-        let registry: &'static Registry = Box::leak(Box::new(registry));
         app.insert_resource(YomiShared(Shared {
-            registry,
+            registry: Arc::new(registry),
             programs: self
                 .programs
                 .iter()
@@ -190,6 +210,7 @@ impl Plugin for YomiPlugin {
             flow_wait,
             event_wait,
             policy: self.policy,
+            config: self.config.clone(),
             max_steps_per_frame: self.max_steps_per_frame,
         }))
         .insert_resource(YomiProject {
@@ -216,6 +237,8 @@ impl Plugin for YomiPlugin {
         .add_message::<YomiEnded>()
         .add_message::<YomiFailed>()
         .add_message::<YomiDiagnostics>()
+        .add_message::<YomiAddProgram>()
+        .add_message::<YomiProgramAdded>()
         .add_message::<YomiReloaded>()
         .add_message::<YomiLoaded>()
         .add_message::<YomiAudioCue>()
@@ -224,7 +247,13 @@ impl Plugin for YomiPlugin {
         .add_systems(Startup, load_scripts)
         .add_systems(
             Update,
-            (collect_scripts, compile_project, update_texts, run_runners)
+            (
+                add_programs,
+                collect_scripts,
+                compile_project,
+                update_texts,
+                run_runners,
+            )
                 .chain()
                 .in_set(YomiSet),
         );
@@ -249,19 +278,59 @@ fn load_scripts(mut project: ResMut<YomiProject>, server: Res<AssetServer>) {
     }
 }
 
+/// Defines the programs of `YomiAddProgram` and starts loading their files.
+fn add_programs(
+    mut shared: ResMut<YomiShared>,
+    mut project: ResMut<YomiProject>,
+    server: Res<AssetServer>,
+    mut add: MessageReader<YomiAddProgram>,
+    mut added: MessageWriter<YomiProgramAdded>,
+) {
+    for m in add.read() {
+        let refused = if m.name.is_empty() {
+            Some("the name of a program is empty".to_string())
+        } else if shared.0.programs.contains_key(&m.name) {
+            Some(format!("the program `{}` is already defined", m.name))
+        } else if m.paths.is_empty() {
+            Some(format!("the program `{}` has no script files", m.name))
+        } else {
+            None
+        };
+        if let Some(reason) = refused {
+            added.write(YomiProgramAdded {
+                program: m.name.clone(),
+                result: Err(reason),
+            });
+            continue;
+        }
+        shared.0.programs.insert(m.name.clone(), Slot::default());
+        project.programs.push(ProjectProgram {
+            name: m.name.clone(),
+            paths: m.paths.clone(),
+            handles: m
+                .paths
+                .iter()
+                .map(|p| (module_name(p), server.load::<YomiScript>(p.clone())))
+                .collect(),
+            fresh: true,
+            report_added: true,
+            ..Default::default()
+        });
+    }
+}
+
 /// Gathers the sources of each program when all its files are loaded, and marks it dirty when they changed.
 fn collect_scripts(
     mut project: ResMut<YomiProject>,
     assets: Res<Assets<YomiScript>>,
     mut events: MessageReader<AssetEvent<YomiScript>>,
 ) {
-    if events.read().count() == 0 {
-        return;
-    }
+    let changed = events.read().count() > 0;
     for program in &mut project.programs {
-        if program.handles.is_empty() {
+        if program.handles.is_empty() || !(changed || program.fresh) {
             continue;
         }
+        program.fresh = false;
         let modules: Option<Vec<(String, String)>> = program
             .handles
             .iter()
@@ -280,6 +349,7 @@ fn compile_project(
     mut shared: ResMut<YomiShared>,
     mut project: ResMut<YomiProject>,
     mut diagnostics: MessageWriter<YomiDiagnostics>,
+    mut added: MessageWriter<YomiProgramAdded>,
 ) {
     for program in &mut project.programs {
         if !program.dirty {
@@ -291,20 +361,28 @@ fn compile_project(
             .iter()
             .map(|(n, s)| (n.as_str(), s.as_str()))
             .collect();
-        match compile_modules(&modules, shared.0.registry) {
+        let result = match compile_modules(&modules, &shared.0.registry) {
             Ok(compiled) => {
                 if let Some(slot) = shared.0.programs.get_mut(&program.name) {
-                    // The VMs borrow the program, and a replaced one stays until the app ends
-                    slot.program = Some(Box::leak(Box::new(compiled)));
+                    slot.program = Some(Arc::new(compiled));
                     slot.generation += 1;
                 }
+                Ok(())
             }
             Err(d) => {
                 diagnostics.write(YomiDiagnostics {
                     program: program.name.clone(),
                     diagnostics: d,
                 });
+                Err(format!("the scripts of `{}` do not compile", program.name))
             }
+        };
+        if program.report_added {
+            program.report_added = false;
+            added.write(YomiProgramAdded {
+                program: program.name.clone(),
+                result,
+            });
         }
     }
 }

@@ -11,7 +11,7 @@ use lsp_types::{
 };
 use yomi_core::{
     Analysis, CONTEXTUAL_KEYWORDS, CompileOptions, KEYWORDS, Registry, Severity, Symbol,
-    SymbolKind, analyze, compile_modules_with_options, infer_local_types, is_name_char,
+    SymbolKind, analyze, infer_local_types, is_name_char,
 };
 
 use super::text::{char_col, name_len_at, utf16_col};
@@ -92,8 +92,13 @@ pub struct Workspace {
     loc: Localizer,
     docs: BTreeMap<PathBuf, String>,
     snapshot: Option<Snapshot>,
+    /// Results of compiling the same sources again (diagnostics are asked for after every notification).
+    cache: yomi_core::ProgramCache,
 }
 
+mod actions;
+pub use actions::ASSIGN_IDS_KIND;
+mod calls;
 mod completion;
 mod hover;
 mod navigate;
@@ -107,6 +112,7 @@ impl Workspace {
             loc,
             docs: BTreeMap::new(),
             snapshot: None,
+            cache: yomi_core::ProgramCache::new(),
         }
     }
 
@@ -202,7 +208,7 @@ impl Workspace {
             .filter(|f| f.is_module())
             .map(|f| (f.module.as_str(), f.source.as_str()))
             .collect();
-        let diags = match compile_modules_with_options(
+        let diags = match self.cache.compile(
             &sources,
             &self.registry,
             &File::compile_options(&snap.files),

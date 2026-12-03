@@ -3,6 +3,8 @@
 //! Registers include the temporaries that follow the declared count in the frame's array of local variables (`locals`).
 
 use super::exec::Step;
+use super::persistent::ReadMeta;
+use super::save::prints::stop_print;
 use super::*;
 use crate::program::{Reg, RegCode};
 
@@ -154,7 +156,7 @@ impl<'a> Vm<'a> {
         // The step limit and the interrupt are checked at one comparison: `next_check` is the nearer of the two
         let limit_at = self
             .cfg
-            .max_steps_per_run
+            .max_cost_per_run
             .map_or(u64::MAX, |m| m.saturating_add(1));
         let single = self.dbg_single;
         // In single-step mode, the first instruction runs and the check before the second one returns
@@ -179,6 +181,18 @@ impl<'a> Vm<'a> {
                 }
             };
         }
+        // Adds the cost of an operation that grows with the size of its values (section 1.9)
+        macro_rules! charge {
+            ($n:expr) => {{
+                let n: u64 = $n;
+                if n > 0 {
+                    steps = steps.saturating_add(n);
+                    if steps >= limit_at {
+                        fail!(VmErrorKind::CostLimitExceeded);
+                    }
+                }
+            }};
+        }
         if self.interrupt.is_interrupted() {
             fail!(VmErrorKind::Interrupted);
         }
@@ -193,7 +207,7 @@ impl<'a> Vm<'a> {
                     return Ok(Inner::Stepped);
                 }
                 if steps >= limit_at {
-                    fail!(VmErrorKind::StepLimitExceeded);
+                    fail!(VmErrorKind::CostLimitExceeded);
                 }
                 if self.interrupt.is_interrupted() {
                     fail!(VmErrorKind::Interrupted);
@@ -215,10 +229,20 @@ impl<'a> Vm<'a> {
             match op {
                 RegOp::Int { dst, n } => regs[*dst as usize] = Value::Int(*n),
                 RegOp::Const { dst, k } => regs[*dst as usize] = code.consts[*k].clone(),
+                RegOp::Dup { dst, src } => {
+                    regs[*dst as usize] = regs[*src as usize].clone();
+                }
                 RegOp::Move { dst, src } => {
                     let o = own(regs, *src, vars);
                     let v = val!(o, *src).clone();
                     regs[*dst as usize] = v;
+                }
+                RegOp::Take { dst, src } => {
+                    let v = take_value(&mut regs[*src as usize]);
+                    // The variable keeps counting 8 bytes for the `()` left in it
+                    let gone = v.approx_bytes().saturating_sub(8);
+                    regs[*dst as usize] = v;
+                    let _ = self.account(gone, 0);
                 }
                 RegOp::Clear { r } => regs[*r as usize] = Value::Unit,
                 RegOp::Set { dst, src } => {
@@ -374,7 +398,14 @@ impl<'a> Vm<'a> {
                 }
                 RegOp::Eq { dst, a, b } | RegOp::Ne { dst, a, b } => {
                     let (oa, ob) = (own(regs, *a, vars), own(regs, *b, vars));
-                    let eq = val!(oa, *a) == val!(ob, *b);
+                    charge!(eq_cost(val!(oa, *a), val!(ob, *b)));
+                    let eq = if program.eq_impls.is_empty() {
+                        val!(oa, *a) == val!(ob, *b)
+                    } else {
+                        let (x, y) = (val!(oa, *a).clone(), val!(ob, *b).clone());
+                        self.values_eq(program, &x, &y)?
+                    };
+                    let regs = &mut self.locals;
                     let ne = matches!(op, RegOp::Ne { .. });
                     let v = eq != ne;
                     put_bool(&mut regs[*dst as usize], v);
@@ -413,7 +444,8 @@ impl<'a> Vm<'a> {
                 RegOp::ToStr { dst, a } => {
                     let o = own(regs, *a, vars);
                     let s = val!(o, *a).to_text();
-                    regs[*dst as usize] = Value::Str(s.into());
+                    charge!(s.len() as u64 / 64);
+                    self.locals[*dst as usize] = Value::Str(s.into());
                 }
                 RegOp::Concat { dst, start, n } => {
                     let max = self.cfg.max_value_bytes;
@@ -430,6 +462,7 @@ impl<'a> Vm<'a> {
                     if too_large {
                         fail!(VmErrorKind::ValueTooLarge);
                     }
+                    charge!(out.len() as u64 / 64);
                     self.locals[*dst as usize] = Value::Str(out.into());
                 }
                 RegOp::Range { dst, a, b } => {
@@ -514,9 +547,19 @@ impl<'a> Vm<'a> {
                     let items = self.take_regs(*start, *n);
                     tri!(self.put_checked(*dst, Value::List(items.into())));
                 }
+                RegOp::CheckDepth { a, limit } => {
+                    if !regs[*a as usize].depth_within(u32::from(*limit)) {
+                        fail!(VmErrorKind::too_deep());
+                    }
+                }
                 RegOp::MakeSome { dst, a } => {
                     let inner = own(regs, *a, vars).unwrap_or_else(|| regs[*a as usize].clone());
                     tri!(self.put_checked(*dst, Value::Option(Some(Box::new(inner)))));
+                }
+                RegOp::MakeResult { dst, a, ok } => {
+                    let inner = own(regs, *a, vars).unwrap_or_else(|| regs[*a as usize].clone());
+                    let r = if *ok { Ok(inner) } else { Err(inner) };
+                    tri!(self.put_checked(*dst, Value::Result(Box::new(r))));
                 }
                 RegOp::MakeStruct {
                     dst,
@@ -556,7 +599,9 @@ impl<'a> Vm<'a> {
                         unreachable!("map のはず")
                     };
                     let found = entries.get(val!(ok, *key)).map(|v| Box::new(v.clone()));
-                    regs[*dst as usize] = Value::Option(found);
+                    let cost = key_cost(val!(ok, *key));
+                    self.locals[*dst as usize] = Value::Option(found);
+                    charge!(cost);
                 }
                 RegOp::MapHas { dst, map, key } => {
                     let (om, ok) = (own(regs, *map, vars), own(regs, *key, vars));
@@ -564,7 +609,9 @@ impl<'a> Vm<'a> {
                         unreachable!("map のはず")
                     };
                     let has = entries.contains_key(val!(ok, *key));
-                    put_bool(&mut regs[*dst as usize], has);
+                    let cost = key_cost(val!(ok, *key));
+                    put_bool(&mut self.locals[*dst as usize], has);
+                    charge!(cost);
                 }
                 RegOp::MapKeys { dst, map } | RegOp::MapValues { dst, map } => {
                     let om = own(regs, *map, vars);
@@ -572,11 +619,13 @@ impl<'a> Vm<'a> {
                         unreachable!("map のはず")
                     };
                     let keys = matches!(op, RegOp::MapKeys { .. });
+                    let cost = entries.len() as u64 / 16;
                     let items = entries
                         .iter()
                         .map(|(k, v)| if keys { k.clone() } else { v.clone() })
                         .collect();
                     regs[*dst as usize] = Value::List(items);
+                    charge!(cost);
                 }
                 RegOp::Len { dst, a } => {
                     let o = own(regs, *a, vars);
@@ -602,8 +651,39 @@ impl<'a> Vm<'a> {
                     let Value::List(items) = val!(ol, *list) else {
                         unreachable!("list のはず")
                     };
-                    let has = items.contains(val!(oi, *item));
+                    charge!(items.len() as u64 / 16);
+                    let has = if program.eq_impls.is_empty() {
+                        items.contains(val!(oi, *item))
+                    } else {
+                        let (xs, x) = (items.clone(), val!(oi, *item).clone());
+                        let mut found = false;
+                        for v in xs.iter() {
+                            if self.values_eq(program, v, &x)? {
+                                found = true;
+                                break;
+                            }
+                        }
+                        found
+                    };
+                    let regs = &mut self.locals;
                     put_bool(&mut regs[*dst as usize], has);
+                }
+                RegOp::KeyBetter {
+                    dst,
+                    key,
+                    best,
+                    greater,
+                } => {
+                    let (ok, ob) = (own(regs, *key, vars), own(regs, *best, vars));
+                    let o = if program.ord_impls.is_empty() {
+                        compare_keys(val!(ok, *key), val!(ob, *best))
+                    } else {
+                        let (x, y) = (val!(ok, *key).clone(), val!(ob, *best).clone());
+                        self.values_cmp(program, &x, &y)?
+                    };
+                    let regs = &mut self.locals;
+                    let better = if *greater { o.is_gt() } else { o.is_lt() };
+                    put_bool(&mut regs[*dst as usize], better);
                 }
                 RegOp::ListSortBy { dst, list, keys } => {
                     // A plain `sort` has the list itself as the keys (taking a temporary register twice would find it empty)
@@ -621,27 +701,44 @@ impl<'a> Vm<'a> {
                         };
                         ks
                     };
-                    let mut order: Vec<usize> = (0..items.len()).collect();
-                    order.sort_by(|&a, &b| compare_keys(&ks[a], &ks[b]));
+                    charge!(sort_cost(items.len()));
+                    let order = if program.ord_impls.is_empty() {
+                        let mut order: Vec<usize> = (0..items.len()).collect();
+                        order.sort_by(|&a, &b| compare_keys(&ks[a], &ks[b]));
+                        order
+                    } else {
+                        let ks: Vec<Value> = ks.iter().cloned().collect();
+                        self.sorted_order(program, &ks)?
+                    };
+                    let Value::List(items) = (match &ol {
+                        Some(v) => v,
+                        None => &self.locals[*list as usize],
+                    }) else {
+                        unreachable!("list のはず")
+                    };
                     let sorted: ListData = order.into_iter().map(|i| items[i].clone()).collect();
-                    regs[*dst as usize] = Value::List(sorted);
+                    self.locals[*dst as usize] = Value::List(sorted);
                 }
                 RegOp::ListReverse { dst, list } => {
                     let ol = own(regs, *list, vars);
                     let Value::List(items) = val!(ol, *list) else {
                         unreachable!("list のはず")
                     };
+                    let cost = items.len() as u64 / 16;
                     let reversed: ListData = items.iter().rev().cloned().collect();
                     regs[*dst as usize] = Value::List(reversed);
+                    charge!(cost);
                 }
                 RegOp::ListSum { dst, list, float } => {
                     let ol = own(regs, *list, vars);
                     let Value::List(items) = val!(ol, *list) else {
                         unreachable!("list のはず")
                     };
+                    let cost = items.len() as u64 / 16;
                     let total = sum_values(items, *float);
                     let v = tri!(total);
-                    regs[*dst as usize] = v;
+                    self.locals[*dst as usize] = v;
+                    charge!(cost);
                 }
                 RegOp::ListExtreme {
                     dst,
@@ -654,13 +751,19 @@ impl<'a> Vm<'a> {
                     else {
                         unreachable!("list のはず")
                     };
+                    let (items, ks) = (items.clone(), ks.clone());
+                    charge!(ks.len() as u64 / 16);
                     // The first element wins ties
                     let mut best: Option<usize> = None;
                     for i in 0..ks.len() {
                         let better = match best {
                             None => true,
                             Some(b) => {
-                                let o = compare_keys(&ks[i], &ks[b]);
+                                let o = if program.ord_impls.is_empty() {
+                                    compare_keys(&ks[i], &ks[b])
+                                } else {
+                                    self.values_cmp(program, &ks[i], &ks[b])?
+                                };
                                 if *max { o.is_gt() } else { o.is_lt() }
                             }
                         };
@@ -669,7 +772,7 @@ impl<'a> Vm<'a> {
                         }
                     }
                     let found = best.map(|i| Box::new(items[i].clone()));
-                    regs[*dst as usize] = Value::Option(found);
+                    self.locals[*dst as usize] = Value::Option(found);
                 }
                 RegOp::MatchLit { src, k, next } => {
                     if regs[*src as usize] != code.consts[*k] {
@@ -686,6 +789,18 @@ impl<'a> Vm<'a> {
                         self.pc = *next as usize;
                     }
                 }
+                RegOp::MatchResult { src, ok, next } => {
+                    if !matches!(&regs[*src as usize], Value::Result(r) if r.is_ok() == *ok) {
+                        self.pc = *next as usize;
+                    }
+                }
+                RegOp::MatchKind { src, name, next } => {
+                    if crate::program::dispatch_key(&regs[*src as usize])
+                        != Some(&*code.names[*name])
+                    {
+                        self.pc = *next as usize;
+                    }
+                }
                 RegOp::MatchVariant { src, name, next } => {
                     let hit = matches!(
                         &regs[*src as usize],
@@ -698,6 +813,9 @@ impl<'a> Vm<'a> {
                 RegOp::Payload { dst, src, i } => {
                     let v = match &regs[*src as usize] {
                         Value::Option(Some(inner)) => (**inner).clone(),
+                        Value::Result(r) => match &**r {
+                            Ok(v) | Err(v) => v.clone(),
+                        },
                         Value::Enum(e) => e.args[*i as usize].clone(),
                         other => unreachable!("中身のある値のはず: {other:?}"),
                     };
@@ -777,6 +895,7 @@ impl<'a> Vm<'a> {
                     };
                     // Take them out without building an array (`idxs` is not allocated when there are no indices)
                     let at = *start as usize;
+                    crate::value::take_copied();
                     let mut idxs = std::mem::take(&mut self.scratch_idxs);
                     idxs.extend(self.locals[at..at + n_idx].iter_mut().map(take_value));
                     let operand =
@@ -786,6 +905,7 @@ impl<'a> Vm<'a> {
                         self.mutate_with(*place, (path, *action), &idxs, insert_at, operand);
                     idxs.clear();
                     self.scratch_idxs = idxs;
+                    charge!(crate::value::take_copied() / 16);
                     let (shrink, grow) = tri!(result);
                     tri!(self.account(shrink, grow));
                 }
@@ -814,7 +934,12 @@ impl<'a> Vm<'a> {
                     native,
                 } => {
                     let args = self.take_regs(*start, *n);
-                    if let Some(v) = tri!(self.call_native(*native as usize, &args)) {
+                    let meter = crate::package::CostMeter::new(
+                        limit_at.saturating_sub(1).saturating_sub(steps),
+                    );
+                    let out = self.call_native(*native as usize, &args, &meter);
+                    charge!(meter.used.get());
+                    if let Some(v) = tri!(out) {
                         self.locals[*dst as usize] = v;
                     }
                 }
@@ -841,9 +966,19 @@ impl<'a> Vm<'a> {
                     let v = !done;
                     put_bool(&mut self.locals[*dst as usize], v);
                 }
-                RegOp::MarkSeen { key } => {
+                RegOp::MarkSeen { key, stop } => {
                     let k = seen_key(program, self.label, &code.names[*key]);
-                    self.seen.insert(k);
+                    let before = !self.seen.insert(k);
+                    self.entry = Some((self.label, *stop, before));
+                }
+                RegOp::MarkRead { stop } => {
+                    let k = read_key(program, self.label, *stop as usize);
+                    let before = self.read.contains_key(&k);
+                    if !before {
+                        let print = stop_print(&program.labels[self.label].stops[*stop as usize]);
+                        self.read.insert(k, ReadMeta::new(*stop as usize, &print));
+                    }
+                    self.entry = Some((self.label, *stop, before));
                 }
                 RegOp::MarkOnce { key } => {
                     self.once_done
@@ -933,7 +1068,8 @@ impl<'a> Vm<'a> {
     }
 
     /// Returns from a `fn` (the return value goes to the `dst` of the call instruction).
-    fn return_fn(&mut self, program: &Program, src: Option<Reg>) {
+    /// Returns from a `fn`. True if it was called by [`Vm::call_sync`] (its value is in `sync_value`).
+    fn return_fn(&mut self, program: &Program, src: Option<Reg>) -> bool {
         let n = program.fns[self.cur_fn.expect("fn の中のはず")]
             .locals
             .len();
@@ -954,15 +1090,168 @@ impl<'a> Vm<'a> {
         }
         self.cur_fn = fr.caller;
         self.pc = fr.ret_pc;
+        if self.sync_marks.last() == Some(&(self.fn_frames.len() + 1)) {
+            self.sync_value = v;
+            let _ = self.account(gone, 0);
+            return true;
+        }
         if let Some(v) = v {
             let dst = match &self.reg_code(program).ops[self.pc - 1] {
-                RegOp::CallFn { dst, .. } | RegOp::CallValue { dst, .. } => *dst,
+                RegOp::CallFn { dst, .. }
+                | RegOp::CallTrait { dst, .. }
+                | RegOp::CallValue { dst, .. } => *dst,
                 other => unreachable!("fn の呼び出しのはず: {other:?}"),
             };
             put(&mut self.locals[dst as usize], v);
         }
         // It only decreases, so the limit is not checked
         let _ = self.account(gone, 0);
+        false
+    }
+
+    /// Runs the `fn` `f` with `args` to its end from inside an instruction, and returns its value. `fn`s have no stop
+    /// points, so it always ends (or fails).
+    fn call_sync(&mut self, program: &Program, f: u32, args: Vec<Value>) -> Result<Value, VmError> {
+        let (pc, single) = (self.pc, self.dbg_single);
+        // The arguments go past the registers of the code being run, where `enter_fn` takes them from
+        let start = self.locals.len();
+        let n = args.len();
+        self.locals.extend(args);
+        if let Err(k) = self.enter_fn(program, f, start as Reg, n as u16, &[]) {
+            self.locals.truncate(start);
+            return Err(self.err(k));
+        }
+        self.sync_marks.push(self.fn_frames.len());
+        self.dbg_single = false;
+        let r = self.exec(None);
+        self.dbg_single = single;
+        self.sync_marks.pop();
+        match r {
+            Ok(Inner::SyncDone) => {}
+            Ok(_) => unreachable!("fn は止まらない"),
+            Err(e) => return Err(e),
+        }
+        self.pc = pc;
+        self.locals.truncate(start);
+        Ok(self.sync_value.take().unwrap_or(Value::Unit))
+    }
+
+    /// `a == b`, with the `eq` of the kinds that implement `Eq` (also inside `list`s and the fields of `struct`s).
+    fn values_eq(&mut self, program: &Program, a: &Value, b: &Value) -> Result<bool, VmError> {
+        if program.eq_impls.is_empty() {
+            return Ok(a == b);
+        }
+        if let Some(k) = crate::program::dispatch_key(a)
+            && let Some(&f) = program.eq_impls.get(k)
+            && crate::program::dispatch_key(b) == Some(k)
+        {
+            let v = self.call_sync(program, f, vec![a.clone(), b.clone()])?;
+            return Ok(matches!(v, Value::Bool(true)));
+        }
+        Ok(match (a, b) {
+            (Value::List(x), Value::List(y)) => {
+                if x.len() != y.len() {
+                    return Ok(false);
+                }
+                for (p, q) in x.iter().zip(y.iter()) {
+                    if !self.values_eq(program, p, q)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            (Value::Map(x), Value::Map(y)) => {
+                if x.len() != y.len() {
+                    return Ok(false);
+                }
+                for (k, p) in x.iter() {
+                    let Some(q) = y.get(k) else {
+                        return Ok(false);
+                    };
+                    if !self.values_eq(program, p, q)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            (Value::Option(Some(p)), Value::Option(Some(q))) => self.values_eq(program, p, q)?,
+            (Value::Result(x), Value::Result(y)) => match (&**x, &**y) {
+                (Ok(p), Ok(q)) | (Err(p), Err(q)) => self.values_eq(program, p, q)?,
+                _ => false,
+            },
+            (Value::Struct(x), Value::Struct(y)) if x.ty == y.ty => {
+                for ((_, p), (_, q)) in x.fields.iter().zip(y.fields.iter()) {
+                    if !self.values_eq(program, p, q)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            (Value::Enum(x), Value::Enum(y)) if x.ty == y.ty && x.variant == y.variant => {
+                for (p, q) in x.args.iter().zip(y.args.iter()) {
+                    if !self.values_eq(program, p, q)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            _ => a == b,
+        })
+    }
+
+    /// The order of two sort keys, with the `cmp` of the kinds that implement `Ord`.
+    fn values_cmp(
+        &mut self,
+        program: &Program,
+        a: &Value,
+        b: &Value,
+    ) -> Result<std::cmp::Ordering, VmError> {
+        if let Some(k) = crate::program::dispatch_key(a)
+            && let Some(&f) = program.ord_impls.get(k)
+        {
+            let v = self.call_sync(program, f, vec![a.clone(), b.clone()])?;
+            return Ok(match &v {
+                Value::Enum(e) if &*e.variant == "Less" => std::cmp::Ordering::Less,
+                Value::Enum(e) if &*e.variant == "Greater" => std::cmp::Ordering::Greater,
+                _ => std::cmp::Ordering::Equal,
+            });
+        }
+        Ok(compare_keys(a, b))
+    }
+
+    /// The indices of `ks` in the order of the keys (stable; a merge sort, because the comparison can fail).
+    fn sorted_order(&mut self, program: &Program, ks: &[Value]) -> Result<Vec<usize>, VmError> {
+        let mut order: Vec<usize> = (0..ks.len()).collect();
+        let mut buf = order.clone();
+        let mut width = 1;
+        while width < order.len() {
+            let mut i = 0;
+            while i < order.len() {
+                let mid = (i + width).min(order.len());
+                let end = (i + 2 * width).min(order.len());
+                let (mut l, mut r, mut o) = (i, mid, i);
+                while l < mid && r < end {
+                    if self
+                        .values_cmp(program, &ks[order[r]], &ks[order[l]])?
+                        .is_lt()
+                    {
+                        buf[o] = order[r];
+                        r += 1;
+                    } else {
+                        buf[o] = order[l];
+                        l += 1;
+                    }
+                    o += 1;
+                }
+                buf[o..o + (mid - l)].copy_from_slice(&order[l..mid]);
+                o += mid - l;
+                buf[o..o + (end - r)].copy_from_slice(&order[r..end]);
+                i = end;
+            }
+            std::mem::swap(&mut order, &mut buf);
+            width *= 2;
+        }
+        Ok(order)
     }
 
     /// One step of `for i, x in xs`. If there is an element, puts it into `var` and `key` and returns `true`.
@@ -1071,6 +1360,13 @@ impl<'a> Vm<'a> {
                 self.account(0, grow)?;
             }
             RegOp::CallFn { start, n, f, .. } => self.enter_fn(program, *f, *start, *n, &[])?,
+            RegOp::CallTrait { start, n, slot, .. } => {
+                let f = crate::program::dispatch_key(&self.locals[*start as usize])
+                    .and_then(|k| program.trait_dispatch[*slot as usize].get(k))
+                    .copied()
+                    .expect("型検査で実装のある値だけが来る（コンパイラの不具合）");
+                self.enter_fn(program, f, *start, *n, &[])?;
+            }
             RegOp::CallValue {
                 callee, start, n, ..
             } => {
@@ -1091,7 +1387,11 @@ impl<'a> Vm<'a> {
                 }));
                 self.put_checked(*dst, v)?;
             }
-            RegOp::ReturnFn { src } => self.return_fn(program, *src),
+            RegOp::ReturnFn { src } => {
+                if self.return_fn(program, *src) {
+                    return Ok(Step::Yield(Inner::SyncDone));
+                }
+            }
             RegOp::Return { src } => {
                 let gone = Self::locals_bytes(self.label_locals());
                 let v = src.map(|r| take_value(&mut self.locals[r as usize]));
@@ -1131,7 +1431,7 @@ impl<'a> Vm<'a> {
                 if let Some(check) = self.registry.stop_check(command)
                     && let Err(e) = check.run(&args)
                 {
-                    return Err(e.into_vm_kind());
+                    return Err(VmErrorKind::from(e));
                 }
                 let y = Yield::Stop { command, args, id };
                 self.state = State::Stopped { ordinal: *stop };
@@ -1171,4 +1471,32 @@ impl<'a> Vm<'a> {
         let n = self.program.labels[self.label].locals.len();
         &self.locals[..n.min(self.locals.len())]
     }
+}
+
+/// The cost of comparing two values (section 1.9): `list`s and `map`s of the same length, elements ÷ 16; strings of the
+/// same length, bytes ÷ 64 (values of different lengths are told apart at once).
+fn eq_cost(a: &Value, b: &Value) -> u64 {
+    match (a, b) {
+        (Value::List(x), Value::List(y)) if x.len() == y.len() => x.len() as u64 / 16,
+        (Value::Map(x), Value::Map(y)) if x.len() == y.len() => x.len() as u64 / 16,
+        (Value::Str(x), Value::Str(y)) if x.len() == y.len() => x.len() as u64 / 64,
+        _ => 0,
+    }
+}
+
+/// The cost of looking up a `map` key: the bytes of a string key ÷ 64 (section 1.9).
+fn key_cost(key: &Value) -> u64 {
+    match key {
+        Value::Str(s) => s.len() as u64 / 64,
+        _ => 0,
+    }
+}
+
+/// The cost of sorting `n` elements: n × ⌈log₂ n⌉ ÷ 16 (section 1.9).
+fn sort_cost(n: usize) -> u64 {
+    if n < 2 {
+        return 0;
+    }
+    let log = u64::from(usize::BITS - (n - 1).leading_zeros());
+    (n as u64).saturating_mul(log) / 16
 }

@@ -25,7 +25,7 @@ pub fn run(
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
     let reg = registry()?;
     let program = compile(source, "approval", &reg).map_err(|d| format!("{d:?}"))?;
-    let config = VmConfig::default().max_steps_per_run(Some(100_000));
+    let config = VmConfig::default().max_cost_per_run(Some(100_000));
     let mut vm = Vm::new(&program, &reg, config.clone())?;
     let mut events = events.iter();
     let (mut shown, mut waits) = (Vec::new(), Vec::new());

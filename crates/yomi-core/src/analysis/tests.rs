@@ -258,3 +258,56 @@ fn variables_of_two_variable_for_and_each_are_symbols_with_resolved_references()
         (1, 2, 1, 0)
     );
 }
+
+#[test]
+fn traits_impls_and_methods_are_symbols_and_their_names_are_references() {
+    let tools = "trait Describe {\n  fn name(self) -> str\n  fn tag(self, n: int) -> str {\n    return \"\"\n  }\n}\n";
+    let main = "import tools\nstruct Item { id: int }\nimpl tools.Describe for Item {\n  fn name(self) -> str {\n    return \"\"\n  }\n}\nfn show<T: tools.Describe>(x: T, d: dyn tools.Describe) -> str {\n  return tools.Describe.name(x)\n}\n";
+    let a = analyze(&[("main", main), ("tools", tools)]);
+    let tr = find(&a, SymbolKind::Trait, "Describe");
+    assert_eq!(a.symbols[tr].detail, "trait Describe");
+    let name = a
+        .symbols
+        .iter()
+        .position(|s| s.kind == SymbolKind::Method && s.name == "name" && s.module == "tools")
+        .unwrap();
+    assert_eq!(a.symbols[name].detail, "fn name(self) -> str");
+    let tag = find(&a, SymbolKind::Method, "tag");
+    assert_eq!(a.symbols[tag].detail, "fn tag(self, n: int) -> str");
+    let imp = find(&a, SymbolKind::Impl, "impl tools.Describe for Item");
+    assert_eq!(
+        a.symbols[imp].span,
+        Span {
+            line: 3,
+            col: 1,
+            len: 4
+        }
+    );
+    let in_impl = a
+        .symbols
+        .iter()
+        .find(|s| s.kind == SymbolKind::Method && s.module == "main")
+        .unwrap();
+    assert_eq!(
+        in_impl.container.as_deref(),
+        Some("impl tools.Describe for Item")
+    );
+    // `impl`, the constraint, `dyn` and `Trait.method(…)` name the trait
+    let trait_refs: Vec<(u32, u32)> = a
+        .references_to(tr)
+        .map(|r| (r.span.line, r.span.col))
+        .collect();
+    assert_eq!(trait_refs, [(3, 12), (8, 18), (8, 47), (9, 16)]);
+    // The method of the `impl` and `Trait.method(…)` name the trait's method
+    let method_refs: Vec<(u32, u32)> = a
+        .references_to(name)
+        .map(|r| (r.span.line, r.span.col))
+        .collect();
+    assert_eq!(method_refs, [(4, 6), (9, 25)]);
+    // The bodies of methods are not functions
+    assert!(
+        !a.symbols
+            .iter()
+            .any(|s| s.kind == SymbolKind::Fn && s.name.contains('.'))
+    );
+}

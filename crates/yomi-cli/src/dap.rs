@@ -6,13 +6,14 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use lingokit::{FluentArgs, Localizer};
 use serde_json::{Value as Json, json};
 use yomi_core::{
-    DebugHook, DebugYield, Debugger, HookAction, Input, LineEvent, Program, Registry, StepMode,
-    Value, Vm, VmConfig, VmError, Yield,
+    DebugHook, DebugYield, Debugger, HookAction, Input, LineEvent, Program, Registry, SnapshotLog,
+    StepMode, Value, Vm, VmConfig, VmError, Yield,
 };
 use yomi_std::audio::Audio;
 use yomi_std::image::Image;
@@ -26,7 +27,20 @@ use crate::session::{
 };
 use crate::texts;
 
+pub(crate) mod cond;
+pub(crate) mod hit;
+pub(crate) mod logmsg;
+pub(crate) mod setvalue;
+use cond::{CondError, Condition};
+use hit::HitCondition;
+use logmsg::LogMessage;
+use setvalue::{ValueError, evaluate_value};
+use std::cell::RefCell;
+use yomi_core::{EvalCache, EvalError};
+
 const THREAD_ID: i64 = 1;
+/// The exception filter that stops at runtime errors.
+const ERROR_FILTER: &str = "error";
 
 /// A message read from standard input, or why it could not be read.
 type Incoming = Result<Json, String>;
@@ -169,6 +183,8 @@ enum Stop {
     Paused,
     /// At a stop point of the script, waiting for an answer.
     AtStop(Expect),
+    /// Stopped at a runtime error: it can be inspected but not run on.
+    Failed(VmError),
 }
 
 /// What the hook found while the script ran.
@@ -240,8 +256,8 @@ enum Flow {
 /// The script as launched.
 struct Launched {
     files: Vec<SourceFile>,
-    program: &'static Program,
-    reg: &'static Registry,
+    program: Arc<Program>,
+    reg: Arc<Registry>,
     vm: Vm<'static>,
     start_module: String,
 }
@@ -251,15 +267,28 @@ struct Server<'a, O> {
     io: Io<O>,
     rx: Receiver<Incoming>,
     launched: Option<Launched>,
+    /// The arguments of `launch`, used again by `restart`.
+    launch_args: Json,
+    /// The expressions of conditions and watches, compiled once for each kind of frame.
+    eval_cache: RefCell<EvalCache>,
     stop_on_entry: bool,
     /// The lines of the breakpoints that were placed, by module.
     breaks: HashMap<String, Vec<u32>>,
+    /// The conditions of the breakpoints placed, by module and line.
+    conds: HashMap<(String, u32), Condition>,
+    /// The hit condition of a breakpoint, its source text (a changed text restarts the count) and the hits so far.
+    hits: HashMap<(String, u32), (HitCondition, String, u64)>,
+    logs: HashMap<(String, u32), LogMessage>,
     dbg: Debugger,
     last_motion: Motion,
     /// Where the last reported pause was (module, line, name, depth).
     last_pause: Option<(String, u32, String, usize)>,
+    /// A snapshot at each stop point passed (the last one is the latest), for `stepBack`.
+    history: SnapshotLog,
     stop: Stop,
     entry_pending: bool,
+    /// Whether to stop at a runtime error (the `error` exception filter).
+    break_on_error: bool,
 }
 
 /// Runs the server until the client disconnects or the input ends. Returns the exit code.
@@ -269,12 +298,19 @@ pub fn run<R: Read + Send + 'static, O: Write>(loc: &Localizer, input: R, out: O
         io: Io { out, seq: 0 },
         rx: spawn_reader(input),
         launched: None,
+        launch_args: json!({}),
+        eval_cache: RefCell::new(EvalCache::new()),
         stop_on_entry: true,
         breaks: HashMap::new(),
+        conds: HashMap::new(),
+        hits: HashMap::new(),
+        logs: HashMap::new(),
         dbg: Debugger::new(),
         last_motion: Motion::Step,
         last_pause: None,
+        history: SnapshotLog::new(crate::session::ROLLBACK_LIMIT),
         stop: Stop::Idle,
+        break_on_error: true,
         entry_pending: false,
     };
     match server.serve() {
@@ -322,7 +358,21 @@ impl<'a, O: Write> Server<'a, O> {
             "initialize" => {
                 self.io.respond(
                     request,
-                    Ok(json!({ "supportsConfigurationDoneRequest": true })),
+                    Ok(json!({
+                        "supportsConfigurationDoneRequest": true,
+                        "supportsConditionalBreakpoints": true,
+                        "supportsHitConditionalBreakpoints": true,
+                        "supportsLogPoints": true,
+                        "supportsStepBack": true,
+                        "supportsSetVariable": true,
+                        "supportsRestartRequest": true,
+                        "supportsExceptionInfoRequest": true,
+                        "exceptionBreakpointFilters": [{
+                            "filter": ERROR_FILTER,
+                            "label": self.msg("dap-error-filter"),
+                            "default": true,
+                        }],
+                    })),
                 )?;
                 self.io.event("initialized", json!({}))?;
             }
@@ -331,19 +381,30 @@ impl<'a, O: Write> Server<'a, O> {
                 let r = self.set_breakpoints(&args);
                 self.io.respond(request, r)?;
             }
-            "setExceptionBreakpoints" => self.io.respond(request, Ok(json!({})))?,
+            "setExceptionBreakpoints" => {
+                self.break_on_error = args["filters"]
+                    .as_array()
+                    .is_some_and(|f| f.iter().any(|x| x == ERROR_FILTER));
+                self.io.respond(request, Ok(json!({})))?;
+            }
+            "exceptionInfo" => {
+                let r = match &self.stop {
+                    Stop::Failed(e) => Ok(json!({
+                        "exceptionId": e.kind.code(),
+                        "description": vm_error_message(self.loc, e),
+                        "breakMode": "always",
+                    })),
+                    _ => Err(self.stop_message()),
+                };
+                self.io.respond(request, r)?;
+            }
             "configurationDone" => {
                 self.io.respond(request, Ok(json!({})))?;
                 if self.launched.is_some() {
-                    self.dbg.set_mode(if self.stop_on_entry {
-                        StepMode::In
-                    } else {
-                        StepMode::Continue
-                    });
-                    self.entry_pending = self.stop_on_entry;
-                    return self.go();
+                    return self.begin();
                 }
             }
+            "restart" => return self.restart(request, &args),
             "threads" => self.io.respond(
                 request,
                 Ok(json!({ "threads": [{ "id": THREAD_ID, "name": "main" }] })),
@@ -365,6 +426,17 @@ impl<'a, O: Write> Server<'a, O> {
             "variables" => {
                 let r = self.variables(args["variablesReference"].as_i64().unwrap_or(0));
                 self.io.respond(request, r)?;
+            }
+            "setVariable" => {
+                let r = self.set_variable(
+                    args["variablesReference"].as_i64().unwrap_or(0),
+                    args["name"].as_str().unwrap_or(""),
+                    args["value"].as_str().unwrap_or(""),
+                );
+                self.io.respond(request, r)?;
+            }
+            "stepBack" | "reverseContinue" => {
+                return self.step_back(request, command == "reverseContinue");
             }
             "continue" | "next" | "stepIn" | "stepOut" => {
                 let motion = match command {
@@ -391,9 +463,55 @@ impl<'a, O: Write> Server<'a, O> {
         Ok(Flow::Stay)
     }
 
+    /// Starts running the script launched (after `configurationDone`, or after a restart).
+    fn begin(&mut self) -> io::Result<Flow> {
+        self.dbg.set_mode(if self.stop_on_entry {
+            StepMode::In
+        } else {
+            StepMode::Continue
+        });
+        self.entry_pending = self.stop_on_entry;
+        self.last_motion = if self.stop_on_entry {
+            Motion::Step
+        } else {
+            Motion::Continue
+        };
+        self.go()
+    }
+
+    /// `restart`: compiles and starts the script again with the arguments of the launch (the ones in the request, if any,
+    /// replace them). The breakpoints stay and their hit counts start again.
+    fn restart(&mut self, request: &Json, args: &Json) -> io::Result<Flow> {
+        let mut launch = self.launch_args.clone();
+        if let (Some(base), Some(new)) = (launch.as_object_mut(), args["arguments"].as_object()) {
+            base.extend(new.clone());
+        }
+        match self.prepare(&launch) {
+            Ok(launched) => {
+                self.stop_on_entry = launch["stopOnEntry"].as_bool().unwrap_or(true);
+                self.launch_args = launch;
+                self.launched = Some(launched);
+                for (_, _, count) in self.hits.values_mut() {
+                    *count = 0;
+                }
+                self.history = SnapshotLog::new(crate::session::ROLLBACK_LIMIT);
+                self.last_pause = None;
+                self.stop = Stop::Idle;
+                self.io.respond(request, Ok(json!({})))?;
+                self.begin()
+            }
+            Err(message) => {
+                self.io.respond(request, Err(message))?;
+                self.io.event("terminated", json!({}))?;
+                Ok(Flow::Stay)
+            }
+        }
+    }
+
     fn launch(&mut self, request: &Json, args: &Json) -> io::Result<()> {
         match self.prepare(args) {
             Ok(launched) => {
+                self.launch_args = args.clone();
                 self.stop_on_entry = args["stopOnEntry"].as_bool().unwrap_or(true);
                 self.launched = Some(launched);
                 self.io.respond(request, Ok(json!({})))
@@ -421,16 +539,25 @@ impl<'a, O: Write> Server<'a, O> {
             }
         };
         let start = modules::start_label(&files, entry, arg_str(args, "start").map(str::to_string));
-        let reg: &'static Registry = Box::leak(Box::new(session::registry()));
-        let Some(program) =
-            session::compile_files(self.loc, reg, &files, &start, &mut io::stderr().lock())
-        else {
+        let reg = Arc::new(session::registry());
+        let Some(program) = session::compile_files(
+            self.loc,
+            &reg,
+            &files,
+            &start,
+            true,
+            &mut io::stderr().lock(),
+        ) else {
             return Err(self.msg("dap-launch-failed"));
         };
-        let program: &'static Program = Box::leak(Box::new(program));
+        let program = Arc::new(program);
         let seed = args["seed"].as_u64().unwrap_or_else(session::time_seed);
-        let mut vm = Vm::new(program, reg, VmConfig::default().start(&start).seed(seed))
-            .map_err(|e| self.describe(&files, &start, &e))?;
+        let mut vm = Vm::new_shared(
+            program.clone(),
+            reg.clone(),
+            VmConfig::default().start(&start).seed(seed),
+        )
+        .map_err(|e| self.describe(&files, &start, &e))?;
         if let Some(path) = arg_str(args, "texts") {
             let table = texts::read_table(self.loc, Path::new(path))?;
             vm.set_texts(Some(table)).map_err(|issues| {
@@ -468,22 +595,49 @@ impl<'a, O: Write> Server<'a, O> {
                 .map(|f| f.module.clone())
         });
         let breakable = match (&module, &self.launched) {
-            (Some(m), Some(l)) => Debugger::breakable_lines(l.program, m),
+            (Some(m), Some(l)) => Debugger::breakable_lines(&l.program, m),
             _ => Vec::new(),
         };
         let mut placed: Vec<u32> = Vec::new();
+        let mut conds: Vec<(u32, Condition)> = Vec::new();
+        let mut hit_conds: Vec<(u32, HitCondition, String)> = Vec::new();
+        let mut logs: Vec<(u32, LogMessage)> = Vec::new();
         let mut reported = Vec::new();
         for bp in &requested {
             let line = bp["line"].as_u64().unwrap_or(0) as u32;
-            if bp.get("condition").is_some()
-                || bp.get("hitCondition").is_some()
-                || bp.get("logMessage").is_some()
-            {
-                reported.push(json!({ "verified": false, "line": line, "message": self.msg("dap-unsupported-condition") }));
+            let condition = bp["condition"]
+                .as_str()
+                .map(str::trim)
+                .filter(|c| !c.is_empty());
+            let parsed = condition.and_then(Condition::parse);
+            let hit_text = bp["hitCondition"]
+                .as_str()
+                .map(str::trim)
+                .filter(|c| !c.is_empty());
+            let hit = hit_text.map(HitCondition::parse);
+            let log = bp["logMessage"]
+                .as_str()
+                .filter(|m| !m.is_empty())
+                .map(LogMessage::parse);
+            if matches!(log, Some(None)) {
+                reported.push(json!({ "verified": false, "line": line, "message": self.msg("dap-log-syntax") }));
+            } else if matches!(hit, Some(None)) {
+                reported.push(json!({ "verified": false, "line": line, "message": self.msg("dap-hit-condition-syntax") }));
             } else if module.is_none() {
                 reported.push(json!({ "verified": false, "line": line, "message": self.msg("dap-not-a-script") }));
             } else if let Some(&at) = breakable.iter().find(|&&l| l >= line) {
                 placed.push(at);
+                if let Some(c) = parsed {
+                    conds.push((at, c));
+                }
+                if let Some(Some(m)) = log {
+                    logs.push((at, m));
+                }
+                if let Some(Some(h)) = hit {
+                    let signature =
+                        format!("{}\0{}", condition.unwrap_or(""), hit_text.unwrap_or(""));
+                    hit_conds.push((at, h, signature));
+                }
                 reported.push(json!({ "verified": true, "line": at }));
             } else {
                 reported.push(
@@ -493,6 +647,21 @@ impl<'a, O: Write> Server<'a, O> {
         }
         if let Some(m) = module {
             self.dbg.set_breakpoints(&m, &placed);
+            self.conds.retain(|(module, _), _| *module != m);
+            self.conds
+                .extend(conds.into_iter().map(|(line, c)| ((m.clone(), line), c)));
+            self.logs.retain(|(module, _), _| *module != m);
+            self.logs
+                .extend(logs.into_iter().map(|(line, l)| ((m.clone(), line), l)));
+            let mut previous = std::mem::take(&mut self.hits);
+            self.hits = previous.extract_if(|(module, _), _| *module != m).collect();
+            for (line, h, signature) in hit_conds {
+                let count = match previous.remove(&(m.clone(), line)) {
+                    Some((_, old, count)) if old == signature => count,
+                    _ => 0,
+                };
+                self.hits.insert((m.clone(), line), (h, signature, count));
+            }
             if placed.is_empty() {
                 self.breaks.remove(&m);
             } else {
@@ -557,7 +726,78 @@ impl<'a, O: Write> Server<'a, O> {
         Ok(json!({ "variables": list }))
     }
 
+    /// `setVariable`: a local variable of a frame or a module variable, of type int, float, bool or str. The value is read as
+    /// the variable shows it (a str in `"`; a str without them is taken as it is).
+    fn set_variable(&mut self, reference: i64, name: &str, text: &str) -> Result<Json, String> {
+        if let Stop::Failed(_) = self.stop {
+            return Err(self.msg("debug-failed"));
+        }
+        let not_stopped = self.stop_message();
+        let Some(l) = &mut self.launched else {
+            return Err(not_stopped);
+        };
+        let frame = ((reference - 1) / 2) as usize;
+        let local = reference % 2 == 1;
+        let (current, module, plain) = if local {
+            let vars = l.vm.frame_variables(frame).map_err(|_| not_stopped)?;
+            let found = vars.into_iter().find(|v| v.name == name);
+            (found.map(|v| v.value), None, name.to_string())
+        } else {
+            let (module, plain) = match name.rsplit_once('.') {
+                Some((m, n)) => (m.to_string(), n.to_string()),
+                None => (
+                    l.program
+                        .module_names()
+                        .next()
+                        .unwrap_or_default()
+                        .to_string(),
+                    name.to_string(),
+                ),
+            };
+            let is_module = l.program.module_names().any(|m| m == module);
+            let found = l.vm.variables().into_iter().find(|v| {
+                !v.local && v.name == plain && v.module.as_deref() == Some(module.as_str())
+            });
+            if found.is_some() && !is_module {
+                return Err(self.msg("dap-set-host"));
+            }
+            (found.map(|v| v.value), Some(module), plain)
+        };
+        let Some(current) = current else {
+            return Err(self
+                .loc
+                .fmt("debug-var-unknown", Some(&one_arg("text", name))));
+        };
+        let value = match evaluate_value(&l.vm, frame, &current, text) {
+            Ok(v) => v,
+            Err(ValueError::Bad) => {
+                return Err(self
+                    .loc
+                    .fmt("dap-set-bad-value", Some(&one_arg("text", text))));
+            }
+            Err(ValueError::Runtime(e)) => return Err(vm_error_message(self.loc, &e)),
+        };
+        let written = match &module {
+            None => l.vm.set_frame_variable(frame, &plain, value),
+            Some(m) => l.vm.set_module_variable(m, &plain, value),
+        };
+        written.map_err(|e| vm_error_message(self.loc, &e))?;
+        let shown = match module {
+            None => l.vm.frame_variables(frame),
+            Some(_) => Ok(l.vm.variables()),
+        }
+        .ok()
+        .and_then(|vars| vars.into_iter().find(|v| v.name == plain))
+        .map(|v| v.value.to_repl_text())
+        .unwrap_or_default();
+        Ok(json!({ "value": shown, "variablesReference": 0 }))
+    }
+
     fn motion(&mut self, request: &Json, motion: Motion) -> io::Result<Flow> {
+        if let Stop::Failed(_) = self.stop {
+            self.io.respond(request, Ok(json!({})))?;
+            return self.end_failed();
+        }
         if let Stop::AtStop(_) = self.stop {
             let message = self.msg("dap-answer-first");
             self.io.respond(request, Err(message))?;
@@ -577,6 +817,63 @@ impl<'a, O: Write> Server<'a, O> {
         };
         self.io.respond(request, Ok(body))?;
         self.go()
+    }
+
+    /// `stepBack` (the stop point before) and `reverseContinue` (the oldest one remembered). The script goes back to a stop
+    /// point, where it waits for an answer again.
+    fn step_back(&mut self, request: &Json, oldest: bool) -> io::Result<Flow> {
+        let at_stop = matches!(self.stop, Stop::AtStop(_));
+        if !at_stop && !matches!(self.stop, Stop::Paused | Stop::Failed(_)) {
+            let message = self.stop_message();
+            self.io.respond(request, Err(message))?;
+            return Ok(Flow::Stay);
+        }
+        // At a stop point the last snapshot is the current one, which is not a place to go back to.
+        let needed = if at_stop { 2 } else { 1 };
+        if self.history.len() < needed {
+            let message = self.msg("dap-no-previous");
+            self.io.respond(request, Err(message))?;
+            return Ok(Flow::Stay);
+        }
+        if at_stop {
+            self.history.pop_back();
+        }
+        let mut target = self.history.pop_back().expect("長さを確かめた");
+        if oldest {
+            while let Some(older) = self.history.pop_back() {
+                target = older;
+            }
+        }
+        let Some(l) = self.launched.as_mut() else {
+            return Ok(Flow::Stay);
+        };
+        if let Err(e) = l.vm.restore(&target) {
+            return self.fail(&e);
+        }
+        self.history.push(target);
+        self.io.respond(request, Ok(json!({})))?;
+        let l = self.launched.as_ref().expect("確かめた");
+        let Some(Yield::Stop { command, args, .. }) = l.vm.current().cloned() else {
+            return Ok(Flow::Stay);
+        };
+        let mut buf: Vec<u8> = Vec::new();
+        cues(self.loc, &l.vm, &mut buf);
+        let _ = write_stop(self.loc, &l.reg, &mut buf, false, command, &args);
+        let expect = expectation(&l.reg, command, &args);
+        self.last_pause = None;
+        self.entry_pending = false;
+        self.stop = Stop::AtStop(expect);
+        self.io.output("stdout", &String::from_utf8_lossy(&buf))?;
+        self.io.event(
+            "stopped",
+            json!({
+                "reason": "step",
+                "description": self.loc.fmt("dap-stop-point", None),
+                "threadId": THREAD_ID,
+                "allThreadsStopped": true,
+            }),
+        )?;
+        Ok(Flow::Stay)
     }
 
     fn evaluate(&mut self, request: &Json, args: &Json) -> io::Result<Flow> {
@@ -599,6 +896,10 @@ impl<'a, O: Write> Server<'a, O> {
             }
             Stop::Paused => {
                 self.stop = Stop::Paused;
+                self.repl_command(request, expression.trim(), frame, &reply)
+            }
+            Stop::Failed(e) => {
+                self.stop = Stop::Failed(e);
                 self.repl_command(request, expression.trim(), frame, &reply)
             }
             Stop::AtStop(expect) => {
@@ -655,6 +956,13 @@ impl<'a, O: Write> Server<'a, O> {
             None => (line, ""),
         };
         let at_stop = matches!(self.stop, Stop::AtStop(_));
+        if let Stop::Failed(_) = self.stop
+            && (Motion::parse(name).is_some() || name == "set")
+        {
+            let message = self.msg("debug-failed");
+            self.io.respond(request, Err(message))?;
+            return Ok(Flow::Stay);
+        }
         if let Some(motion) = Motion::parse(name) {
             self.last_motion = motion;
             self.dbg.set_mode(motion.mode());
@@ -724,8 +1032,31 @@ impl<'a, O: Write> Server<'a, O> {
             .fmt("debug-var-unknown", Some(&one_arg("text", name)))
     }
 
-    /// The value of a variable by name (watch and hover).
-    fn lookup(&self, name: &str, frame: usize) -> Result<String, String> {
+    /// The value of a variable by name, or else of an expression (watch and hover).
+    fn lookup(&self, text: &str, frame: usize) -> Result<String, String> {
+        if let Some(v) = self.find(text, frame)? {
+            return Ok(v.to_repl_text());
+        }
+        let not_stopped = self.stop_message();
+        let Some(l) = &self.launched else {
+            return Err(not_stopped);
+        };
+        match l
+            .vm
+            .evaluate_cached(&mut self.eval_cache.borrow_mut(), frame, text)
+        {
+            Ok(e) => Ok(e.value.to_repl_text()),
+            Err(EvalError::Misuse(_)) => Err(not_stopped),
+            Err(EvalError::Runtime(e)) => Err(vm_error_message(self.loc, &e)),
+            Err(_) if is_plain_name(text) => Err(self.lookup_failure(text)),
+            Err(_) => Err(self
+                .loc
+                .fmt("debug-set-bad-value", Some(&one_arg("text", text)))),
+        }
+    }
+
+    /// The value of a variable visible in the frame: a local, a module variable, or a host variable.
+    fn find(&self, name: &str, frame: usize) -> Result<Option<Value>, String> {
         let not_stopped = self.stop_message();
         let Some(l) = &self.launched else {
             return Err(not_stopped);
@@ -740,12 +1071,29 @@ impl<'a, O: Write> Server<'a, O> {
                             .is_some_and(|m| format!("{m}.{}", v.name) == name))
             })
         });
-        found
-            .map(|v| v.value.to_repl_text())
-            .ok_or_else(|| self.lookup_failure(name))
+        Ok(found.map(|v| v.value))
     }
 
-    /// Reports a runtime error and ends the session of the script.
+    /// Decides the condition of a breakpoint at the innermost frame.
+    fn check(&self, condition: &Condition) -> Result<bool, String> {
+        condition
+            .eval(&|name| self.find(name, 0).ok().flatten(), &|text| {
+                let Some(l) = &self.launched else {
+                    return Err(CondError::Failed(self.stop_message()));
+                };
+                l.vm.evaluate_cached(&mut self.eval_cache.borrow_mut(), 0, text)
+                    .map(|e| e.value)
+                    .map_err(|e| CondError::Failed(eval_failure(self.loc, &e, text)))
+            })
+            .map_err(|e| match e {
+                CondError::Unknown(name) => self.lookup_failure(&name),
+                CondError::Type => self.msg("dap-condition-type"),
+                CondError::Failed(message) => message,
+            })
+    }
+
+    /// Reports a runtime error. With the `error` exception filter (the default), stops there so that it can be inspected;
+    /// otherwise ends the session of the script.
     fn fail(&mut self, e: &VmError) -> io::Result<Flow> {
         let Some(l) = &self.launched else {
             return Ok(Flow::Stay);
@@ -754,12 +1102,30 @@ impl<'a, O: Write> Server<'a, O> {
             &l.files,
             e.module.as_deref().unwrap_or(l.start_module.as_str()),
         );
-        let text = format!(
-            "{}\n",
-            error_line(self.loc, &file, &vm_error_message(self.loc, e))
-        );
-        self.stop = Stop::Idle;
+        let message = vm_error_message(self.loc, e);
+        let text = format!("{}\n", error_line(self.loc, &file, &message));
         self.io.output("stderr", &text)?;
+        if self.break_on_error && l.vm.call_stack().is_ok() {
+            self.stop = Stop::Failed(e.clone());
+            self.last_pause = None;
+            self.io.event(
+                "stopped",
+                json!({
+                    "reason": "exception",
+                    "description": self.msg("dap-stopped-error"),
+                    "text": message,
+                    "threadId": THREAD_ID,
+                    "allThreadsStopped": true,
+                }),
+            )?;
+            return Ok(Flow::Stay);
+        }
+        self.end_failed()
+    }
+
+    /// Ends the session of the script after a runtime error.
+    fn end_failed(&mut self) -> io::Result<Flow> {
+        self.stop = Stop::Idle;
         self.io.event("terminated", json!({}))?;
         self.io.event("exited", json!({ "exitCode": 1 }))?;
         Ok(Flow::Stay)
@@ -803,6 +1169,49 @@ impl<'a, O: Write> Server<'a, O> {
                 Err(e) => return self.fail(&e),
                 Ok(DebugYield::Paused) => {
                     let frames = l.vm.call_stack().unwrap_or_default();
+                    let mut at_breakpoint = at_breakpoint;
+                    if at_breakpoint
+                        && !pause_requested
+                        && !self.entry_pending
+                        && let Some(f) = frames.first()
+                    {
+                        let key = (f.module.clone(), f.line);
+                        let mut stops = true;
+                        let mut undecided = false;
+                        if let Some(condition) = self.conds.get(&key) {
+                            match self.check(condition) {
+                                Ok(b) => stops = b,
+                                Err(message) => {
+                                    undecided = true;
+                                    self.io.output("stderr", &format!("{message}\n"))?;
+                                }
+                            }
+                        }
+                        if stops
+                            && !undecided
+                            && let Some((hit, _, count)) = self.hits.get_mut(&key)
+                        {
+                            *count += 1;
+                            stops = hit.stops_at(*count);
+                        }
+                        if stops && let Some(message) = self.logs.get(&key) {
+                            let text = message.render(
+                                &|name| self.find(name, 0).ok().flatten().map(|v| v.to_repl_text()),
+                                &|name| {
+                                    self.loc
+                                        .fmt("dap-log-undefined", Some(&one_arg("name", name)))
+                                },
+                            );
+                            self.io.output("console", &format!("{text}\n"))?;
+                            stops = false;
+                        }
+                        if !stops {
+                            if self.last_motion == Motion::Continue {
+                                continue;
+                            }
+                            at_breakpoint = false;
+                        }
+                    }
                     if let Some(f) = frames.first() {
                         let here = (f.module.clone(), f.line, f.name.clone(), frames.len());
                         let same = !pause_requested
@@ -836,8 +1245,11 @@ impl<'a, O: Write> Server<'a, O> {
                 Ok(DebugYield::Stop(Yield::Stop { command, args, .. })) => {
                     let mut buf: Vec<u8> = Vec::new();
                     cues(self.loc, &l.vm, &mut buf);
-                    let _ = write_stop(self.loc, l.reg, &mut buf, false, command, &args);
-                    let expect = expectation(l.reg, command, &args);
+                    let _ = write_stop(self.loc, &l.reg, &mut buf, false, command, &args);
+                    let expect = expectation(&l.reg, command, &args);
+                    if let Ok(snapshot) = l.vm.snapshot() {
+                        self.history.push(snapshot);
+                    }
                     self.entry_pending = false;
                     self.stop = Stop::AtStop(expect);
                     self.io.output("stdout", &String::from_utf8_lossy(&buf))?;
@@ -912,5 +1324,19 @@ fn answer_error_message(loc: &Localizer, expect: &Expect, e: AnswerError) -> Str
             a.set("id", text.trim_start_matches('#').to_string());
             loc.fmt(key, Some(&a))
         }
+    }
+}
+
+/// Whether `text` is only a name (possibly with the module: `module.name`), as a watch of a variable is.
+pub(crate) fn is_plain_name(text: &str) -> bool {
+    text.chars().next().is_some_and(|c| !c.is_ascii_digit())
+        && text.chars().all(|c| yomi_core::is_name_char(c) || c == '.')
+}
+
+/// The message for a failure to evaluate the expression `text`.
+pub(crate) fn eval_failure(loc: &Localizer, e: &EvalError, text: &str) -> String {
+    match e {
+        EvalError::Runtime(e) | EvalError::Misuse(e) => vm_error_message(loc, e),
+        _ => loc.fmt("debug-set-bad-value", Some(&one_arg("text", text))),
     }
 }

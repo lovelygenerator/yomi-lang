@@ -3,21 +3,25 @@
 use std::collections::{HashMap, HashSet};
 
 use super::ast::{
-    AssignOp, ChoiceOpt, Expr, IdentRef, IdentityDecl, Import, LabelCall, LabelDecl, LabelRef,
-    MatchArm, Module, Param, PathElem, Pos, STATEMENT_METHODS, StableId, Stmt, StrPart, TyName,
-    TypeDeclAst, TypeDeclKind, VarDecl, VariantAst,
+    AssignOp, ChoiceOpt, ConstDecl, Expr, FieldBind, IdentRef, IdentityDecl, ImplDecl, Import,
+    LabelCall, LabelDecl, LabelRef, MatchArm, MethodAst, Module, Param, PathElem, Pattern, Pos,
+    STATEMENT_METHODS, StableId, Stmt, StrPart, TraitDecl, TyName, TypeDeclAst, TypeDeclKind,
+    TypeParamAst, VarDecl, VariantAst,
 };
 use super::expr::{
-    ExprParser, Line, PErr, PResult, Seg, err, first_word, is_ident_continue, is_ident_start,
-    unexpected, unexpected_char, unexpected_eol,
+    BLOCK_MARK, ExprParser, Line, PErr, PResult, Seg, VBlock, err, first_word, is_ident_continue,
+    is_ident_start, unexpected, unexpected_char, unexpected_eol,
 };
 use super::keywords::{is_block_statement, is_declaration, is_reserved, starts_block};
 use crate::diag::{DiagArg, DiagCode, Diagnostic, Severity};
+use crate::value::Constraint;
 
 mod block;
 mod branch;
 mod continuation;
 mod decl;
+pub(crate) use decl::is_const_decl as decl_is_const;
+pub(crate) use decl::private_prefix as decl_private_prefix;
 pub(crate) mod format;
 pub(crate) mod schema;
 
@@ -110,6 +114,7 @@ pub(crate) fn scan_identities(source: &str) -> HashSet<String> {
     let mut out = HashSet::new();
     for l in source.split('\n') {
         let t = l.trim_start_matches([' ', '\t']);
+        let t = &t[decl::private_prefix(t).unwrap_or(0)..];
         if let Some(rest) = t.strip_prefix("identity")
             && rest.starts_with([' ', '\t'])
         {
@@ -150,7 +155,6 @@ pub(crate) fn parse_repl_body(
     idents: &IdentMap,
 ) -> (Vec<Stmt>, Vec<Diagnostic>) {
     let mut p = Parser::new(source, module, idents);
-    p.join_lines = false;
     let mut body = Vec::new();
     while p.i < p.lines.len() {
         let raw = p.lines[p.i];
@@ -179,7 +183,7 @@ pub(crate) fn parse_repl_body(
         };
         let last = p.lines[p.i - 1];
         let line = match &joined {
-            Some(j) => Line::joined(&j.text, no, j.segs.clone()),
+            Some(j) => Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks),
             None => Line::new(raw, no),
         };
         match p.parse_stmt(&line, off) {
@@ -246,6 +250,12 @@ fn classify_option_body(jl: &Line<'_>, body_at: usize) -> PResult<OptionBody> {
     }
 }
 
+/// The head of an `if` / `else if`: a condition, or `let pattern = expr`.
+enum Head {
+    Cond(Expr),
+    Let(Pattern, Expr),
+}
+
 /// The kind of continuation after `}` (the body has not been read yet).
 enum TailKind {
     /// No continuation (or an error was recorded and reading stopped).
@@ -253,7 +263,7 @@ enum TailKind {
     /// `else {` (the position of `else`).
     Else(Pos),
     /// `else if cond {` (the condition and the position of `if`).
-    ElseIf(Expr, Pos),
+    ElseIf(Head, Pos),
 }
 
 /// The continuation after the `}` that closed the body of an `if`.
@@ -263,7 +273,7 @@ enum Tail<'a> {
     /// `else { ... }` (the body has been read).
     Else(Vec<Stmt>),
     /// `else if cond { ... }` (the body has been read). If it continues further, holds the closing line.
-    ElseIf(Expr, Vec<Stmt>, Option<Close<'a>>),
+    ElseIf(Box<Head>, Vec<Stmt>, Option<Close<'a>>),
 }
 
 /// The line that closed a block (what follows `}` is read for `else`).
@@ -289,9 +299,6 @@ struct Parser<'a> {
     aborted: bool,
     /// Whether a declaration other than `import` has already been read (`import`s are written before other declarations).
     seen_decl: bool,
-    /// Whether statements continue over several lines when a bracket is open (not for REPL input, which is judged one
-    /// input at a time).
-    join_lines: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -311,7 +318,6 @@ impl<'a> Parser<'a> {
             depth: 0,
             aborted: false,
             seen_decl: false,
-            join_lines: true,
         }
     }
 }
@@ -675,11 +681,22 @@ fn parse_variants(ep: &mut ExprParser<'_>) -> PResult<Vec<VariantAst>> {
     Ok(variants)
 }
 
-/// Reads `pattern =>` of an arm. Returns the pattern and the starting byte position of the body. Not on the recursive path.
+/// Reads `pattern [if cond] =>` of an arm. Returns the pattern, the condition and the starting byte position of the body.
+/// Not on the recursive path.
 #[inline(never)]
-fn parse_arm_head(line: &Line<'_>, off: usize) -> PResult<(super::ast::Pattern, usize)> {
+fn parse_arm_head(
+    line: &Line<'_>,
+    off: usize,
+) -> PResult<(super::ast::Pattern, Option<Expr>, usize)> {
     let mut ep = ExprParser::new(line, off);
     let pattern = ep.parse_pattern()?;
+    ep.skip_ws()?;
+    let guard = if first_word(ep.rest()) == "if" {
+        ep.pos += 2;
+        Some(ep.parse_expr()?)
+    } else {
+        None
+    };
     ep.skip_ws()?;
     if ep.rest().starts_with("=>") {
         ep.pos += 2;
@@ -689,7 +706,7 @@ fn parse_arm_head(line: &Line<'_>, off: usize) -> PResult<(super::ast::Pattern, 
         return unexpected(&ep.found_here(), ep.here());
     }
     ep.skip_ws()?;
-    Ok((pattern, ep.pos))
+    Ok((pattern, guard, ep.pos))
 }
 
 /// The initial value of `let` or the right-hand side of `=`. An expression, a label call with `call`, or a command call

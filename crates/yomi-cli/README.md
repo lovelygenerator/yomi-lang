@@ -11,9 +11,11 @@ yomi run main.yomi       # run, stopping at each stop point
 yomi repl                # try expressions, statements and declarations
 ```
 
-- `yomi lsp`: a Language Server for editors (diagnostics, completion, go to definition, references, hover, rename)
-- `yomi mcp`: an MCP server for AI agents (checking, listing reserved words and diagnostic codes, reading the specification, running in a sandbox). Put `{ "command": "yomi", "args": ["mcp"] }` in the client's configuration.
-- There are also `assign-ids` (add stable IDs), `decls` (declaration files), `codes` (list diagnostic codes) and `texts` (text replacement tables). See `yomi --help` for the full list.
+- `yomi test`: explore the branches of a script and compare the output with golden files
+- `yomi debug`: a line-by-line debugger in the terminal; `yomi dap`: the same debugger over the Debug Adapter Protocol for editors
+- `yomi lsp`: a Language Server for editors (diagnostics, completion, go to definition, references, hover, rename, highlights, symbols, formatting, code actions, signature help, inlay hints)
+- `yomi mcp`: an MCP server for AI agents (checking, listing reserved words and diagnostic codes, reading the specification and the guide, running and testing in a sandbox, playing a script a stop at a time with inspection, evaluation and changing variables, and checking, making and updating text tables). Put `{ "command": "yomi", "args": ["mcp"] }` in the client's configuration.
+- There are also `fmt` (format scripts), `release` (checks before a release), `schema` and `migrate-init` (save migrations), `assign-ids` (add stable IDs), `decls` (declaration files), `codes` (list diagnostic codes) and `texts` (text replacement tables, including `texts update`). See `yomi --help` for the full list.
 - `lsp` and `mcp` are features (enabled by default) and can be left out: `cargo install yomi-cli --no-default-features`.
 - Messages are shown in English or Japanese (`--lang`, or the environment variables `YOMI_CLI_LANG`, `LANG` and so on).
 

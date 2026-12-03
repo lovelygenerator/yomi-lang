@@ -103,6 +103,24 @@ label start {
 
 表示は、順に `ゆみ・ひろ・さく`・`007`・`いう`・`ーいー`。
 
+`import std::text` のあとは、第 1 引数を前に出した、メソッドの形でも呼べる（language/03-statements.md の 3.2）。次の 2 つは同じ意味になる。
+
+```
+import std::text
+
+label start {
+  let name = "  ゆみ  "
+  ${text.len(text.trim(name))}
+  ${name.trim().len()}
+}
+```
+
+表示は、どちらも `2`。
+
+## コスト
+
+すべての関数（`len`・`to_int`・`to_float`・`contains`・`starts_with`・`ends_with`・`trim`・`replace`・`split`・`join`・`slice`・`find`・`repeat`・`pad_left`・`pad_right`・`upper`・`lower`）は、`charge_by_size` の印を持ち、引数と結果の大きさに応じたコスト（文字列のバイト数 ÷ 16 と、`list` の要素の数 ÷ 16 の合計）を、`run` の仕事の量に足す（host/01-execution.md の 1.9、host/02-registry.md の 2.4）。
+
 ## エラーコード
 
 コマンドの実行時エラーは、コード（`パッケージ名.エラー名`）と、名前つきの引数を持つ（文面は持たない。表示は、ホストの責務）。VM の実行時エラーとしては、`command_failed`（language/06-diagnostics.md の 6.6）で、`VmErrorKind::CommandFailed { code, args }` からコードと引数を取り出せる。位置は VM が付け、状態は変わらない。引数の `command` は、コマンドの名前（`audio.play` など）、`arg` は引数の名前、小数の値は、文字列で渡す。

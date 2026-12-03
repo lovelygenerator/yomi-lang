@@ -84,6 +84,27 @@ pub struct YomiDiagnostics {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Adds a named program while the app runs (game → plugin). It is handled like one defined by
+/// [`YomiPlugin::program`](crate::YomiPlugin::program); the result comes as [`YomiProgramAdded`].
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
+pub struct YomiAddProgram {
+    /// The name of the program. Not empty, and not used by another program.
+    pub name: String,
+    /// The script files (asset paths). Not empty.
+    pub paths: Vec<String>,
+}
+
+/// The result of a [`YomiAddProgram`], sent once for each (plugin → game).
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
+pub struct YomiProgramAdded {
+    /// The name of the program.
+    pub program: String,
+    /// `Ok` when the program is added and its first compilation succeeded. `Err` holds the reason: the program was not
+    /// added (the name or the paths), or its first compilation failed (the program stays, and compiles again when a file
+    /// changes; the diagnostics also come as [`YomiDiagnostics`]).
+    pub result: Result<(), String>,
+}
+
 /// The result of replacing the program of a running script.
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub struct YomiReloaded {

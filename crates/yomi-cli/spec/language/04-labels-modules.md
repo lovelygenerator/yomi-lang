@@ -10,7 +10,8 @@
 
 ```ebnf
 module = { top_item } ;
-top_item = import_decl | identity_decl | save_decl | persistent_decl
+top_item = import_decl | [ "private" ] decl ;
+decl     = identity_decl | save_decl | persistent_decl | const_decl
          | enum_decl | struct_decl | fn_decl | label_decl ;
 ```
 
@@ -25,18 +26,18 @@ import_tree = import_path [ "as" identifier ]
 import_path = identifier { "::" identifier } ;
 ```
 
-- `import story::ch1` のように、ほかのモジュールを参照する。標準パッケージ（`yomi-std` の `audio` `flow` `image` `input` `math` `screen` `text`）は、`import std::audio` のように、名前空間 `std` を付けて `import` する。ホストが作るパッケージは、`import ui` のように、名前だけで `import` する。
+- `import story::ch1` のように、ほかのモジュールを参照する。標準パッケージ（`yomi-std` の `audio` `flow` `image` `input` `math` `screen` `text`）は、`import std::audio` のように、名前空間 `std` を付けて `import` する。名前空間を持つパッケージ（`yomi-sketch` の `gfx`・`frame` など。host/03-packages.md の 3.1）は、`import sketch::gfx` のように、その名前空間を付けて `import` する。ホストが作るパッケージは、ふつう名前空間を持たず、`import ui` のように、名前だけで `import` する。
 - `{ }` で、複数の名前を 1 行にまとめて書ける。パスの前半を共通にでき、入れ子にでき、末尾のカンマを許す（Rust の `use` と同じ形）。1 行に収める（複数行には分けられない）。`import story::{ch1, part::{a, b}}` は、`import story::ch1`・`import story::part::a`・`import story::part::b` と同じ。`{ }` が空のとき、`{ }` の入れ子が深すぎる（16 段を超える）ときは、構文エラー。
 - `import` したモジュールは、パスの最後の 1 語で使う（`import story::ch1` のあとは `jump ch1.start`、`ch1.favor`）。`as` で別名を付けると、別名で使う（`import story::ch1 as c` のあとは `c.start`）。自分のモジュールの名前も、パスの最後の 1 語である（`story::ch1` の中では `ch1.n`）。
-- 別名は、`a::util` と `b::util` のように、最後の 1 語が同じモジュールを両方 `import` するときに使える。パッケージ（標準パッケージを含む）には別名を付けられない（`package_alias`）。標準パッケージは、`import std::audio` のあと、`audio.play(…)` と、名前だけで使う。
-- パッケージとモジュールの名前（パス）が同じになったら、エラー（`duplicate_module`）。ホストが宣言した変数・登録した型・コマンドの旧名（別名）の名前の前半（`ui.text_speed` の `ui`、`game.Chara` の `game`）も、パッケージと同じに、`import` する名前になる。
+- 別名は、`a::util` と `b::util` のように、最後の 1 語が同じモジュールを両方 `import` するときに使える。パッケージ（標準パッケージを含む）には別名を付けられない（`package_alias`）。標準パッケージ・名前空間を持つパッケージは、`import std::audio` のあと `audio.play(…)`、`import sketch::gfx` のあと `gfx.circle(…)` と、名前だけで使う。
+- パッケージとモジュールの名前（パス）が同じになったら、エラー（`duplicate_module`）。名前空間を持つパッケージは、`名前空間::名前` の全体が同じときだけ（`sketch/gfx.yomi` と `sketch::gfx`）。名前空間の語で始まる、ほかのモジュール（`sketch.yomi`・`sketch/util.yomi`）は使える。名前空間を持つパッケージ（標準パッケージを除く）の名前と同じ名前のモジュール（`frame.yomi` と `sketch::frame`）も使える（`import` のパスが違う）。両方を `import` すると、`duplicate_import`。ホストが宣言した変数・登録した型・コマンドの旧名（別名）の名前の前半（`ui.text_speed` の `ui`、`game.Chara` の `game`）も、パッケージと同じに、`import` する名前になる。
 - `import` したものは、`@audio.play("bgm", "x")`、`math.abs(x)`、`chapter2.start` のように、名前を付けて使う。
 - `import` していないモジュールのラベル・変数・型は、使えない（`module_not_imported`。引数 `name` は、台本に書いた最後の 1 語）。存在しないモジュールの `import` は `unknown_module`（引数 `name` は `import` に書いたパス、近いパスがあれば `suggestions`）。
 - 自分のモジュールの名前を付けた参照（`main.score`、`jump main.back`）は、`import` なしで書ける。
 - `import` で使う名前（最後の 1 語か別名）が、すでに `import` した名前と重なると、エラー（`duplicate_import`。`as` で別名を付けられる）。自分のモジュールの名前と重なる（自分自身の `import` を除く）ときは、エラー（`duplicate_name`）。
 - `import` したのに、台本のどこでも使っていない名前は、警告（`unused_import`。引数 `name` は `import` に書いたパス）。エラーがあるときは、使用の記録が途中で切れるので、出さない。
 - `import` で使う名前と同じ名前の変数・ラベル・引数・`let` は、エラー（`duplicate_name`）。パッケージの名前と同じ名前でも、同じ（`import` の有無によらない）。
-- `std` は、標準パッケージの名前空間なので、モジュールの名前（パスの最初の語）に使えない（`invalid_module_name`。`std/` ディレクトリの下のファイルも同じ）。標準パッケージを `std::` なしで `import` する（`import audio`）と、`unknown_module`（`suggestions` の先頭が `std::audio`）。
+- `std` は、標準パッケージの名前空間なので、モジュールの名前（パスの最初の語）に使えない（`invalid_module_name`。`std/` ディレクトリの下のファイルも同じ）。標準パッケージを `std::` なしで `import` する（`import audio`）と、`unknown_module`（`suggestions` の先頭が `std::audio`）。名前空間を持つパッケージを名前空間なしで `import` したときも同じ（`import gfx` は、`suggestions` の先頭が `sketch::gfx`）。`std` 以外の名前空間は、モジュールの名前に使える（上）。
 - `migrations`、`v` に数字が続く名前（`v2` など）、`schema` も、モジュールの名前（パスの最初の語）に使えない（`invalid_module_name`。7.3・7.4）。
 - `import` で指定した名前が、モジュールにもパッケージにもなければ `unknown_module`（引数 `name`、近い名前があれば `suggestions`）。パッケージの名前を `import` せずに使うと `module_not_imported`。
 - `import` したモジュールで宣言された identity は、名前だけで引用行に使える（2.3）。
@@ -125,9 +126,18 @@ end_stmt = "end" ;
 - `save var` と `persistent var` は、宣言したモジュールの中では、名前だけで使える。
 - ほかのモジュールの変数は、`chapter2.favor` のように、名前を付けて使える。代入もできる（`chapter2.favor += 10`）。
 - ホストが宣言した変数は、`import パッケージ` のあとで、`パッケージ名.変数名` と書いて、読み書きできる（host/02-registry.md の 2.7）。`read_only` の変数への代入は、エラー（`assign_to_read_only`。引数 `name`）。
-- 初期値は、リテラルと、リテラルだけの式に限る（モジュールの読み込み順に依存しないようにするため）。
+- 初期値は、定数式（language/03-statements.md の 3.4）に限る（モジュールの読み込み順に依存しないようにするため）。
 
 ## 4.7 開始位置
 
 - 台本の開始ラベルは、ホストが指定する（`VmConfig::start`。host/01-execution.md の 1.9）。`モジュール.ラベル` と書く。モジュールが 1 つだけのときは、ラベルの名前だけでもよい。
 - 安定 ID の名前空間は、「モジュール + ラベル + ID」。
+
+## 4.8 公開範囲（`private`）
+
+- モジュールの最上位の宣言は、既定で、ほかのモジュールから使える。宣言の前に `private` を書くと、そのモジュールの中だけで使える（`private fn helper() -> int {`・`private label 補助 {`・`private save var n: int = 0`・`private const MAX = 3`・`private struct Note { … }`・`private identity 影 = "影"`）。
+- ほかのモジュールの台本から、非公開の宣言を使うと、エラー（`private_item`。引数 `name` は `モジュール名.名前`）。使うとは、名前を書くこと：ラベルへの `jump`・`call`、`fn` の呼び出しと関数の値、変数の読み書き、`const`、identity、型の名前（型注釈・struct のリテラル・バリアント・パターンの型名）。メソッド形式の呼び出し（3.2）では、非公開の `fn` は候補にならない。
+- 非公開の型の値は、ほかのモジュールでも、受け取って、そのまま渡せる（型の名前を書かない限り。フィールドを読むことはできない：`private_item`）。
+- `import` の前には書けない（`private_not_allowed`。引数 `what` は `import`）。ラベルの中には書けない（`declaration_not_allowed`）。
+- `private` は、台本どうしの決まりである。ホスト（開始ラベル・`Vm` の API）・セーブ・REPL（host/07-repl.md）からは、これまでどおり使える。
+

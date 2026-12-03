@@ -1,0 +1,74 @@
+// AI エージェントの手順。LLM の答え（JSON）に従って道具を使い、送信の前に利用者の承認を待つ。
+// LLM の呼び出し・道具・承認は、どれも停止型コマンドで、答えるのはホスト。待っているあいだはセーブできる。
+import std::event
+import std::json
+
+identity エージェント = "エージェント"
+
+// LLM とやりとりする回数の上限
+const MAX_TURNS = 6
+
+// これまでのやりとり（LLM に渡す JSON の配列。要素は {"role": …, "text": …}）
+save var history: str = "[]"
+
+// やりとりの 1 件
+fn entry(role: str, text: str) -> Option<str> {
+    let e = json.set("{}", "role", json.quote(role))?
+    return json.set(e, "text", json.quote(text))
+}
+
+// やりとりを 1 件足す
+label remember(role: str, text: str) {
+    let n = json.len(history, "").unwrap_or(0)
+    match entry(role, text) {
+        Some(e) => history = json.set(history, "[${n}]", e).unwrap_or(history)
+        None => {}
+    }
+}
+
+label start {
+    let request = @agent.request() #request
+    call remember("user", request)
+    let turn = 0
+    while turn < MAX_TURNS {
+        turn += 1
+        let reply = @llm.ask(history) #ask
+        call remember("assistant", reply)
+        if let Some(answer) = json.get_str(reply, "answer") {
+            エージェント「${answer}」 #answer
+            end
+        }
+        let tool = json.get_str(reply, "tool").unwrap_or("")
+        let input = json.get_str(reply, "input").unwrap_or("")
+        let result = call use_tool(tool, input)
+        call remember("tool", result)
+    }
+    エージェント「${MAX_TURNS} 回のやりとりで終わらなかったので、ここで止めます」 #gave_up
+}
+
+// 道具を使い、結果を返す。送信だけは、利用者の承認を待ってから
+label use_tool(tool: str, input: str) -> str {
+    match tool {
+        "search" => {
+            let found = @tool.search(input) #search
+            return found
+        }
+        "calc" => {
+            let value = @tool.calc(input) #calc
+            return value
+        }
+        "send" => {
+            エージェント「次の内容を送ってよいですか：${input}」 #confirm
+            let r = @event.wait(["approve", "reject"], Some(86400.0)) #wait_approval
+            match r {
+                Arrived("approve", _) => {
+                    let sent = @tool.send(input) #send
+                    return sent
+                }
+                Arrived(_, reason) => return "利用者が送信を断りました：${reason}"
+                TimedOut => return "承認の期限が過ぎたので、送りませんでした"
+            }
+        }
+        _ => return "知らない道具です：${tool}"
+    }
+}

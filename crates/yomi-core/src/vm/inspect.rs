@@ -96,6 +96,46 @@ impl<'a> Vm<'a> {
         self.seen = points.into_iter().map(Into::into).collect();
     }
 
+    /// Whether the current stop point had been passed before this visit (`seen` for a stop point with a stable ID, the
+    /// fingerprints in the persistent data for one without). `NotStopped` when not stopped.
+    pub fn is_read(&self) -> Result<bool, VmError> {
+        let State::Stopped { ordinal } = self.state else {
+            return Err(self.misuse(VmErrorKind::NotStopped));
+        };
+        if let Some((label, stop, before)) = self.entry
+            && label == self.label
+            && stop == ordinal
+        {
+            return Ok(before);
+        }
+        let stop = &self.program.labels[self.label].stops[ordinal as usize];
+        Ok(match &stop.id {
+            Some(id) => self
+                .seen
+                .contains(&super::seen_key(&self.program, self.label, id)),
+            None => self.read.contains_key(&super::read_key(
+                &self.program,
+                self.label,
+                ordinal as usize,
+            )),
+        })
+    }
+
+    /// The key (`spec/host/05-texts.md` 5.2) of the current stop point: the explicit key when it has a stable ID, otherwise
+    /// the derived key. For a choice, the key of its first option. `None` when the stop point has no body (a command
+    /// without a translatable argument). `NotStopped` when not stopped.
+    pub fn stop_key(&self) -> Result<Option<String>, VmError> {
+        let State::Stopped { ordinal } = self.state else {
+            return Err(self.misuse(VmErrorKind::NotStopped));
+        };
+        let stop = &self.program.labels[self.label].stops[ordinal as usize];
+        let option = stop.choice.as_ref().and_then(|c| c.options.first());
+        if let Some(id) = option.map_or(stop.id.as_ref(), |o| o.id.as_ref()) {
+            return Ok(Some(super::seen_key(&self.program, self.label, id)));
+        }
+        Ok(self.program.derived_key(self.label, ordinal as usize, 0))
+    }
+
     /// The history of stop points (oldest first; up to the newest `VmConfig::history_limit` entries). Recorded every time a
     /// stop point is reached. Included in saves and undone by rollback.
     pub fn history(&self) -> &[Arc<StopRecord>] {
@@ -188,14 +228,17 @@ impl<'a> Vm<'a> {
         let Some(i) = self.registry.var_index(name) else {
             return Err(self.misuse(VmErrorKind::UnknownVariable(name.to_string())));
         };
+        if !value.depth_within(crate::value::MAX_VALUE_DEPTH) {
+            return Err(self.misuse(VmErrorKind::too_deep()));
+        }
         let Some(value) = value.normalized() else {
             return Err(self.misuse(VmErrorKind::NonFiniteFloat));
         };
         let expected = self.registry.vars()[i].ty.clone();
         if !value.matches_in(&expected, self.program.types()) {
             return Err(self.misuse(VmErrorKind::BadInput {
-                found: value.ty(),
-                expected,
+                found: Box::new(value.ty()),
+                expected: Box::new(expected),
             }));
         }
         self.host_vars[i] = value;

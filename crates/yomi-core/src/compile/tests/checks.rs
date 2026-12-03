@@ -290,8 +290,10 @@ fn operations_unusable_on_type_are_invalid_operation() {
 #[test]
 fn comparison_for_same_numeric_types_and_equality_for_same_types() {
     assert!(errors("label a {\n  let a = 1.5 < 2.5\n  let b = 1 <= 2\n  let c = \"a\" == \"b\"\n  let d = true != false\n  let e = 1.5 == 2.5\n}\n").is_empty());
+    // An integer literal next to a `float` is a `float`; an `int` variable is not converted
+    assert!(errors("label a {\n  let a = 1 < 2.5\n}\n").is_empty());
     assert_eq!(
-        errors("label a {\n  let a = 1 < 2.5\n}\n"),
+        errors("label a {\n  let n = 1\n  let a = n < 2.5\n}\n"),
         vec![DiagCode::TypeMismatch]
     );
 }
@@ -353,13 +355,22 @@ fn float_initial_values_can_be_constants() {
     assert!(
         errors("save var a: float = 1.5\nsave var b: float = -2.25\nlabel s {\n}\n").is_empty()
     );
+    assert!(errors("save var a: float = 1\nsave var b: float = -2\nlabel s {\n}\n").is_empty());
     assert_eq!(
-        errors("save var a: float = 1\nlabel s {\n}\n"),
+        errors("save var a: float = 9007199254740993\nlabel s {\n}\n"),
+        vec![DiagCode::IntLiteralNotExact]
+    );
+    assert_eq!(
+        errors("save var a: float = true\nlabel s {\n}\n"),
         vec![DiagCode::TypeMismatch]
     );
     assert_eq!(
         errors("save var a: float = 1.5 + 1.0\nlabel s {\n}\n"),
-        vec![DiagCode::NotConstant]
+        vec![]
+    );
+    assert_eq!(
+        errors("save var a: float = 1 + 1\nlabel s {\n}\n"),
+        vec![DiagCode::TypeMismatch]
     );
 }
 

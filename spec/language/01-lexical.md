@@ -64,6 +64,7 @@ identity  label  jump  call  choice  import  end
 save  persistent  var  let  fn
 if  else  while  for  in  match  break  continue
 true  false  enum  struct
+trait  impl  self  Self  dyn
 return  Some  None
 int  float  bool  str  list  map  Option  Identity
 ```
@@ -72,6 +73,11 @@ int  float  bool  str  list  map  Option  Identity
   - `as`：`import` の別名の前（4.2）。
   - `std`：`import` のパスの先頭（標準パッケージの名前空間。4.2）。モジュールの名前には使えない。
   - `each`：文 `式.each { 名前 =>` の `.` の後ろ（3.4）。
+  - `const`：モジュールの最上位の行頭で、後ろに名前が続くとき（定数の宣言。3.4）。
+  - `private`：モジュールの最上位の行頭で、後ろに宣言の語（`label`・`fn`・`save`・`persistent`・`const`・`struct`・`enum`・`identity`）が続くとき（4.8）。
+  - `Result`：型を書く位置（3.1）。`Ok`・`Err` は、組み込み関数の名前と、`Result` の位置のパターン（3.2、3.6）。
+  - `Eq`・`Ord`・`Key`：型引数の `:` のあと（制約。3.5）と、`impl` のトレイトの名前（3.10）。
+  - `Ordering`：組み込みの `enum` の名前（`Ordering.Less` など。3.10）。同じモジュールに同じ名前の型を宣言すると、その型が優先する。
 - `random`・`random_float`・`seen`・`visited`・`to_int`・`to_float`・`range` は、組み込み関数の名前で、予約語にしない（3.8、5.7）。
 - 予約語は、`名前空間.名前` の `.` の後ろの名前には使える（例：コマンド `input.int`、変数 `game.end`）。台本の `input.int(…)`・`@input.int(…)`・`game.end` のように、`.` の後ろは、いつも名前として読むので、曖昧にならない。使えないところ：名前空間（パッケージ名）・モジュールの名前・変数・ラベル・`fn`・`struct`・`enum` の名前、フィールドとバリアントの名前、名前空間のないコマンドの名前。
 - 新しい構文のキーワード（`spawn` など）は、将来、足すときは、文脈つきのキーワードとし、既存の台本の名前を壊さない。

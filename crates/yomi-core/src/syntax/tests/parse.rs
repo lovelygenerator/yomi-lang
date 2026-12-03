@@ -212,11 +212,13 @@ fn parenthesis_right_after_name_is_a_call() {
         init_of("label a {\n  let x = -f(1) * 2\n}\n"),
         Expr::Binary(..)
     ));
-    // Calls of things that are not names cannot be used yet
-    for src in ["(1 + 2)(3)", "f(1)(2)", "1(2)"] {
-        assert_eq!(
-            codes(&format!("label a {{\n  let x = {src}\n}}\n")),
-            vec![DiagCode::NotYetSupported],
+    // A call right after another expression calls the value of that expression
+    for src in ["(1 + 2)(3)", "f(1)(2)", "1(2)", "fs[0](1)"] {
+        assert!(
+            matches!(
+                init_of(&format!("label a {{\n  let x = {src}\n}}\n")),
+                Expr::CallValue(..)
+            ),
             "{src}"
         );
     }

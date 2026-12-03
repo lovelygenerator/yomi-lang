@@ -196,7 +196,7 @@ fn fn_recursion_and_infinite_loops_always_stop_at_some_limit() {
         let total = [None, Some(2_000usize), Some(1_000_000)][rng.below(3)];
         let cfg = config()
             .max_call_depth(depth)
-            .max_steps_per_run(Some(steps))
+            .max_cost_per_run(Some(steps))
             .max_total_bytes(total);
         let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
         let kind = vm
@@ -207,7 +207,7 @@ fn fn_recursion_and_infinite_loops_always_stop_at_some_limit() {
             matches!(
                 kind,
                 VmErrorKind::CallDepthExceeded
-                    | VmErrorKind::StepLimitExceeded
+                    | VmErrorKind::CostLimitExceeded
                     | VmErrorKind::MemoryLimitExceeded
                     | VmErrorKind::IntegerOverflow
             ),

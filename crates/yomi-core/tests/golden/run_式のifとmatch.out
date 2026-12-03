@@ -1,0 +1,5 @@
+停止 ui.say("倒れた 10")
+停止 ui.say("2.5 1.0 0.5")
+停止 ui.say("8 6 [one, two, many] small 5")
+停止 ui.say("a 2")
+終了

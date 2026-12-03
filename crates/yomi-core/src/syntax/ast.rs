@@ -1,35 +1,12 @@
 //! The syntax tree.
 
+pub(crate) use crate::ops::{BinOp, UnOp};
+
 /// A position in the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Pos {
     pub line: u32,
     pub col: u32,
-}
-
-/// Unary operators.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnOp {
-    Neg,
-    Not,
-}
-
-/// Binary operators.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BinOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Rem,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Eq,
-    Ne,
-    And,
-    Or,
 }
 
 /// Parts of strings and bodies.
@@ -59,6 +36,8 @@ pub(crate) enum Expr {
     None(Pos),
     /// An index `expr[expr]`. The position is `[`.
     Index(Box<Expr>, Box<Expr>, Pos),
+    /// `expr?`: the content of an `Option`, or an early return of `None`. The position is `?`.
+    Try(Box<Expr>, Pos),
     /// A field `expr.name`. The position is the name.
     Field(Box<Expr>, String, Pos),
     /// A method call `expr.name(expr, ...)`. The position is the name.
@@ -88,8 +67,95 @@ pub(crate) enum Expr {
     /// The default value of an omitted argument (made only while lining up arguments during compilation; the parser does not
     /// make it).
     Default(crate::value::Value, Pos),
+    /// An expression already compiled (made only for the receiver of the method syntax `x.f()` that is a call `f(x)`; the
+    /// parser does not make it).
+    Compiled(Option<crate::value::Ty>, crate::ops::PreparedExpr, Pos),
     /// A lambda `|param, ...| expr`.
     Lambda(Box<Lambda>),
+    /// A call of the function value of an expression (`fs[0](1)`). The position is `(`.
+    CallValue(Box<Expr>, Vec<Expr>, Pos),
+    /// An `if` expression.
+    If(Box<IfExpr>),
+    /// A `match` expression.
+    Match(Box<MatchExpr>),
+}
+
+/// An `if` expression. `else if` is an `else` block that holds only another `if` expression.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct IfExpr {
+    pub cond: IfCond,
+    pub then: ValueBlock,
+    pub otherwise: ValueBlock,
+    /// The position of `if`.
+    pub pos: Pos,
+}
+
+/// The condition of an `if` expression.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum IfCond {
+    Expr(Expr),
+    /// `let pattern = expr`.
+    Let(Pattern, Expr),
+}
+
+/// A `match` expression.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MatchExpr {
+    pub scrutinee: Expr,
+    pub arms: Vec<ExprArm>,
+    /// The position of `match`.
+    pub pos: Pos,
+    /// Where the arms were, when they were written over several lines.
+    pub src: Src,
+}
+
+/// The lines of a block written over several lines (indices into the lines of the source, from 0). Used only by the
+/// formatter: it is not part of the meaning, so `==` ignores it and `Debug` does not show it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Src(pub Option<SrcLines>);
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SrcLines {
+    /// The first line after the line that ends with `{`.
+    pub start: usize,
+    /// The line where the value starts (of a value block; the statements are the lines from `start`).
+    pub last: usize,
+    /// The line of the closing `}`.
+    pub close: usize,
+    /// How many of the block's statements are on the lines before `last`.
+    pub lets: usize,
+}
+
+impl PartialEq for Src {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Src {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
+}
+
+/// One arm of a `match` expression. An arm written `=> expr` has a value block without statements.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ExprArm {
+    pub pattern: Pattern,
+    pub guard: Option<Expr>,
+    pub body: ValueBlock,
+    pub pos: Pos,
+}
+
+/// A value block `{ stmt ... expr }`: the statements, then the expression that is its value.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ValueBlock {
+    pub stmts: Vec<Stmt>,
+    pub value: Expr,
+    /// The position of `{` (of the expression when written without braces).
+    pub pos: Pos,
+    /// Where the block was, when it was written over several lines.
+    pub src: Src,
 }
 
 /// A lambda.
@@ -192,6 +258,7 @@ impl Expr {
             | Expr::Some(_, p)
             | Expr::None(p)
             | Expr::Index(_, _, p)
+            | Expr::Try(_, p)
             | Expr::Field(_, _, p)
             | Expr::Method(_, _, _, p)
             | Expr::StructLit(_, _, p)
@@ -199,10 +266,14 @@ impl Expr {
             | Expr::Unary(_, _, p)
             | Expr::Binary(_, _, _, p)
             | Expr::Named(_, _, p)
-            | Expr::Default(_, p) => *p,
+            | Expr::Default(_, p)
+            | Expr::Compiled(_, _, p)
+            | Expr::CallValue(_, _, p) => *p,
             Expr::LabelCall(c) => c.pos,
             Expr::Command(c) | Expr::MisplacedCommand(c) => c.pos,
             Expr::Lambda(l) => l.pos,
+            Expr::If(i) => i.pos,
+            Expr::Match(m) => m.pos,
         }
     }
 }
@@ -241,7 +312,7 @@ pub(crate) enum PathElem {
 /// Methods that can be called in a statement that updates a variable (`xs.push(x)`, `xs.insert(i, x)`, and so on).
 pub(crate) const STATEMENT_METHODS: &[&str] = &["push", "insert", "remove", "clear", "shuffle"];
 
-/// A pattern of `match`.
+/// A pattern of `match`, `if let` and `let … else`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Pattern {
     /// `_`.
@@ -251,14 +322,40 @@ pub(crate) enum Pattern {
     Bool(bool, Pos),
     /// `None`.
     None(Pos),
-    /// `Some(name)` (`_` discards).
-    Some(Option<(String, Pos)>, Pos),
-    /// An enum variant `name` / `name(name, ...)` (`_` discards).
+    /// `Some(pattern)`.
+    Some(Box<Pattern>, Pos),
+    /// A name alone: a variant of the enum at that position if it has one, otherwise a binding.
+    Name(String, Pos),
+    /// Always a binding (the shorthand fields of a struct pattern, and `field as name`).
+    Bind(String, Pos),
+    /// An enum variant with arguments `name(pattern, ...)`.
     Variant {
         name: String,
-        binds: Vec<Option<(String, Pos)>>,
+        args: Vec<Pattern>,
         pos: Pos,
     },
+    /// A struct pattern `{ field, field: pattern, field as name }` (with or without the type name).
+    Struct {
+        ty: Option<TypeRef>,
+        fields: Vec<FieldPat>,
+        pos: Pos,
+    },
+    /// Alternatives `a | b`. The position is the first alternative.
+    Or(Vec<Pattern>, Pos),
+    /// A type pattern `name: Type` (`_: Type` has no name), for a `dyn` value.
+    Type {
+        name: Option<String>,
+        ty: TyName,
+        pos: Pos,
+    },
+}
+
+/// One field of a struct pattern. `pattern` is `Bind` for the shorthand and `as`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FieldPat {
+    pub field: String,
+    pub field_pos: Pos,
+    pub pattern: Pattern,
 }
 
 impl Pattern {
@@ -269,8 +366,13 @@ impl Pattern {
             | Pattern::Str(_, p)
             | Pattern::Bool(_, p)
             | Pattern::None(p)
-            | Pattern::Some(_, p) => *p,
-            Pattern::Variant { pos, .. } => *pos,
+            | Pattern::Some(_, p)
+            | Pattern::Name(_, p)
+            | Pattern::Bind(_, p)
+            | Pattern::Or(_, p) => *p,
+            Pattern::Variant { pos, .. }
+            | Pattern::Struct { pos, .. }
+            | Pattern::Type { pos, .. } => *pos,
         }
     }
 }
@@ -279,6 +381,8 @@ impl Pattern {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MatchArm {
     pub pattern: Pattern,
+    /// The condition after `if` (`pattern if cond =>`).
+    pub guard: Option<Expr>,
     pub body: Vec<Stmt>,
     pub pos: Pos,
 }
@@ -343,6 +447,22 @@ pub(crate) enum Stmt {
         method: String,
         method_pos: Pos,
         args: Vec<Expr>,
+        pos: Pos,
+    },
+    /// `let { field, field as name } = expr` (optionally `let Type { ... } = expr`): binds fields of a struct value to local
+    /// variables.
+    LetStruct {
+        ty: Option<TyName>,
+        binds: Vec<FieldBind>,
+        init: Expr,
+        pos: Pos,
+    },
+    /// `let pattern = expr else { ... }`: binds the names of the pattern in the enclosing scope when it matches; otherwise runs
+    /// the `else` block, which must not complete.
+    LetElse {
+        pattern: Pattern,
+        init: Expr,
+        else_body: Vec<Stmt>,
         pos: Pos,
     },
     /// `match expr { pattern => body, ... }`.
@@ -459,6 +579,8 @@ pub(crate) struct Param {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LabelDecl {
     pub name: String,
+    /// The type parameters of a `fn` (`fn f<T>(…)`).
+    pub type_params: Vec<TypeParamAst>,
     pub params: Vec<Param>,
     /// The return type (`-> type`).
     pub ret: Option<TyName>,
@@ -466,11 +588,51 @@ pub(crate) struct LabelDecl {
     pub pos: Pos,
 }
 
+/// A type parameter with its constraints (`T: Ord + Key`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TypeParamAst {
+    pub name: String,
+    pub pos: Pos,
+    pub constraints: Vec<(crate::value::Constraint, Pos)>,
+}
+
+/// A `trait` declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TraitDecl {
+    pub name: String,
+    pub pos: Pos,
+    pub methods: Vec<MethodAst>,
+}
+
+/// A method of a `trait` or `impl`. The body, if any, is a `fn` of the module (`fns[body]`) whose first parameter is
+/// `self`; the parameters here leave `self` out.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct MethodAst {
+    pub name: String,
+    pub pos: Pos,
+    pub params: Vec<Param>,
+    pub ret: Option<TyName>,
+    pub body: Option<usize>,
+}
+
+/// An `impl Trait for Type` declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ImplDecl {
+    pub pos: Pos,
+    pub type_params: Vec<TypeParamAst>,
+    /// The trait as written (`Describe`, `quest.Describe`).
+    pub trait_name: String,
+    pub trait_pos: Pos,
+    pub target: TyName,
+    pub methods: Vec<MethodAst>,
+}
+
 /// A `struct` / `enum` declaration.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TypeDeclAst {
     pub name: String,
     pub pos: Pos,
+    pub type_params: Vec<TypeParamAst>,
     pub kind: TypeDeclKind,
 }
 
@@ -520,17 +682,33 @@ pub(crate) struct IdentityDecl {
     pub pos: Pos,
 }
 
+/// `const name: type = constant expression` (the type can be omitted).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ConstDecl {
+    pub name: String,
+    pub ty: Option<TyName>,
+    pub value: Expr,
+    pub pos: Pos,
+}
+
 /// A module.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Module {
     pub imports: Vec<Import>,
     pub identities: Vec<IdentityDecl>,
     pub vars: Vec<VarDecl>,
+    pub consts: Vec<ConstDecl>,
+    /// The names of the declarations written with `private`, and where `private` is.
+    pub privates: Vec<(String, Pos)>,
     pub labels: Vec<LabelDecl>,
     /// `fn` declarations (in the order written; same form as labels).
     pub fns: Vec<LabelDecl>,
     /// `struct` and `enum` declarations (in the order written).
     pub types: Vec<TypeDeclAst>,
+    /// `trait` declarations (in the order written).
+    pub traits: Vec<TraitDecl>,
+    /// `impl` declarations (in the order written).
+    pub impls: Vec<ImplDecl>,
     /// Names of declarations that failed to parse (`let`, `save var`, labels). Type checking does not report these names as
     /// "undeclared" (to avoid cascading errors).
     pub poisoned: std::collections::HashSet<String>,
@@ -538,4 +716,14 @@ pub(crate) struct Module {
     /// 2: `fn`, 3: label). It gathers declarations from multiple inputs whose positions are per input, so the declaration
     /// order is kept here.
     pub repl_order: Vec<(u8, usize)>,
+}
+
+/// One field of `let { ... } = expr`: the field, and the name it is bound to (`field as name`; the same as the field if
+/// there is no `as`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldBind {
+    pub field: String,
+    pub field_pos: Pos,
+    pub name: String,
+    pub name_pos: Pos,
 }

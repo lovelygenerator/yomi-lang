@@ -129,7 +129,7 @@ fn registration_errors_display_as_sentences_with_names_per_kind() {
         ),
         (
             RegistryError::RecursiveType(s("a.T")),
-            "type a.T contains itself",
+            "type a.T needs itself for its default value",
         ),
         (
             RegistryError::InvalidMapKey(s("a.T")),

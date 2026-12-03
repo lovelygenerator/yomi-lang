@@ -40,7 +40,7 @@ impl<'a> Vm<'a> {
     pub(crate) fn fork(&self) -> Vm<'a> {
         Vm {
             program: self.program.clone(),
-            registry: self.registry,
+            registry: self.registry.clone(),
             cfg: self.cfg.clone(),
             interrupt: self.interrupt.clone(),
             cmd_ids: self.cmd_ids.clone(),
@@ -57,6 +57,8 @@ impl<'a> Vm<'a> {
             frames: self.frames.clone(),
             fn_frames: self.fn_frames.clone(),
             dbg_single: false,
+            sync_marks: Vec::new(),
+            sync_value: None,
             dbg_last: None,
             spare_locals: Vec::new(),
             scratch_idxs: Vec::new(),
@@ -69,6 +71,8 @@ impl<'a> Vm<'a> {
             visited: self.visited.clone(),
             once_done: self.once_done.clone(),
             seen: self.seen.clone(),
+            read: self.read.clone(),
+            entry: self.entry,
             choice: self.choice.clone(),
             rng: self.rng.clone(),
             args_rng: self.args_rng.clone(),
@@ -94,8 +98,8 @@ impl<'a> Vm<'a> {
     }
 
     /// The registry.
-    pub(crate) fn registry(&self) -> &'a crate::registry::Registry {
-        self.registry
+    pub(crate) fn registry(&self) -> &crate::registry::RegRef<'a> {
+        &self.registry
     }
 
     /// The sequential number of the label being run (stopped at).
@@ -131,7 +135,7 @@ impl<'a> Vm<'a> {
         program: ProgRef<'a>,
         repl_cur: Option<(u32, u32)>,
     ) -> Result<(), VmError> {
-        let (cmd_ids, native_ids, host_var_ids) = resolve_ids(&program, self.registry)?;
+        let (cmd_ids, native_ids, host_var_ids) = resolve_ids(&program, &self.registry)?;
         self.cmd_ids = cmd_ids;
         self.native_ids = native_ids;
         self.host_var_ids = host_var_ids;
@@ -233,7 +237,7 @@ impl<'a> Vm<'a> {
                 ApplyTarget::Host(h) => &self.registry.vars()[*h].ty,
                 ApplyTarget::Local(l) => &program.labels[self.label].locals[*l].ty,
             };
-            if !v.matches_in(ty, program.types()) {
+            if !program.fits(v, ty) {
                 return Err(ApplyFail::Type(i));
             }
         }
@@ -320,7 +324,9 @@ impl<'a> Vm<'a> {
         let stop = &code.stops[ordinal as usize];
         match self.rerun_stop_args(stop)? {
             Inner::Reached => {}
-            Inner::Yield(_) | Inner::Stepped => return Err(self.misuse(VmErrorKind::Poisoned)),
+            Inner::Yield(_) | Inner::Stepped | Inner::SyncDone => {
+                return Err(self.misuse(VmErrorKind::Poisoned));
+            }
         }
         let rebuilt = match self.rebuilt_yield(code, stop) {
             super::Rebuilt::Yield(y) => y,

@@ -45,7 +45,7 @@ fn registry() -> Registry {
 fn interrupt_stops_a_running_loop_from_another_thread() {
     let reg = registry();
     let program = compile(SPIN, "main", &reg).unwrap();
-    let cfg = VmConfig::default().max_steps_per_run(None);
+    let cfg = VmConfig::default().max_cost_per_run(None);
     let mut vm = Vm::new(&program, &reg, cfg).unwrap();
     let handle = vm.interrupt_handle();
     let stopper = std::thread::spawn(move || {
@@ -142,7 +142,7 @@ fn interrupt_is_seen_inside_fn() {
     let reg = registry();
     let src = "fn spin() -> int {\n  let i = 0\n  while true {\n    i += 1\n  }\n  return i\n}\nlabel start {\n  ${spin()}\n}\n";
     let program = compile(src, "main", &reg).unwrap();
-    let cfg = VmConfig::default().max_steps_per_run(None);
+    let cfg = VmConfig::default().max_cost_per_run(None);
     let mut vm = Vm::new(&program, &reg, cfg).unwrap();
     let handle = vm.interrupt_handle();
     let stopper = std::thread::spawn(move || {
@@ -154,13 +154,13 @@ fn interrupt_is_seen_inside_fn() {
 }
 
 #[test]
-fn step_limit_still_applies_with_the_interrupt_check() {
+fn cost_limit_still_applies_with_the_interrupt_check() {
     let reg = registry();
     let program = compile(SPIN, "main", &reg).unwrap();
     for limit in [1_u64, 3, 1023, 1024, 1025, 5000] {
-        let cfg = VmConfig::default().max_steps_per_run(Some(limit));
+        let cfg = VmConfig::default().max_cost_per_run(Some(limit));
         let mut vm = Vm::new(&program, &reg, cfg).unwrap();
-        assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::StepLimitExceeded);
+        assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::CostLimitExceeded);
     }
 }
 
@@ -168,7 +168,7 @@ fn step_limit_still_applies_with_the_interrupt_check() {
 fn repl_interrupt_discards_the_input() {
     let reg = registry();
     let program = compile("label start {\n  end\n}\n", "main", &reg).unwrap();
-    let cfg = VmConfig::default().max_steps_per_run(None);
+    let cfg = VmConfig::default().max_cost_per_run(None);
     let mut repl = Repl::from_program(&program, &reg, cfg).unwrap();
     let handle = repl.interrupt_handle();
     repl.submit("let n = 1").unwrap();

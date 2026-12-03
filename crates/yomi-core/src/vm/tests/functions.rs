@@ -49,6 +49,7 @@ fn one(fns: &str, body: &str) -> String {
 mod cross_module;
 mod execution;
 mod lambda;
+mod last_use;
 mod limits;
 mod save_load;
 mod syntax_types;

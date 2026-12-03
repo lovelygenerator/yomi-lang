@@ -4,3 +4,5 @@ cachegrind.out.*
 callgrind.out.*
 /crates/yomi-bevy/target
 /crates/yomi-bevy/Cargo.lock
+/crates/yomi-sketch-bevy/target
+/crates/yomi-sketch-bevy/Cargo.lock

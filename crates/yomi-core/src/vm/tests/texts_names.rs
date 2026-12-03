@@ -215,7 +215,9 @@ fn table_check_and_template_include_identity_name_and_prompt_keys() {
             "identity:main.案内人",
             "identity:main.村長",
             "main.start#a",
+            "main.start@32692a0b20919fe5",
             "main.start#ask",
+            "main.start@43eabaefe7bef264",
             "main.start#ask2",
         ]
     );
@@ -252,6 +254,8 @@ fn table_check_returns_missing_extra_and_bad_indices_for_identity_and_prompts() 
             ("identity:main.案内人".to_string(), "bad_number"),
             ("identity:main.村長".to_string(), "missing"),
             ("main.start#a".to_string(), "missing"),
+            ("main.start@32692a0b20919fe5".to_string(), "missing"),
+            ("main.start@43eabaefe7bef264".to_string(), "missing"),
             ("main.start#ask2".to_string(), "bad_number"),
             ("identity:main.門番".to_string(), "unused"),
         ]

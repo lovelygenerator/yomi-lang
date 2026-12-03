@@ -174,6 +174,983 @@
     },
     {
       "aliases": [],
+      "doc": "shapes を描き、次のフレームまで止まる。戻り値は経過時間（秒）とそのフレームの入力",
+      "kind": "stop",
+      "name": "frame.next",
+      "package": "frame",
+      "params": [
+        {
+          "name": "shapes",
+          "type": "list<gfx.Shape>"
+        }
+      ],
+      "returns": "frame.Tick"
+    },
+    {
+      "aliases": [],
+      "doc": "描く範囲の大きさ（論理ピクセル。1 以上）をホストに伝える",
+      "kind": "stop",
+      "name": "frame.size",
+      "package": "frame",
+      "params": [
+        {
+          "name": "width",
+          "type": "int"
+        },
+        {
+          "name": "height",
+          "type": "int"
+        }
+      ],
+      "returns": null
+    },
+    {
+      "aliases": [],
+      "doc": "円弧（中心・半径・始めと終わりの角度（ラジアン、右から画面で時計回り））",
+      "kind": "query",
+      "name": "gfx.arc",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "center",
+          "type": "gfx.Point"
+        },
+        {
+          "name": "r",
+          "type": "float"
+        },
+        {
+          "name": "start",
+          "type": "float"
+        },
+        {
+          "name": "end",
+          "type": "float"
+        },
+        {
+          "name": "pen",
+          "type": "gfx.Stroke"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "パスの区切り：円弧（中心・半径・始めと終わりの角度。いまの点から弧の始めまでは直線）",
+      "kind": "query",
+      "name": "gfx.arc_to",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "center",
+          "type": "gfx.Point"
+        },
+        {
+          "name": "r",
+          "type": "float"
+        },
+        {
+          "name": "start",
+          "type": "float"
+        },
+        {
+          "name": "end",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Seg"
+    },
+    {
+      "aliases": [],
+      "doc": "3 次のベジェ曲線（始点・制御点 2 つ・終点）",
+      "kind": "query",
+      "name": "gfx.bezier",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "p0",
+          "type": "gfx.Point"
+        },
+        {
+          "name": "c1",
+          "type": "gfx.Point"
+        },
+        {
+          "name": "c2",
+          "type": "gfx.Point"
+        },
+        {
+          "name": "p1",
+          "type": "gfx.Point"
+        },
+        {
+          "name": "pen",
+          "type": "gfx.Stroke"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "円（中心の x, y と半径）",
+      "kind": "query",
+      "name": "gfx.circle",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "name": "r",
+          "type": "float"
+        },
+        {
+          "name": "paint",
+          "type": "gfx.Paint"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "描く範囲の全体を、その色で塗る",
+      "kind": "query",
+      "name": "gfx.clear",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "color",
+          "type": "gfx.Color"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "パスの区切り：輪郭を始めの点へ閉じる",
+      "kind": "query",
+      "name": "gfx.close",
+      "package": "gfx",
+      "params": [],
+      "returns": "gfx.Seg"
+    },
+    {
+      "aliases": [],
+      "doc": "パスの区切り：3 次のベジェ曲線（制御点 2 つ・終点）",
+      "kind": "query",
+      "name": "gfx.cubic_to",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "c1",
+          "type": "gfx.Point"
+        },
+        {
+          "name": "c2",
+          "type": "gfx.Point"
+        },
+        {
+          "name": "p",
+          "type": "gfx.Point"
+        }
+      ],
+      "returns": "gfx.Seg"
+    },
+    {
+      "aliases": [],
+      "doc": "楕円（中心と、横・縦の半径）",
+      "kind": "query",
+      "name": "gfx.ellipse",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "name": "rx",
+          "type": "float"
+        },
+        {
+          "name": "ry",
+          "type": "float"
+        },
+        {
+          "name": "paint",
+          "type": "gfx.Paint"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "塗るだけの Paint（輪郭なし）",
+      "kind": "query",
+      "name": "gfx.fill",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "color",
+          "type": "gfx.Color"
+        }
+      ],
+      "returns": "gfx.Paint"
+    },
+    {
+      "aliases": [],
+      "doc": "塗りと輪郭の Paint",
+      "kind": "query",
+      "name": "gfx.fill_stroke",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "fill",
+          "type": "gfx.Color"
+        },
+        {
+          "name": "pen",
+          "type": "gfx.Stroke"
+        }
+      ],
+      "returns": "gfx.Paint"
+    },
+    {
+      "aliases": [],
+      "doc": "灰色（rgb(v, v, v)）",
+      "kind": "query",
+      "name": "gfx.gray",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "v",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Color"
+    },
+    {
+      "aliases": [],
+      "doc": "図形をまとめ、変換をかける",
+      "kind": "query",
+      "name": "gfx.group",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "shapes",
+          "type": "list<gfx.Shape>"
+        },
+        {
+          "name": "t",
+          "type": "gfx.Transform"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "#RRGGBB または #RRGGBBAA から、色",
+      "kind": "query",
+      "name": "gfx.hex",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "code",
+          "type": "str"
+        }
+      ],
+      "returns": "gfx.Color"
+    },
+    {
+      "aliases": [],
+      "doc": "色相（度）・彩度・明度から、色（不透明度 1.0）",
+      "kind": "query",
+      "name": "gfx.hsv",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "h",
+          "type": "float"
+        },
+        {
+          "name": "s",
+          "type": "float"
+        },
+        {
+          "name": "v",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Color"
+    },
+    {
+      "aliases": [],
+      "doc": "画像（左上を (x, y) に置く。元の大きさ）",
+      "kind": "query",
+      "name": "gfx.image",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "画像（左上を (x, y) に置き、幅と高さを指定する）",
+      "kind": "query",
+      "name": "gfx.image_sized",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "name": "w",
+          "type": "float"
+        },
+        {
+          "name": "h",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "2 つの色の、成分ごとの線形補間（t は 0.0〜1.0）",
+      "kind": "query",
+      "name": "gfx.lerp_color",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "from",
+          "type": "gfx.Color"
+        },
+        {
+          "name": "to",
+          "type": "gfx.Color"
+        },
+        {
+          "name": "t",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Color"
+    },
+    {
+      "aliases": [],
+      "doc": "線（始点・終点）",
+      "kind": "query",
+      "name": "gfx.line",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "x1",
+          "type": "float"
+        },
+        {
+          "name": "y1",
+          "type": "float"
+        },
+        {
+          "name": "x2",
+          "type": "float"
+        },
+        {
+          "name": "y2",
+          "type": "float"
+        },
+        {
+          "name": "pen",
+          "type": "gfx.Stroke"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "パスの区切り：直線",
+      "kind": "query",
+      "name": "gfx.line_to",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "p",
+          "type": "gfx.Point"
+        }
+      ],
+      "returns": "gfx.Seg"
+    },
+    {
+      "aliases": [],
+      "doc": "パスの区切り：新しい輪郭を始める",
+      "kind": "query",
+      "name": "gfx.move_to",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "p",
+          "type": "gfx.Point"
+        }
+      ],
+      "returns": "gfx.Seg"
+    },
+    {
+      "aliases": [],
+      "doc": "パス（塗りの規則は非ゼロ）",
+      "kind": "query",
+      "name": "gfx.path",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "segs",
+          "type": "list<gfx.Seg>"
+        },
+        {
+          "name": "paint",
+          "type": "gfx.Paint"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "塗りの規則を選んだパス",
+      "kind": "query",
+      "name": "gfx.path_with",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "segs",
+          "type": "list<gfx.Seg>"
+        },
+        {
+          "name": "paint",
+          "type": "gfx.Paint"
+        },
+        {
+          "name": "rule",
+          "type": "gfx.FillRule"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "線の描き方（端は切りっぱなし、角は丸）",
+      "kind": "query",
+      "name": "gfx.pen",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "color",
+          "type": "gfx.Color"
+        },
+        {
+          "name": "width",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Stroke"
+    },
+    {
+      "aliases": [],
+      "doc": "多角形（3 点以上。閉じた形）",
+      "kind": "query",
+      "name": "gfx.polygon",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "points",
+          "type": "list<gfx.Point>"
+        },
+        {
+          "name": "paint",
+          "type": "gfx.Paint"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "折れ線（2 点以上）",
+      "kind": "query",
+      "name": "gfx.polyline",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "points",
+          "type": "list<gfx.Point>"
+        },
+        {
+          "name": "pen",
+          "type": "gfx.Stroke"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "点",
+      "kind": "query",
+      "name": "gfx.pt",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Point"
+    },
+    {
+      "aliases": [],
+      "doc": "パスの区切り：2 次のベジェ曲線（制御点・終点）",
+      "kind": "query",
+      "name": "gfx.quad_to",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "c",
+          "type": "gfx.Point"
+        },
+        {
+          "name": "p",
+          "type": "gfx.Point"
+        }
+      ],
+      "returns": "gfx.Seg"
+    },
+    {
+      "aliases": [],
+      "doc": "長方形（左上の x, y と幅・高さ）",
+      "kind": "query",
+      "name": "gfx.rect",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "name": "w",
+          "type": "float"
+        },
+        {
+          "name": "h",
+          "type": "float"
+        },
+        {
+          "name": "paint",
+          "type": "gfx.Paint"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "色（不透明度 1.0。各成分は 0.0〜1.0）",
+      "kind": "query",
+      "name": "gfx.rgb",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "r",
+          "type": "float"
+        },
+        {
+          "name": "g",
+          "type": "float"
+        },
+        {
+          "name": "b",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Color"
+    },
+    {
+      "aliases": [],
+      "doc": "0〜255 の整数から、色（不透明度 1.0）",
+      "kind": "query",
+      "name": "gfx.rgb255",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "r",
+          "type": "int"
+        },
+        {
+          "name": "g",
+          "type": "int"
+        },
+        {
+          "name": "b",
+          "type": "int"
+        }
+      ],
+      "returns": "gfx.Color"
+    },
+    {
+      "aliases": [],
+      "doc": "色（各成分は 0.0〜1.0）",
+      "kind": "query",
+      "name": "gfx.rgba",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "r",
+          "type": "float"
+        },
+        {
+          "name": "g",
+          "type": "float"
+        },
+        {
+          "name": "b",
+          "type": "float"
+        },
+        {
+          "name": "a",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Color"
+    },
+    {
+      "aliases": [],
+      "doc": "0〜255 の整数から、色",
+      "kind": "query",
+      "name": "gfx.rgba255",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "r",
+          "type": "int"
+        },
+        {
+          "name": "g",
+          "type": "int"
+        },
+        {
+          "name": "b",
+          "type": "int"
+        },
+        {
+          "name": "a",
+          "type": "int"
+        }
+      ],
+      "returns": "gfx.Color"
+    },
+    {
+      "aliases": [],
+      "doc": "図形をまとめて原点のまわりに回す（ラジアン、画面で時計回り）",
+      "kind": "query",
+      "name": "gfx.rotate",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "shapes",
+          "type": "list<gfx.Shape>"
+        },
+        {
+          "name": "angle",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "図形をまとめて原点を中心に拡大・縮小する",
+      "kind": "query",
+      "name": "gfx.scale",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "shapes",
+          "type": "list<gfx.Shape>"
+        },
+        {
+          "name": "sx",
+          "type": "float"
+        },
+        {
+          "name": "sy",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "輪郭だけの Paint（塗らない）",
+      "kind": "query",
+      "name": "gfx.stroke",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "pen",
+          "type": "gfx.Stroke"
+        }
+      ],
+      "returns": "gfx.Paint"
+    },
+    {
+      "aliases": [],
+      "doc": "文字（左上を (x, y) に合わせる。size は文字の大きさ）",
+      "kind": "query",
+      "name": "gfx.text",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "s",
+          "type": "str"
+        },
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "name": "size",
+          "type": "float"
+        },
+        {
+          "name": "color",
+          "type": "gfx.Color"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "文字（anchor の位置を (x, y) に合わせる）",
+      "kind": "query",
+      "name": "gfx.text_at",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "s",
+          "type": "str"
+        },
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "name": "size",
+          "type": "float"
+        },
+        {
+          "name": "color",
+          "type": "gfx.Color"
+        },
+        {
+          "name": "anchor",
+          "type": "gfx.Anchor"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "色を、#rrggbbaa（小文字）にする",
+      "kind": "query",
+      "name": "gfx.to_hex",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "color",
+          "type": "gfx.Color"
+        }
+      ],
+      "returns": "str"
+    },
+    {
+      "aliases": [],
+      "doc": "色を、0〜255 の整数 4 つ（赤・緑・青・不透明度）にする",
+      "kind": "query",
+      "name": "gfx.to_rgba255",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "color",
+          "type": "gfx.Color"
+        }
+      ],
+      "returns": "list<int>"
+    },
+    {
+      "aliases": [],
+      "doc": "変換（拡大・縮小、回転（ラジアン、画面で時計回り）、移動の順）",
+      "kind": "query",
+      "name": "gfx.transform",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "name": "rotate",
+          "type": "float"
+        },
+        {
+          "name": "scale_x",
+          "type": "float"
+        },
+        {
+          "name": "scale_y",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Transform"
+    },
+    {
+      "aliases": [],
+      "doc": "図形をまとめて動かす",
+      "kind": "query",
+      "name": "gfx.translate",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "shapes",
+          "type": "list<gfx.Shape>"
+        },
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "不透明度だけを替えた色",
+      "kind": "query",
+      "name": "gfx.with_alpha",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "color",
+          "type": "gfx.Color"
+        },
+        {
+          "name": "a",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Color"
+    },
+    {
+      "aliases": [],
+      "doc": "線の端の形を替える",
+      "kind": "query",
+      "name": "gfx.with_cap",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "pen",
+          "type": "gfx.Stroke"
+        },
+        {
+          "name": "cap",
+          "type": "gfx.Cap"
+        }
+      ],
+      "returns": "gfx.Stroke"
+    },
+    {
+      "aliases": [],
+      "doc": "画像の不透明度を替える（画像でなければ実行時エラー）",
+      "kind": "query",
+      "name": "gfx.with_image_alpha",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "shape",
+          "type": "gfx.Shape"
+        },
+        {
+          "name": "a",
+          "type": "float"
+        }
+      ],
+      "returns": "gfx.Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "線の角の形を替える",
+      "kind": "query",
+      "name": "gfx.with_join",
+      "package": "gfx",
+      "params": [
+        {
+          "name": "pen",
+          "type": "gfx.Stroke"
+        },
+        {
+          "name": "join",
+          "type": "gfx.Join"
+        }
+      ],
+      "returns": "gfx.Stroke"
+    },
+    {
+      "aliases": [],
       "doc": "枠の画像の不透明度（0.0〜1.0）を、seconds 秒かけて変える（枠が空なら実行時エラー）",
       "kind": "effect",
       "name": "image.alpha",
@@ -698,6 +1675,66 @@
     },
     {
       "aliases": [],
+      "doc": "逆余弦（-1 以上 1 以下の外は実行時エラー）",
+      "kind": "query",
+      "name": "math.acos",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "逆正弦（-1 以上 1 以下の外は実行時エラー）",
+      "kind": "query",
+      "name": "math.asin",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "逆正接",
+      "kind": "query",
+      "name": "math.atan",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "点 (x, y) の角度（ラジアン、-π 以上 π 以下）",
+      "kind": "query",
+      "name": "math.atan2",
+      "package": "math",
+      "params": [
+        {
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
       "doc": "小数を切り上げて整数にする",
       "kind": "query",
       "name": "math.ceil",
@@ -756,6 +1793,48 @@
     },
     {
       "aliases": [],
+      "doc": "余弦（ラジアン）",
+      "kind": "query",
+      "name": "math.cos",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "ラジアンを度にする",
+      "kind": "query",
+      "name": "math.degrees",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "e の x 乗（結果が有限でなければ実行時エラー）",
+      "kind": "query",
+      "name": "math.exp",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
       "doc": "小数を切り下げて整数にする",
       "kind": "query",
       "name": "math.floor",
@@ -767,6 +1846,60 @@
         }
       ],
       "returns": "int"
+    },
+    {
+      "aliases": [],
+      "doc": "原点から点 (x, y) までの距離",
+      "kind": "query",
+      "name": "math.hypot",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "a から b への線形補間（t が 0 なら a、1 なら b）",
+      "kind": "query",
+      "name": "math.lerp_f",
+      "package": "math",
+      "params": [
+        {
+          "name": "a",
+          "type": "float"
+        },
+        {
+          "name": "b",
+          "type": "float"
+        },
+        {
+          "name": "t",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "自然対数（0 以下は実行時エラー）",
+      "kind": "query",
+      "name": "math.ln",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
     },
     {
       "aliases": [],
@@ -842,6 +1975,15 @@
     },
     {
       "aliases": [],
+      "doc": "円周率",
+      "kind": "query",
+      "name": "math.pi",
+      "package": "math",
+      "params": [],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
       "doc": "整数のべき乗（exp は 0 以上。あふれたら実行時エラー）",
       "kind": "query",
       "name": "math.pow",
@@ -878,6 +2020,50 @@
     },
     {
       "aliases": [],
+      "doc": "度をラジアンにする",
+      "kind": "query",
+      "name": "math.radians",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "x を、from_lo〜from_hi の範囲から to_lo〜to_hi の範囲へ写す",
+      "kind": "query",
+      "name": "math.remap_f",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "from_lo",
+          "type": "float"
+        },
+        {
+          "name": "from_hi",
+          "type": "float"
+        },
+        {
+          "name": "to_lo",
+          "type": "float"
+        },
+        {
+          "name": "to_hi",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
       "doc": "小数を四捨五入して整数にする（半分は 0 から遠い方へ）",
       "kind": "query",
       "name": "math.round",
@@ -889,6 +2075,57 @@
         }
       ],
       "returns": "int"
+    },
+    {
+      "aliases": [],
+      "doc": "正弦（ラジアン）",
+      "kind": "query",
+      "name": "math.sin",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "平方根（負の数は実行時エラー）",
+      "kind": "query",
+      "name": "math.sqrt",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "正接（ラジアン）",
+      "kind": "query",
+      "name": "math.tan",
+      "package": "math",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "円周率の 2 倍",
+      "kind": "query",
+      "name": "math.tau",
+      "package": "math",
+      "params": [],
+      "returns": "float"
     },
     {
       "aliases": [],
@@ -1386,6 +2623,18 @@
     },
     {
       "depends": [],
+      "name": "frame",
+      "namespace": "sketch",
+      "version": 1
+    },
+    {
+      "depends": [],
+      "name": "gfx",
+      "namespace": "sketch",
+      "version": 1
+    },
+    {
+      "depends": [],
       "name": "image",
       "std": true,
       "version": 2
@@ -1448,6 +2697,544 @@
           "name": "TimedOut"
         }
       ]
+    },
+    {
+      "fields": [
+        {
+          "name": "mouse",
+          "type": "Option<gfx.Point>"
+        },
+        {
+          "name": "mouse_down",
+          "type": "list<str>"
+        },
+        {
+          "name": "mouse_pressed",
+          "type": "list<str>"
+        },
+        {
+          "name": "mouse_released",
+          "type": "list<str>"
+        },
+        {
+          "name": "keys_down",
+          "type": "list<str>"
+        },
+        {
+          "name": "keys_pressed",
+          "type": "list<str>"
+        },
+        {
+          "name": "keys_released",
+          "type": "list<str>"
+        },
+        {
+          "name": "text",
+          "type": "str"
+        },
+        {
+          "name": "wheel",
+          "type": "float"
+        }
+      ],
+      "kind": "struct",
+      "name": "frame.Input"
+    },
+    {
+      "fields": [
+        {
+          "name": "dt",
+          "type": "float"
+        },
+        {
+          "name": "input",
+          "type": "frame.Input"
+        }
+      ],
+      "kind": "struct",
+      "name": "frame.Tick"
+    },
+    {
+      "kind": "enum",
+      "name": "gfx.Anchor",
+      "variants": [
+        {
+          "fields": [],
+          "name": "TopLeft"
+        },
+        {
+          "fields": [],
+          "name": "Top"
+        },
+        {
+          "fields": [],
+          "name": "TopRight"
+        },
+        {
+          "fields": [],
+          "name": "Left"
+        },
+        {
+          "fields": [],
+          "name": "Center"
+        },
+        {
+          "fields": [],
+          "name": "Right"
+        },
+        {
+          "fields": [],
+          "name": "BottomLeft"
+        },
+        {
+          "fields": [],
+          "name": "Bottom"
+        },
+        {
+          "fields": [],
+          "name": "BottomRight"
+        }
+      ]
+    },
+    {
+      "kind": "enum",
+      "name": "gfx.Cap",
+      "variants": [
+        {
+          "fields": [],
+          "name": "Butt"
+        },
+        {
+          "fields": [],
+          "name": "Round"
+        },
+        {
+          "fields": [],
+          "name": "Square"
+        }
+      ]
+    },
+    {
+      "fields": [
+        {
+          "name": "r",
+          "type": "float"
+        },
+        {
+          "name": "g",
+          "type": "float"
+        },
+        {
+          "name": "b",
+          "type": "float"
+        },
+        {
+          "name": "a",
+          "type": "float"
+        }
+      ],
+      "kind": "struct",
+      "name": "gfx.Color"
+    },
+    {
+      "kind": "enum",
+      "name": "gfx.FillRule",
+      "variants": [
+        {
+          "fields": [],
+          "name": "NonZero"
+        },
+        {
+          "fields": [],
+          "name": "EvenOdd"
+        }
+      ]
+    },
+    {
+      "kind": "enum",
+      "name": "gfx.Join",
+      "variants": [
+        {
+          "fields": [],
+          "name": "Round"
+        },
+        {
+          "fields": [],
+          "name": "Miter"
+        },
+        {
+          "fields": [],
+          "name": "Bevel"
+        }
+      ]
+    },
+    {
+      "fields": [
+        {
+          "name": "fill",
+          "type": "Option<gfx.Color>"
+        },
+        {
+          "name": "stroke",
+          "type": "Option<gfx.Stroke>"
+        }
+      ],
+      "kind": "struct",
+      "name": "gfx.Paint"
+    },
+    {
+      "fields": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        }
+      ],
+      "kind": "struct",
+      "name": "gfx.Point"
+    },
+    {
+      "kind": "enum",
+      "name": "gfx.Seg",
+      "variants": [
+        {
+          "fields": [
+            {
+              "type": "gfx.Point"
+            }
+          ],
+          "name": "MoveTo"
+        },
+        {
+          "fields": [
+            {
+              "type": "gfx.Point"
+            }
+          ],
+          "name": "LineTo"
+        },
+        {
+          "fields": [
+            {
+              "type": "gfx.Point"
+            },
+            {
+              "type": "gfx.Point"
+            }
+          ],
+          "name": "QuadTo"
+        },
+        {
+          "fields": [
+            {
+              "type": "gfx.Point"
+            },
+            {
+              "type": "gfx.Point"
+            },
+            {
+              "type": "gfx.Point"
+            }
+          ],
+          "name": "CubicTo"
+        },
+        {
+          "fields": [
+            {
+              "type": "gfx.Point"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            }
+          ],
+          "name": "ArcTo"
+        },
+        {
+          "fields": [],
+          "name": "Close"
+        }
+      ]
+    },
+    {
+      "kind": "enum",
+      "name": "gfx.Shape",
+      "variants": [
+        {
+          "fields": [
+            {
+              "type": "gfx.Color"
+            }
+          ],
+          "name": "Clear"
+        },
+        {
+          "fields": [
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "gfx.Paint"
+            }
+          ],
+          "name": "Circle"
+        },
+        {
+          "fields": [
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "gfx.Paint"
+            }
+          ],
+          "name": "Rect"
+        },
+        {
+          "fields": [
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "gfx.Stroke"
+            }
+          ],
+          "name": "Line"
+        },
+        {
+          "fields": [
+            {
+              "type": "str"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "gfx.Color"
+            },
+            {
+              "type": "gfx.Anchor"
+            }
+          ],
+          "name": "Text"
+        },
+        {
+          "fields": [
+            {
+              "type": "str"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "Option<float>"
+            },
+            {
+              "type": "Option<float>"
+            },
+            {
+              "type": "float"
+            }
+          ],
+          "name": "Image"
+        },
+        {
+          "fields": [
+            {
+              "type": "list<gfx.Shape>"
+            },
+            {
+              "type": "gfx.Transform"
+            }
+          ],
+          "name": "Group"
+        },
+        {
+          "fields": [
+            {
+              "type": "list<gfx.Point>"
+            },
+            {
+              "type": "gfx.Paint"
+            }
+          ],
+          "name": "Polygon"
+        },
+        {
+          "fields": [
+            {
+              "type": "list<gfx.Point>"
+            },
+            {
+              "type": "gfx.Stroke"
+            }
+          ],
+          "name": "Polyline"
+        },
+        {
+          "fields": [
+            {
+              "type": "gfx.Point"
+            },
+            {
+              "type": "gfx.Point"
+            },
+            {
+              "type": "gfx.Point"
+            },
+            {
+              "type": "gfx.Point"
+            },
+            {
+              "type": "gfx.Stroke"
+            }
+          ],
+          "name": "Bezier"
+        },
+        {
+          "fields": [
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "gfx.Paint"
+            }
+          ],
+          "name": "Ellipse"
+        },
+        {
+          "fields": [
+            {
+              "type": "gfx.Point"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "float"
+            },
+            {
+              "type": "gfx.Stroke"
+            }
+          ],
+          "name": "Arc"
+        },
+        {
+          "fields": [
+            {
+              "type": "list<gfx.Seg>"
+            },
+            {
+              "type": "gfx.Paint"
+            },
+            {
+              "type": "gfx.FillRule"
+            }
+          ],
+          "name": "Path"
+        }
+      ]
+    },
+    {
+      "fields": [
+        {
+          "name": "color",
+          "type": "gfx.Color"
+        },
+        {
+          "name": "width",
+          "type": "float"
+        },
+        {
+          "name": "cap",
+          "type": "gfx.Cap"
+        },
+        {
+          "name": "join",
+          "type": "gfx.Join"
+        }
+      ],
+      "kind": "struct",
+      "name": "gfx.Stroke"
+    },
+    {
+      "fields": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "name": "rotate",
+          "type": "float"
+        },
+        {
+          "name": "scale_x",
+          "type": "float"
+        },
+        {
+          "name": "scale_y",
+          "type": "float"
+        }
+      ],
+      "kind": "struct",
+      "name": "gfx.Transform"
     }
   ],
   "variables": [],

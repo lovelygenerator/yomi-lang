@@ -216,7 +216,7 @@ fn breakable_lines_are_the_lines_with_instructions() {
 }
 
 #[test]
-fn the_step_limit_still_applies_in_a_debug_run() {
+fn the_cost_limit_still_applies_in_a_debug_run() {
     let reg = registry();
     let p = compile(
         "label start {\n    while true {\n        let x = 1\n    }\n}\n",
@@ -224,10 +224,10 @@ fn the_step_limit_still_applies_in_a_debug_run() {
         &reg,
     )
     .unwrap();
-    let mut vm = Vm::new(&p, &reg, VmConfig::default().max_steps_per_run(Some(1000))).unwrap();
+    let mut vm = Vm::new(&p, &reg, VmConfig::default().max_cost_per_run(Some(1000))).unwrap();
     let mut dbg = Debugger::new();
     let err = vm.run_debug(&mut dbg).unwrap_err();
-    assert_eq!(err.kind.code(), "step_limit_exceeded");
+    assert_eq!(err.kind.code(), "cost_limit_exceeded");
 }
 
 #[test]
@@ -257,4 +257,163 @@ fn restore_forgets_the_last_line() {
         DebugYield::Stop(Yield::Stop { .. })
     ));
     assert_eq!(seen.lock().unwrap().first(), Some(&9));
+}
+
+#[test]
+fn a_local_variable_can_be_written_while_paused_and_the_script_uses_it() {
+    let reg = registry();
+    let p = program(&reg);
+    let mut vm = Vm::new(&p, &reg, VmConfig::default()).unwrap();
+    let mut dbg = Debugger::new();
+    dbg.set_breakpoints("main", &[2]);
+    assert_eq!(say(&mut vm, &mut dbg), DebugYield::Paused);
+    vm.set_frame_variable(0, "x", Value::Int(10)).unwrap();
+    assert_eq!(vm.frame_variables(0).unwrap()[0].value, Value::Int(10));
+    // A write to a frame further out
+    vm.set_frame_variable(1, "a", Value::Int(5)).unwrap();
+    assert_eq!(
+        vm.frame_variables(1)
+            .unwrap()
+            .iter()
+            .find(|v| v.name == "a")
+            .unwrap()
+            .value,
+        Value::Int(5)
+    );
+    assert!(matches!(
+        say(&mut vm, &mut dbg),
+        DebugYield::Stop(Yield::Stop { .. })
+    ));
+    let vars = vm.frame_variables(0).unwrap();
+    let get = |n: &str| vars.iter().find(|v| v.name == n).unwrap().value.clone();
+    assert_eq!(get("a"), Value::Int(20));
+    assert_eq!(get("b"), Value::Int(21));
+}
+
+#[test]
+fn writing_a_variable_checks_the_state_the_name_and_the_type() {
+    let reg = registry();
+    let p = program(&reg);
+    let mut vm = Vm::new(&p, &reg, VmConfig::default()).unwrap();
+    // Not paused yet
+    assert!(vm.set_frame_variable(0, "x", Value::Int(1)).is_err());
+    let mut dbg = Debugger::new();
+    dbg.set_breakpoints("main", &[2]);
+    assert_eq!(say(&mut vm, &mut dbg), DebugYield::Paused);
+    assert!(vm.set_frame_variable(0, "nope", Value::Int(1)).is_err());
+    assert!(vm.set_frame_variable(9, "x", Value::Int(1)).is_err());
+    assert!(vm.set_frame_variable(0, "x", Value::Bool(true)).is_err());
+    assert!(
+        vm.set_frame_variable(0, "x", Value::Float(f64::NAN))
+            .is_err()
+    );
+    // Nothing changed
+    assert_eq!(vm.frame_variables(0).unwrap()[0].value, Value::Int(3));
+}
+
+#[test]
+fn an_expression_is_evaluated_in_the_environment_of_a_frame_without_changing_the_vm() {
+    use yomi_core::EvalError;
+    let reg = registry();
+    let p = program(&reg);
+    let mut vm = Vm::new(&p, &reg, VmConfig::default()).unwrap();
+    // Not stopped yet
+    assert!(matches!(vm.evaluate(0, "1"), Err(EvalError::Misuse(_))));
+    let mut dbg = Debugger::new();
+    dbg.set_breakpoints("main", &[2]);
+    assert_eq!(say(&mut vm, &mut dbg), DebugYield::Paused);
+    let x = vm.frame_variables(0).unwrap()[0].value.clone();
+    let Value::Int(x) = x else { panic!("int") };
+    assert_eq!(vm.evaluate(0, "x + 1").unwrap().value, Value::Int(x + 1));
+    assert!(vm.evaluate(0, "[x, x + 1]").is_ok());
+    // Another frame
+    assert!(vm.evaluate(1, "a").is_ok());
+    assert!(matches!(vm.evaluate(99, "1"), Err(EvalError::Misuse(_))));
+    assert!(matches!(vm.evaluate(0, "nope"), Err(EvalError::Invalid(_))));
+    assert!(matches!(
+        vm.evaluate(0, "let q = 1"),
+        Err(EvalError::NotExpression)
+    ));
+    // The VM is unchanged and goes on as before
+    assert_eq!(vm.frame_variables(0).unwrap()[0].value, Value::Int(x));
+    assert!(matches!(
+        say(&mut vm, &mut dbg),
+        DebugYield::Stop(Yield::Stop { .. })
+    ));
+}
+
+#[test]
+fn a_cached_expression_gives_the_same_value_and_follows_the_variables() {
+    use yomi_core::EvalCache;
+    let reg = registry();
+    let p = program(&reg);
+    let mut vm = Vm::new(&p, &reg, VmConfig::default()).unwrap();
+    let mut dbg = Debugger::new();
+    dbg.set_breakpoints("main", &[2]);
+    assert_eq!(say(&mut vm, &mut dbg), DebugYield::Paused);
+    let mut cache = EvalCache::new();
+    let first = vm.evaluate_cached(&mut cache, 0, "x * 10").unwrap();
+    let again = vm.evaluate_cached(&mut cache, 0, "x * 10").unwrap();
+    assert_eq!(first, again);
+    // A changed variable gives a new value from the same compiled expression
+    vm.set_frame_variable(0, "x", Value::Int(7)).unwrap();
+    assert_eq!(
+        vm.evaluate_cached(&mut cache, 0, "x * 10").unwrap().value,
+        Value::Int(70)
+    );
+    // The same text in another frame is another expression
+    assert!(vm.evaluate_cached(&mut cache, 1, "x * 10").is_err());
+    assert!(vm.evaluate_cached(&mut cache, 1, "a * 10").is_ok());
+    // The uncached evaluation agrees
+    assert_eq!(vm.evaluate(0, "x * 10").unwrap().value, Value::Int(70));
+}
+
+const FAILING: &str = "fn share(total: int, people: int) -> int {
+    let each = total / people
+    return each
+}
+label start {
+    let gold = 120
+    最初の行 #first
+    let n = share(gold, 0)
+    届かない行
+}
+";
+
+#[test]
+fn after_a_runtime_error_the_place_of_the_error_can_be_inspected_but_not_changed() {
+    let reg = registry();
+    let options = yomi_core::CompileOptions::default().keep_variables(true);
+    let (p, _) =
+        yomi_core::compile_modules_with_options(&[("main", FAILING)], &reg, &options).unwrap();
+    let mut vm = Vm::new(&p, &reg, VmConfig::default()).unwrap();
+    assert!(matches!(vm.run().unwrap(), Yield::Stop { .. }));
+    let snap = vm.snapshot().unwrap();
+    resume(&mut vm);
+    let mut dbg = Debugger::new();
+    let e = vm.run_debug(&mut dbg).unwrap_err();
+    assert_eq!(e.kind.code(), "division_by_zero");
+
+    let stack = vm.call_stack().unwrap();
+    let places: Vec<(String, u32)> = stack.iter().map(|f| (f.name.clone(), f.line)).collect();
+    assert_eq!(places, [("share".to_string(), 2), ("start".to_string(), 8)]);
+    let names: Vec<String> = vm
+        .frame_variables(0)
+        .unwrap()
+        .into_iter()
+        .map(|v| format!("{}={}", v.name, v.value.to_repl_text()))
+        .collect();
+    assert!(names.contains(&"total=120".to_string()), "{names:?}");
+    assert!(names.contains(&"people=0".to_string()), "{names:?}");
+    assert_eq!(vm.evaluate(1, "gold + 1").unwrap().value, Value::Int(121));
+
+    let poisoned = |e: yomi_core::VmError| e.kind.code() == "poisoned";
+    assert!(poisoned(
+        vm.set_frame_variable(0, "people", Value::Int(1))
+            .unwrap_err()
+    ));
+    assert!(poisoned(vm.run().unwrap_err()));
+
+    vm.restore(&snap).unwrap();
+    assert!(vm.is_stopped());
 }

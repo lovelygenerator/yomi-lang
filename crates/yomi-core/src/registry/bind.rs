@@ -10,6 +10,7 @@ impl Registry {
     /// - Quote line: `(identity: Option<Identity>, text: str)`, no return value.
     /// - Choice: `(options: list<str>, ids: list<Option<str>>)`, returns `int` (the chosen number).
     pub fn bind(&mut self, sugar: Sugar, command: &str) -> Result<(), RegistryError> {
+        self.touch();
         let id = self
             .command_id(command)
             .ok_or_else(|| RegistryError::UnknownCommand(command.to_string()))?;
@@ -27,6 +28,7 @@ impl Registry {
 
     /// Ignores a sugar (syntax and types are checked, but no code is made and it is not a stop point).
     pub fn ignore(&mut self, sugar: Sugar) -> Result<(), RegistryError> {
+        self.touch();
         if self.slot(sugar).is_some() {
             return Err(RegistryError::AlreadyBound(sugar));
         }
@@ -41,6 +43,12 @@ impl Registry {
             Sugar::Quote => self.quote,
             Sugar::Choice => self.choice,
         }
+    }
+
+    /// Removes the binding (or ignoring) of sugar `sugar`.
+    pub(crate) fn unbind(&mut self, sugar: Sugar) {
+        self.touch();
+        *self.slot_mut(sugar) = None;
     }
 
     /// Returns what sugar `sugar` is bound to, in a mutable form.

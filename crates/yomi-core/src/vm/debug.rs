@@ -78,6 +78,9 @@ pub(super) struct DbgKey {
     line: u32,
 }
 
+/// The module of a frame and its local variables (name, type, value).
+type FrameEnv = (String, Vec<(String, crate::value::Ty, crate::value::Value)>);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Unit {
     Label(usize),
@@ -125,7 +128,7 @@ impl<'a> Vm<'a> {
         self.state = State::Ready;
         let program_ref = self.program.clone();
         let program: &Program = &program_ref;
-        let limit = self.cfg.max_steps_per_run;
+        let limit = self.cfg.max_cost_per_run;
         let mut executed: u64 = 0;
         self.dbg_single = true;
         let result = self.debug_loop(program, hook, limit, &mut executed);
@@ -176,18 +179,18 @@ impl<'a> Vm<'a> {
             }
             *executed += 1;
             if limit.is_some_and(|m| *executed > m) {
-                return Err(self.err(VmErrorKind::StepLimitExceeded));
+                return Err(self.err(VmErrorKind::CostLimitExceeded));
             }
             match self.exec(None)? {
                 Inner::Yield(y) => return Ok(DebugYield::Stop(y)),
                 Inner::Stepped => {}
-                Inner::Reached => unreachable!("終点を指定していない"),
+                Inner::Reached | Inner::SyncDone => unreachable!("終点を指定していない"),
             }
         }
     }
 
-    /// The call stack, from the innermost frame (index 0, the code running now) to the outermost. Available while paused or
-    /// at a stop point.
+    /// The call stack, from the innermost frame (index 0, the code running now) to the outermost. Available while paused, at
+    /// a stop point, and after a runtime error (frame 0 is then at the line where the error happened).
     pub fn call_stack(&self) -> Result<Vec<FrameInfo>, VmError> {
         Ok(self
             .frame_list()?
@@ -204,8 +207,8 @@ impl<'a> Vm<'a> {
             .collect())
     }
 
-    /// The local variables (parameters included) of frame `frame` of [`Vm::call_stack`]. Available while paused or at a stop
-    /// point. An index out of range gives an empty list.
+    /// The local variables (parameters included) of frame `frame` of [`Vm::call_stack`]. Available while paused, at a stop
+    /// point, and after a runtime error. An index out of range gives an empty list.
     pub fn frame_variables(&self, frame: usize) -> Result<Vec<Variable>, VmError> {
         let frames = self.frame_list()?;
         let Some(f) = frames.get(frame) else {
@@ -229,6 +232,124 @@ impl<'a> Vm<'a> {
             .collect())
     }
 
+    /// Writes the local variable `name` (a parameter too) of frame `frame` of [`Vm::call_stack`]. Available while paused or at a
+    /// stop point. `NotStopped` otherwise, `UnknownVariable` for a name that is not there (or is not shown by
+    /// [`Vm::frame_variables`]), `BadInput` for a value of another type. In every error the VM is unchanged.
+    pub fn set_frame_variable(
+        &mut self,
+        frame: usize,
+        name: &str,
+        value: crate::value::Value,
+    ) -> Result<(), VmError> {
+        self.check_writable()?;
+        let unknown = |vm: &Self| vm.misuse(VmErrorKind::UnknownVariable(name.to_string()));
+        if !value.depth_within(crate::value::MAX_VALUE_DEPTH) {
+            return Err(self.misuse(VmErrorKind::too_deep()));
+        }
+        let Some(value) = value.normalized() else {
+            return Err(self.misuse(VmErrorKind::NonFiniteFloat));
+        };
+        let top = self.dbg_unit();
+        let (unit, locals): (Unit, &mut Vec<crate::value::Value>) = if frame == 0 {
+            (top, &mut self.locals)
+        } else {
+            let nf = self.fn_frames.len();
+            let i = frame - 1;
+            if i < nf {
+                let fr = &mut self.fn_frames[nf - 1 - i];
+                let unit = match fr.caller {
+                    Some(f) => Unit::Fn(f),
+                    None => Unit::Label(self.label),
+                };
+                (unit, &mut fr.locals)
+            } else if i - nf < self.frames.len() {
+                let n = self.frames.len();
+                let f = &mut self.frames[n - 1 - (i - nf)];
+                (Unit::Label(f.label), &mut f.locals)
+            } else {
+                return Err(unknown(self));
+            }
+        };
+        let infos = match unit {
+            Unit::Label(l) => &self.program.labels[l].locals,
+            Unit::Fn(f) => &self.program.fns[f].locals,
+        };
+        let Some((index, info)) = infos
+            .iter()
+            .enumerate()
+            .find(|(_, l)| l.name == name && !l.name.starts_with('$') && !l.ty.contains_fn())
+        else {
+            return Err(unknown(self));
+        };
+        if !self.program.fits(&value, &info.ty) {
+            let expected = info.ty.clone();
+            return Err(self.misuse(VmErrorKind::BadInput {
+                found: Box::new(value.ty()),
+                expected: Box::new(expected),
+            }));
+        }
+        locals[index] = value;
+        Ok(())
+    }
+
+    /// Writes the module variable `name` of `module` (a `persistent var` too). Available while paused or at a stop point.
+    /// The errors are those of [`Vm::set_frame_variable`].
+    pub fn set_module_variable(
+        &mut self,
+        module: &str,
+        name: &str,
+        value: crate::value::Value,
+    ) -> Result<(), VmError> {
+        self.check_writable()?;
+        if !value.depth_within(crate::value::MAX_VALUE_DEPTH) {
+            return Err(self.misuse(VmErrorKind::too_deep()));
+        }
+        let Some(value) = value.normalized() else {
+            return Err(self.misuse(VmErrorKind::NonFiniteFloat));
+        };
+        let Some(index) = self
+            .program
+            .globals
+            .iter()
+            .position(|g| g.name == name && self.program.modules[g.module as usize] == module)
+        else {
+            return Err(self.misuse(VmErrorKind::UnknownVariable(name.to_string())));
+        };
+        let expected = self.program.globals[index].ty.clone();
+        if !self.program.fits(&value, &expected) {
+            return Err(self.misuse(VmErrorKind::BadInput {
+                found: Box::new(value.ty()),
+                expected: Box::new(expected),
+            }));
+        }
+        self.globals[index] = value;
+        Ok(())
+    }
+
+    /// The module of frame `frame` and its local variables with their types (the REPL variables of an expression).
+    pub(crate) fn frame_env(&self, frame: usize) -> Result<FrameEnv, VmError> {
+        let frames = self.frame_list()?;
+        let Some(f) = frames.get(frame) else {
+            return Err(self.misuse(VmErrorKind::UnknownVariable(format!("frame {frame}"))));
+        };
+        let infos = match f.unit {
+            Unit::Label(l) => &self.program.labels[l].locals,
+            Unit::Fn(i) => &self.program.fns[i].locals,
+        };
+        let mut locals: Vec<(String, crate::value::Ty, crate::value::Value)> = Vec::new();
+        for (l, v) in infos.iter().zip(f.locals) {
+            if l.name.starts_with('$') || l.ty.contains_fn() {
+                continue;
+            }
+            let entry = (l.name.clone(), l.ty.clone(), v.clone());
+            match locals.iter_mut().find(|(n, _, _)| *n == l.name) {
+                Some(slot) => *slot = entry,
+                None => locals.push(entry),
+            }
+        }
+        Ok((self.unit_names(f.unit).0, locals))
+    }
+
     fn unit_names(&self, unit: Unit) -> (String, String, UnitKind) {
         match unit {
             Unit::Label(l) => {
@@ -250,10 +371,20 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// Variables can be written while paused or at a stop point; not after a runtime error (the VM cannot go on).
+    fn check_writable(&self) -> Result<(), VmError> {
+        match self.state {
+            State::Paused | State::Stopped { .. } => Ok(()),
+            State::Poisoned => Err(self.misuse(VmErrorKind::Poisoned)),
+            _ => Err(self.misuse(VmErrorKind::NotStopped)),
+        }
+    }
+
     fn frame_list(&self) -> Result<Vec<RawFrame<'_>>, VmError> {
         let current_line = match self.state {
             State::Paused => Some(self.pc),
-            State::Stopped { .. } => self.pc.checked_sub(1),
+            // After a runtime error `pc` is past the instruction that failed (as for the error's own line)
+            State::Stopped { .. } | State::Poisoned => Some(self.pc.saturating_sub(1)),
             _ => None,
         };
         let Some(at) = current_line else {

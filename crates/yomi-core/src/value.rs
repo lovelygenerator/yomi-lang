@@ -37,29 +37,110 @@ pub enum Ty {
     Map(Box<Ty>, Box<Ty>),
     /// `Option<T>`.
     Option(Box<Ty>),
-    /// A `struct` declared by users. The name is `module.TypeName` (the declaration is a [`TypeDecl`]).
-    Struct(String),
-    /// An `enum` declared by users. The name is `module.TypeName` (the declaration is a [`TypeDecl`]).
-    Enum(String),
+    /// `Result<T, E>`.
+    Result(Box<Ty>, Box<Ty>),
+    /// A `struct` declared by users. The name is `module.TypeName` (the declaration is a [`TypeDecl`]), followed by the
+    /// type arguments (empty if the declaration has no type parameters).
+    Struct(String, Vec<Ty>),
+    /// An `enum` declared by users. The name is `module.TypeName` (the declaration is a [`TypeDecl`]), followed by the
+    /// type arguments (empty if the declaration has no type parameters).
+    Enum(String, Vec<Ty>),
     /// A function type `fn(parameter types, ...) -> return type`. Cannot be put into saves.
     Fn(Vec<Ty>, Box<Ty>),
+    /// A value of any type that implements the trait (`dyn Describe`). The name is `module.Trait`. Only scripts use it (the
+    /// host does not register it).
+    Dyn(String),
+    /// A type parameter (`T` in `fn first<T>(xs: list<T>)` and `struct Pair<A, B>`). Appears while scripts are checked,
+    /// and in the fields and variants of a [`TypeDecl`] with type parameters.
+    Param(String),
 }
 
-/// The maximum nesting depth of types (the depth following `list`, `Option`, `struct` fields and `enum` arguments).
-/// Recursive types are not allowed, so the nesting depth of values does not exceed this either (a limit so that the
-/// recursion of drop, cloning and serialization does not overflow even a 1 MiB stack).
+/// The maximum nesting depth of types (the depth following `list`, `Option`, `struct` fields and `enum` arguments; a
+/// recursive part counts once).
 pub const MAX_TYPE_DEPTH: u32 = 32;
 
-/// The maximum nesting depth when reading saved values (so that broken saves do not exhaust the stack).
-pub(crate) const MAX_VALUE_DEPTH: u32 = 64;
+/// The maximum nesting depth of values (a scalar is 1; a `list`, `map`, `Option`, `struct`, `enum` or function value is 1 +
+/// the deepest value inside). The VM never holds a deeper value, so the recursion of drop, comparison and serialization
+/// stays within the stack. Saved values deeper than this are treated as broken.
+pub const MAX_VALUE_DEPTH: u32 = 64;
 
 /// The declaration of a type declared by users.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeDecl {
     /// `module.TypeName`.
     pub name: String,
+    /// The type parameters (`A` and `B` in `struct Pair<A, B>`). Their uses in `kind` are [`Ty::Param`]. Types registered by
+    /// the host have none.
+    pub params: Vec<TypeParam>,
     /// Contents.
     pub kind: TypeKind,
+}
+
+/// A type parameter of a declaration, with its constraints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeParam {
+    /// The name (`T`).
+    pub name: String,
+    /// The constraints (`T: Ord + Key`), in the order written.
+    pub constraints: Vec<Constraint>,
+}
+
+/// A constraint on a type parameter.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Constraint {
+    /// Can be compared with `==` and `!=` (types without function types).
+    Eq,
+    /// Can be a sort key (`int`, `float`, `str`, `bool`). Includes [`Constraint::Eq`].
+    Ord,
+    /// Can be a key of a `map`. Includes [`Constraint::Eq`].
+    Key,
+    /// Implements the trait declared by a script (`module.Trait`).
+    Trait(String),
+}
+
+impl Constraint {
+    /// The name in scripts (`Eq`, `Ord`, `Key`, or `module.Trait`).
+    pub fn name(&self) -> &str {
+        match self {
+            Constraint::Eq => "Eq",
+            Constraint::Ord => "Ord",
+            Constraint::Key => "Key",
+            Constraint::Trait(name) => name,
+        }
+    }
+
+    /// The constraint written as `name` in scripts.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Eq" => Some(Constraint::Eq),
+            "Ord" => Some(Constraint::Ord),
+            "Key" => Some(Constraint::Key),
+            _ => None,
+        }
+    }
+
+    /// Whether a type parameter with this constraint also meets `other`.
+    pub fn implies(&self, other: &Constraint) -> bool {
+        self == other
+            || (*other == Constraint::Eq && matches!(self, Constraint::Ord | Constraint::Key))
+    }
+}
+
+impl TypeParam {
+    /// Whether the parameter meets `c` (through one of its constraints).
+    pub fn meets(&self, c: &Constraint) -> bool {
+        self.constraints.iter().any(|own| own.implies(c))
+    }
+
+    /// The parameter as written in scripts (`T`, `T: Ord + Key`).
+    pub fn text(&self) -> String {
+        if self.constraints.is_empty() {
+            return self.name.clone();
+        }
+        let cs: Vec<&str> = self.constraints.iter().map(|c| c.name()).collect();
+        format!("{}: {}", self.name, cs.join(" + "))
+    }
 }
 
 /// The contents of a type declaration.
@@ -90,6 +171,57 @@ pub struct VariantDecl {
 impl TypeDecl {
     /// A string describing the shape of the declaration (put into saves and compared with the script's declaration on load).
     pub fn signature(&self) -> String {
+        let shape = self.shape();
+        if self.params.is_empty() {
+            return shape;
+        }
+        let ps: Vec<String> = self.params.iter().map(TypeParam::text).collect();
+        let (kw, rest) = shape.split_once(' ').unwrap_or((&shape, ""));
+        format!("{kw}<{}> {rest}", ps.join(", "))
+    }
+
+    /// The contents with the type parameters replaced by `args` (the contents as they are when the counts differ).
+    pub fn kind_with(&self, args: &[Ty]) -> std::borrow::Cow<'_, TypeKind> {
+        if self.params.is_empty() || self.params.len() != args.len() {
+            return std::borrow::Cow::Borrowed(&self.kind);
+        }
+        let map: Vec<(&str, &Ty)> = self
+            .params
+            .iter()
+            .map(|p| p.name.as_str())
+            .zip(args)
+            .collect();
+        let put = |t: &Ty| t.put_params(&map);
+        std::borrow::Cow::Owned(match &self.kind {
+            TypeKind::Struct { fields } => TypeKind::Struct {
+                fields: fields.iter().map(|(n, t)| (n.clone(), put(t))).collect(),
+            },
+            TypeKind::Enum { variants } => TypeKind::Enum {
+                variants: variants
+                    .iter()
+                    .map(|v| VariantDecl {
+                        name: v.name.clone(),
+                        args: v.args.iter().map(put).collect(),
+                    })
+                    .collect(),
+            },
+        })
+    }
+
+    /// The type of the declaration with its own type parameters as the arguments (`Tree<T>` for `enum Tree<T>`).
+    pub(crate) fn own_ty(&self) -> Ty {
+        let args = self
+            .params
+            .iter()
+            .map(|p| Ty::Param(p.name.clone()))
+            .collect();
+        match self.kind {
+            TypeKind::Struct { .. } => Ty::Struct(self.name.clone(), args),
+            TypeKind::Enum { .. } => Ty::Enum(self.name.clone(), args),
+        }
+    }
+
+    fn shape(&self) -> String {
         match &self.kind {
             TypeKind::Struct { fields } => {
                 let parts: Vec<String> = fields
@@ -119,7 +251,24 @@ impl TypeDecl {
         }
     }
 
-    /// The names of user-defined types that this declaration uses directly.
+    /// The types whose default values the default value of this type with the arguments `args` needs: the types in the
+    /// fields of a `struct`, or in the arguments of the first variant of an `enum`, outside `list`, `map` and `Option`
+    /// (whose defaults are empty). A type that reaches itself through these cannot have a default value.
+    pub(crate) fn default_deps(&self, args: &[Ty]) -> Vec<Ty> {
+        let mut out = Vec::new();
+        match &*self.kind_with(args) {
+            TypeKind::Struct { fields } => {
+                fields.iter().for_each(|(_, t)| t.collect_direct(&mut out))
+            }
+            TypeKind::Enum { variants } => {
+                if let Some(v) = variants.first() {
+                    v.args.iter().for_each(|t| t.collect_direct(&mut out));
+                }
+            }
+        }
+        out
+    }
+
     pub(crate) fn used_types(&self) -> Vec<&str> {
         let mut out = Vec::new();
         match &self.kind {
@@ -146,7 +295,7 @@ pub(crate) fn short_type_name(name: &str) -> &str {
 }
 
 impl Ty {
-    /// The name of a type in scripts (`int`, `list<str>`, `Option<Identity>`, and so on).
+    /// The name of a type in scripts (`int`, `list<str>`, `Option<Identity>`, `main.Pair<int, str>`, and so on).
     pub fn name(&self) -> String {
         match self {
             Ty::Unit => "()".to_string(),
@@ -158,7 +307,13 @@ impl Ty {
             Ty::List(t) => format!("list<{}>", t.name()),
             Ty::Map(k, v) => format!("map<{}, {}>", k.name(), v.name()),
             Ty::Option(t) => format!("Option<{}>", t.name()),
-            Ty::Struct(n) | Ty::Enum(n) => n.clone(),
+            Ty::Result(t, e) => format!("Result<{}, {}>", t.name(), e.name()),
+            Ty::Struct(n, args) | Ty::Enum(n, args) if !args.is_empty() => {
+                let a: Vec<String> = args.iter().map(Ty::name).collect();
+                format!("{n}<{}>", a.join(", "))
+            }
+            Ty::Struct(n, _) | Ty::Enum(n, _) | Ty::Param(n) => n.clone(),
+            Ty::Dyn(n) => format!("dyn {n}"),
             Ty::Fn(params, ret) => {
                 let ps: Vec<String> = params.iter().map(Ty::name).collect();
                 format!("fn({}) -> {}", ps.join(", "), ret.name())
@@ -166,15 +321,103 @@ impl Ty {
         }
     }
 
-    /// Whether it contains a function type (also looks inside `list`, `map` and `Option`). Function values cannot be put into
-    /// saves, so variables of a type for which this is true cannot be held across stop points. `struct`s and `enum`s cannot
-    /// have function types.
-    pub fn contains_fn(&self) -> bool {
+    /// The types directly inside (type arguments, element, key and value types, parameter and return types).
+    fn inner(&self) -> Vec<&Ty> {
         match self {
-            Ty::Fn(..) => true,
-            Ty::List(t) | Ty::Option(t) => t.contains_fn(),
-            Ty::Map(k, v) => k.contains_fn() || v.contains_fn(),
-            _ => false,
+            Ty::List(t) | Ty::Option(t) => vec![t],
+            Ty::Map(k, v) | Ty::Result(k, v) => vec![k, v],
+            Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().collect(),
+            Ty::Fn(ps, r) => ps.iter().chain(std::iter::once(&**r)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The type with the type parameters in `map` replaced (the others are left as they are).
+    pub(crate) fn put_params(&self, map: &[(&str, &Ty)]) -> Ty {
+        let put = |t: &Ty| t.put_params(map);
+        match self {
+            Ty::Param(n) => map
+                .iter()
+                .find(|(p, _)| p == n)
+                .map_or_else(|| self.clone(), |(_, t)| (*t).clone()),
+            Ty::List(t) => Ty::List(Box::new(put(t))),
+            Ty::Option(t) => Ty::Option(Box::new(put(t))),
+            Ty::Map(k, v) => Ty::Map(Box::new(put(k)), Box::new(put(v))),
+            Ty::Result(k, v) => Ty::Result(Box::new(put(k)), Box::new(put(v))),
+            Ty::Struct(n, a) => Ty::Struct(n.clone(), a.iter().map(put).collect()),
+            Ty::Enum(n, a) => Ty::Enum(n.clone(), a.iter().map(put).collect()),
+            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(put).collect(), Box::new(put(r))),
+            other => other.clone(),
+        }
+    }
+
+    /// The field types of a `struct`, or the argument types of all variants of an `enum`, with the type arguments put in.
+    fn parts_in(&self, types: &[TypeDecl]) -> Vec<Ty> {
+        let (Ty::Struct(n, args) | Ty::Enum(n, args)) = self else {
+            return Vec::new();
+        };
+        match find_type(types, n).map(|d| d.kind_with(args)).as_deref() {
+            Some(TypeKind::Struct { fields }) => fields.iter().map(|(_, t)| t.clone()).collect(),
+            Some(TypeKind::Enum { variants }) => variants
+                .iter()
+                .flat_map(|v| v.args.iter().cloned())
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether it contains a function type (also looks inside `list`, `map`, `Option` and type arguments). Function values
+    /// cannot be put into saves, so variables of a type for which this is true cannot be held across stop points. The
+    /// fields of `struct`s and `enum`s cannot have function types.
+    pub fn contains_fn(&self) -> bool {
+        matches!(self, Ty::Fn(..)) || self.inner().iter().any(|t| t.contains_fn())
+    }
+
+    /// Whether values of the type can nest deeper than any fixed bound: it contains a function type (closures capture values)
+    /// or reaches a recursive type. The compiler checks the depth only where such values are made or put in place.
+    pub(crate) fn may_nest_deeply(&self, types: &[TypeDecl]) -> bool {
+        self.contains_fn()
+            || self.contains_param()
+            || self.reaches_cycle(types, &mut Vec::new(), &mut Vec::new())
+    }
+
+    /// Whether it contains the type parameter `name`.
+    pub(crate) fn mentions_param(&self, name: &str) -> bool {
+        matches!(self, Ty::Param(n) if n == name)
+            || self.inner().iter().any(|t| t.mentions_param(name))
+    }
+
+    /// Whether it contains a type parameter.
+    pub(crate) fn contains_param(&self) -> bool {
+        matches!(self, Ty::Param(_)) || self.inner().iter().any(|t| t.contains_param())
+    }
+
+    fn reaches_cycle(&self, types: &[TypeDecl], path: &mut Vec<Ty>, done: &mut Vec<Ty>) -> bool {
+        if path.len() as u32 > MAX_TYPE_DEPTH {
+            return true;
+        }
+        match self {
+            Ty::Struct(..) | Ty::Enum(..) => {
+                if path.contains(self) {
+                    return true;
+                }
+                if done.contains(self) {
+                    return false;
+                }
+                path.push(self.clone());
+                let found = self
+                    .parts_in(types)
+                    .iter()
+                    .any(|t| t.reaches_cycle(types, path, done));
+                path.pop();
+                done.push(self.clone());
+                found
+            }
+            Ty::Fn(..) => false,
+            _ => self
+                .inner()
+                .iter()
+                .any(|t| t.reaches_cycle(types, path, done)),
         }
     }
 
@@ -193,121 +436,132 @@ impl Ty {
             Ty::List(_) => Value::List(ListData::new()),
             Ty::Map(..) => Value::Map(MapData::new()),
             Ty::Option(_) => Value::Option(None),
+            // Like the first variant of an `enum`
+            Ty::Result(t, _) => Value::Result(Box::new(Ok(t.default_in(types)))),
             // Variables of function types always have an initial value (the default is never used)
-            Ty::Fn(..) => Value::Unit,
-            Ty::Struct(n) | Ty::Enum(n) => match find_type(types, n).map(|d| &d.kind) {
-                Some(TypeKind::Struct { fields }) => Value::Struct(Arc::new(StructValue {
-                    ty: n.clone().into(),
-                    fields: fields
-                        .iter()
-                        .map(|(f, t)| (f.clone(), t.default_in(types)))
-                        .collect::<Vec<_>>(),
-                })),
-                Some(TypeKind::Enum { variants }) => match variants.first() {
-                    Some(v) => Value::Enum(Arc::new(EnumValue {
+            Ty::Fn(..) | Ty::Param(_) | Ty::Dyn(_) => Value::Unit,
+            Ty::Struct(n, args) | Ty::Enum(n, args) => {
+                match find_type(types, n).map(|d| d.kind_with(args)).as_deref() {
+                    Some(TypeKind::Struct { fields }) => Value::Struct(Arc::new(StructValue {
                         ty: n.clone().into(),
-                        variant: v.name.clone().into(),
-                        args: v
-                            .args
+                        fields: fields
                             .iter()
-                            .map(|t| t.default_in(types))
+                            .map(|(f, t)| (f.clone(), t.default_in(types)))
                             .collect::<Vec<_>>(),
                     })),
+                    Some(TypeKind::Enum { variants }) => match variants.first() {
+                        Some(v) => Value::Enum(Arc::new(EnumValue {
+                            ty: n.clone().into(),
+                            variant: v.name.clone().into(),
+                            args: v
+                                .args
+                                .iter()
+                                .map(|t| t.default_in(types))
+                                .collect::<Vec<_>>(),
+                        })),
+                        None => Value::Unit,
+                    },
                     None => Value::Unit,
-                },
-                None => Value::Unit,
-            },
+                }
+            }
         }
     }
 
-    /// The nesting depth (`list<int>` is 2, `int` is 1). For `struct`s and `enum`s, follows the declarations (`types`).
-    /// On meeting a recursive type (rejected by declaration checks), stops and returns the limit ([`MAX_TYPE_DEPTH`] + 1).
+    /// The nesting depth (`list<int>` is 2, `int` is 1). For `struct`s and `enum`s, follows the declarations (`types`). A
+    /// type met again while it is being followed (a recursive type) counts as 1.
     pub fn depth_in(&self, types: &[TypeDecl]) -> u32 {
-        self.depth_rec(types, 0)
+        self.depth_rec(types, 0, &mut Vec::new())
     }
 
-    /// Counts the nesting depth of a type. `from` is the current depth. Stops when the limit is exceeded.
-    fn depth_rec(&self, types: &[TypeDecl], from: u32) -> u32 {
+    /// Counts the nesting depth of a type. `from` is the current depth, `path` the types being followed. Stops when the
+    /// limit is exceeded.
+    fn depth_rec(&self, types: &[TypeDecl], from: u32, path: &mut Vec<Ty>) -> u32 {
         if from > MAX_TYPE_DEPTH {
             return from;
         }
         match self {
-            Ty::List(t) | Ty::Option(t) => 1 + t.depth_rec(types, from + 1),
-            Ty::Map(k, v) => {
-                1 + k
-                    .depth_rec(types, from + 1)
-                    .max(v.depth_rec(types, from + 1))
-            }
-            Ty::Fn(params, ret) => {
-                1 + params
+            Ty::Struct(..) | Ty::Enum(..) => {
+                if path.contains(self) {
+                    return 1;
+                }
+                path.push(self.clone());
+                let inner = self
+                    .parts_in(types)
                     .iter()
-                    .chain(std::iter::once(&**ret))
-                    .map(|t| t.depth_rec(types, from + 1))
+                    .map(|t| t.depth_rec(types, from + 1, path))
+                    .max()
+                    .unwrap_or(0);
+                path.pop();
+                1 + inner
+            }
+            Ty::List(_) | Ty::Option(_) | Ty::Map(..) | Ty::Result(..) | Ty::Fn(..) => {
+                1 + self
+                    .inner()
+                    .iter()
+                    .map(|t| t.depth_rec(types, from + 1, path))
                     .max()
                     .unwrap_or(0)
-            }
-            Ty::Struct(n) | Ty::Enum(n) => {
-                let inner = match find_type(types, n).map(|d| &d.kind) {
-                    Some(TypeKind::Struct { fields }) => fields
-                        .iter()
-                        .map(|(_, t)| t.depth_rec(types, from + 1))
-                        .max()
-                        .unwrap_or(0),
-                    Some(TypeKind::Enum { variants }) => variants
-                        .iter()
-                        .flat_map(|v| &v.args)
-                        .map(|t| t.depth_rec(types, from + 1))
-                        .max()
-                        .unwrap_or(0),
-                    None => 0,
-                };
-                1 + inner
             }
             _ => 1,
         }
     }
 
-    /// Collects the names of user-defined types used by a type.
-    pub(crate) fn collect_user<'a>(&'a self, out: &mut Vec<&'a str>) {
+    /// The user-defined types outside `list`, `map` and `Option` (see [`TypeDecl::default_deps`]).
+    pub(crate) fn collect_direct(&self, out: &mut Vec<Ty>) {
         match self {
-            Ty::List(t) | Ty::Option(t) => t.collect_user(out),
-            Ty::Map(k, v) => {
-                k.collect_user(out);
-                v.collect_user(out);
-            }
-            Ty::Fn(params, ret) => {
-                params.iter().for_each(|t| t.collect_user(out));
-                ret.collect_user(out);
-            }
-            Ty::Struct(n) | Ty::Enum(n) => out.push(n),
+            Ty::Struct(..) | Ty::Enum(..) => out.push(self.clone()),
+            // Its default is `Ok` of the default of `T` (like the first variant of an `enum`)
+            Ty::Result(t, _) => t.collect_direct(out),
             _ => {}
         }
+    }
+
+    /// Collects the names of user-defined types used by a type (also inside type arguments).
+    pub(crate) fn collect_user<'a>(&'a self, out: &mut Vec<&'a str>) {
+        if let Ty::Struct(n, _) | Ty::Enum(n, _) = self {
+            out.push(n);
+        }
+        self.inner().iter().for_each(|t| t.collect_user(out));
+    }
+
+    /// Collects the user-defined types used by a type, with their type arguments (also inside type arguments).
+    pub(crate) fn collect_uses<'a>(&'a self, out: &mut Vec<&'a Ty>) {
+        if let Ty::Struct(..) | Ty::Enum(..) = self {
+            out.push(self);
+        }
+        self.inner().iter().for_each(|t| t.collect_uses(out));
     }
 
     /// Whether the type can be a key of `map<K, V>` (section 3.1 of `spec/language/03-statements.md`). `int`, `str`, `bool`,
     /// `Identity` (`{ id: str, name: str }`), and `struct`s and `enum`s whose fields (arguments) all have key types. `float`,
     /// `list`, `map` and `Option` cannot be keys.
     pub fn is_key_in(&self, types: &[TypeDecl]) -> bool {
-        self.key_rec(types, 0)
+        self.key_rec(types, 0, &mut Vec::new())
     }
 
-    /// Checks whether the type can be a key of a `map`.
-    fn key_rec(&self, types: &[TypeDecl], from: u32) -> bool {
+    /// Checks whether the type can be a key of a `map`. A type met again while it is being checked (a recursive type)
+    /// counts as a key type; the other parts decide.
+    fn key_rec(&self, types: &[TypeDecl], from: u32, path: &mut Vec<Ty>) -> bool {
         if from > MAX_TYPE_DEPTH {
             return false;
         }
         match self {
             Ty::Int | Ty::Str | Ty::Bool | Ty::Identity => true,
-            Ty::Struct(n) | Ty::Enum(n) => match find_type(types, n).map(|d| &d.kind) {
-                Some(TypeKind::Struct { fields }) => {
-                    fields.iter().all(|(_, t)| t.key_rec(types, from + 1))
+            Ty::Struct(n, _) | Ty::Enum(n, _) => {
+                if path.contains(self) {
+                    return true;
                 }
-                Some(TypeKind::Enum { variants }) => variants
+                if find_type(types, n).is_none() {
+                    return false;
+                }
+                path.push(self.clone());
+                let ok = self
+                    .parts_in(types)
                     .iter()
-                    .flat_map(|v| &v.args)
-                    .all(|t| t.key_rec(types, from + 1)),
-                None => false,
-            },
+                    .all(|t| t.key_rec(types, from + 1, path));
+                path.pop();
+                ok
+            }
             _ => false,
         }
     }
@@ -367,6 +621,8 @@ pub enum Value {
     Map(MapData),
     /// `Option<T>` (`None` is `None`).
     Option(Option<Box<Value>>),
+    /// `Result<T, E>` (`Ok` or `Err`; boxed to keep `Value` small).
+    Result(Box<Result<Value, Value>>),
     /// A `struct` value (shared; the contents live behind an `Arc` to keep `Value` small). To modify it, use
     /// `Arc::make_mut`, which copies first if shared.
     Struct(Arc<StructValue>),
@@ -401,6 +657,7 @@ impl std::fmt::Debug for Value {
             Value::List(items) => f.debug_tuple("List").field(items).finish(),
             Value::Map(entries) => f.debug_tuple("Map").field(entries).finish(),
             Value::Option(v) => f.debug_tuple("Option").field(v).finish(),
+            Value::Result(r) => f.debug_tuple("Result").field(r).finish(),
             Value::Struct(st) => f
                 .debug_struct("Struct")
                 .field("ty", &st.ty)
@@ -429,6 +686,7 @@ impl PartialEq for Value {
             (Value::List(a), Value::List(b)) => a == b,
             (Value::Map(a), Value::Map(b)) => a == b,
             (Value::Option(a), Value::Option(b)) => a == b,
+            (Value::Result(a), Value::Result(b)) => a == b,
             (Value::Struct(a), Value::Struct(b)) => a == b,
             (Value::Enum(a), Value::Enum(b)) => a == b,
             // Function values cannot be compared with `==` (rejected by type checking). Only checks whether they are the same value
@@ -480,6 +738,10 @@ impl Value {
                     .collect::<Option<Vec<_>>>()?,
             )),
             Value::Option(Some(v)) => Value::Option(Some(Box::new((*v).normalized()?))),
+            Value::Result(r) => Value::Result(Box::new(match *r {
+                Ok(v) => Ok(v.normalized()?),
+                Err(v) => Err(v.normalized()?),
+            })),
             Value::Struct(st) => {
                 let StructValue { ty, fields } = Arc::unwrap_or_clone(st);
                 Value::Struct(Arc::new(StructValue {
@@ -506,7 +768,8 @@ impl Value {
     }
 
     /// The type of the value (as far as can be known). The element type of an empty `list` and the content type of `None`
-    /// cannot be decided, so they are returned as `()`. Use [`Value::matches`] to check types.
+    /// cannot be decided, so they are returned as `()`, and the type arguments of `struct`s and `enum`s are left empty.
+    /// Use [`Value::matches`] to check types.
     pub fn ty(&self) -> Ty {
         match self {
             Value::Unit => Ty::Unit,
@@ -523,8 +786,13 @@ impl Value {
             Value::Option(inner) => {
                 Ty::Option(Box::new(inner.as_deref().map_or(Ty::Unit, Value::ty)))
             }
-            Value::Struct(st) => Ty::Struct(st.ty.to_string()),
-            Value::Enum(e) => Ty::Enum(e.ty.to_string()),
+            Value::Result(r) => match &**r {
+                Ok(v) => Ty::Result(Box::new(v.ty()), Box::new(Ty::Unit)),
+                Err(v) => Ty::Result(Box::new(Ty::Unit), Box::new(v.ty())),
+            },
+            // The type arguments are not known from the value
+            Value::Struct(st) => Ty::Struct(st.ty.to_string(), Vec::new()),
+            Value::Enum(e) => Ty::Enum(e.ty.to_string(), Vec::new()),
             // Function values do not carry parameter and return types
             Value::Fn(_) => Ty::Fn(Vec::new(), Box::new(Ty::Unit)),
         }
@@ -551,11 +819,26 @@ impl Value {
                 .iter()
                 .all(|(k, v)| k.matches_in(kt, types) && v.matches_in(vt, types)),
             (Value::Option(None), Ty::Option(_)) | (Value::Fn(_), Ty::Fn(..)) => true,
+            // Which kinds implement the trait is known to the program (`Program::fits`)
+            (
+                Value::Int(_)
+                | Value::Float(_)
+                | Value::Bool(_)
+                | Value::Str(_)
+                | Value::Identity(_)
+                | Value::Struct(_)
+                | Value::Enum(_),
+                Ty::Dyn(_),
+            ) => true,
             (Value::Option(Some(v)), Ty::Option(t)) => v.matches_in(t, types),
-            (Value::Struct(st), Ty::Struct(tn)) => {
+            (Value::Result(r), Ty::Result(t, e)) => match &**r {
+                Ok(v) => v.matches_in(t, types),
+                Err(v) => v.matches_in(e, types),
+            },
+            (Value::Struct(st), Ty::Struct(tn, targs)) => {
                 let StructValue { ty: vn, fields } = &**st;
                 **vn == **tn
-                    && match find_type(types, tn).map(|d| &d.kind) {
+                    && match find_type(types, tn).map(|d| d.kind_with(targs)).as_deref() {
                         Some(TypeKind::Struct { fields: decl }) => {
                             decl.len() == fields.len()
                                 && decl.iter().zip(fields.iter()).all(|((dn, dt), (fnm, fv))| {
@@ -566,14 +849,14 @@ impl Value {
                         None => true,
                     }
             }
-            (Value::Enum(e), Ty::Enum(tn)) => {
+            (Value::Enum(e), Ty::Enum(tn, targs)) => {
                 let EnumValue {
                     ty: vn,
                     variant,
                     args,
                 } = &**e;
                 **vn == **tn
-                    && match find_type(types, tn).map(|d| &d.kind) {
+                    && match find_type(types, tn).map(|d| d.kind_with(targs)).as_deref() {
                         Some(TypeKind::Enum { variants }) => variants
                             .iter()
                             .find(|v| *v.name == **variant)
@@ -604,9 +887,34 @@ impl Value {
                     .unwrap_or(0)
             }
             Value::Option(Some(v)) => 1 + v.depth(),
+            Value::Result(r) => 1 + r.as_ref().as_ref().unwrap_or_else(|e| e).depth(),
             Value::Struct(st) => 1 + st.fields.iter().map(|(_, v)| v.depth()).max().unwrap_or(0),
             Value::Enum(e) => 1 + e.args.iter().map(Value::depth).max().unwrap_or(0),
             _ => 1,
+        }
+    }
+
+    /// Whether the nesting depth is at most `limit` ([`MAX_VALUE_DEPTH`]). It looks no deeper than `limit`, so it does not
+    /// exhaust the stack even for a value built deeper by the host.
+    pub fn depth_within(&self, limit: u32) -> bool {
+        let Some(inner) = limit.checked_sub(1) else {
+            return false;
+        };
+        match self {
+            Value::List(items) => items.iter().all(|v| v.depth_within(inner)),
+            Value::Map(m) => m
+                .entries()
+                .all(|(k, v)| k.depth_within(inner) && v.depth_within(inner)),
+            Value::Option(Some(v)) => v.depth_within(inner),
+            Value::Result(r) => r
+                .as_ref()
+                .as_ref()
+                .unwrap_or_else(|e| e)
+                .depth_within(inner),
+            Value::Struct(s) => s.fields.iter().all(|(_, v)| v.depth_within(inner)),
+            Value::Enum(e) => e.args.iter().all(|v| v.depth_within(inner)),
+            Value::Fn(f) => f.captures.iter().all(|v| v.depth_within(inner)),
+            _ => true,
         }
     }
 
@@ -632,6 +940,7 @@ impl Value {
             Value::Map(entries) => 24 + entries.content_bytes(),
             Value::Option(None) => 8,
             Value::Option(Some(v)) => 8 + v.approx_bytes(),
+            Value::Result(r) => 8 + r.as_ref().as_ref().unwrap_or_else(|e| e).approx_bytes(),
             Value::Struct(st) => {
                 24 + st
                     .fields
@@ -687,6 +996,10 @@ impl Value {
             }
             Value::Option(None) => "None".to_string(),
             Value::Option(Some(v)) => format!("Some({})", v.render(repl)),
+            Value::Result(r) => match &**r {
+                Ok(v) => format!("Ok({})", v.render(repl)),
+                Err(v) => format!("Err({})", v.render(repl)),
+            },
             Value::Struct(st) => {
                 let StructValue { ty, fields } = &**st;
                 let parts: Vec<String> = fields
@@ -838,4 +1151,20 @@ mod tests {
         let back: Identity = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(back, id);
     }
+}
+
+thread_local! {
+    /// Elements copied because a shared `list` or `map` was changed (copy on write). The VM takes it after an update to add
+    /// the cost (`spec/host/01-execution.md`, 1.9).
+    static COPIED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Records that `n` elements are copied by copy on write.
+pub(crate) fn note_copy(n: usize) {
+    COPIED.with(|c| c.set(c.get().saturating_add(n as u64)));
+}
+
+/// Takes the number of elements copied since the last call.
+pub(crate) fn take_copied() -> u64 {
+    COPIED.with(|c| c.replace(0))
 }

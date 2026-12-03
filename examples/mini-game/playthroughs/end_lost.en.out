@@ -7,6 +7,10 @@ Guild Clerk"Please write your name on the quest roster."
 [input] Your name?（文字列。6 文字まで。Enter で既定値: ゆうと）
 [input] ゆうと, is that right?（y/n。Enter で「はい」）
 Rion"ゆうと... there. Let's go!"
+Guild Clerk"Here are 3 quests for you. I'll pay the rewards when they're done."
+- 護符を手に入れる
+- 練習場の景品を 2 つ集める
+- 長老に挨拶する
 [audio] bgm = village_evening 音量 1（フェード 1.5 秒）
 [image] hide bg（フェード 0.5 秒）
 [image] show bg = village_square (0, 0)（フェード 1 秒）
@@ -17,6 +21,7 @@ Rion looks a little uneasy. (Trust 0)
 3: "Greet the village elder"
 4: "Fish at the pond"
 5: "Head for the forest"
+6: "Check the quests at the guild"
 [audio] bgm = forest 音量 1（フェード 1 秒）
 Deeper into the forest, the bustle of the village grew faint.
 Rion"Hey, ゆうと. Will you take the next quest with me, too?"
@@ -33,5 +38,6 @@ Later, I found my partner at the hunter's hut, looking utterly worn out.
 [Lost in the Fog]
 -- Ending 01/04 --
 Gold:  1200 (best: 1200)
+Quests done: 0/3 (rewards received: 0)
 Endings seen: 霧の森で
 （おわり）

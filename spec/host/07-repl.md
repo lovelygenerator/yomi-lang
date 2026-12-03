@@ -105,7 +105,7 @@ REPL は、1 つの**入力**を、1 行、または複数行（7.5）で読む�
 | 対話コマンド | `:vars` | 7.6 |
 | 式 | `favor`・`mood_of(favor)` | 値を表示する |
 | 文 | `favor += 1`・`let x = 3`・`for … { }`・`@flow.wait(1.0)` | 実行する。`let` は、変数を表示する |
-| 宣言 | `fn …`・`struct …`・`enum …`・`import …`・`identity …` | REPL の宣言に足す（7.3） |
+| 宣言 | `fn …`・`struct …`・`enum …`・`trait …`・`impl …`・`import …`・`identity …` | REPL の宣言に足す（7.3） |
 | 台本の行 | 素の行・引用行・`choice { }` | 停止点を作り、7.4 の流れで処理する |
 
 ### 7.2.1 判定の規則
@@ -131,7 +131,7 @@ REPL は、1 つの**入力**を、1 行、または複数行（7.5）で読む�
 - 式は、型検査をして（language/06-diagnostics.md の 6.3）、評価し、値を標準出力に 1 行で表示する（7.2.4）。
 - 式の中で呼べるのは、台本の式と同じ（問い合わせ型のコマンド・組み込み関数・`fn`・変数・リテラル。language/03-statements.md の 3.2、3.8）。副作用型・停止型のコマンドを呼ぶときは、文として `@` で書く。値を見たいときは、`let v = @cmd(…)` で受けてから `v` と書く。
 - 値のない式（戻り値のない呼び出し）は、式として書けない（台本と同じ）。
-- 式の評価は、台本の実行と同じに、命令数・値の大きさ・呼び出しの深さの上限を受ける（host/01-execution.md の 1.9）。
+- 式の評価は、台本の実行と同じに、仕事の量・値の大きさ・呼び出しの深さの上限を受ける（host/01-execution.md の 1.9）。
 
 ### 7.2.3 文・宣言
 
@@ -139,8 +139,8 @@ REPL は、1 つの**入力**を、1 行、または複数行（7.5）で読む�
 - `let` は、REPL の変数を宣言し、宣言した変数を `名前 = 値` の形で 1 行、標準出力に表示する（`let bonus = 25` → `bonus = 25`）。値は、7.2.4 の表示形。型注釈は、台本と同じに書ける。
 - 代入・`push` などの更新は、何も表示しない。値を見るときは、変数を式として入力する。
 - `if`・`while`・`for`・`match` の中にある式は、表示しない。表示するのは、入力全体が 1 つの式のときだけである。
-- 宣言は、`fn`・`struct`・`enum`・`import`・`identity`。台本の宣言と同じに書く（language/03-statements.md の 3.5、3.7、language/04-labels-modules.md の 4.2、language/02-lines.md の 2.3）。何も表示しない。`import` は、台本と違い、いつでも書ける（`import_not_first` にならない）。`struct`・`enum`・`fn` は、複数行にまたがってよい（7.5）。
-- 書けないもの：`save var`・`persistent var`・`label`・`jump`・`end`・`return`（`fn` の中の `return` を除く）・`once` つきの選択肢。`repl_not_allowed`（7.7）。
+- 宣言は、`fn`・`struct`・`enum`・`trait`・`impl`・`import`・`identity`。台本の宣言と同じに書く（language/03-statements.md の 3.5、3.7、3.10、language/04-labels-modules.md の 4.2、language/02-lines.md の 2.3）。何も表示しない。`import` は、台本と違い、いつでも書ける（`import_not_first` にならない）。`struct`・`enum`・`fn`・`trait`・`impl` は、複数行にまたがってよい（7.5）。
+- 書けないもの：`save var`・`persistent var`・`const`・`private`・`label`・`jump`・`end`・`return`（`fn` の中の `return` を除く）・`once` つきの選択肢。`repl_not_allowed`（7.7）。
 - 1 行の入力は、1 つの式か、1 つの文（または宣言）である。複数の文は、1 行ずつ別の入力にする。
 
 ### 7.2.4 値の表示形
@@ -174,7 +174,7 @@ REPL の入力は、次の層に対して評価する。
 | 層 | 内容 | REPL からの扱い |
 | --- | --- | --- |
 | ホスト | 登録表のコマンド、ホストが宣言した変数・型、パッケージの状態 | コマンドを呼べる。変数は読み書きできる（`read_only` への代入は、台本と同じにエラー `assign_to_read_only`） |
-| 台本のモジュール | すべてのモジュールの `save var`・`persistent var`・`fn`・`struct`・`enum`・`identity`・ラベル | 読み書きできる（`fn` の中の書き込みの禁止は、台本と同じ） |
+| 台本のモジュール | すべてのモジュールの `save var`・`persistent var`・`const`・`fn`・`struct`・`enum`・`identity`・ラベル | 読み書きできる（`fn` の中の書き込みの禁止は、台本と同じ） |
 | 停止点のローカル変数 | `:repl` では、いまのラベルの引数と `let`。`yomi repl` では、なし | 読み書きできる。`call` で積まれた呼び出し元のラベルのローカル変数は、見えない |
 | REPL | REPL で宣言した `let`・`fn`・型・`import`・`identity`（7.3.3） | 読み書きできる |
 
@@ -189,7 +189,8 @@ REPL の宣言の名前は、台本の宣言と同じ規則で検査する。重
 - `let`：language/03-statements.md の 3.4 の規則に従う。見えている `let`・ローカル変数・モジュール変数と同じ名前はエラー。ラベルの名前と同じでもエラーにしない。モジュールの名前・パッケージの名前と同じ名前もエラー（language/04-labels-modules.md の 4.2）。
   - ただし、REPL で宣言した `let` と同じ名前の `let` は、前の変数を置き換える（型が変わってもよい）。
 - `fn`：language/03-statements.md の 3.5 の規則に従う。ただし、REPL で宣言した `fn` と同じ名前の `fn` は、引数と戻り値の型が同じときに限り、本体を置き換える。型が違うときは、`duplicate_name`。
-- `struct`・`enum`・`identity`：同じ名前の宣言は、`duplicate_name`。置き換えはできない（その型の値が、REPL の変数に残っていることがあるため）。
+- `struct`・`enum`・`identity`・`trait`：同じ名前の宣言は、`duplicate_name`。置き換えはできない（その型の値が、REPL の変数に残っていることがあるため）。
+- `impl`：REPL で書いた `impl` と同じトレイトと型の組の `impl` は、前の `impl` を置き換える（メソッドの形はトレイトで決まるので、型は変わらない）。REPL の `impl` には、書ける場所の規則（language/03-statements.md の 3.10 の `orphan_impl`）を当てはめない（台本のトレイトを台本の型に実装できる）。
 - `import`：すでに `import` した名前を、もう一度書いても、何も起こらない（エラーにしない）。
 - REPL の `fn` の本体からは、台本の `fn` の規則（language/03-statements.md の 3.5）のとおり、モジュール変数とホストの変数は読めるが、REPL の `let` は見えない（REPL の `let` は、REPL の最上位のローカル変数として扱う）。
 - REPL で宣言した型は、モジュール `<repl>` の型として扱う。診断では `<repl>.Prize` の形で示す。
@@ -215,7 +216,7 @@ REPL の実行は、環境の**複製**の上で行う。複製は、`:repl` に
 
 - 副作用型のコマンドは、複製の中のパッケージの状態を変える。問い合わせ型は、複製の状態を読む。停止型のコマンドは、7.4 の流れで止まる。
 - コアは、画面・音・時間・ファイルを持たない（host/01-execution.md の 1.1）。副作用型のコマンドが、外の世界（音を鳴らす、画像を出す）へ反映されるかは、ホストが決める。CLI は、合図（`[audio]`・`[image]`）を、停止点と同じに表示するだけで、反映するものはない。
-- 入力ごとに、命令数の上限（`max_steps_per_run`）を数え直す。終わらないループは、実行時エラー（`step_limit_exceeded`）で止まり、その入力は取り消される（7.7）。値の大きさ・変数の大きさの合計・呼び出しの深さの上限も、台本と同じである（host/01-execution.md の 1.9）。REPL の変数も、変数の大きさの合計に数える。
+- 入力ごとに、仕事の量の上限（`max_cost_per_run`）を数え直す。終わらないループは、実行時エラー（`cost_limit_exceeded`）で止まり、その入力は取り消される（7.7）。値の大きさ・変数の大きさの合計・呼び出しの深さの上限も、台本と同じである（host/01-execution.md の 1.9）。REPL の変数も、変数の大きさの合計に数える。
 
 ### 7.3.6 `:apply`（台本本体への反映）
 
@@ -310,7 +311,7 @@ yomi> favor
 - **停止点での対話コマンド**：REPL の中の停止点では、`:vars`・`:abort`・`:quit`・`:help` を使える（7.6）。`:apply`・`:reset`・`:exit` などは、入力を終えてから（プロンプトで）打つ。
 - **`call`**：`call ラベル(引数)` は、台本のラベルを、一時的に呼ぶ。ラベルの中の素の行・引用行・`choice` は、停止点になり、`jump` は、ラベルの中で台本のとおりに働く。ラベルが `return` かラベルの末尾に着くと、`call` の次へ戻る（その入力の終わり）。ラベルの中で `end` に達すると、`(end)` を表示して、その入力を終える（REPL は続く）。
 - **台本の位置**：REPL の入力は、台本の実行位置にならない。`call` したラベルに入っても、台本の停止点の履歴・`seen`・`visited` は、変わらない（7.3.4）。
-- **差し替え表**：`yomi run` で設定している本文の差し替え表（host/05-texts.md）は、`call` したラベルの中の、安定 ID つきの行に効く。REPL の入力そのものは、安定 ID がないので、差し替えられない。
+- **差し替え表**：`yomi run` で設定している本文の差し替え表（host/05-texts.md）は、`call` したラベルの中の行に効く（安定 ID のない行は、導出キーで引く）。REPL の入力そのものの本文は、表のキーにならないので、差し替えられない。
 - **ホストが作る REPL** は、停止型で止まったとき `Yield::Stop` と同じ形の知らせを受け、ホストが処理して、`Input::Return` で再開する（7.8）。
 
 ## 7.5 複数行入力と継続の判定
@@ -331,10 +332,11 @@ yomi> favor
 - 入力の終わりで、次のいずれかが閉じていない。
   1. `{ }` のブロック。`if`・`else`・`while`・`for`・`match`・`choice`・`fn`・`struct`・`enum` の `{`（診断のコードは `unterminated_block`）。
   2. identity つきの引用行と、選択肢の文の `「` の、対応する `」`（language/02-lines.md の 2.4。続けて読む行は 256 行まで。診断のコードは `unterminated_quote`）。
+  3. 文・`@` の行の、式の括弧（`(`・`[`・リテラルの `{`・式の `if`・`match` の値のブロックとアームの並びの `{`。台本のファイルと同じ 2.8 の数え方。続けて読む行は 256 行まで。診断のコードは `unclosed_bracket`）。
 
 次のものは、未完了ではなく、**不正**（または、それ自体の誤り）とする。
 
-- 文・`@` のコマンドの行が、続きの足りないところで終わる（`let x =`・`let x = (1 +`・`@flow.wait(` のような、閉じていない `(`・`[` を含む。`unexpected_eol`）。式は、1 行に書く（language/03-statements.md の 3.2）。文でも `@` の行でもなく、式としても読めない行（`(1 +` など）は、素の行になる（language/02-lines.md の 2.1）。
+- 文・`@` のコマンドの行が、括弧の外で、続きの足りないところで終わる（`let x =`・`let x = 1 +`。`unexpected_eol`）。括弧の中で終わる行（`let x = (1 +`・`@flow.wait(`）は、上の 3 で未完了である。文でも `@` の行でもなく、式としても読めない行（`(1 +` など）は、素の行になる（language/02-lines.md の 2.1）。
 - 閉じていない文字列リテラル（`unterminated_string`）。文字列は、改行を含められない。
 - 対応する開きのない `}`（`unexpected_close`）。
 - identity のない `「` で始まる行の、閉じていない `「`。台本のファイルと同じに、素の行（1 行）として扱う（language/02-lines.md の 2.4）。これは**完了**で、その場で実行する。
@@ -405,7 +407,7 @@ yomi> favor
 | --- | --- |
 | `:help` | 使えるコマンドの一覧を、1 行に 1 つ、標準出力に出す |
 | `:vars` | 変数を、`名前 = 値` で 1 行ずつ、標準出力に出す。台本の変数（host/06-cli.md の 6.3.4 の `:vars` と同じ並びと名前の付け方）に、続けて、区切りの 1 行（`en` では `-- REPL variables --`）と、REPL の `let` の変数（`名前 = 値`）。REPL の変数がないときは、区切りの行も出さない。値は、7.2.4 の表示形（`yomi run` の `:vars` と同じ） |
-| `:defs` | REPL で宣言した `fn`・`struct`・`enum`・`import`・`identity` を、宣言の順に、`fn bonus(n: int) -> int`・`struct Prize`・`enum Mood`・`import std::math`・`identity 案内人` の形で、1 行ずつ出す |
+| `:defs` | REPL で宣言した `fn`・`struct`・`enum`・`trait`・`impl`・`import`・`identity` を、宣言の順に、`fn bonus(n: int) -> int`・`struct Prize`・`enum Mood`・`trait Describe`・`impl Describe for Prize`・`import std::math`・`identity 案内人` の形で、1 行ずつ出す |
 | `:type <式>` | 式の型を、台本での書き方（`int`・`list<str>`・`Mood`）で出す。現在のモジュールと REPL の型は、モジュール名を付けず、ほかのモジュールの型は `モジュール.型名`（`chara.Mood`）で書く。式は評価しない（コマンドも呼ばない）。式でない入力は、エラー |
 | `:apply` | 複製で変えた変数の値を、停止中の台本本体へ書き戻す（7.3.6）。`yomi run` の停止中の `:repl` の、入力を待つプロンプトだけで使える |
 | `:reset` | REPL の宣言をすべて捨て、環境を、REPL を始めたときの複製（`:apply` が反映したあとは、そのときの台本本体の環境の複製）に戻す。変数の変更も戻る。何も表示しない |
@@ -449,7 +451,7 @@ REPL の入力にだけ、次のコードがある。重大度はエラー。`yo
 
 | コード | 引数 | 意味 |
 | --- | --- | --- |
-| `repl_not_allowed` | `what` | REPL の入力に書けないもの。`what` は、`stable_id`（安定 ID）・`once`・`save`・`persistent`・`label`・`jump`・`end`・`return`（`fn` の外） |
+| `repl_not_allowed` | `what` | REPL の入力に書けないもの。`what` は、`stable_id`（安定 ID）・`once`・`save`・`persistent`・`const`・`private`・`label`・`jump`・`end`・`return`（`fn` の外） |
 
 ### 実行時エラー
 
@@ -582,7 +584,7 @@ pub enum Declared {
 - `submit` が `Err` のとき（診断）、`Repl` の状態は変わらない。
 - **取り消し**：`run`・`resume` が実行時エラーを返したとき、または `abort` を呼んだとき、`Repl` は、その入力の前の状態に戻る（REPL の変数・宣言・複製の台本の状態・乱数・パッケージの状態。7.7）。`Vm` と違い、続けて `submit` できる（`poisoned` にならない）。
 - `Done` のあとの `Repl` は、入力の変更を残す（7.3.4 の複製の中）。
-- 命令数の上限（`max_steps_per_run`）は、`run` ごとに数え直す（host/01-execution.md の 1.9）。上限・決定性（同じ複製・同じ入力の列は、同じ結果。host/01-execution.md の 1.7）は、`Vm` と同じである。中断（host/01-execution.md の 1.9a）も `Vm` と同じで、`repl.interrupt_handle()` でトークンを得る。中断された入力は、取り消す。
+- 仕事の量の上限（`max_cost_per_run`）は、`run` ごとに数え直す（host/01-execution.md の 1.9）。上限・決定性（同じ複製・同じ入力の列は、同じ結果。host/01-execution.md の 1.7）は、`Vm` と同じである。中断（host/01-execution.md の 1.9a）も `Vm` と同じで、`repl.interrupt_handle()` でトークンを得る。中断された入力は、取り消す。
 - 表示形（7.2.4）の文字列は、`Value::to_repl_text()` で作れる。`yomi run` の `:vars` も、これを使う（`Value::to_text()` は、`${式}` の埋め込み用で、別）。
 
 ### 7.8.3 `apply` の結果

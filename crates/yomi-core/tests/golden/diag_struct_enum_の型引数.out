@@ -1,0 +1,18 @@
+1:18 unused_type_param name="B"
+7:6 recursive_type name="Grow"
+11:8 recursive_type name="Self2"
+14:8 recursive_type name="Loop"
+24:15 unknown_type name="Foo"
+28:14 invalid_operation op="<" type="T"
+31:14 invalid_operation op="==" type="T"
+37:12 constraint_not_met name="K" type="T" constraint="Key"
+44:12 arg_count name="Wrap" expected=1 found=0
+45:12 arg_count name="Wrap" expected=1 found=2
+46:18 constraint_not_met name="K" type="float" constraint="Key"
+46:27 constraint_not_met name="K" type="float" constraint="Key"
+47:13 constraint_not_met name="K" type="float" constraint="Key"
+48:34 type_mismatch expected="str" found="int"
+49:13 cannot_infer_type
+50:13 fn_not_saveable type="fn(int) -> int" what="field"
+51:17 fn_not_saveable type="fn(int) -> int" what="field"
+52:13 constraint_not_met name="K" type="list<int>" constraint="Key"

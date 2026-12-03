@@ -162,3 +162,60 @@ fn comments_in_multi_line_expressions_are_kept() {
     assert!(got.contains("// open") && got.contains("// before one") && got.contains("// two"));
     assert_eq!(fmt(&got), got);
 }
+
+#[test]
+fn if_let_and_let_else_are_written_in_the_standard_form() {
+    let src = "fn f(a:Option<int>)->int{\n let   Some(x)=a   else{\n  return 0\n }\n if let Some( y )=a{\n  return y\n }else if let None=a{\n  return 1\n }\n return x\n}\n";
+    let want = "fn f(a: Option<int>) -> int {\n    let Some(x) = a else {\n        return 0\n    }\n    if let Some(y) = a {\n        return y\n    } else if let None = a {\n        return 1\n    }\n    return x\n}\n";
+    assert_eq!(fmt(src), want);
+    assert_eq!(fmt(want), want);
+}
+
+#[test]
+fn if_and_match_expressions_fold_when_they_fit() {
+    let src = "label start {\n    let a = if true {\n        1\n    } else {\n      2\n    }\n    let m = match a {\n        1 => {\n            \"one\"\n        }\n        _ => \"many\",\n    }\n    end\n}\n";
+    let want = "label start {\n    let a = if true { 1 } else { 2 }\n    let m = match a { 1 => \"one\", _ => \"many\" }\n    end\n}\n";
+    assert_eq!(fmt(src), want);
+    assert_eq!(fmt(want), want);
+}
+
+#[test]
+fn if_and_match_expressions_open_when_they_do_not_fit() {
+    let long = "x".repeat(60);
+    let src = format!(
+        "label start {{\n    let a = if true {{ \"{long}\" }} else {{ \"{long}\" }}\n    let m = match a {{ \"a\" => {{ let n = 1; n }}, _ => 0 }}\n    @f(1, match m {{ 1 => \"{long}\", _ => \"{long}\" }})\n    end\n}}\n"
+    );
+    let want = format!(
+        "label start {{\n    let a = if true {{\n        \"{long}\"\n    }} else {{\n        \"{long}\"\n    }}\n    let m = match a {{ \"a\" => {{ let n = 1; n }}, _ => 0 }}\n    @f(1, match m {{\n        1 => \"{long}\",\n        _ => \"{long}\",\n    }})\n    end\n}}\n"
+    );
+    assert_eq!(fmt(&src), want);
+    assert_eq!(fmt(&want), want);
+}
+
+#[test]
+fn value_blocks_with_statements_or_comments_stay_open() {
+    let src = "fn f(n: int) -> int {\n    return match n {\n        // first\n        0 => 1,  // zero\n        _ => {\n          let k = n\n          k+1\n        }\n    }\n}\nlabel start {\n    let t = 0\n    let v = if t > 0 {\n        t += 1\n        t\n    } else { 0 }\n    end\n}\n";
+    let want = "fn f(n: int) -> int {\n    return match n {\n        // first\n        0 => 1,  // zero\n        _ => { let k = n; k + 1 },\n    }\n}\nlabel start {\n    let t = 0\n    let v = if t > 0 {\n        t += 1\n        t\n    } else {\n        0\n    }\n    end\n}\n";
+    assert_eq!(fmt(src), want);
+    assert_eq!(fmt(want), want);
+}
+
+#[test]
+fn string_patterns_keep_their_escapes() {
+    let src = "fn f(s: str) -> int {\n    match s {\n        \"a\\\"b\" => {\n            return 1\n        }\n        _ => {\n            return 0\n        }\n    }\n}\n";
+    assert_eq!(fmt(src), src);
+}
+
+#[test]
+fn comments_in_multi_line_initial_values_are_kept() {
+    let src = "save var items: list<str> = [\n    \"a\", // first\n    \"b\",\n]\n";
+    let want = "save var items: list<str> = [\n    \"a\",  // first\n    \"b\",\n]\n";
+    assert_eq!(fmt(src), want);
+    assert_eq!(fmt(want), want);
+}
+
+#[test]
+fn needed_parentheses_and_nested_choices_are_kept() {
+    let src = "struct P { x: int }\nlabel start {\n    let j = (@game.roll(1))\n    if (P { x: 1 }).x != 2 {\n        end\n    }\n    choice {\n        「a」 => choice {\n            「b」 => end\n        }\n    }\n    end\n}\n";
+    assert_eq!(fmt(src), src);
+}

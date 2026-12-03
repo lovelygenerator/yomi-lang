@@ -75,7 +75,7 @@ pub struct CodeInfo {
 
 /// The code and arguments of a runtime error ([`crate::VmErrorKind`]).
 pub(crate) const VM_CODES: &[(&str, &[&str])] = &[
-    ("step_limit_exceeded", &[]),
+    ("cost_limit_exceeded", &[]),
     ("interrupted", &[]),
     ("call_depth_exceeded", &[]),
     ("value_too_large", &[]),
@@ -102,6 +102,7 @@ pub(crate) const VM_CODES: &[(&str, &[&str])] = &[
     ("unknown_variable", &["name"]),
     ("slice_serialize", &["name"]),
     ("decl_only_registry", &[]),
+    ("value_too_deep", &["limit"]),
 ];
 
 /// One error code of a command (decided by the package; [`crate::CommandError::with_code`]).
@@ -170,6 +171,7 @@ pub(crate) const TEXT_ERROR_CODES: &[(&str, &[&str])] = &[
 pub(crate) const TEXT_ISSUE_CODES: &[(&str, &[&str], Severity)] = &[
     ("missing", &["key"], Severity::Warning),
     ("unused", &["key"], Severity::Warning),
+    ("stale", &["key"], Severity::Warning),
     ("bad_number", &["key", "number", "count"], Severity::Error),
 ];
 
@@ -241,7 +243,7 @@ mod tests {
     /// Indices of samples (one per kind). Adding a kind makes this fail to compile unless it is covered here.
     fn vm_index(k: &VmErrorKind) -> usize {
         match k {
-            VmErrorKind::StepLimitExceeded => 0,
+            VmErrorKind::CostLimitExceeded => 0,
             VmErrorKind::Interrupted => 1,
             VmErrorKind::CallDepthExceeded => 2,
             VmErrorKind::ValueTooLarge => 3,
@@ -268,13 +270,14 @@ mod tests {
             VmErrorKind::UnknownVariable(_) => 24,
             VmErrorKind::SliceSerialize(_) => 25,
             VmErrorKind::DeclOnlyRegistry => 26,
+            VmErrorKind::ValueTooDeep { .. } => 27,
         }
     }
 
     #[test]
     fn runtime_error_list_matches_all_codes_in_order() {
         let samples = [
-            VmErrorKind::StepLimitExceeded,
+            VmErrorKind::CostLimitExceeded,
             VmErrorKind::Interrupted,
             VmErrorKind::CallDepthExceeded,
             VmErrorKind::ValueTooLarge,
@@ -295,8 +298,8 @@ mod tests {
             VmErrorKind::InvalidRandomRange { min: 0, max: 0 },
             VmErrorKind::SnapshotMismatch,
             VmErrorKind::BadInput {
-                expected: Ty::Int,
-                found: Ty::Int,
+                expected: Box::new(Ty::Int),
+                found: Box::new(Ty::Int),
             },
             VmErrorKind::StartLabelNotFound(s()),
             VmErrorKind::CommandMissing(s()),
@@ -307,6 +310,7 @@ mod tests {
             VmErrorKind::UnknownVariable(s()),
             VmErrorKind::SliceSerialize(s()),
             VmErrorKind::DeclOnlyRegistry,
+            VmErrorKind::ValueTooDeep { limit: 64 },
         ];
         assert_eq!(samples.len(), VM_CODES.len());
         for (i, k) in samples.iter().enumerate() {
@@ -394,7 +398,8 @@ mod tests {
         match k {
             TextIssueKind::Missing => 0,
             TextIssueKind::Unused => 1,
-            TextIssueKind::BadNumber { .. } => 2,
+            TextIssueKind::Stale => 2,
+            TextIssueKind::BadNumber { .. } => 3,
         }
     }
 
@@ -403,6 +408,7 @@ mod tests {
         let samples = [
             TextIssueKind::Missing,
             TextIssueKind::Unused,
+            TextIssueKind::Stale,
             TextIssueKind::BadNumber {
                 number: 1,
                 count: 0,

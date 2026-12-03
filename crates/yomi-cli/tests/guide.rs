@@ -1,8 +1,10 @@
 //! Checks the code in the guide (`guide/*.md`) so that it cannot drift from the implementation.
 //!
 //! - A `yomi` block is a complete script, and `yomi check` accepts it without warnings.
-//! - A `rust` block is a verbatim excerpt of the host example (`crates/yomi-std/examples/approval.rs`); indentation and
-//!   blank lines at the ends are ignored.
+//! - A `rust` block is a verbatim excerpt of a host example (`crates/yomi-std/examples/approval.rs`,
+//!   `crates/yomi-runs/examples/approval_runs.rs`, or
+//!   `crates/yomi-sketch-bevy/examples/bouncing.rs` for the sketch chapter); indentation and blank lines at the ends are
+//!   ignored.
 //! - A link to another chapter points at a file that exists.
 //!
 //! If `guide/` is missing (such as when only the package is extracted), it finishes without checking anything.
@@ -94,9 +96,14 @@ fn rust_blocks_are_excerpts_of_the_host_example() {
     if chapters.is_empty() {
         return;
     }
-    let source =
-        std::fs::read_to_string(root().join("crates/yomi-std/examples/approval.rs")).unwrap();
-    let source = normalized(&source);
+    let sources: Vec<Vec<String>> = [
+        "crates/yomi-std/examples/approval.rs",
+        "crates/yomi-runs/examples/approval_runs.rs",
+        "crates/yomi-sketch-bevy/examples/bouncing.rs",
+    ]
+    .iter()
+    .map(|p| normalized(&std::fs::read_to_string(root().join(p)).unwrap()))
+    .collect();
     for (name, text) in chapters {
         for (i, (lang, body)) in blocks(&text).iter().enumerate() {
             if lang != "rust" {
@@ -105,8 +112,10 @@ fn rust_blocks_are_excerpts_of_the_host_example() {
             let want = normalized(body);
             assert!(!want.is_empty(), "{name}: block {} is empty", i + 1);
             assert!(
-                source.windows(want.len()).any(|w| w == want.as_slice()),
-                "{name}: rust block {} is not an excerpt of examples/approval.rs:\n{body}",
+                sources
+                    .iter()
+                    .any(|s| s.windows(want.len()).any(|w| w == want.as_slice())),
+                "{name}: rust block {} is not an excerpt of a host example:\n{body}",
                 i + 1
             );
         }

@@ -59,6 +59,14 @@ impl Compiler<'_> {
                     Ty::Option(Box::new(inner))
                 })
             }
+            "Result" => {
+                if !arity(self, 2) {
+                    return None;
+                }
+                let ok = self.ty_rec(&t.args[0]);
+                let err = self.ty_rec(&t.args[1]);
+                Some(Ty::Result(Box::new(ok?), Box::new(err?)))
+            }
             "map" => {
                 if !arity(self, 2) {
                     return None;
@@ -85,15 +93,41 @@ impl Compiler<'_> {
                     Box::new(ret),
                 ))
             }
+            "dyn" => self.dyn_type(t.args.first()?),
+            n if t.args.is_empty() && self.type_params.iter().any(|p| p.name == n) => {
+                Some(Ty::Param(n.to_string()))
+            }
             _ => {
                 let idx = self.find_type_named(&t.name, t.pos)?;
-                if !arity(self, 0) {
+                let params = self.types[idx as usize].params.clone();
+                if !arity(self, params.len()) {
+                    return None;
+                }
+                let args: Vec<Option<Ty>> = t.args.iter().map(|a| self.ty_rec(a)).collect();
+                let mut ok = true;
+                for (a, at) in args.iter().zip(&t.args) {
+                    if let Some(a) = a
+                        && a.contains_fn()
+                    {
+                        self.error(
+                            at.pos,
+                            DiagCode::FnNotSaveable,
+                            vec![("type", s(&a.name())), ("what", s("field"))],
+                        );
+                        ok = false;
+                    }
+                }
+                let args: Vec<Ty> = args.into_iter().collect::<Option<_>>()?;
+                for (p, (a, at)) in params.iter().zip(args.iter().zip(&t.args)) {
+                    ok &= self.check_bounds(p, a, at.pos);
+                }
+                if !ok {
                     return None;
                 }
                 let decl = &self.types[idx as usize];
                 Some(match decl.kind {
-                    TypeKind::Struct { .. } => Ty::Struct(decl.name.clone()),
-                    TypeKind::Enum { .. } => Ty::Enum(decl.name.clone()),
+                    TypeKind::Struct { .. } => Ty::Struct(decl.name.clone(), args),
+                    TypeKind::Enum { .. } => Ty::Enum(decl.name.clone(), args),
                 })
             }
         }
@@ -117,13 +151,14 @@ impl Compiler<'_> {
     /// Checks whether the type can be a `map` key. If not, emits a diagnostic and returns `None`. While type declarations are
     /// being read, user-defined types are not decided yet, so it is checked later (returning `Some` then).
     pub(super) fn check_map_key(&mut self, key: &Ty, pos: Pos) -> Option<()> {
+        let plain = self.params_put(key, &Constraint::Key);
         let mut used = Vec::new();
-        key.collect_user(&mut used);
+        plain.collect_user(&mut used);
         if !self.types_ready && !used.is_empty() {
-            self.pending_keys.push((self.cur_mod, pos, key.clone()));
+            self.pending_keys.push((self.cur_mod, pos, plain));
             return Some(());
         }
-        if key.is_key_in(&self.types) {
+        if plain.is_key_in(&self.types) && !self.has_custom_eq(&plain) {
             Some(())
         } else {
             self.error(pos, DiagCode::InvalidMapKey, vec![("type", s(&key.name()))]);
@@ -137,6 +172,7 @@ impl Compiler<'_> {
         let found = match written.split_once('.') {
             None => self.md().type_map.get(written).copied(),
             Some((m, name)) => match self.resolve_target(m, pos)? {
+                Target::Module(midx) if self.private_use(midx, name, pos) => return None,
                 Target::Module(midx) => self.modules[midx].type_map.get(name).copied(),
                 Target::Package => self.registry_type_index(m, name),
             },
@@ -168,8 +204,11 @@ impl Compiler<'_> {
             }
             let idx = self.types.len() as u32;
             let module = self.md().name.clone();
+            let outer = self.enter_type_params(&d.type_params, true);
+            let params = std::mem::replace(&mut self.type_params, outer);
             self.types.push(TypeDecl {
                 name: format!("{module}.{}", d.name),
+                params,
                 kind: match d.kind {
                     TypeDeclKind::Struct(_) => TypeKind::Struct { fields: Vec::new() },
                     TypeDeclKind::Enum(_) => TypeKind::Enum {
@@ -189,12 +228,18 @@ impl Compiler<'_> {
             let Some(idx) = *slot else {
                 continue;
             };
+            let outer = std::mem::replace(
+                &mut self.type_params,
+                self.types[idx as usize].params.clone(),
+            );
+            let mut decided = true;
             let kind = match &d.kind {
                 TypeDeclKind::Struct(fields) => {
                     let mut out: Vec<(String, Ty)> = Vec::new();
                     for (name, pos, ty) in fields {
                         let resolved = self.ty_from_name(ty);
                         let resolved = self.saveable(resolved, ty.pos, "field");
+                        decided &= resolved.is_some();
                         if out.iter().any(|(n, _)| n == name) {
                             self.name_error(*pos, DiagCode::DuplicateField, name);
                             continue;
@@ -212,7 +257,9 @@ impl Compiler<'_> {
                             .iter()
                             .map(|a| {
                                 let t = self.ty_from_name(a);
-                                self.saveable(t, a.pos, "field").unwrap_or(Ty::Int)
+                                let t = self.saveable(t, a.pos, "field");
+                                decided &= t.is_some();
+                                t.unwrap_or(Ty::Int)
                             })
                             .collect();
                         if out.iter().any(|o| o.name == v.name) {
@@ -227,36 +274,109 @@ impl Compiler<'_> {
                     TypeKind::Enum { variants: out }
                 }
             };
+            self.type_params = outer;
+            let tys: Vec<&Ty> = match &kind {
+                TypeKind::Struct { fields } => fields.iter().map(|(_, t)| t).collect(),
+                TypeKind::Enum { variants } => variants.iter().flat_map(|v| &v.args).collect(),
+            };
+            // Only when every field type was decided (a wrong one might have used the parameter)
+            if decided {
+                for tp in &d.type_params {
+                    if !tys.iter().any(|t| t.mentions_param(&tp.name)) {
+                        self.name_error(tp.pos, DiagCode::UnusedTypeParam, &tp.name);
+                    }
+                }
+            }
             self.types[idx as usize].kind = kind;
         }
     }
 
-    /// Checks type declarations: types containing themselves (recursion), and nesting depth. Recursive types are replaced with
-    /// empty declarations (so later processing does not run forever).
-    pub(super) fn check_type_graph(&mut self, asts: &[Module], slots: &[Vec<Option<u32>>]) {
+    /// Checks type declarations: types that cannot have a default value because they need themselves for it (a recursion
+    /// outside `list`, `map` and `Option`, or in the first variant of an `enum`), and nesting depth. Such types are replaced
+    /// with empty declarations (so later processing does not run forever). Other recursive types are allowed.
+    pub(super) fn check_type_graph(&mut self, asts: &[&Module], slots: &[Vec<Option<u32>>]) {
         let n = self.types.len();
-        // From type i to type j (directly)
-        let edges: Vec<Vec<usize>> = (0..n)
+        let index = |types: &[TypeDecl], name: &str| types.iter().position(|t| t.name == name);
+        // From type i to the types it uses anywhere (to find the types that contain each other)
+        let uses: Vec<Vec<usize>> = (0..n)
             .map(|i| {
                 self.types[i]
                     .used_types()
                     .iter()
-                    .filter_map(|name| self.types.iter().position(|t| t.name == *name))
+                    .filter_map(|u| index(&self.types, u))
                     .collect()
             })
             .collect();
-        let mut recursive = vec![false; n];
-        for (start, flag) in recursive.iter_mut().enumerate() {
-            // Whether it can go from start back to start
+        let reach = |from: usize, to: usize| {
             let mut seen = vec![false; n];
-            let mut todo: Vec<usize> = edges[start].clone();
+            let mut todo = uses[from].clone();
             while let Some(k) = todo.pop() {
-                if k == start {
-                    *flag = true;
-                    break;
+                if k == to {
+                    return true;
                 }
                 if !std::mem::replace(&mut seen[k], true) {
-                    todo.extend(edges[k].iter().copied());
+                    todo.extend(uses[k].iter().copied());
+                }
+            }
+            false
+        };
+        let mut recursive = vec![false; n];
+        for (i, flag) in recursive.iter_mut().enumerate() {
+            let decl = &self.types[i];
+            // Inside the types that contain each other, the type arguments are only the type parameters as they are (so
+            // following the declarations ends)
+            let mut tys: Vec<&Ty> = Vec::new();
+            match &decl.kind {
+                TypeKind::Struct { fields } => {
+                    fields.iter().for_each(|(_, t)| t.collect_uses(&mut tys))
+                }
+                TypeKind::Enum { variants } => variants
+                    .iter()
+                    .flat_map(|v| &v.args)
+                    .for_each(|t| t.collect_uses(&mut tys)),
+            }
+            let own = decl.own_ty();
+            for u in tys {
+                let (Ty::Struct(un, args) | Ty::Enum(un, args)) = u else {
+                    continue;
+                };
+                let Some(j) = index(&self.types, un) else {
+                    continue;
+                };
+                let bad = if j == i {
+                    *u != own
+                } else {
+                    !args.is_empty()
+                        && !args.iter().all(|a| matches!(a, Ty::Param(_)))
+                        && reach(j, i)
+                };
+                if bad {
+                    *flag = true;
+                }
+            }
+            if *flag {
+                continue;
+            }
+            // Whether the default value needs itself
+            let mut seen: Vec<Ty> = Vec::new();
+            let mut todo = vec![own];
+            while let Some(t) = todo.pop() {
+                let (Ty::Struct(tn, args) | Ty::Enum(tn, args)) = &t else {
+                    continue;
+                };
+                let Some(d) = find_type(&self.types, tn) else {
+                    continue;
+                };
+                for dep in d.default_deps(args) {
+                    if matches!(&dep, Ty::Struct(dn, _) | Ty::Enum(dn, _) if *dn == decl.name) {
+                        *flag = true;
+                    } else if !seen.contains(&dep) && seen.len() < 4096 {
+                        seen.push(dep.clone());
+                        todo.push(dep);
+                    }
+                }
+                if *flag {
+                    break;
                 }
             }
         }
@@ -284,12 +404,7 @@ impl Compiler<'_> {
                 let Some(idx) = *slot else {
                     continue;
                 };
-                let decl = &self.types[idx as usize];
-                let name = decl.name.clone();
-                let ty = match decl.kind {
-                    TypeKind::Struct { .. } => Ty::Struct(name),
-                    TypeKind::Enum { .. } => Ty::Enum(name),
-                };
+                let ty = self.types[idx as usize].own_ty();
                 if !recursive[idx as usize] && ty.depth_in(&self.types) > MAX_TYPE_DEPTH {
                     self.error(
                         d.pos,
@@ -317,5 +432,94 @@ impl Compiler<'_> {
             },
             _ => None,
         }
+    }
+
+    /// `ty` with each type parameter in scope replaced by `int` if it meets `c`, and by a function type otherwise (which
+    /// meets no constraint), so that whether `ty` meets a built-in constraint can be decided without the type parameters.
+    pub(super) fn params_put(&self, ty: &Ty, c: &Constraint) -> Ty {
+        if !ty.contains_param() {
+            return ty.clone();
+        }
+        let never = Ty::Fn(Vec::new(), Box::new(Ty::Unit));
+        let tys: Vec<(String, Ty)> = self
+            .type_params
+            .iter()
+            .map(|p| {
+                let t = if p.meets(c) { Ty::Int } else { never.clone() };
+                (p.name.clone(), t)
+            })
+            .collect();
+        let map: Vec<(&str, &Ty)> = tys.iter().map(|(n, t)| (n.as_str(), t)).collect();
+        let put = ty.put_params(&map);
+        // Type parameters that are not in scope (only after another error)
+        if put.contains_param() { never } else { put }
+    }
+
+    /// Whether a type without type parameters meets the built-in constraint `c`.
+    pub(super) fn plain_meets(&self, ty: &Ty, c: &Constraint) -> bool {
+        match c {
+            Constraint::Eq => !ty.contains_fn() && !self.reaches_dyn(ty),
+            Constraint::Ord => lambda::is_orderable(ty) || self.implements(ty, "Ord"),
+            Constraint::Key => ty.is_key_in(&self.types) && !self.has_custom_eq(ty),
+            Constraint::Trait(t) => self.implements(ty, t),
+        }
+    }
+
+    /// Whether `ty` (which may contain the type parameters in scope) meets `c`.
+    pub(super) fn meets(&self, ty: &Ty, c: &Constraint) -> bool {
+        match c {
+            Constraint::Trait(t) => self.implements(ty, t),
+            _ => self.plain_meets(&self.params_put(ty, c), c),
+        }
+    }
+
+    pub(super) fn constraint_error(&mut self, pos: Pos, name: &str, ty: &Ty, c: &Constraint) {
+        let shown = match c {
+            Constraint::Trait(t) => self.trait_shown(t),
+            other => other.name().to_string(),
+        };
+        self.error(
+            pos,
+            DiagCode::ConstraintNotMet,
+            vec![
+                ("name", s(name)),
+                ("type", s(&ty.name())),
+                ("constraint", s(&shown)),
+            ],
+        );
+    }
+
+    /// Checks that `ty`, given to the type parameter `p`, meets its constraints (reports those it does not). While type
+    /// declarations are being read, a check that needs them is left for later (and counts as met).
+    pub(super) fn check_bounds(&mut self, p: &TypeParam, ty: &Ty, pos: Pos) -> bool {
+        let mut ok = true;
+        for c in &p.constraints {
+            let mut used = Vec::new();
+            ty.collect_user(&mut used);
+            if !self.types_ready && (!used.is_empty() || matches!(c, Constraint::Trait(_))) {
+                self.pending_bounds.push((
+                    self.cur_mod,
+                    pos,
+                    p.name.clone(),
+                    ty.clone(),
+                    c.clone(),
+                    self.type_params.clone(),
+                ));
+                continue;
+            }
+            if !self.meets(ty, c) {
+                self.constraint_error(pos, &p.name, ty, c);
+                ok = false;
+            }
+        }
+        ok
+    }
+
+    /// The contents of a `struct` or `enum` type with its type arguments put in.
+    pub(super) fn kind_of(&self, ty: &Ty) -> Option<TypeKind> {
+        let (Ty::Struct(n, args) | Ty::Enum(n, args)) = ty else {
+            return None;
+        };
+        find_type(&self.types, n).map(|d| d.kind_with(args).into_owned())
     }
 }

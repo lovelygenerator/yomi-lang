@@ -59,7 +59,7 @@ fn program(reg: &Registry) -> Program {
 }
 
 fn config() -> VmConfig {
-    VmConfig::default().max_steps_per_run(Some(20_000)).seed(5)
+    VmConfig::default().max_cost_per_run(Some(20_000)).seed(5)
 }
 
 /// Fragments of input (a mix of valid, invalid, incomplete and not-allowed ones).

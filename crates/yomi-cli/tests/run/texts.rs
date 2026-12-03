@@ -214,14 +214,14 @@ fn texts_template_prints_table_of_original_id_bodies_that_passes_check() {
         o.stdout,
         concat!(
             "@lang en\n",
-            "identity:texts.案内人\t案内人\n",
-            "texts.start#a\t朝 ${1} 日目\n",
-            "texts.start#b\t「やあ、${1} 回目」\n",
-            "texts.start#yes\t「はい」\n",
-            "texts.start#no\t「いいえ」\n",
-            "texts.start#r1\tはい返事\n",
-            "texts.start#r2\tいいえ返事\n",
-            "texts.start#z\tおわり\n",
+            "identity:texts.案内人\t案内人\t@072da4849877c303\n",
+            "texts.start#a\t朝 ${1} 日目\t@43b22e65c12e52ee\n",
+            "texts.start#b\t「やあ、${1} 回目」\t@4addd00498d9517d\n",
+            "texts.start#yes\t「はい」\t@f2702c60f3d0360e\n",
+            "texts.start#no\t「いいえ」\t@8bdfb43a0fd73f9d\n",
+            "texts.start#r1\tはい返事\t@f952fba4130c1f39\n",
+            "texts.start#r2\tいいえ返事\t@697a71b4480031ce\n",
+            "texts.start#z\tおわり\t@8aea41203fc272a7\n",
         )
     );
     // Write it out and pass it through the check
@@ -248,4 +248,25 @@ fn texts_template_prints_table_of_original_id_bodies_that_passes_check() {
         "{}",
         o.stdout
     );
+}
+
+#[test]
+fn texts_template_keys_only_leaves_values_empty_and_keeps_fingerprints() {
+    let script = path_of("texts.yomi");
+    let full = yomi(&["--lang", "en", "texts", "template", &script], "");
+    let keys = yomi(
+        &["--lang", "en", "texts", "template", &script, "--keys-only"],
+        "",
+    );
+    assert_eq!(keys.code, 0, "{}", keys.stderr);
+    let full_lines: Vec<&str> = full.stdout.lines().collect();
+    let key_lines: Vec<&str> = keys.stdout.lines().collect();
+    assert_eq!(full_lines.len(), key_lines.len());
+    for (f, k) in full_lines.iter().zip(&key_lines) {
+        let f: Vec<&str> = f.split('\t').collect();
+        let k: Vec<&str> = k.split('\t').collect();
+        assert_eq!(f[0], k[0]);
+        assert_eq!(k[1], "", "value must be empty: {k:?}");
+        assert_eq!(f.last(), k.last());
+    }
 }

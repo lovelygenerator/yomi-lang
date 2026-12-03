@@ -1,0 +1,4 @@
+1:7 const_cycle names=["A", "B"]
+3:14 const_eval_failed error="division_by_zero"
+8:3 assign_to_const name="OK"
+9:7 duplicate_name name="OK"

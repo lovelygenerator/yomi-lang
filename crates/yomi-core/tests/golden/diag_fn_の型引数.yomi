@@ -1,0 +1,28 @@
+fn bad1<U>(n: int) -> int {
+    return n
+}
+fn bad2<A, A>(a: A) -> int {
+    return 0
+}
+fn same<V>(a: V, b: V) -> bool {
+    return a == b
+}
+fn keyed<K>(k: K) -> int {
+    let m: map<K, int> = map {}
+    return 0
+}
+fn defaulted<D>(d: D = 1) -> int {
+    return 0
+}
+fn ident<X>(x: X) -> X {
+    return x
+}
+fn both<X>(a: X, b: X) -> X {
+    return a
+}
+label start {
+    let f = ident
+    let g = both(1, "a")
+    let h = ident([])
+    end
+}

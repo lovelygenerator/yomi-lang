@@ -61,8 +61,12 @@ impl Workspace {
 
     /// The range that can be renamed (the token of the name).
     pub fn prepare_rename(&mut self, path: &Path, pos: Position) -> Option<Range> {
-        let (_, span, module) = self.name_at(path, pos)?;
+        let (id, span, module) = self.name_at(path, pos)?;
         let snap = self.snapshot();
+        // An `impl` is named by its line (the keyword is not a name)
+        if snap.analysis.symbols[id].kind == SymbolKind::Impl {
+            return None;
+        }
         Some(snap.location(&module, span)?.range)
     }
 
@@ -91,6 +95,9 @@ impl Workspace {
             .ok_or_else(|| "名前の上ではありません".to_string())?;
         let snap = self.snapshot();
         let symbol = &snap.analysis.symbols[id];
+        if symbol.kind == SymbolKind::Impl {
+            return Err("名前の上ではありません".to_string());
+        }
         let mut spans = vec![(symbol.module.clone(), symbol.span)];
         spans.extend(
             snap.analysis
@@ -165,7 +172,10 @@ impl Workspace {
                 .iter()
                 .filter(|c| {
                     c.module == s.module
-                        && matches!(c.kind, SymbolKind::Variant | SymbolKind::Field)
+                        && matches!(
+                            c.kind,
+                            SymbolKind::Variant | SymbolKind::Field | SymbolKind::Method
+                        )
                         && c.container.as_deref() == Some(s.name.as_str())
                 })
                 .filter_map(|c| range_of(c).map(|r| document_symbol(c, r, None)))
@@ -208,6 +218,8 @@ pub(super) fn is_top_level(kind: SymbolKind) -> bool {
             | SymbolKind::Identity
             | SymbolKind::Struct
             | SymbolKind::Enum
+            | SymbolKind::Trait
+            | SymbolKind::Impl
     )
 }
 
@@ -221,6 +233,9 @@ pub(super) fn lsp_kind(kind: SymbolKind) -> LspSymbolKind {
         SymbolKind::Enum => LspSymbolKind::ENUM,
         SymbolKind::Variant => LspSymbolKind::ENUM_MEMBER,
         SymbolKind::Field => LspSymbolKind::FIELD,
+        SymbolKind::Trait => LspSymbolKind::INTERFACE,
+        SymbolKind::Impl => LspSymbolKind::CLASS,
+        SymbolKind::Method => LspSymbolKind::METHOD,
     }
 }
 

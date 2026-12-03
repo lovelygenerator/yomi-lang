@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::program::{FrozenSchema, MigrateBlock, MigrateCode, MigrateOp};
-use crate::syntax::ast::{Expr, Module, TyName, TypeDeclKind};
+use crate::syntax::ast::{Expr, Module, TyName, TypeDeclAst, TypeDeclKind};
 use crate::syntax::parser::schema::{
     MigrateStmt, MigrationsAst, SchemaFileAst, VarRef, parse_migrations, parse_schema_file,
 };
@@ -247,7 +247,20 @@ fn ty_string(t: &TyName) -> String {
     }
 }
 
-pub(crate) fn signature(kind: &TypeDeclKind) -> String {
+/// The shape of a declaration in a frozen schema, in the form of [`TypeDecl::signature`].
+pub(crate) fn signature(d: &TypeDeclAst) -> String {
+    let shape = shape(&d.kind);
+    if d.type_params.is_empty() {
+        return shape;
+    }
+    let (kw, rest) = shape.split_once(' ').unwrap_or((&shape, ""));
+    format!(
+        "{kw}{} {rest}",
+        crate::syntax::canon::type_params(&d.type_params)
+    )
+}
+
+fn shape(kind: &TypeDeclKind) -> String {
     match kind {
         TypeDeclKind::Struct(fields) => {
             let parts: Vec<String> = fields
@@ -287,7 +300,7 @@ impl Model {
             for t in &m.types {
                 model
                     .decls
-                    .push((format!("{}.{}", m.path, t.name), signature(&t.kind)));
+                    .push((format!("{}.{}", m.path, t.name), signature(t)));
             }
             for v in &m.vars {
                 model.vars.insert(
@@ -392,15 +405,18 @@ fn mod_decl(name: &str) -> ModDecl {
     ModDecl {
         name: name.to_string(),
         global_map: HashMap::new(),
+        consts: HashMap::new(),
         label_map: HashMap::new(),
         fn_map: HashMap::new(),
         identities: HashMap::new(),
         early_identities: HashMap::new(),
         poisoned: HashSet::new(),
+        private: HashSet::new(),
         imports: HashMap::new(),
         pkg_imports: HashSet::new(),
         bad_imports: HashSet::new(),
         type_map: HashMap::new(),
+        trait_map: HashMap::new(),
     }
 }
 

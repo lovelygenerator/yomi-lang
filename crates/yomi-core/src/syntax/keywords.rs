@@ -38,6 +38,12 @@ pub enum ContextualPosition {
     ImportNamespace,
     /// After the `.` in the statement `expr.each { name =>`.
     EachStatement,
+    /// The start of a line outside labels, followed by a name (a `const` declaration).
+    ConstDeclaration,
+    /// The start of a line outside labels, followed by a declaration word (`private fn …`).
+    PrivateDeclaration,
+    /// Where a type is written (`Result<T, E>`).
+    TypeName,
 }
 
 /// A contextual word. Not a reserved word; it has meaning only in certain positions.
@@ -66,6 +72,18 @@ pub const CONTEXTUAL_KEYWORDS: &[ContextualKeyword] = &[
     ContextualKeyword {
         word: "each",
         position: ContextualPosition::EachStatement,
+    },
+    ContextualKeyword {
+        word: "const",
+        position: ContextualPosition::ConstDeclaration,
+    },
+    ContextualKeyword {
+        word: "private",
+        position: ContextualPosition::PrivateDeclaration,
+    },
+    ContextualKeyword {
+        word: "Result",
+        position: ContextualPosition::TypeName,
     },
 ];
 
@@ -105,6 +123,11 @@ pub const KEYWORDS: &[Keyword] = &[
     kw("false", Value, false),
     kw("enum", Declaration, true),
     kw("struct", Declaration, true),
+    kw("trait", Declaration, true),
+    kw("impl", Declaration, true),
+    kw("self", Value, false),
+    kw("Self", Type, false),
+    kw("dyn", Modifier, false),
     kw("return", Statement, false),
     kw("Some", Value, false),
     kw("None", Value, false),

@@ -18,6 +18,8 @@ pub(super) const BUILTIN_NAMES: &[&str] = &[
     "to_int",
     "to_float",
     "range",
+    "Ok",
+    "Err",
 ];
 
 impl Builtin {
@@ -74,6 +76,9 @@ pub(super) struct LabelRefs {
     pub(super) targets: Vec<u32>,
 }
 
+/// A constraint left to check after the type declarations (see `Compiler::pending_bounds`).
+pub(super) type PendingBound = (usize, Pos, String, Ty, Constraint, Vec<TypeParam>);
+
 /// The return type of a label.
 #[derive(Debug, Clone, Default)]
 pub(super) enum RetTy {
@@ -95,6 +100,8 @@ pub(super) struct Sig {
     /// Default values of parameters (constants; `None` for those without defaults or with invalid ones).
     pub(super) defaults: Vec<Option<Value>>,
     pub(super) ret: RetTy,
+    /// The type parameters of a `fn`, with their constraints.
+    pub(super) type_params: Vec<TypeParam>,
 }
 
 /// The parameter names and default values of the callee (for arranging the arguments of a call;
@@ -154,6 +161,8 @@ pub(super) struct ModDecl {
     pub(super) early_identities: HashMap<String, String>,
     /// Names whose declaration failed. Even if used, "undeclared" is not reported (no cascading).
     pub(super) poisoned: HashSet<String>,
+    /// Names declared with `private` (other modules cannot use them).
+    pub(super) private: HashSet<String>,
     /// `import`ed modules (name → module index).
     pub(super) imports: HashMap<String, usize>,
     /// `import`ed packages (and namespaces in which the host declared variables).
@@ -162,6 +171,10 @@ pub(super) struct ModDecl {
     pub(super) bad_imports: HashSet<String>,
     /// `struct`s and `enum`s declared in this module (name → index into `Compiler::types`).
     pub(super) type_map: HashMap<String, u32>,
+    /// Traits declared in this module (name → index into `Compiler::traits`).
+    pub(super) trait_map: HashMap<String, usize>,
+    /// `const`s declared in this module.
+    pub(super) consts: HashMap<String, super::consts::ConstEntry>,
 }
 
 /// The state of one label (or `fn`) being compiled: instructions, line numbers, local variables, scopes, loops, return
@@ -242,8 +255,19 @@ pub(super) struct Compiler<'a> {
     /// `map` key types met while reading type declarations (whether they can be keys is checked after the type declarations
     /// have been read). Module index, position, key type.
     pub(super) pending_keys: Vec<(usize, Pos, Ty)>,
+    /// Constraints met while reading type declarations, checked after them (module index, position, type parameter name,
+    /// type, constraint, the type parameters in scope).
+    pub(super) pending_bounds: Vec<PendingBound>,
+    pub(super) traits: Vec<traits::TraitInfo>,
+    pub(super) impls: Vec<traits::ImplInfo>,
+    /// (trait, kind of values) → index into `impls`.
+    pub(super) impl_index: HashMap<(usize, String), usize>,
+    /// The number of trait methods (slots of `Program::trait_dispatch`).
+    pub(super) trait_slots: u32,
     /// Whether text lines without a stable ID are errors (`CompileOptions::require_text_ids`).
     pub(super) require_text_ids: bool,
+    /// Whether values of local variables are never moved out (`CompileOptions::keep_variables`).
+    pub(super) keep_variables: bool,
     /// The lines that can have stable IDs (in script order).
     pub(super) id_sites: Vec<IdSite>,
     /// The types of local variables (module index, position, type).
@@ -261,9 +285,21 @@ pub(super) struct Compiler<'a> {
     pub(super) lambdas: Vec<Option<FnCode>>,
     /// The `fn`s made for higher-order methods (indices into `Program::fns`).
     pub(super) hofs: HashMap<lambda::Hof, u32>,
+    /// The `fn`s made for the methods of `Option` (indices into `Program::fns`).
+    pub(super) opt_fns: HashMap<option::OptMethod, u32>,
+    /// The same for the methods of `Result`.
+    pub(super) res_fns: HashMap<result::ResMethod, u32>,
     /// Whether the expression being compiled is a `convert` expression of `migrations`, where scripts' `fn`s, variables, host
     /// commands and the random generator cannot be used (`migrate_impure_expr`).
     pub(super) migrate_expr: bool,
+    /// The `const`s being computed (to find cycles).
+    pub(super) const_stack: Vec<(usize, String)>,
+    /// A failed `const` was used while computing a constant (its diagnostic is already out, so `not_constant` is not added).
+    pub(super) const_quiet: bool,
+    /// The number of value blocks being compiled (stop points cannot be written in them).
+    pub(super) value_depth: u32,
+    /// The type parameters of the `fn` (or type declaration) whose signature or body is being compiled.
+    pub(super) type_params: Vec<TypeParam>,
 }
 
 impl Compiler<'_> {
@@ -292,87 +328,6 @@ pub(super) struct TargetInfo {
 pub(super) enum PathItem<'e> {
     Field(&'e str, Pos),
     Index(&'e Expr, Pos),
-}
-
-/// What a `match` has covered with the arms so far.
-/// The bindings of an arm's pattern: the number of the `Payload`, the name and position (`None` for `_`), and the type.
-pub(super) type ArmBinding = (u32, Option<(String, Pos)>, Option<Ty>);
-
-/// A record of which values the arms of a `match` covered (used to check exhaustiveness and unreachable arms).
-#[derive(Default)]
-pub(super) struct Coverage {
-    /// There was a `_` arm.
-    pub(super) catch_all: bool,
-    /// Whether there were `false` / `true` arms.
-    pub(super) bools: [bool; 2],
-    pub(super) some: bool,
-    pub(super) none: bool,
-    /// The `enum` variants in the arms.
-    pub(super) variants: HashSet<String>,
-    /// The `int` and `str` literals in the arms.
-    pub(super) lits: HashSet<String>,
-}
-
-impl Coverage {
-    /// Whether none of the arms from here on can be chosen.
-    pub(super) fn complete(&self, ty: Option<&Ty>, decl: Option<&TypeDecl>) -> bool {
-        if self.catch_all {
-            return true;
-        }
-        match ty {
-            Some(Ty::Bool) => self.bools[0] && self.bools[1],
-            Some(Ty::Option(_)) => self.some && self.none,
-            Some(Ty::Enum(_)) => match decl.map(|d| &d.kind) {
-                Some(TypeKind::Enum { variants }) => {
-                    variants.iter().all(|v| self.variants.contains(&v.name))
-                }
-                _ => false,
-            },
-            _ => false,
-        }
-    }
-
-    /// The missing patterns (empty if exhaustive).
-    pub(super) fn missing(&self, ty: &Ty, decl: Option<&TypeDecl>) -> Vec<String> {
-        if self.catch_all {
-            return Vec::new();
-        }
-        match ty {
-            Ty::Bool => [(false, "false"), (true, "true")]
-                .iter()
-                .filter(|(b, _)| !self.bools[usize::from(*b)])
-                .map(|(_, n)| (*n).to_string())
-                .collect(),
-            Ty::Option(_) => {
-                let mut out = Vec::new();
-                if !self.none {
-                    out.push("None".to_string());
-                }
-                if !self.some {
-                    out.push("Some(_)".to_string());
-                }
-                out
-            }
-            Ty::Enum(_) => match decl.map(|d| &d.kind) {
-                Some(TypeKind::Enum { variants }) => variants
-                    .iter()
-                    .filter(|v| !self.variants.contains(&v.name))
-                    .map(|v| {
-                        let short =
-                            crate::value::short_type_name(&decl.expect("宣言").name).to_string();
-                        if v.args.is_empty() {
-                            format!("{short}.{}", v.name)
-                        } else {
-                            let holes = vec!["_"; v.args.len()].join(", ");
-                            format!("{short}.{}({holes})", v.name)
-                        }
-                    })
-                    .collect(),
-                _ => vec!["_".to_string()],
-            },
-            _ => vec!["_".to_string()],
-        }
-    }
 }
 
 /// How an `enum` variant is written (`TypeName.Variant(expr, ...)`).
@@ -410,11 +365,10 @@ pub(super) fn name_args(name: &str, suggestions: Vec<String>) -> Vec<(&'static s
 /// Whether the return value of a command has a type that can be stored in script variables.
 pub(super) fn bindable(t: &Ty) -> bool {
     match t {
-        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Identity | Ty::Struct(_) | Ty::Enum(_) => {
-            true
-        }
+        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Identity => true,
+        Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().all(bindable),
         Ty::List(i) | Ty::Option(i) => bindable(i),
-        Ty::Map(k, v) => bindable(k) && bindable(v),
+        Ty::Map(k, v) | Ty::Result(k, v) => bindable(k) && bindable(v),
         _ => false,
     }
 }

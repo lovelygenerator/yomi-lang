@@ -81,14 +81,31 @@ fn statement_methods_only_on_assignable_places() {
 }
 
 #[test]
-fn recursive_types_are_errors() {
+fn recursive_types_need_a_default_value() {
+    let none: [&str; 0] = [];
     assert_eq!(
         compile_codes("struct R { r: list<R> }\nlabel start {\n  end\n}\n"),
-        ["recursive_type"]
+        none
     );
     assert_eq!(
         compile_codes("enum T { Leaf, Node(T, T) }\nlabel start {\n  end\n}\n"),
+        none
+    );
+    assert_eq!(
+        compile_codes("struct A { b: B }\nstruct B { a: Option<A> }\nlabel start {\n  end\n}\n"),
+        none
+    );
+    assert_eq!(
+        compile_codes("struct R { r: R }\nlabel start {\n  end\n}\n"),
         ["recursive_type"]
+    );
+    assert_eq!(
+        compile_codes("enum T { Node(T, T), Leaf }\nlabel start {\n  end\n}\n"),
+        ["recursive_type"]
+    );
+    assert_eq!(
+        compile_codes("struct A { b: B }\nstruct B { a: A }\nlabel start {\n  end\n}\n"),
+        ["recursive_type", "recursive_type"]
     );
 }
 
@@ -499,4 +516,39 @@ fn values_at_depth_limit_save_and_reload_on_1_mib_stack() {
         let t = run_all(&mut vm2);
         assert_eq!(t.last().map(String::as_str), Some("<end>"));
     });
+}
+
+#[test]
+fn recursive_values_may_nest_up_to_the_limit() {
+    // `Nil` is 1 deep, so 63 `Cons` make 64 and the 64th fails
+    let src = |n: u32| {
+        format!(
+            "enum L {{ Nil, Cons(int, L) }}\nlabel start {{\n  let l = L.Nil\n  let i = 0\n  while i < {n} {{\n    l = L.Cons(i, l)\n    i += 1\n  }}\n  done\n}}\n"
+        )
+    };
+    assert_eq!(texts(&src(63)), ["done", "<end>"]);
+    assert_eq!(texts(&src(64)), ["<value_too_deep>"]);
+}
+
+#[test]
+fn putting_a_value_in_place_counts_the_levels_above() {
+    // Each wrap and each push puts the tree one `struct` and one `list` deeper
+    let src = "struct T { kids: list<T> }\nlabel start {\n  let t = T { kids: [] }\n  let i = 0\n  while true {\n    t = T { kids: [t] }\n    i += 1\n    ${i}\n  }\n}\n";
+    let out = texts(src);
+    assert_eq!(out.last().map(String::as_str), Some("<value_too_deep>"));
+    // The first tree is 2 deep (the struct and its empty list), so 31 steps make 64
+    assert_eq!(out[out.len() - 2], "31");
+    let push = "struct T { kids: list<T> }\nlabel start {\n  let t = T { kids: [] }\n  let i = 0\n  while true {\n    let k = t\n    t = T { kids: [] }\n    t.kids.push(k)\n    i += 1\n    ${i}\n  }\n}\n";
+    let out = texts(push);
+    assert_eq!(out.last().map(String::as_str), Some("<value_too_deep>"));
+    assert_eq!(out[out.len() - 2], "31");
+}
+
+#[test]
+fn closures_capturing_closures_stop_at_the_limit() {
+    let src = "label start {\n  let f = |x: int| x\n  let i = 0\n  while true {\n    let g = f\n    f = |x: int| g(x) + 1\n    i += 1\n  }\n}\n";
+    assert_eq!(
+        texts(src).last().map(String::as_str),
+        Some("<value_too_deep>")
+    );
 }

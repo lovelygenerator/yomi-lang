@@ -95,9 +95,14 @@ impl<'a> Parser<'a> {
     /// Reads one arm (`pattern => body`).
     pub(super) fn parse_arm(&mut self, line: &Line<'_>, off: usize) -> PResult<MatchArm> {
         let pos = line.pos(off);
-        let (pattern, body_at) = parse_arm_head(line, off)?;
+        let (pattern, guard, body_at) = parse_arm_head(line, off)?;
         let body = self.parse_arm_body(line, body_at)?;
-        Ok(MatchArm { pattern, body, pos })
+        Ok(MatchArm {
+            pattern,
+            guard,
+            body,
+            pos,
+        })
     }
 
     /// Reads the body of an arm (after `=>`; a `{ }` block or one statement; a trailing `,` is allowed).
@@ -203,7 +208,7 @@ impl<'a> Parser<'a> {
                 }
             };
             let line = match &joined {
-                Some(j) => Line::joined(&j.text, no, j.segs.clone()),
+                Some(j) => Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks),
                 None => Line::new(raw, no),
             };
             match self.parse_option(&line, off) {

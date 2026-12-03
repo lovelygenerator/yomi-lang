@@ -47,6 +47,7 @@ pub(super) fn contains_break(body: &[Stmt]) -> bool {
         } => arms.iter().any(|(_, b)| contains_break(b)) || contains_break(else_body),
         Stmt::Choice { options, .. } => options.iter().any(|o| contains_break(&o.body)),
         Stmt::Match { arms, .. } => arms.iter().any(|a| contains_break(&a.body)),
+        Stmt::LetElse { else_body, .. } => contains_break(else_body),
         _ => false,
     })
 }

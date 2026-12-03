@@ -18,8 +18,8 @@ use crate::diag::DiagArg;
 use crate::registry::{
     FromArgs, FromValue, IntoValue, Kind, Registry, RegistryError, VarHandle, YomiArgs, YomiType,
 };
+use crate::rng::Rng;
 use crate::value::{Ty, Value};
-use crate::vm::{Rng, VmErrorKind};
 
 mod ctx;
 mod error;
@@ -66,6 +66,10 @@ pub trait Package: Sized + 'static {
     /// Whether this is a standard package. If so, scripts write `import std::name` (`std` cannot be used as a module name).
     /// Packages made by the host keep the default `false` (`import name`).
     const STD: bool = false;
+    /// The namespace written before the name in `import` (`Some("sketch")` makes scripts write `import sketch::name`).
+    /// `STD = true` means the same as `Some("std")`. A namespace cannot be used as the first word of a module name.
+    /// Packages made by the host usually keep the default `None` (`import name`).
+    const NAMESPACE: Option<&'static str> = None;
     /// The names of the packages whose state this reads. They must be registered first.
     const DEPENDS: &'static [&'static str] = &[];
     /// The per-save state. `()` if there is none. Requires `Send + Sync` so the VM can run on other threads.

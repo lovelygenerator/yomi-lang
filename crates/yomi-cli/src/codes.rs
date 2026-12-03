@@ -91,6 +91,7 @@ impl CommandKind {
 pub fn command_codes() -> Vec<(CommandKind, &'static ErrorCodeInfo)> {
     yomi_std::error_codes()
         .iter()
+        .chain(yomi_sketch::error_codes())
         .map(|c| (CommandKind::Package, c))
         .chain(
             core_command_error_codes()

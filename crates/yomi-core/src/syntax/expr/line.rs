@@ -13,6 +13,16 @@ pub(crate) struct Seg {
     pub col_base: u32,
 }
 
+/// The character that stands, in a joined line, for a block whose `{ … }` spans physical lines and was read line by line.
+pub(crate) const BLOCK_MARK: char = '\u{E000}';
+
+/// A block read line by line: the value block of an `if` or an arm, or the arms of a `match` expression.
+#[derive(Debug, Clone)]
+pub(crate) enum VBlock {
+    Block(super::super::ast::ValueBlock),
+    Arms(Vec<super::super::ast::ExprArm>, super::super::ast::SrcLines),
+}
+
 /// A one-line string and its line number. When a quote line or option text spans multiple physical lines, it is the
 /// string of the joined physical lines (with newlines in the source and the leading half-width spaces and tabs of
 /// continuation lines removed), and `pos` maps back to the line and column of the physical line.
@@ -26,6 +36,8 @@ pub(crate) struct Line<'a> {
     segs: Cow<'a, [Seg]>,
     /// Does not continue to later physical lines (a line cut out partway; quote lines are not extended to the next line).
     pub single: bool,
+    /// The blocks read line by line, by the byte position of their [`BLOCK_MARK`].
+    blocks: &'a [(usize, VBlock)],
 }
 
 /// A table from character positions (bytes) to positions in characters. Not needed for ASCII only, so `None`.
@@ -55,6 +67,7 @@ impl<'a> Line<'a> {
             cols: char_cols(text).map(Cow::Owned),
             segs: Cow::Borrowed(&[]),
             single: false,
+            blocks: &[],
         }
     }
 
@@ -66,7 +79,19 @@ impl<'a> Line<'a> {
             cols: char_cols(text).map(Cow::Owned),
             segs: Cow::Owned(segs),
             single: false,
+            blocks: &[],
         }
+    }
+
+    /// The same line with the blocks that its [`BLOCK_MARK`]s stand for.
+    pub fn with_blocks(mut self, blocks: &'a [(usize, VBlock)]) -> Self {
+        self.blocks = blocks;
+        self
+    }
+
+    /// The block whose mark is at byte `at`.
+    pub fn block_at(&self, at: usize) -> Option<&VBlock> {
+        self.blocks.iter().find(|(p, _)| *p == at).map(|(_, b)| b)
     }
 
     /// A line cut out up to the middle of the line (`end` bytes). The column and line number tables are shared (not rebuilt).
@@ -77,6 +102,7 @@ impl<'a> Line<'a> {
             cols: self.cols.as_deref().map(Cow::Borrowed),
             segs: Cow::Borrowed(&self.segs),
             single: true,
+            blocks: self.blocks,
         }
     }
 

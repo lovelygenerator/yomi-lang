@@ -51,11 +51,11 @@
     },
     "keyword": {
       "name": "keyword.control.yomi",
-      "match": "\\b(identity|label|jump|call|choice|import|end|save|persistent|var|let|fn|if|else|while|for|in|match|break|continue|true|false|enum|struct|return|Some|None)\\b"
+      "match": "\\b(identity|label|jump|call|choice|import|end|save|persistent|var|let|fn|if|else|while|for|in|match|break|continue|true|false|enum|struct|trait|impl|self|dyn|return|Some|None)\\b"
     },
     "type": {
       "name": "storage.type.yomi",
-      "match": "\\b(int|float|bool|str|list|map|Option|Identity)\\b"
+      "match": "\\b(int|float|bool|str|list|map|Option|Identity|Self)\\b"
     }
   }
 }

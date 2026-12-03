@@ -41,14 +41,14 @@ fn runtime_error_inside_called_label_has_label_and_line() {
 }
 
 #[test]
-fn endless_work_stops_at_instruction_limit_and_repl_continues() {
+fn endless_work_stops_at_cost_limit_and_repl_continues() {
     let o = repl(GAME, "while true {\n  favor += 1\n}\nfavor\n");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "3\n");
-    // Attach the position where the limit was reached (the line of the loop). The position is decided by the instructions
+    // Attach the position where the limit was reached (the line of the loop). The position is decided by the cost
     // the backend counts
     assert_eq!(
         o.stderr,
-        "<repl>: error: the step limit for one run was exceeded (line 1)\n"
+        "<repl>: error: the cost limit (amount of work) for one run was exceeded (line 1)\n"
     );
 }

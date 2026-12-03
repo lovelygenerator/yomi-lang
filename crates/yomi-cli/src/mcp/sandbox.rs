@@ -42,17 +42,23 @@ pub struct TestArgs {
     pub seeds: u64,
     /// The upper bound of the number of states to visit.
     pub max_states: usize,
-    /// The upper bound of the number of instructions of one `run`.
-    pub max_steps: Option<u64>,
+    /// The upper bound of the cost of one `run`.
+    pub max_cost: Option<u64>,
     /// The data of events to try at `event.wait` (name and data; each becomes `--event name=data`).
     pub events: Vec<(String, String)>,
+    /// The contents of a declaration file (`--decls`).
+    pub decls: Option<String>,
+    /// Answers to try at the host's stop commands (command name and JSON; each becomes `--answer name=json`).
+    pub answers: Vec<(String, String)>,
 }
 
 /// A request to run.
 #[derive(Debug, Clone)]
 pub struct Request {
-    /// Modules (names and sources). The one named `main` is the entry file.
+    /// Modules (names and sources). The one named `entry` is the entry file.
     pub modules: Vec<(String, String)>,
+    /// The name of the module of the entry file (`main` for scripts passed as text).
+    pub entry: String,
     /// What to feed to standard input (responses to choices and input).
     pub input: String,
     /// The random seed.
@@ -61,6 +67,17 @@ pub struct Request {
     pub start: Option<String>,
     /// Explore the branches (`yomi test --json`) instead of running with `--auto`. `input` and `seed` are not used.
     pub test: Option<TestArgs>,
+    /// A job of the play tools (the hidden `mcp-play` subcommand; the job is `input`).
+    pub play: Option<PlayArgs>,
+}
+
+/// The settings of a play job.
+#[derive(Debug, Clone)]
+pub struct PlayArgs {
+    /// The declaration file (its text).
+    pub decls: Option<String>,
+    /// The display language of the server, for the messages of the child process.
+    pub lang: String,
 }
 
 /// The result of running.
@@ -101,8 +118,14 @@ pub fn valid_module_name(name: &str) -> bool {
 
 /// Validates a request.
 pub fn validate(request: &Request, limits: &Limits) -> Result<(), Invalid> {
+    let decls = request
+        .test
+        .as_ref()
+        .and_then(|t| t.decls.as_ref())
+        .or(request.play.as_ref().and_then(|p| p.decls.as_ref()))
+        .map_or(0, String::len);
     let total: usize =
-        request.modules.iter().map(|(_, s)| s.len()).sum::<usize>() + request.input.len();
+        request.modules.iter().map(|(_, s)| s.len()).sum::<usize>() + request.input.len() + decls;
     if total > limits.max_input_bytes {
         return Err(Invalid::TooLarge {
             limit: limits.max_input_bytes,
@@ -117,7 +140,7 @@ pub fn validate(request: &Request, limits: &Limits) -> Result<(), Invalid> {
             return Err(Invalid::Duplicate(name.clone()));
         }
     }
-    if !seen.contains("main") {
+    if !seen.contains(request.entry.as_str()) {
         return Err(Invalid::NoEntry);
     }
     Ok(())
@@ -169,35 +192,56 @@ pub async fn run(exe: &Path, request: &Request, limits: &Limits) -> std::io::Res
         std::fs::write(&path, source)?;
     }
 
+    // Not a `.yomi` file, so it cannot be taken for a module
+    const DECLS_FILE: &str = "decls.json";
+    let entry_file = format!("{}.yomi", request.entry.replace("::", "/"));
     let mut cmd = Command::new(exe);
     cmd.env_clear();
-    match &request.test {
-        None => {
-            cmd.arg("run").arg("main.yomi").arg("--auto");
+    match (&request.test, &request.play) {
+        (_, Some(p)) => {
+            cmd.arg("mcp-play").arg(&entry_file);
+            if let Some(decls) = &p.decls {
+                std::fs::write(dir.path().join(DECLS_FILE), decls)?;
+                cmd.arg("--decls").arg(DECLS_FILE);
+            }
+            cmd.env("YOMI_CLI_LANG", &p.lang);
         }
-        Some(t) => {
+        (None, None) => {
+            cmd.arg("run").arg(&entry_file).arg("--auto");
+        }
+        (Some(t), None) => {
             cmd.arg("test")
-                .arg("main.yomi")
+                .arg(&entry_file)
                 .arg("--json")
                 .arg("--seeds")
                 .arg(t.seeds.to_string())
                 .arg("--max-states")
                 .arg(t.max_states.to_string());
-            if let Some(steps) = t.max_steps {
-                cmd.arg("--max-steps").arg(steps.to_string());
+            if let Some(steps) = t.max_cost {
+                cmd.arg("--max-cost").arg(steps.to_string());
             }
             for (name, data) in &t.events {
                 cmd.arg("--event").arg(format!("{name}={data}"));
+            }
+            if let Some(decls) = &t.decls {
+                std::fs::write(dir.path().join(DECLS_FILE), decls)?;
+                cmd.arg("--decls").arg(DECLS_FILE);
+            }
+            for (name, value) in &t.answers {
+                cmd.arg("--answer").arg(format!("{name}={value}"));
             }
         }
     }
     cmd.arg("--root").arg(".");
     if request.test.is_none()
+        && request.play.is_none()
         && let Some(seed) = request.seed
     {
         cmd.arg("--seed").arg(seed.to_string());
     }
-    if let Some(start) = &request.start {
+    if request.play.is_none()
+        && let Some(start) = &request.start
+    {
         cmd.arg("--start").arg(start);
     }
     cmd.current_dir(dir.path())
@@ -268,10 +312,12 @@ mod tests {
                 .iter()
                 .map(|(n, s)| (n.to_string(), s.to_string()))
                 .collect(),
+            entry: "main".into(),
             input: String::new(),
             seed: None,
             start: None,
             test: None,
+            play: None,
         }
     }
 
@@ -337,10 +383,12 @@ mod unix_tests {
     fn main_only() -> Request {
         Request {
             modules: vec![("main".into(), String::new())],
+            entry: "main".into(),
             input: "abc\n".into(),
             seed: None,
             start: None,
             test: None,
+            play: None,
         }
     }
 

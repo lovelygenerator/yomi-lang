@@ -78,7 +78,10 @@ reg.stop::<(String,), ()>("audio.bgm_file");
 - コマンドの引数と戻り値の型は、Rust の関数（または型引数）から、自動で導く。シグネチャを別に書かない。引数は 0〜6 個。引数・戻り値に `struct`・`enum`・`map` を使うときは、使う型が登録済みで（2.5）、`map` のキーが language/03-statements.md の 3.1 の規則を満たしていなければならない（登録のエラー `UnknownType`・`InvalidMapKey`・`TypeTooDeep`）。
 - `.doc(text)`・`.param_names(&[…])`・`.alias(old)` は、直前に登録したコマンドに付く（なければ `RegistryError::NoCommand`）。`Registry` に直接登録したものには、`registry.doc(名前, text)`・`registry.param_names(コマンド, &[…])`・`registry.alias(旧名, コマンド)` を使う。`param_names` の個数は引数と同じ（違うと `InvalidParams`）。引数の既定値は、`.defaults(&[(名前, 値)])`（`registry.param_defaults(コマンド, &[…])`）で付ける。先に `param_names` で名前を付けておき、値は引数の型に合い、既定値のある引数は末尾に並ばなければならない（違うと `InvalidParams`）。既定値のある引数は、台本の呼び出しで省ける（language/03-statements.md の 3.5）。`doc` は、コマンド・変数・型に付けられる。
 - `.text_param(index)`（`Registry` に直接登録したものは `registry.text_param(コマンド, index)`）は、直前に登録した停止型コマンドの `str` の引数 1 つを、差し替え表で訳せる引数にする（入力の促しなど。host/05-texts.md の 5.2a）。コマンドがなければ `UnknownCommand`、`index` が範囲の外か `str` でないと `InvalidParams`。宣言ファイル（2.8）には書き出されない。宣言ファイルから作った登録表では、訳せる引数の印は付かない。
+- `.no_history()`（`Registry` に直接登録したものは `registry.no_history(コマンド)`）は、直前に登録した停止型コマンドを、**履歴に残さない**停止型にする（毎フレーム止まる点など、同じ点を繰り返し通る停止点のため）。止まっている間の記録は、ほかの停止点と同じく履歴の最後にあり、再開したときに取り除かれる（host/04-save.md の 4.3）。`seen`・既読の記録は変わらない。コマンドがなければ `UnknownCommand`、停止型でなければ `InvalidParams`。宣言ファイル（2.8）には書き出されない。宣言ファイルから作った登録表では、印は付かない。
 - `Ctx<P>` は、そのコマンドのパッケージ `P` の状態スライスへの入口である（[03-packages.md](03-packages.md)）。副作用型の関数は `&mut Ctx<P>`、問い合わせ型は `&Ctx<P>` を受け取る。
+- `.charge_by_size()`（`Registry` に直接登録したものは `registry.charge_by_size(コマンド)`）は、直前に登録した副作用型・問い合わせ型のコマンドに、大きさに応じたコストの印を付ける。VM は、呼ぶ前に引数の、戻ったあとに結果の、文字列のバイト数 ÷ 16 と `list`・`map` の要素の数 ÷ 16 の合計（入れ子の中の文字列・要素も数える。切り捨て）を、`run` のコスト（host/01-execution.md の 1.9）に足す。コマンドがなければ `UnknownCommand`、停止型なら `InvalidParams`。宣言ファイル（2.8）には書き出されない。
+- `ctx.charge(量)` は、コマンドの中の仕事の量（コスト。host/01-execution.md の 1.9）を、`run` の合計に足す（`&Ctx` からも呼べる）。`Result<(), CommandError>` を返し、足した結果が上限（`max_cost_per_run`）を超えるときは `Err` を返す。大きな仕事は、始める前に、見込みの量を足し、`Err` ならそのまま返す（`?`）。VM は、これを `CommandFailed` ではなく、実行時エラー `CostLimitExceeded` として返す。上限を超えても、足した量は残る。
 - `ctx.interrupted()` は、VM が見ている中断のトークン（host/01-execution.md の 1.9a）に、中断が求められているかを返す。長い処理は、途中で確かめ、求められていたら `Err(CommandError::interrupted())` を返す。VM は、これを `CommandFailed` ではなく、実行時エラー `Interrupted` として返す。
 - 問い合わせ型の戻り値は、`()` にできない（登録が `RegistryError::QueryWithoutValue`）。副作用型が `()` 以外を返すときは、`@` の文が、値を捨てる（台本は、`let`・`=` の右辺に `@` で書いて、値を受けられる。language/02-lines.md の 2.2a）。
 - 引数の数と型が、台本の呼び出しに合わないときは、コンパイルエラー（`arg_count`・`type_mismatch`）。種類に合わない使い方（副作用型・停止型を式の中で、問い合わせ型を `@` の文で、戻り値を受けるときの `()` を返すコマンド）は、`invalid_command_use`（language/06-diagnostics.md）。
@@ -117,6 +120,8 @@ reg.stop::<(String,), ()>("audio.bgm_file");
 | `list<T>` | `Vec<T>` |
 | `map<K, V>` | `YomiMap<K, V>`（`Vec<(K, V)>` を持つ、挿入順のマップ。キーの重なりは、戻り値にするときに、あとの値で替える） |
 | `Option<T>` | `Option<T>` |
+| `Result<T, E>` | `Result<T, E>` |
+| `T`（同じ型） | `Box<T>`（再帰型のフィールドに使う。`Option<Box<Self>>` など） |
 | `Identity` | `Identity` |
 | enum / struct | `#[derive(YomiType)]` を付けた Rust の enum / struct |
 | 戻り値なし | `()` |
@@ -139,7 +144,7 @@ reg.stop::<(String,), ()>("audio.bgm_file");
   - **名前**：型の名前は `名前空間.型名`。名前空間は `#[yomi(namespace = "…")]` で必ず付ける（`#[yomi(name = "名前空間.型名")]` と、名前に含めてもよい。両方は書けない）。型名は、既定では Rust の型の名前で、`#[yomi(name = "…")]` で変えられる。フィールド・バリアントの名前は、Rust と同じ。属性は、この 2 つだけ（知らない項目・フィールド・バリアントの `#[yomi]` は、`compile_error!`）。
   - **使い方**：台本は、名前空間を `import` して（`import game`）、`game.Chara { name: "案内人", hp: 3, tags: [] }`・`game.Mood.Angry(2)`・`match`・型注釈 `game.Chara` で使う。規則は、台本で宣言した型（language/03-statements.md の 3.7）と同じ。型の診断には、`game.Chara` の形の名前を出す。台本の型は、モジュール付きの名前（`main.Chara`）なので、登録した型と名前がぶつかることはない（名前空間と同じ名前のモジュールは作れない。`duplicate_module`）。
   - **使える形**：名前つきフィールドの struct（フィールドなしの `struct A {}` も可）と、unit バリアント・タプル形式のバリアントの enum。ジェネリクス・ライフタイム・`where`・名前なしのタプル struct・`struct A;`・波括弧形式のバリアント・判別値・バリアントのない enum は、`compile_error!`（日本語）。手書きで実装するときは、`YomiType`・`YomiDecl`（`decl()` が `TypeDecl`）・`IntoValue`・`FromValue` を実装する。
-  - **登録の規則**：フィールド・バリアントの型は、この表の型か、**先に登録した**型でなければならない（なければ `UnknownType`）。登録の順が、再帰を作れなくする（自分自身を含むと `RecursiveType`）。`map` のキーの型は、language/03-statements.md の 3.1 の規則に従う（`InvalidMapKey`）。入れ子は 32 まで（`TypeTooDeep`）。フィールド・バリアントの名前は、識別子で、重ならない（`InvalidTypeDecl`）。同じ名前の型・コマンド・変数・別名の二重登録は、`DuplicateType`・`DuplicateCommand`。パッケージの中では、名前空間がパッケージの名前でなければならない（`InvalidName`）。失敗したとき、登録表は変わらない。
+  - **登録の規則**：登録する型は、型引数を持てない（language/03-statements.md の 3.7）。トレイトは登録しない。台本は、登録した型にトレイトを実装できる（トレイトのモジュールで。language/03-statements.md の 3.10）。型 `Ty` の `Dyn(トレイト名)` は、台本の `dyn` の型で、ホストの登録には使えない。フィールド・バリアントの型は、この表の型か、**先に登録した**型でなければならない（なければ `UnknownType`）。ただし、自分自身は使える（`#[derive(YomiType)]` の `Vec<Self>`・`Option<Box<Self>>` など。登録した型どうしの相互の再帰は、使う型を先に登録する決まりで作れない）。既定値を作るのに自分自身が要る型（自分自身を直に持つフィールド、最初のバリアントの引数）は `RecursiveType`（language/03-statements.md の 3.1）。`map` のキーの型は、language/03-statements.md の 3.1 の規則に従う（`InvalidMapKey`）。入れ子は 32 まで（`TypeTooDeep`）。フィールド・バリアントの名前は、識別子で、重ならない（`InvalidTypeDecl`）。同じ名前の型・コマンド・変数・別名の二重登録は、`DuplicateType`・`DuplicateCommand`。パッケージの中では、名前空間がパッケージの名前でなければならない（`InvalidName`）。失敗したとき、登録表は変わらない。
   - 登録した型は、コマンドの引数・戻り値・ホスト変数の型（2.7）・問い合わせの戻り値に使える。`let x = @cmd(…)` で、`struct`・`enum` を返すコマンドの戻り値を受けられる。
   - 登録した型は、セーブに入る（宣言の形が `types` に入る。host/04-save.md の 4.3）。宣言が変わると、その型を使う変数は初期値に戻る（4.6 の `changed_types`）。
 - `usize` や `i32` など、上の表にない整数型は、受け付けない。
@@ -177,7 +182,7 @@ reg.var::<i64>("game.chapter", Kind::Save, 1)?;
 ```
 
 - 名前は、`パッケージ名.変数名`（パッケージの中では、前半が `NAME` でなければならない）。コマンドと同じ名前空間の規則に従い、同じ名前の二重登録はエラー（2.2）。変数名の部分は、予約語でもよい。
-- 型は、`int`・`float`・`bool`・`str`・`Identity`・`list`・`map`・`Option`・登録した `struct`・`enum`（2.5。先に登録する）と、それらの組み合わせ。`()` を含む型は `RegistryError::UnsupportedVarType`。初期値は、その型の値（`NaN`・`±∞` を含む値は `InvalidVarValue`）。型が使う型の誤りは、2.5 と同じ（`UnknownType`・`InvalidMapKey`・`TypeTooDeep`）。
+- 型は、`int`・`float`・`bool`・`str`・`Identity`・`list`・`map`・`Option`・`Result`・登録した `struct`・`enum`（2.5。先に登録する）と、それらの組み合わせ。`()` を含む型は `RegistryError::UnsupportedVarType`。初期値は、その型の値（`NaN`・`±∞` を含む値は `InvalidVarValue`）。型が使う型の誤りは、2.5 と同じ（`UnknownType`・`InvalidMapKey`・`TypeTooDeep`）。
 - 複合型の変数は、台本の変数と同じに扱う（language/03-statements.md の 3.1〜3.4）。`game.leader.hp += 1`・`game.party.push(x)`・`game.flags["a"] = 1` のように、フィールド・添字・メソッドで更新できる。`read_only` の変数は、複合型でも、台本から更新できない。
 - 種類（`Kind`）は、`Save`（セーブの中の変数。`save var` と同じ）と、`Persistent`（永続データ。`persistent var` と同じ）。language/03-statements.md の 3.4。
 - `read_only()` を付けた変数は、台本から代入できない（コンパイルエラー）。
@@ -236,7 +241,7 @@ reg.var::<i64>("game.chapter", Kind::Save, 1)?;
 - `params` の `name` は、登録のときに付けたときだけ入る（なければ省く）。`aliases` は、旧名の並び（名前の昇順。なければ空）。`doc` は、付けたときだけ入る。`doc` は、変数・型にも付けられる。
 - `params` の `default` は、引数の既定値（付けたときだけ入る。値の書き方は、変数の `default` と同じ）。`default` を持つ引数は `name` を持ち、末尾に並ぶ（違うと `invalid_value`）。
 - `enum` の `variants[].fields` は、引数の型の並び（`{ "type": … }`。名前はない）。
-- `default`（変数）は、変数の型に合う JSON の値：`int`・`float` は数（`int` は整数の書き方だけ。`float` は整数の書き方も可）、`bool`、`str`、`Identity` は `{"id", "name"}`、`list` は配列、`map` は `[キー, 値]` の組の配列（キーは重ならない）、`Option` は `null`（`None`）か `{"some": 値}`、`struct` はフィールド名をキーにしたオブジェクト、`enum` は `{"variant": 名前, "args": [値, …]}`。
+- `default`（変数）は、変数の型に合う JSON の値：`int`・`float` は数（`int` は整数の書き方だけ。`float` は整数の書き方も可）、`bool`、`str`、`Identity` は `{"id", "name"}`、`list` は配列、`map` は `[キー, 値]` の組の配列（キーは重ならない）、`Option` は `null`（`None`）か `{"some": 値}`、`Result` は `{"ok": 値}` か `{"err": 値}`、`struct` はフィールド名をキーにしたオブジェクト、`enum` は `{"variant": 名前, "args": [値, …]}`。
 - `sugar` の値は、束縛した停止型コマンドの名前。`reg.ignore` したものは `null`。束縛も無視もないものは、省く。
 - 配列の並びは、名前の昇順にする（`packages`・`commands`・`variables`・`types`）。出力が、同じ登録表なら、同じになる（差分が見やすい）。書き出しは、2 文字の字下げで整形し、オブジェクトのキーは名前の順に並べる（上の例は、項目の意味を示すもので、並びと改行の位置は実際の出力と違う）。
 
@@ -248,4 +253,24 @@ reg.var::<i64>("game.chapter", Kind::Save, 1)?;
 - 壊れた入力でも、パニックしない。誤り（`DeclError`）は、種類（`DeclErrorKind::code()`：`syntax`・`too_large`・`too_deep`・`not_decls`・`unsupported_version`・`missing_field`・`wrong_type`・`invalid_type`・`invalid_value`・`registry`）と、場所（`commands[3].params[0].type` の形）を持つ。入力の大きさは 16 MiB まで、JSON の入れ子は 128 まで、型の名前の入れ子は 34 までで、超えると `too_large`・`too_deep`。
 - 同じオブジェクトに同じキーが重なれば、後に書いたものを使う。`f64` で表せない大きさの数は、`syntax` になる。
 - `packages` の項目の `std`（標準パッケージか。`Package::STD`）は、標準パッケージのときだけ `true` で書き出し、なければ `false` として読む。`packages` の項目の `std` が真偽値でなければ `wrong_type`。
+- `packages` の項目の `namespace`（`Package::NAMESPACE`）は、`std` 以外の名前空間を持つときだけ書き出す（`"namespace": "sketch"`）。文字列でない、または `"std": true` と `std` 以外の `namespace` を両方書くと `wrong_type`。`"namespace": "std"` は、`"std": true` と同じ。
 - `variables` の必須項目は `name`・`type`・`kind`・`default`。配列の項目（`packages`・`commands`・`variables`・`types`・`sugar`）は、なければ空として読む。
+
+## 2.8a 宣言ファイルを足す（`add_decls`）
+
+```rust
+impl Registry {
+    fn add_decls(&mut self, json: &str) -> Result<(), DeclError>;
+    fn value_from_json(&self, ty: &Ty, json: &str) -> Result<Value, DeclError>;
+    fn value_to_json(&self, value: &Value) -> String;
+}
+```
+
+- `add_decls` は、実行できる登録表に、宣言ファイルの宣言のうち、まだないものを足す。ホストの Rust のコードなしで、ホストのコマンドを使う台本を動かすためのもの（`yomi test --decls`。host/06-cli.md の 6.17）。
+- 登録表にすでにあるパッケージ（名前で比べる）は、そのまま使う。宣言ファイルの、そのパッケージのコマンド・変数は足さない。
+- 同じ名前の型・停止型コマンド（パッケージを持たないもの）・変数は、宣言が同じ（型なら定義、コマンドなら引数と戻り値の型、変数なら型と種類）なら足さない。違えば、`DeclErrorKind::Registry`（`DuplicateType`・`DuplicateCommand`）。
+- 足した停止型コマンドは、ふつうの停止型コマンドである（ホストが答える）。足した副作用型・問い合わせ型のコマンドは、**代わりの関数**で動く。代わりの関数は、戻り値の型の初期値（変数の初期値と同じ）を返し、ほかに何もしない。
+- 宣言ファイルの `sugar` にある束縛は、登録表の束縛を置き換える。ないものは、そのまま。
+- 誤りのときは、登録表が途中まで変わっていることがある。`from_decls` で作った登録表に足しても、実行できないまま（`is_decl_only()` は真のまま）。
+- `value_from_json` は、型 `ty` の値を、宣言ファイルの変数の `default` と同じ書き方の JSON から読む。名前の型は、この登録表で探す。誤りは、宣言ファイルの読み込みの誤り（場所は空）。
+- `value_to_json` は、値を、`value_from_json` が読む書き方の、空白のない JSON にする。オブジェクトのキーは、名前の順。関数の値は、`null`。

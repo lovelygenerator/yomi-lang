@@ -21,6 +21,33 @@ pub(super) struct Tops {
     pub(super) variants: HashMap<String, usize>,
     /// Type name and field name to symbol.
     pub(super) fields: HashMap<(String, String), usize>,
+    pub(super) traits: HashMap<String, usize>,
+    /// Trait name and method name to symbol.
+    pub(super) methods: HashMap<(String, String), usize>,
+}
+
+/// A method as one line (`fn name(self, n: int) -> str`).
+fn method_text(m: &MethodAst) -> String {
+    let ret = m
+        .ret
+        .as_ref()
+        .map(|t| format!(" -> {}", ty_text(t)))
+        .unwrap_or_default();
+    let mut ps = vec!["self".to_string()];
+    if !m.params.is_empty() {
+        ps.push(params_text(&m.params));
+    }
+    format!("fn {}({}){ret}", m.name, ps.join(", "))
+}
+
+/// The name of an `impl` (`impl Describe for Item`).
+pub(super) fn impl_name(d: &ImplDecl) -> String {
+    format!(
+        "impl{} {} for {}",
+        crate::syntax::canon::type_params(&d.type_params),
+        d.trait_name,
+        crate::syntax::canon::ty(&d.target)
+    )
 }
 
 pub(super) fn chars(s: &str) -> u32 {
@@ -58,7 +85,8 @@ pub(super) fn signature(keyword: &str, d: &LabelDecl) -> String {
         .as_ref()
         .map(|t| format!(" -> {}", ty_text(t)))
         .unwrap_or_default();
-    format!("{keyword} {}({}){ret}", d.name, params_text(&d.params))
+    let tps = crate::syntax::canon::type_params(&d.type_params);
+    format!("{keyword} {}{tps}({}){ret}", d.name, params_text(&d.params))
 }
 
 /// Adds top-level declarations to the symbol table.
@@ -70,6 +98,13 @@ pub(super) fn declare(out: &mut Analysis, module: &str, ast: &Module, _lines: &[
                pos: Pos,
                detail: String,
                container: Option<String>| {
+        // A `private` declaration says so in its description (tools do not offer it to other modules)
+        let private = container.is_none() && ast.privates.iter().any(|(n, _)| n == name);
+        let detail = if private {
+            format!("private {detail}")
+        } else {
+            detail
+        };
         out.symbols.push(Symbol {
             kind,
             name: name.to_string(),
@@ -107,6 +142,14 @@ pub(super) fn declare(out: &mut Analysis, module: &str, ast: &Module, _lines: &[
         );
         tops.vars.insert(v.name.clone(), id);
     }
+    for c in &ast.consts {
+        let detail = match &c.ty {
+            Some(t) => format!("const {}: {}", c.name, ty_text(t)),
+            None => format!("const {}", c.name),
+        };
+        let id = add(out, SymbolKind::Var, &c.name, c.pos, detail, None);
+        tops.vars.insert(c.name.clone(), id);
+    }
     for t in &ast.types {
         match &t.kind {
             TypeDeclKind::Struct(fields) => {
@@ -115,7 +158,11 @@ pub(super) fn declare(out: &mut Analysis, module: &str, ast: &Module, _lines: &[
                     SymbolKind::Struct,
                     &t.name,
                     t.pos,
-                    format!("struct {}", t.name),
+                    format!(
+                        "struct {}{}",
+                        t.name,
+                        crate::syntax::canon::type_params(&t.type_params)
+                    ),
                     None,
                 );
                 tops.types.insert(t.name.clone(), id);
@@ -137,7 +184,11 @@ pub(super) fn declare(out: &mut Analysis, module: &str, ast: &Module, _lines: &[
                     SymbolKind::Enum,
                     &t.name,
                     t.pos,
-                    format!("enum {}", t.name),
+                    format!(
+                        "enum {}{}",
+                        t.name,
+                        crate::syntax::canon::type_params(&t.type_params)
+                    ),
                     None,
                 );
                 tops.types.insert(t.name.clone(), id);
@@ -161,6 +212,49 @@ pub(super) fn declare(out: &mut Analysis, module: &str, ast: &Module, _lines: &[
             }
         }
     }
+    for t in &ast.traits {
+        let id = add(
+            out,
+            SymbolKind::Trait,
+            &t.name,
+            t.pos,
+            format!("trait {}", t.name),
+            None,
+        );
+        tops.traits.insert(t.name.clone(), id);
+        for m in &t.methods {
+            let mid = add(
+                out,
+                SymbolKind::Method,
+                &m.name,
+                m.pos,
+                method_text(m),
+                Some(t.name.clone()),
+            );
+            tops.methods.insert((t.name.clone(), m.name.clone()), mid);
+        }
+    }
+    for d in &ast.impls {
+        let name = impl_name(d);
+        out.symbols.push(Symbol {
+            kind: SymbolKind::Impl,
+            name: name.clone(),
+            module: module.to_string(),
+            span: span_of(d.pos, "impl"),
+            detail: name.clone(),
+            container: None,
+        });
+        for m in &d.methods {
+            add(
+                out,
+                SymbolKind::Method,
+                &m.name,
+                m.pos,
+                method_text(m),
+                Some(name.clone()),
+            );
+        }
+    }
     for l in &ast.labels {
         let id = add(
             out,
@@ -172,7 +266,8 @@ pub(super) fn declare(out: &mut Analysis, module: &str, ast: &Module, _lines: &[
         );
         tops.labels.insert(l.name.clone(), id);
     }
-    for f in &ast.fns {
+    // The bodies of methods are `fn`s with names that are not identifiers (their symbols are the methods)
+    for f in ast.fns.iter().filter(|f| !f.name.contains('.')) {
         let id = add(
             out,
             SymbolKind::Fn,

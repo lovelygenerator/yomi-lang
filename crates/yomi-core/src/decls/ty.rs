@@ -99,6 +99,11 @@ pub(super) fn ty_rec(
         "Identity" => Ty::Identity,
         "list" => Ty::List(Box::new(args(pos, 1)?.remove(0))),
         "Option" => Ty::Option(Box::new(args(pos, 1)?.remove(0))),
+        "Result" => {
+            let mut a = args(pos, 2)?;
+            let e = a.remove(1);
+            Ty::Result(Box::new(a.remove(0)), Box::new(e))
+        }
         "map" => {
             let mut a = args(pos, 2)?;
             let v = a.remove(1);
@@ -106,8 +111,8 @@ pub(super) fn ty_rec(
             Ty::Map(Box::new(k), Box::new(v))
         }
         name => match kinds.get(name) {
-            Some(true) => Ty::Struct(name.to_string()),
-            Some(false) => Ty::Enum(name.to_string()),
+            Some(true) => Ty::Struct(name.to_string(), Vec::new()),
+            Some(false) => Ty::Enum(name.to_string(), Vec::new()),
             None => return Err(bad()),
         },
     })

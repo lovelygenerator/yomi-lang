@@ -62,7 +62,7 @@ fn persistent_data_can_hold_maps() {
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let bytes = vm.save_persistent();
-    assert_eq!(&bytes[4..8], &5u32.to_le_bytes());
+    assert_eq!(&bytes[4..8], &7u32.to_le_bytes());
     let mut vm2 = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     let report = vm2.load_persistent(&bytes).unwrap();
     assert!(report.changed_types.is_empty());

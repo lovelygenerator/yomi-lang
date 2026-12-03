@@ -1,21 +1,81 @@
 //! The formatter: statements, `match` arms and `choice` options.
 
+use super::super::Seg;
+use super::super::continuation::Joined;
 use super::block::is_each_head;
-use super::continuation::is_block_header;
+use super::continuation::{is_block_header, is_let_else_header};
 use super::layout;
 use super::*;
 
 /// What follows `=>` in an option or an arm.
 struct Body {
     text: String,
-    opens: bool,
+    /// The block it opens on this line.
+    opens: Option<Ctx>,
 }
 
 impl<'a> Formatter<'a> {
     pub(super) fn statement_line(&mut self, raw: &'a str, no: u32, off: usize) -> FResult<()> {
-        let t = &raw[off..];
-        let word = first_word(t);
         let joined = syntax(self.p.join_statement(raw, no, off, off))?;
+        let d = self.depth();
+        let Some((joined, flowed)) = self.flows_of(raw, no, off, joined) else {
+            self.keep_lines(no as usize - 1, off);
+            return Ok(());
+        };
+        let r = self.statement_body(raw, no, off, joined);
+        if flowed {
+            self.flush_pool(d);
+        }
+        r
+    }
+
+    /// Replaces the `if` and `match` expressions of a statement by markers (8.5b). `None` if the statement is to be kept as
+    /// written; the flag tells whether markers were put.
+    pub(super) fn flows_of(
+        &mut self,
+        raw: &'a str,
+        no: u32,
+        off: usize,
+        joined: Option<Joined>,
+    ) -> Option<(Option<Joined>, bool)> {
+        let blocks = joined.as_ref().is_some_and(|j| !j.blocks.is_empty());
+        let t = &raw[off..];
+        if !super::continuation::is_statement_line(t) && !crate::syntax::parser::decl_is_const(t) {
+            return (!blocks).then_some((joined, false));
+        }
+        let own;
+        let j = match &joined {
+            Some(j) => j,
+            None => {
+                own = Joined {
+                    text: strip_comment(raw).trim_end().to_string(),
+                    segs: vec![Seg {
+                        start: 0,
+                        line: no,
+                        col_base: 0,
+                    }],
+                    comments: Vec::new(),
+                    blocks: Vec::new(),
+                };
+                &own
+            }
+        };
+        let line = Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks);
+        match self.mark_flows(&line, off, joined.as_ref()) {
+            flow::Marked::Done(m) => Some((Some(m), true)),
+            flow::Marked::None if !blocks => Some((joined, false)),
+            _ => None,
+        }
+    }
+
+    fn statement_body(
+        &mut self,
+        raw: &'a str,
+        no: u32,
+        off: usize,
+        joined: Option<Joined>,
+    ) -> FResult<()> {
+        let t = &raw[off..];
         let mut comment = comment_of(self.p.lines[self.p.i - 1]);
         let marked;
         let mut pair = None;
@@ -31,55 +91,74 @@ impl<'a> Formatter<'a> {
         }
         let line = match (&joined, &pair) {
             (Some(_), Some(_)) => Line::new(&marked, no),
-            (Some(j), None) => Line::joined(&j.text, no, j.segs.clone()),
+            (Some(j), None) => Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks),
             _ => Line::new(raw, no),
         };
         self.layout = pair;
-        match word {
+        match syntax(self.block_head(&line, off))? {
+            Some((text, ctx)) => self.open(text, comment, ctx),
+            None => self.simple_line(raw, &line, off, comment)?,
+        }
+        Ok(())
+    }
+
+    /// The standard form of a statement that opens a block at the end of its line (`if c {`, `choice {`, …) and the context
+    /// of the block. `None` for other statements.
+    fn block_head(&mut self, line: &Line<'_>, off: usize) -> PResult<Option<(String, Ctx)>> {
+        let t = &line.text[off..];
+        let word = first_word(t);
+        Ok(Some(match word {
             "if" | "while" => {
-                let cond = syntax(self.header_cond(&line, off + word.len()))?;
-                self.open(
-                    format!("{word} {} {{", canon::expr(&cond)),
-                    comment,
-                    Ctx::Block,
-                );
+                let cond = self.if_head_text(line, off + word.len(), word == "if")?;
+                (format!("{word} {cond} {{"), Ctx::Block)
             }
+            "let" if is_let_else_header(t) => (self.let_else_head_text(line, off)?, Ctx::Block),
             "match" => {
-                let cond = syntax(self.header_cond(&line, off + word.len()))?;
-                self.open(
-                    format!("match {} {{", canon::expr(&cond)),
-                    comment,
-                    Ctx::Match,
-                );
+                let cond = self.header_cond(line, off + word.len())?;
+                (format!("match {} {{", canon::header(&cond)), Ctx::Match)
             }
             "for" => {
-                let (key, var, _, iter) = syntax(self.p.parse_for_header(&line, off + 3))?;
+                let (key, var, _, iter) = self.p.parse_for_header(line, off + 3)?;
                 let names = names_text(&key, &var);
-                self.open(
-                    format!("for {names} in {} {{", canon::expr(&iter)),
-                    comment,
+                (
+                    format!("for {names} in {} {{", canon::header(&iter)),
                     Ctx::Block,
-                );
+                )
             }
             "choice" => {
                 let g = self.groups;
                 self.groups += 1;
-                self.open("choice {".to_string(), comment, Ctx::Choice(g));
+                ("choice {".to_string(), Ctx::Choice(g))
             }
-            _ if is_each_head(t) => match syntax(self.p.parse_each_header(&line, off))? {
+            _ if is_each_head(t) => match self.p.parse_each_header(line, off)? {
                 Some((key, var, _, iter)) => {
                     let names = names_text(&key, &var);
-                    self.open(
-                        format!("{}.each {{ {names} =>", canon::expr(&iter)),
-                        comment,
+                    (
+                        format!("{}.each {{ {names} =>", canon::header(&iter)),
                         Ctx::Block,
-                    );
+                    )
                 }
-                None => self.simple_line(raw, &line, off, comment)?,
+                None => return Ok(None),
             },
-            _ => self.simple_line(raw, &line, off, comment)?,
+            _ => return Ok(None),
+        }))
+    }
+
+    /// Keeps the physical lines from `first` to the last one read as written, with their indentation relative to the first
+    /// (`off`) (a statement holding a value block written over several lines, 8.5a).
+    pub(super) fn keep_lines(&mut self, first: usize, off: usize) {
+        let d = self.depth();
+        for k in first..self.p.i {
+            let l = self.p.lines[k];
+            let stripped = l.trim_start_matches([' ', '\t']);
+            let text = if stripped.is_empty() {
+                String::new()
+            } else {
+                let extra = (l.len() - stripped.len()).saturating_sub(off);
+                format!("{}{}", " ".repeat(extra), stripped.trim_end())
+            };
+            self.out.push(Out::Keep(d, text));
         }
-        Ok(())
     }
 
     fn open(&mut self, text: String, comment: Option<String>, ctx: Ctx) {
@@ -156,7 +235,7 @@ impl<'a> Formatter<'a> {
         Ok(match syntax(classify_option_body(jl, body_at))? {
             OptionBody::Block(_) => Body {
                 text: "{".to_string(),
-                opens: true,
+                opens: Some(Ctx::Block),
             },
             OptionBody::Inline(after, _) => {
                 let code = strip_comment(&jl.text[after..]).trim_end_matches([' ', '\t']);
@@ -171,11 +250,17 @@ impl<'a> Formatter<'a> {
                 } else {
                     format!("{{ {} }}", parts.join("; "))
                 };
-                Body { text, opens: false }
+                Body { text, opens: None }
             }
-            OptionBody::Stmt(at) => Body {
-                text: self.simple_text(jl, at)?,
-                opens: false,
+            OptionBody::Stmt(at) => match syntax(self.block_head(jl, at))? {
+                Some((text, ctx)) => Body {
+                    text,
+                    opens: Some(ctx),
+                },
+                None => Body {
+                    text: self.simple_text(jl, at)?,
+                    opens: None,
+                },
             },
         })
     }
@@ -186,18 +271,19 @@ impl<'a> Formatter<'a> {
         }
         let line = Line::new(raw, no);
         let comment = comment_of(raw);
-        let mut ep = ExprParser::new(&line, off);
-        syntax(ep.parse_pattern())?;
-        let pattern = line.text[off..ep.pos].trim().to_string();
-        let (_, body_at) = syntax(parse_arm_head(&line, off))?;
+        let (pattern, guard, body_at) = syntax(parse_arm_head(&line, off))?;
+        let pattern = match guard {
+            Some(g) => format!("{} if {}", canon::pattern(&pattern), canon::expr(&g)),
+            None => canon::pattern(&pattern),
+        };
         let code = strip_comment(line.text).trim_end_matches([' ', '\t']);
         let end = code.strip_suffix(',').map_or(code.len(), str::len);
         let jl = line.truncated(end.max(body_at));
         let body = self.body_text(&jl, body_at)?;
         let text = with_comment(format!("{pattern} => {}", body.text), comment);
         self.line(text);
-        if body.opens {
-            self.ctx.push(Ctx::Block);
+        if let Some(ctx) = body.opens {
+            self.ctx.push(ctx);
         }
         Ok(())
     }
@@ -207,8 +293,12 @@ impl<'a> Formatter<'a> {
             return self.close_line(raw, no, off);
         }
         let joined_line = syntax(self.p.join_option(raw, no, off))?;
+        if joined_line.as_ref().is_some_and(|j| !j.blocks.is_empty()) {
+            self.keep_lines(no as usize - 1, off);
+            return Ok(());
+        }
         let line = match &joined_line {
-            Some(j) => Line::joined(&j.text, no, j.segs.clone()),
+            Some(j) => Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks),
             None => Line::new(raw, no),
         };
         let first_i = self.p.i;
@@ -282,8 +372,8 @@ impl<'a> Formatter<'a> {
                 }
             }
         }
-        if body.opens {
-            self.ctx.push(Ctx::Block);
+        if let Some(ctx) = body.opens {
+            self.ctx.push(ctx);
         }
         Ok(())
     }
@@ -313,6 +403,8 @@ fn value_text(e: &Expr) -> String {
             Some(id) => format!("{} #{}", canon::expr(e), id.id),
             None => canon::expr(e),
         },
+        // Without `( )`, a command written alone would be read as receiving its return value
+        Expr::MisplacedCommand(_) => format!("({})", canon::expr(e)),
         _ => canon::expr(e),
     }
 }
@@ -342,6 +434,25 @@ fn target_text(module: &Option<(String, Pos)>, name: &str, path: &[PathElem]) ->
 
 fn stmt_text(st: &Stmt) -> String {
     match st {
+        Stmt::LetStruct {
+            ty, binds, init, ..
+        } => {
+            let fields: Vec<String> = binds
+                .iter()
+                .map(|b| {
+                    if b.name == b.field {
+                        b.field.clone()
+                    } else {
+                        format!("{} as {}", b.field, b.name)
+                    }
+                })
+                .collect();
+            let ty = ty
+                .as_ref()
+                .map(|t| format!("{} ", canon::ty(t)))
+                .unwrap_or_default();
+            format!("let {ty}{{ {} }} = {}", fields.join(", "), value_text(init))
+        }
         Stmt::Let { name, ty, init, .. } => match ty {
             Some(t) => format!("let {name}: {} = {}", canon::ty(t), value_text(init)),
             None => format!("let {name} = {}", value_text(init)),

@@ -5,6 +5,7 @@ import std::flow
 import std::text
 import chara
 import shop
+import quest
 
 enum Ending { Sealed, Quiet, Lost, Promise }
 
@@ -13,11 +14,11 @@ persistent var cleared: list<str> = []
 persistent var best_money: int = 0
 
 fn title(e: Ending) -> str {
-    match e {
-        Sealed => return "封印の夜"
-        Quiet => return "帰り道"
-        Lost => return "霧の森で"
-        Promise => return "次の依頼も"
+    return match e {
+        Sealed => "封印の夜",
+        Quiet => "帰り道",
+        Lost => "霧の森で",
+        Promise => "次の依頼も",
     }
 }
 
@@ -51,6 +52,7 @@ label finish(e: Ending) {
     for line in shop.bag_lines() {
         ${line} #5o06kx
     }
+    達成した依頼 ${quest.done_count()}／${quest.quests.len()}（報酬を受け取った依頼 ${quest.claimed.len()}） #q_done
     見たエンディング: ${text.join(cleared, "、")} #d98jle
     end
 }

@@ -1,0 +1,36 @@
+fn first<T>(xs: list<T>) -> Option<T> {
+    if xs.is_empty() {
+        return None
+    }
+    return Some(xs[0])
+}
+
+fn map_all<T, U>(xs: list<T>, f: fn(T) -> U) -> list<U> {
+    let out: list<U> = []
+    for x in xs {
+        out.push(f(x))
+    }
+    return out
+}
+
+fn pair<A, B>(a: A, b: B) -> str {
+    return "${a}/${b}"
+}
+
+fn swap<A, B>(r: Result<A, B>) -> Result<B, A> {
+    return match r {
+        Ok(a) => Err(a),
+        Err(b) => Ok(b),
+    }
+}
+
+label start {
+    let xs = [3, 4]
+    ${first(xs)} ${first(["a"])} ${map_all(xs, |x| x * 10)} ${map_all(["a", "bb"], |s| s == "a")}
+    ${pair(1, "x")} ${xs.first()}
+    let r: Result<int, str> = Ok(5)
+    ${swap(r)}
+    let e: list<str> = []
+    ${first(e)}
+    end
+}

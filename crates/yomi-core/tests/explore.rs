@@ -209,3 +209,55 @@ fn a_loop_with_an_unbounded_counter_still_covers_every_branch() {
     assert!(r.unreached_labels.is_empty() && r.unreached_stops.is_empty());
     assert_eq!(names(&r).first().copied(), Some("talk-leave"));
 }
+
+const DETOUR: &str = "label start {
+  入口
+  choice {
+    「左」 #left => { call left_room() }
+    「右」 #right => { call right_room() }
+  }
+  合流 #meet
+  choice {
+    「進む」 #go => 進んだ
+    「戻る」 #back => 戻った
+  }
+}
+
+label left_room {
+  左の部屋 #l
+  return
+}
+
+label right_room {
+  右の部屋 #r
+  return
+}
+";
+
+/// `DETOUR` with `expr` read after the last stop point (so only the record it reads can split the states).
+fn read_at_the_end(expr: &str) -> String {
+    DETOUR.replace(
+        "    「戻る」 #back => 戻った\n  }\n",
+        &format!("    「戻る」 #back => 戻った\n  }}\n  let _read = {expr}\n"),
+    )
+}
+
+#[test]
+fn labels_entered_and_stops_passed_do_not_split_states_the_script_cannot_read() {
+    let r = run(DETOUR, &ExploreConfig::default());
+    assert_eq!(r.states, 8, "states: {}", r.states);
+}
+
+#[test]
+fn visited_splits_states_when_the_script_reads_it() {
+    let src = read_at_the_end("visited(\"left_room\")");
+    let r = run(&src, &ExploreConfig::default());
+    assert_eq!(r.states, 12, "states: {}", r.states);
+}
+
+#[test]
+fn seen_splits_states_when_the_script_reads_it() {
+    let src = read_at_the_end("seen(\"left_room#l\")");
+    let r = run(&src, &ExploreConfig::default());
+    assert_eq!(r.states, 12, "states: {}", r.states);
+}

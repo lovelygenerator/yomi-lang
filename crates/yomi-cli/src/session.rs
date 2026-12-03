@@ -9,6 +9,7 @@ pub(crate) use output::*;
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lingokit::{FluentArgs, Localizer};
 use yomi_core::{
@@ -32,7 +33,7 @@ const SAY_AS: &str = "ui.say_as";
 const CHOOSE: &str = "ui.choose";
 
 /// The maximum number of stop points that `:back` can go back.
-const ROLLBACK_LIMIT: usize = 200;
+pub(crate) const ROLLBACK_LIMIT: usize = 200;
 
 /// Settings of `yomi run` (what is decided as the host, besides the scripts).
 #[derive(Debug, Clone, Default)]
@@ -97,8 +98,8 @@ impl From<io::Error> for Fatal {
     }
 }
 
-/// The registry. Registers the standard packages (`flow`, `math`, `text`, `audio`, `image`, `input`) and binds stop
-/// commands to plain lines, quote lines and choices.
+/// The registry. Registers the standard packages (`flow`, `math`, `text`, `audio`, `image`, `input` and more), the sketch
+/// packages (`sketch::gfx`, `sketch::frame`), and binds stop commands to plain lines, quote lines and choices.
 pub(crate) fn registry() -> Registry {
     let mut r = Registry::new();
     r.stop::<(String,), ()>(SAY)
@@ -108,6 +109,7 @@ pub(crate) fn registry() -> Registry {
     r.stop::<(Vec<String>, Vec<Option<String>>), i64>(CHOOSE)
         .expect("ui.choose は一度だけ登録する");
     yomi_std::register_all(&mut r).expect("標準パッケージは一度だけ登録する");
+    yomi_sketch::register(&mut r).expect("スケッチのパッケージは一度だけ登録する");
     r.bind(Sugar::Plain, SAY)
         .expect("ui.say は素の行に束縛できる");
     r.bind(Sugar::Quote, SAY_AS)
@@ -120,16 +122,22 @@ pub(crate) fn registry() -> Registry {
 /// Compiles the collected modules. Warnings are printed to standard error and it continues. If there are errors, prints
 /// the diagnostics to standard error and returns `None`.
 ///
-/// `start` is the start label (`module.label`; not warned about even if it is not called from anywhere).
+/// `start` is the start label (`module.label`; not warned about even if it is not called from anywhere). With
+/// `keep_variables`, values of variables are not moved out on their last read (for debuggers).
 pub(crate) fn compile_files<E: Write>(
     loc: &Localizer,
     reg: &Registry,
     files: &[SourceFile],
     start: &str,
+    keep_variables: bool,
     err: &mut E,
 ) -> Option<Program> {
     let sources = modules::sources(files);
-    let options = modules::options(files, CompileOptions::default()).entry_label(start);
+    let options = modules::options(
+        files,
+        CompileOptions::default().keep_variables(keep_variables),
+    )
+    .entry_label(start);
     match compile_modules_with_options(&sources, reg, &options) {
         Ok((p, warnings)) => {
             for d in &warnings {
@@ -169,18 +177,28 @@ pub fn run_script<R: BufRead, O: Write, E: Write>(
     err: &mut E,
 ) -> i32 {
     let reg = registry();
-    let Some(program) = compile_files(loc, &reg, files, start, err) else {
+    let Some(program) = compile_files(loc, &reg, files, start, false, err) else {
         return 1;
     };
-    run_compiled(loc, &reg, &program, files, start, options, input, out, err)
+    run_compiled(
+        loc,
+        Arc::new(reg),
+        Arc::new(program),
+        files,
+        start,
+        options,
+        input,
+        out,
+        err,
+    )
 }
 
 /// Runs a program already compiled from `files` ([`run_script`] without the compilation).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_compiled<R: BufRead, O: Write, E: Write>(
     loc: &Localizer,
-    reg: &Registry,
-    program: &Program,
+    reg: Arc<Registry>,
+    program: Arc<Program>,
     files: &[SourceFile],
     start: &str,
     options: &RunOptions,
@@ -282,8 +300,9 @@ pub(crate) fn load_policy(lenient: bool) -> yomi_core::LoadPolicy {
 struct Session<'a, R, O, E> {
     policy: yomi_core::LoadPolicy,
     loc: &'a Localizer,
-    program: &'a Program,
-    reg: &'a Registry,
+    /// Shared, so that a program compiled again by `:reload` is freed with the VMs that use it.
+    program: Arc<Program>,
+    reg: Arc<Registry>,
     start: &'a str,
     seed: u64,
     persistent: Option<&'a Path>,
@@ -341,7 +360,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             .start(self.start)
             .seed(self.seed)
             .load_policy(self.policy);
-        let mut vm = Vm::new(self.program, self.reg, cfg)?;
+        let mut vm = Vm::new_shared(self.program.clone(), self.reg.clone(), cfg)?;
         self.read_persistent(&mut vm)?;
         self.read_start_texts(&mut vm)?;
         let mut history = SnapshotLog::new(ROLLBACK_LIMIT);
@@ -358,7 +377,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 }
             };
             // For a choice, print the options with numbers (the VM never passes a list with 0 options).
-            let expect = expectation(self.reg, command, &args);
+            let expect = expectation(&self.reg, command, &args);
             self.show_stop(command, &args)?;
             history.push(vm.snapshot()?);
             self.write_persistent(&vm)?;
@@ -366,6 +385,10 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 // In automatic play, body and wait stop points proceed without reading input
                 let step = if self.auto && expect == Expect::Next {
                     Step::Advance
+                } else if self.auto && expect == Expect::Frame {
+                    Step::Return(yomi_core::IntoValue::into_value(
+                        yomi_sketch::frame::Tick::idle(yomi_sketch::TOOL_FRAME_SECONDS),
+                    ))
                 } else {
                     self.step(&mut vm, &mut history, &expect)?
                 };
@@ -402,7 +425,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     }
 
     /// Prints the sound, image and screen cues before the stop point.
-    fn show_cues(&mut self, vm: &Vm<'a>) -> Result<(), Fatal> {
+    fn show_cues(&mut self, vm: &Vm<'static>) -> Result<(), Fatal> {
         write_cues(
             self.loc,
             self.out,
@@ -417,7 +440,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     fn show_stop(&mut self, command: CommandId, args: &[Value]) -> Result<(), Fatal> {
         write_stop(
             self.loc,
-            self.reg,
+            &self.reg,
             self.out,
             self.auto || self.show_ids,
             command,
@@ -432,7 +455,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     /// number 1. Empty lines and out-of-range or non-numeric input ask for a number again.
     fn step(
         &mut self,
-        vm: &mut Vm<'a>,
+        vm: &mut Vm<'static>,
         history: &mut SnapshotLog,
         expect: &Expect,
     ) -> Result<Step, Fatal> {
@@ -445,6 +468,8 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             return match eof_answer(expect) {
                 Answer::Pick(i) => Ok(Step::Pick(i)),
                 Answer::Return(v) => Ok(Step::Return(v)),
+                // A sketch draws frames forever; the end of the input ends the run
+                Answer::EndOfInput if *expect == Expect::Frame => Ok(Step::Quit),
                 Answer::EndOfInput => Err(Fatal::EventInputEnded),
                 _ => Ok(Step::Advance),
             };
@@ -589,13 +614,17 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     /// when done.
     ///
     /// If variables were applied with `:apply`, the rebuilt stop point is shown again (the same as after `:texts`).
-    fn enter_repl(&mut self, vm: &mut Vm<'a>, history: &mut SnapshotLog) -> Result<Step, Fatal> {
+    fn enter_repl(
+        &mut self,
+        vm: &mut Vm<'static>,
+        history: &mut SnapshotLog,
+    ) -> Result<Step, Fatal> {
         let mut repl = Repl::attach(vm)?;
         let module = vm.module_name().to_string();
         self.say("repl-enter", None)?;
         let mut driver = crate::repl::Driver {
             loc: self.loc,
-            reg: self.reg,
+            reg: &self.reg,
             show_ids: self.auto || self.show_ids,
             prompt: self.interactive,
             qualify: self.program.module_names().count() > 1,

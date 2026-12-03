@@ -204,6 +204,12 @@ pub(crate) fn parse_schema_file(
                 let is_enum = word == "enum";
                 let mut ep = ExprParser::new(&line, off + word.len());
                 let (name, pos) = ep.expect_name()?;
+                ep.skip_ws()?;
+                let type_params = if ep.peek() == Some('<') {
+                    super::decl::parse_type_params(&mut ep)?
+                } else {
+                    Vec::new()
+                };
                 ep.expect_char('{')?;
                 let kind = if is_enum {
                     TypeDeclKind::Enum(parse_variants(&mut ep)?)
@@ -211,7 +217,12 @@ pub(crate) fn parse_schema_file(
                     TypeDeclKind::Struct(parse_fields(&mut ep)?)
                 };
                 ep.expect_end()?;
-                m.types.push(TypeDeclAst { name, pos, kind });
+                m.types.push(TypeDeclAst {
+                    name,
+                    pos,
+                    type_params,
+                    kind,
+                });
                 Ok(())
             }
             ("save" | "persistent", Some(m)) => {

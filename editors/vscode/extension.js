@@ -1,4 +1,4 @@
-// `yomi lsp` を起動して、VS Code につなぐ。
+// `yomi lsp`（Language Server）と `yomi dap`（デバッガ）を起動して、VS Code につなぐ。
 const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
 
@@ -20,6 +20,15 @@ function activate(context) {
   );
   context.subscriptions.push(client);
   client.start();
+
+  context.subscriptions.push(
+    vscode.debug.registerDebugAdapterDescriptorFactory("yomi", {
+      createDebugAdapterDescriptor() {
+        const path = vscode.workspace.getConfiguration("yomi").get("server.path") || "yomi";
+        return new vscode.DebugAdapterExecutable(path, ["dap"]);
+      },
+    }),
+  );
 }
 
 function deactivate() {

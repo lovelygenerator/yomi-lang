@@ -22,7 +22,10 @@ fn expressions_return_value_and_type_in_display_form() {
     assert_eq!(s.kind, InputKind::Expression(Ty::Int));
     repl.abort();
     let s = repl.submit("mood_of(1)").unwrap();
-    assert_eq!(s.kind, InputKind::Expression(Ty::Enum("main.Mood".into())));
+    assert_eq!(
+        s.kind,
+        InputKind::Expression(Ty::Enum("main.Mood".into(), Vec::new()))
+    );
 }
 
 #[test]

@@ -74,10 +74,10 @@ fn exceeding_instruction_limit_is_error() {
     let mut vm = Vm::new(
         &prog,
         &reg,
-        VmConfig::default().max_steps_per_run(Some(1000)),
+        VmConfig::default().max_cost_per_run(Some(1000)),
     )
     .unwrap();
-    assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::StepLimitExceeded);
+    assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::CostLimitExceeded);
 }
 
 #[test]
@@ -367,11 +367,11 @@ fn infinite_loops_stop_at_instruction_limit() {
     let mut vm = Vm::new(
         &prog,
         &reg,
-        VmConfig::default().max_steps_per_run(Some(10_000)),
+        VmConfig::default().max_cost_per_run(Some(10_000)),
     )
     .unwrap();
     let e = vm.run().unwrap_err();
-    assert_eq!(e.kind, VmErrorKind::StepLimitExceeded);
+    assert_eq!(e.kind, VmErrorKind::CostLimitExceeded);
     assert_eq!(e.line, Some(2));
 }
 

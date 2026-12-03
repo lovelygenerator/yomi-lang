@@ -109,6 +109,18 @@ impl<'r, P: Package> PackageReg<'r, P> {
         self.with_last_command(|reg, name| reg.text_param(name, index))
     }
 
+    /// Makes the stop command registered just before one that is not kept in the history once resumed
+    /// ([`Registry::no_history`]).
+    pub fn no_history(&mut self) -> &mut Self {
+        self.with_last_command(|reg, name| reg.no_history(name))
+    }
+
+    /// Makes the effect or query command registered just before one whose cost grows with the sizes of its arguments and
+    /// result ([`Registry::charge_by_size`]).
+    pub fn charge_by_size(&mut self) -> &mut Self {
+        self.with_last_command(|reg, name| reg.charge_by_size(name))
+    }
+
     /// Registers a `struct` or `enum` (a type with `#[derive(YomiType)]`). The namespace must be the package's name
     /// (`InvalidName` otherwise). Register the types it uses first.
     pub fn ty<T: crate::registry::YomiDecl>(&mut self) -> &mut Self {

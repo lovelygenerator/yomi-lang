@@ -25,6 +25,75 @@ loop {
 }
 ```
 
+## 1.1a コンパイル
+
+台本は、ホストが読んだソースの文字列から、`Program` にコンパイルする。コアは、ファイルを読まない。
+
+```rust
+fn compile(source: &str, module: &str, registry: &Registry) -> Result<Program, Vec<Diagnostic>>;
+fn compile_with_warnings(source: &str, module: &str, registry: &Registry)
+    -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>>;
+fn compile_modules(modules: &[(&str, &str)], registry: &Registry) -> Result<Program, Vec<Diagnostic>>;
+fn compile_modules_with_warnings(modules: &[(&str, &str)], registry: &Registry)
+    -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>>;
+fn compile_modules_with_options(modules: &[(&str, &str)], registry: &Registry, options: &CompileOptions)
+    -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>>;
+```
+
+- `modules` は `(モジュール名, ソース)` の組。モジュール名は、language/04-labels-modules.md の 4.1 の規則に従い、重ならない。循環する `import` も書ける（すべてのモジュールを読んでから解決する）。`compile`・`compile_with_warnings` は、モジュール 1 つの組と同じ。
+- エラーが 1 つでもあれば `Err`。診断は、渡したモジュールの順、モジュールの中では位置の順に並ぶ（language/06-diagnostics.md）。`_with_warnings`・`_with_options` は、成功のとき警告を返し、失敗のときは、エラーと警告の両方を `Err` に入れる。名前に `_with_` のない関数は、警告を捨てる。
+- 同じ登録表・同じソース・同じ設定からは、同じ `Program` ができる。
+
+### コンパイルの設定（`CompileOptions`）
+
+`CompileOptions::default()` から、メソッドで組み立てる。
+
+| メソッド | 既定 | 内容 |
+| --- | --- | --- |
+| `entry_label(ラベル)` | なし | ホストが外から始めるラベル（`モジュール.ラベル`）を足す。警告 `label_falls_through` の対象から外す。1 つも足さなければ、名前が `start` のラベル（language/04-labels-modules.md の 4.5） |
+| `require_text_ids(bool)` | `false` | ID のない本文の行を、エラー（`missing_text_id`）にする（host/05-texts.md の 5.5） |
+| `keep_variables(bool)` | `false` | ローカル変数を、最後に読んだあとも、有効範囲の終わりまで残す（デバッガで値を見せるため）。`false` なら、最後の読みで値を移すことがある（host/09-debug.md） |
+| `migrations(ソース)` | なし | `migrations.yomi` の内容（language/07-migrate.md の 7.5a） |
+| `frozen_schema_file(パス, ソース)` | なし | 凍結スキーマの内容（同上）。何回でも |
+
+### コンパイル結果の再利用（`ProgramCache`）
+
+```rust
+type CachedCompile = Result<(Arc<Program>, Vec<Diagnostic>), Vec<Diagnostic>>;
+
+impl ProgramCache {
+    fn new() -> ProgramCache;
+    fn compile(&mut self, modules: &[(&str, &str)], registry: &Registry, options: &CompileOptions) -> CachedCompile;
+    fn clear(&mut self);
+}
+
+impl Registry {
+    fn revision(&self) -> u64;
+}
+```
+
+- `ProgramCache::compile` は、`compile_modules_with_options` と同じ結果を返す。登録表の `revision`・モジュールの組（名前・ソース・順）・設定が、以前の呼び出しと同じなら、コンパイルせずに、その結果（同じ `Arc<Program>`）を返す。失敗の結果も、同じように覚える。
+- 覚えるのは、メモリの中の直近の 8 件で、使ったものほど残る。ディスクには書かない。
+- `Registry::revision` は、登録するたびに変わる数で、別の登録表どうし（複製を含む）でも違う。同じあいだは、同じソースのコンパイルが同じ結果になる。
+
+## 1.1b `Arc` で持つ `Vm`
+
+```rust
+impl Vm<'static> {
+    fn new_shared(program: Arc<Program>, registry: Arc<Registry>, cfg: VmConfig) -> Result<Vm<'static>, VmError>;
+    fn load_shared(program: Arc<Program>, registry: Arc<Registry>, cfg: VmConfig, bytes: &[u8])
+        -> Result<(Vm<'static>, LoadReport), LoadError>;
+}
+impl Vm {
+    fn reload_shared(&self, program: Arc<Program>) -> Result<(Vm, LoadReport), ReloadError>;
+}
+```
+
+- `Vm::new`・`Vm::load`・`Vm::reload`（host/04-save.md）は、`Program` と `Registry` を借りる。参照を持てない場所（ゲームエンジンのコンポーネント・長く生きるタスクなど）に `Vm` を置くときは、`Arc` で渡す版を使う。作った `Vm` は、何も借りない（`Vm<'static>`）。
+- 振る舞い・エラー・セーブのバイト列は、借りる版と同じである。借りる `Vm` のセーブを `load_shared` で読める（逆も）。
+- `reload_shared` の新しい `Vm` は、新しい `Program` を持ち、登録表は、いまの `Vm` と同じものを持つ。
+- `Program` と `Registry` は、それを持つ最後の `Vm`（`reload`・`reload_shared` で作った `Vm`、`Repl::attach` の `Repl` を含む）を捨てたときに解放される。
+
 ## 1.2 `Yield`
 
 ```rust
@@ -73,8 +142,8 @@ enum Input {
 ## 1.5 実行時エラー
 
 - 実行時エラーは、`Result` の `Err` で返す。位置（モジュール・ラベル・行）と、種類を持つ。
-- 実行時エラーになるもの：命令数・呼び出しの深さ・値の大きさの上限（1.9）、整数のオーバーフロー、0 での割り算（`int` でも `float` でも）、`float` の演算の結果が `NaN`・`±∞` になること（`NonFiniteFloat`）、`to_int` の結果が `int` の範囲に収まらないこと（`FloatOutOfRange`）、`random` の最小が最大より大きいこと（`InvalidRandomRange`）、リストの添字の範囲外（`IndexOutOfRange`。引数 `index`・`len`。language/03-statements.md の 3.2・3.3）、`map` にないキーの読み出し・更新（`KeyNotFound`。引数 `key`。3.2・3.3）、再帰の深さの上限、すべての選択肢が一覧に含まれない選択（`NoChoiceAvailable`）、範囲外の選択の番号（`ChoiceOutOfRange`。language/05-sugar.md の 5.5）、中断（`Interrupted`。1.9a）、コマンドの関数が返した `Err`（02-registry.md の 2.4）など。
-- エラーのあとの VM は、`run` を続けられない。ホストは、直前のスナップショット（1.8）から `restore` して続ける。
+- 実行時エラーになるもの：仕事の量・呼び出しの深さ・値の大きさ・値の入れ子の深さの上限（1.9）、整数のオーバーフロー、0 での割り算（`int` でも `float` でも）、`float` の演算の結果が `NaN`・`±∞` になること（`NonFiniteFloat`）、`to_int` の結果が `int` の範囲に収まらないこと（`FloatOutOfRange`）、`random` の最小が最大より大きいこと（`InvalidRandomRange`）、リストの添字の範囲外（`IndexOutOfRange`。引数 `index`・`len`。language/03-statements.md の 3.2・3.3）、`map` にないキーの読み出し・更新（`KeyNotFound`。引数 `key`。3.2・3.3）、再帰の深さの上限、すべての選択肢が一覧に含まれない選択（`NoChoiceAvailable`）、範囲外の選択の番号（`ChoiceOutOfRange`。language/05-sugar.md の 5.5）、中断（`Interrupted`。1.9a）、コマンドの関数が返した `Err`（02-registry.md の 2.4）など。
+- エラーのあとの VM は、`run` を続けられない。ホストは、直前のスナップショット（1.8）から `restore` して続ける。エラーの位置を調べる操作（`call_stack`・`frame_variables`・`evaluate`）だけは使える（host/09-debug.md の 9.11）。
 - コアは、`panic` しない（台本の誤りでは、`panic` に至らない）。
 
 ## 1.6 コマンドの呼び出し
@@ -110,7 +179,7 @@ enum Input {
 
 ```rust
 struct VmConfig {
-    max_steps_per_run: Option<u64>,   // 1 回の run で実行できる命令の数
+    max_cost_per_run: Option<u64>,    // 1 回の run の仕事の量（命令と、大きさに応じた加算）
     max_call_depth: u32,              // 台本の呼び出しの深さ
     start: String,                    // 開始ラベル。`モジュール.ラベル`（モジュールが 1 つなら、ラベルだけでもよい）。既定は `start`
     history_limit: usize,             // 停止点の履歴の件数の上限。既定は 200（0 なら記録しない。host/04-save.md の 4.3）
@@ -124,12 +193,29 @@ struct VmConfig {
 }
 ```
 
-- **命令数の上限**：`run` を呼んでから、次の停止点（または `End`）に着くまでに、実行できる命令の数。超えると、実行時エラー（`StepLimitExceeded`）。`run` を呼ぶたびに、数え直す。
-- 命令は、バイトコードの命令を、1 つずつ数える。コマンド（Rust の関数）の呼び出しは、1 命令として数える。関数の中の時間は、数えない（ホストの責任）。
-- 数えるのは、実行した命令の数であり、時間ではない。環境によらず、同じ位置で超える（1.7）。
-- `max_steps_per_run` が `None` のときは、上限なし。既定は `Some(50_000_000)`。`fn` の中で実行した命令も数える（language/03-statements.md の 3.5）。
+- **仕事の量の上限**：`run` を呼んでから、次の停止点（または `End`）に着くまでの、仕事の量（**コスト**）の合計の上限。超えると、実行時エラー（`CostLimitExceeded`。名前は `cost_limit_exceeded`）。`run` を呼ぶたびに、数え直す。
+- コストは、次の合計である。数えるのは時間ではなく、決まった規則で求める量なので、同じ版の同じ台本・同じ入力なら、環境によらず同じ位置で超える（1.7）。
+
+| 仕事 | コスト |
+| --- | --- |
+| バイトコードの命令 1 つ（コマンドの呼び出しも 1 つ） | 1 |
+| `==`・`!=` で、同じ要素の数の `list`・`map` を比べる | 要素の数 ÷ 16 |
+| `==`・`!=` で、同じバイト数の文字列を比べる | バイト数 ÷ 64 |
+| `contains`・`reverse`・`sum`・`min_by`・`max_by`、`map` の `keys`・`values` | 要素の数 ÷ 16 |
+| `sort`・`sort_by` | 要素の数 n について、n × ⌈log₂ n⌉ ÷ 16 |
+| 文字列を作る：`${式}` の埋め込み・連結、値の文字列への変換 | 作った文字列のバイト数 ÷ 64 |
+| `map` を文字列のキーで読む（`m[k]`・`has`） | キーのバイト数 ÷ 64 |
+| 共有していた `list`・`map` を、書き換えのために複製する（`let ys = xs` のあとの `ys.push(…)` など） | 複製した要素の数 ÷ 16 |
+| パッケージのコマンドの中の仕事 | コマンドが `ctx.charge(量)` で足した量、または `charge_by_size` の印のあるコマンドの、引数と結果の大きさ（host/02-registry.md の 2.4） |
+
+- 割り算は切り捨て。比べる値の入れ子の中（`list` の中の文字列など）は、数えない。関数を取るメソッド（`map`・`filter` など）は、要素ごとに関数の命令を数えるので、加算はない。
+- 加算は、その操作を終えたときに足す（コマンドは、呼ぶ前に引数の分、戻ったあとに結果の分。`ctx.charge` は呼んだとき）。足した結果が上限を超えたら、その場で `CostLimitExceeded`。
+- 標準パッケージのコマンドのうち、大きさに比例する仕事をするもの（packages/ の text・json の「コスト」の節）は、`charge_by_size` の印を持つ。
+- `max_cost_per_run` が `None` のときは、上限なし。既定は `Some(50_000_000)`。`fn` の中・ラムダ式の中・`impl Eq`/`Ord` の `eq`・`cmp`（language/03-statements.md の 3.10）の中で実行した命令も数える。
+- コマンドの関数の中の時間は、`ctx.charge` で足した分しか数えない。ホストのコマンドの時間の上限は、ホストの責任（中断。1.9a）。
 - **呼び出しの深さ**：`call` の入れ子（コールスタックのフレームの数）と、`fn` の呼び出しの入れ子を合わせた数の上限。`jump` は、フレームを積まない。超えると、実行時エラー（`CallDepthExceeded`）。既定は 256。VM は、`call` も `fn` の呼び出しも Rust の再帰で実行しないので、上限を上げても、ホストのスタックは溢れない。
 - **値の大きさ**：1 つの値の大きさが `max_value_bytes` を超えると、実行時エラー（`ValueTooLarge`）。値を作ったとき（文字列の連結、`list`・`map`・`Option`・`struct`・`enum` を作る・要素を足す・フィールドや要素へ代入する、`range` が作る列など（`range` は、列を作る前に大きさを見る））に検査する。入れ子の値は、中身を含めた大きさで数える（language/03-statements.md の 3.7）。
+- **値の入れ子の深さ**：値の入れ子は 64 段まで（`MAX_VALUE_DEPTH`。スカラーは 1 段。設定では変えない。セーブの読み込みの上限（04-save.md の 4.3）と同じ）。台本が再帰型・関数の値を含む型の値を作る・入れるとき（language/03-statements.md の 3.1）と、ホストから値が入るとき（コマンドの戻り値、`resume` の入力、`set_var`、デバッガの変数の書き込み）に検査する。超えると、実行時エラー（`ValueTooDeep`。名前は `value_too_deep`、引数 `limit`）。`resume`・`set_var` などでは、VM は変わらない（`BadInput` と同じ扱い）。ホストから入る値の検査は、64 段を超えたところで打ち切るので、ホストが深すぎる値を渡しても、検査でスタックは溢れない。VM の中の値は、いつも 64 段以内なので、値をたどる処理（比較・表示・セーブ・破棄）でホストのスタックは溢れない。`Value::depth_within(limit)` で、ホストも同じ検査ができる。
 - **値の合計**：変数（モジュールの変数、ホストが宣言した変数、ラベルと `fn` のローカル変数・引数）に保持された値の大きさの合計が `max_total_bytes` を超えると、実行時エラー（`MemoryLimitExceeded`。名前は `memory_limit_exceeded`）。合計が増える操作（代入・`let`・更新するメソッド・`for` の進み・呼び出しの引数など）のあとに検査する。実装は、増分で数え、ロードや復元のあとは数え直す。
 - 値の大きさは、環境によらない**論理の大きさ**で数える（実際のメモリの使用量ではない）。内容を共有する値（`Rc` など）も、共有を数えず、別々のものとして数える。
   - `int`・`float`・`bool`・戻り値なし：8
@@ -143,7 +229,7 @@ struct VmConfig {
 
 ## 1.9a 中断
 
-別のスレッドから、実行中の `run` を止める手段。命令数の上限（1.9）と違い、どこで止まるかは決まらない（環境と時間による）。
+別のスレッドから、実行中の `run` を止める手段。仕事の量の上限（1.9）と違い、どこで止まるかは決まらない（環境と時間による）。
 
 ```rust
 #[derive(Clone)]

@@ -90,7 +90,7 @@ fn integer_forms_are_distinguished_from_floats() {
     );
     assert_eq!(at("9223372036854775808", "").unwrap().as_i64(), None);
     assert_eq!(
-        dump(&at("18446744073709551615", "").unwrap()).unwrap(),
+        dump(at("18446744073709551615", "").unwrap()).unwrap(),
         "18446744073709551615"
     );
     let big = at("123456789012345678901234567890", "").unwrap();
@@ -130,7 +130,7 @@ fn duplicate_keys_keep_the_last_one() {
 #[test]
 fn output_is_compact_with_sorted_keys() {
     assert_eq!(
-        dump(&at(r#"{ "b": [1, 2.5], "a": "x" }"#, "").unwrap()).unwrap(),
+        dump(at(r#"{ "b": [1, 2.5], "a": "x" }"#, "").unwrap()).unwrap(),
         r#"{"a":"x","b":[1,2.5]}"#
     );
 }

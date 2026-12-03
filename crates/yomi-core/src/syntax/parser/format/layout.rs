@@ -49,7 +49,7 @@ impl Group {
 }
 
 /// The end of the string literal that starts at `start` (the byte after the closing `"`), skipping `${ }`.
-fn string_end(text: &str, start: usize) -> usize {
+pub(super) fn string_end(text: &str, start: usize) -> usize {
     let b = text.as_bytes();
     let mut i = start + 1;
     while i < b.len() {

@@ -192,6 +192,22 @@ pub(crate) fn write_stop<O: Write>(
             return say(loc, out, "run-wait", Some(&one_arg("seconds", &seconds)));
         }
         WAIT_INPUT => return say(loc, out, "run-wait-input", None),
+        FRAME_SIZE => {
+            if let [Value::Int(w), Value::Int(h)] = args {
+                let mut a = one_arg("width", &w.to_string());
+                a.set("height", h.to_string());
+                return say(loc, out, "run-frame-size", Some(&a));
+            }
+        }
+        FRAME_NEXT => {
+            let count = yomi_sketch::frame::shapes(args).map_or(0, |s| s.len());
+            return say(
+                loc,
+                out,
+                "run-frame-next",
+                Some(&one_arg("shapes", &count.to_string())),
+            );
+        }
         INPUT_TEXT => {
             if let [Value::Str(prompt), Value::Str(default), Value::Int(max_len)] = args {
                 let mut a = one_arg("prompt", prompt);

@@ -61,7 +61,7 @@ pub(super) fn random_text(rng: &mut Rng) -> String {
     for _ in 0..rng.below(40) {
         match rng.below(3) {
             0 => s.push(*rng.pick(SPECIAL)),
-            1 => s.push_str(rng.pick(FRAGMENTS)),
+            1 => s.push_str(rng.pick::<&str>(FRAGMENTS)),
             _ => s.push(char::from_u32(rng.range(0x20, 0x3100) as u32).unwrap_or('?')),
         }
     }

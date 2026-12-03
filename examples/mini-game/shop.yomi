@@ -3,18 +3,33 @@ import std::text
 import std::audio
 import chara
 
-save var money: int = 1200
+// 最初の所持金
+const START_MONEY = 1200
+
+save var money: int = START_MONEY
 // 持ち物（名前 → 個数）
 save var bag: map<str, int> = map {}
 
-fn price(item: str) -> int {
-    match item {
-        "回復薬" => return 400
-        "携帯食" => return 250
-        "護符" => return 500
-        "釣り竿" => return 300
-        _ => return 0
+// 買えない理由（扱っていない・足りない（値段, 不足分））
+enum BuyError { NotSold, Short(int, int) }
+
+fn price(item: str) -> Result<int, BuyError> {
+    return match item {
+        "回復薬" => Ok(400),
+        "携帯食" => Ok(250),
+        "護符" => Ok(500),
+        "釣り竿" => Ok(300),
+        _ => Err(BuyError.NotSold),
     }
+}
+
+// 買えるなら値段を、買えないなら理由を返す
+fn check(item: str) -> Result<int, BuyError> {
+    let cost = price(item)?
+    if money < cost {
+        return Err(BuyError.Short(cost, cost - money))
+    }
+    return Ok(cost)
 }
 
 // 持ち物の一覧を、桁をそろえた行にして返す
@@ -37,10 +52,17 @@ label give(item: str) {
 
 // 1 品買う。買えたかどうかを返す
 label buy(item: str) -> bool {
-    let cost = price(item)
-    if money < cost {
-        店主「すまないね、${item}は${cost}ゴールドだ。少し足りないよ」 #dm6yin
-        return false
+    let cost = 0
+    match check(item) {
+        Ok(c) => cost = c
+        Err(Short(c, _)) => {
+            店主「すまないね、${item}は${c}ゴールドだ。少し足りないよ」 #dm6yin
+            return false
+        }
+        Err(NotSold) => {
+            店主「${item}は、うちでは扱っていないよ」 #notsold
+            return false
+        }
     }
     money -= cost
     call give(item)
@@ -54,7 +76,7 @@ label store() -> int {
     let menu = text.split("回復薬,携帯食,護符", ",")
     店主「いらっしゃい！　今日の品ぞろえは、こうだよ」 #e6r6yg
     for item in menu {
-        ${text.pad_right(item, 6, "　")}${text.pad_left("${price(item)}", 4, " ")}ゴールド #r0a4wi
+        ${text.pad_right(item, 6, "　")}${text.pad_left("${price(item).unwrap_or(0)}", 4, " ")}ゴールド #r0a4wi
     }
     choice {
         「回復薬を買う」 #vit5vc                       => {

@@ -1,0 +1,97 @@
+trait Describe {
+    fn name(self) -> str
+    fn tag(self) -> str {
+        return "#"
+    }
+}
+trait Named {
+    fn name(self) -> str
+}
+struct Item {
+    title: str,
+}
+struct Box<T> {
+    inner: T,
+}
+impl Describe for Item {
+    fn tag(self, n: int) -> str {
+        return "x"
+    }
+    fn extra(self) -> int {
+        return 1
+    }
+}
+impl Describe for Item {
+    fn name(self) -> str {
+        return ""
+    }
+}
+impl Named for Item {
+    fn name(self) -> str {
+        return ""
+    }
+}
+impl Describe for list<int> {
+    fn name(self) -> str {
+        return ""
+    }
+}
+impl<T> Describe for Box<int> {
+    fn name(self) -> str {
+        return ""
+    }
+}
+impl Key for Item {
+}
+impl Unknown for Item {
+}
+impl<T> Describe for int {
+    fn name(self) -> str {
+        return ""
+    }
+}
+fn show<T: Describe>(x: T) -> str {
+    return x.name()
+}
+fn plain<T>(x: T) -> str {
+    return x.name()
+}
+label start {
+    let i = Item { title: "a" }
+    ${i.name()}
+    ${show(1.5)}
+    end
+}
+
+trait Same {
+    fn same(self, other: Self) -> bool
+}
+impl<T> Describe for Box<T> {
+    fn name(self) -> str {
+        return "箱"
+    }
+}
+fn f(s: dyn Same) -> int {
+    return 0
+}
+fn g(e: dyn Eq) -> int {
+    return 0
+}
+label other {
+    let d: dyn Describe = 1.5
+    let ok: dyn Describe = Item { title: "a" }
+    let n = match ok {
+        x: float => 1,
+        b: Box => 2,
+        _ => 3,
+    }
+    let m = match 3 {
+        x: int => 1,
+        _ => 2,
+    }
+    let k = match ok {
+        x: Item => 1,
+    }
+    ${ok == ok}
+    end
+}

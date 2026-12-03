@@ -873,15 +873,15 @@ fn history_args_with_option_lists_and_identity_survive_save_and_restore() {
 }
 
 #[test]
-fn save_format_version_is_12_and_magic_is_yoms() {
+fn save_format_version_is_15_and_magic_is_yoms() {
     let reg = registry();
     let prog = compile_ok("label start {\n  あ #a\n}\n");
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     advance(&mut vm);
     let bytes = vm.save().unwrap();
     assert_eq!(&bytes[..4], b"YOMS");
-    assert_eq!(&bytes[4..8], &12u32.to_le_bytes());
+    assert_eq!(&bytes[4..8], &15u32.to_le_bytes());
     let p = vm.save_persistent();
     assert_eq!(&p[..4], b"YOMP");
-    assert_eq!(&p[4..8], &5u32.to_le_bytes());
+    assert_eq!(&p[4..8], &7u32.to_le_bytes());
 }

@@ -8,6 +8,8 @@ identity 受付 = "ギルドの受付"
 
 // 相棒の信頼度（0 から。上がるほど心強い）
 save var trust: int = 0
+// 話をした相手（依頼の判定に使う）
+save var talked: list<str> = []
 
 // 相棒の調子。信頼度から決まる
 enum Mood { Confident, Normal, Uneasy }
@@ -16,20 +18,32 @@ enum Mood { Confident, Normal, Uneasy }
 struct Prize { name: str, hp: int }
 
 fn mood_of(level: int) -> Mood {
-    if level >= 6 {
-        return Mood.Confident
-    }
-    if level >= 3 {
-        return Mood.Normal
-    }
-    return Mood.Uneasy
+    return if level >= 6 { Mood.Confident } else if level >= 3 { Mood.Normal } else { Mood.Uneasy }
 }
 
 // 矢のダメージ。ねらいの精度（0〜3）と、出目（1〜6）から決める
 fn damage(aim: int, roll: int) -> int {
     let base = roll * 2
-    if aim >= 3 {
-        return base + 3
+    return if aim >= 3 { base + 3 } else { math.max(base - 2 + aim, 1) }
+}
+
+// 条件に合う最初の要素
+fn find_first<T>(xs: list<T>, ok: fn(T) -> bool) -> Option<T> {
+    for x in xs {
+        if ok(x) {
+            return Some(x)
+        }
     }
-    return math.max(base - 2 + aim, 1)
+    return None
+}
+
+// 条件に合う要素の数
+fn count_where<T>(xs: list<T>, ok: fn(T) -> bool) -> int {
+    let n = 0
+    for x in xs {
+        if ok(x) {
+            n += 1
+        }
+    }
+    return n
 }

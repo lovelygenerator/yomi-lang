@@ -303,7 +303,7 @@ fn recursion_stops_at_call_depth_and_instruction_limits() {
     for depth in [1, 2, 50, 256, 100_000] {
         let cfg = config()
             .max_call_depth(depth)
-            .max_steps_per_run(Some(10_000_000));
+            .max_cost_per_run(Some(10_000_000));
         let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
         assert_eq!(
             vm.run().unwrap_err().kind,

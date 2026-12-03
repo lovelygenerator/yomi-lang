@@ -1,20 +1,31 @@
 {
   "name": "yomi",
   "displayName": "yomi",
-  "description": "yomi スクリプト言語のシンタックスハイライトと Language Server（診断・補完・定義・参照・ホバー・名前の変更）",
-  "version": "0.0.0",
+  "description": "yomi スクリプト言語のシンタックスハイライト、Language Server（診断・補完・定義・参照・ホバー・名前の変更）、デバッガ（`yomi dap`）",
+  "version": "0.2.0",
   "publisher": "yomi-lang",
   "license": "MIT OR Apache-2.0",
-  "engines": { "vscode": "^1.80.0" },
-  "categories": ["Programming Languages"],
-  "activationEvents": ["onLanguage:yomi"],
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:yomi",
+    "onDebug"
+  ],
   "main": "./extension.js",
   "contributes": {
     "languages": [
       {
         "id": "yomi",
-        "aliases": ["yomi"],
-        "extensions": [".yomi"],
+        "aliases": [
+          "yomi"
+        ],
+        "extensions": [
+          ".yomi"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -31,7 +42,7 @@
         "yomi.server.path": {
           "type": "string",
           "default": "yomi",
-          "description": "`yomi` コマンドのパス（`yomi lsp` を起動する）。"
+          "description": "`yomi` コマンドのパス（`yomi lsp`・`yomi dap` を起動する）。"
         },
         "yomi.server.decls": {
           "type": "string",
@@ -39,7 +50,78 @@
           "description": "ホストの登録表の宣言ファイル（`yomi decls` が書く JSON）。空なら、組み込みの登録表。"
         }
       }
-    }
+    },
+    "breakpoints": [
+      {
+        "language": "yomi"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "yomi",
+        "label": "yomi",
+        "languages": [
+          "yomi"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "起動ファイルのパス。",
+                "default": "${file}"
+              },
+              "root": {
+                "type": "string",
+                "description": "モジュールを探すディレクトリ。"
+              },
+              "start": {
+                "type": "string",
+                "description": "開始するラベル。"
+              },
+              "seed": {
+                "type": "number",
+                "description": "乱数の種。"
+              },
+              "texts": {
+                "type": "string",
+                "description": "本文の差し替え表のファイル。"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "最初の行で止まる。",
+                "default": true
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "yomi",
+            "request": "launch",
+            "name": "yomi: 現在のファイルを実行",
+            "program": "${file}",
+            "stopOnEntry": true
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "yomi: 起動",
+            "description": "台本をデバッグする",
+            "body": {
+              "type": "yomi",
+              "request": "launch",
+              "name": "yomi: 起動",
+              "program": "^\"\\${file}\"",
+              "stopOnEntry": true
+            }
+          }
+        ]
+      }
+    ]
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

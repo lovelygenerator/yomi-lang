@@ -164,7 +164,7 @@ fn render(src: &str, inputs: Vec<Value>) -> String {
         }
     };
     let cfg = VmConfig::default()
-        .max_steps_per_run(Some(100_000))
+        .max_cost_per_run(Some(10_000_000))
         .start("main.start");
     let mut vm = Vm::new(&prog, &reg, cfg).expect("VM を作れる");
     for _ in 0..1_000 {

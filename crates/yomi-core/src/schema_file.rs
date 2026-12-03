@@ -9,14 +9,6 @@ use crate::syntax::parser::schema::{fnv1a_bytes, parse_schema_file};
 use crate::type_expand::Expander;
 use crate::vm::{LoadError, persistent, save};
 
-/// The schema inside a save or persistent data.
-pub(crate) struct Embedded {
-    pub version: u32,
-    pub types: Vec<(String, String)>,
-    /// The script variables (`module.variable`, type).
-    pub var_types: Vec<(String, String)>,
-}
-
 /// A variable of a schema.
 struct Var {
     name: String,
@@ -28,10 +20,12 @@ fn split_name(name: &str) -> (&str, &str) {
     name.rsplit_once('.').unwrap_or(("", name))
 }
 
-/// `struct { a: int }` of the type `game.Item` becomes `struct Item { a: int }`.
+/// `struct { a: int }` of the type `game.Item` becomes `struct Item { a: int }` (`struct<T> { a: T }` becomes
+/// `struct Item<T> { a: T }`).
 fn declaration(name: &str, signature: &str) -> String {
-    let (kind, rest) = signature.split_once(' ').unwrap_or((signature, ""));
-    format!("{kind} {} {rest}", split_name(name).1)
+    let (head, rest) = signature.split_once(" {").unwrap_or((signature, ""));
+    let (kind, params) = head.split_at(head.find('<').unwrap_or(head.len()));
+    format!("{kind} {}{params} {{{rest}", split_name(name).1)
 }
 
 /// The declarations and the variables of one module (`name`, text).
@@ -89,6 +83,8 @@ fn program_types(program: &Program) -> Vec<(String, String)> {
     program
         .types
         .iter()
+        // The built-in types (`Ordering`; without a module) are the same in every program
+        .filter(|t| t.name.contains('.'))
         .map(|t| (t.name.clone(), t.signature()))
         .collect()
 }
@@ -202,7 +198,7 @@ pub fn migrate_template(
         for t in &m.types {
             old_types.push((
                 format!("{}.{}", m.path, t.name),
-                crate::compile::signature_of(&t.kind),
+                crate::compile::signature_of(t),
             ));
         }
         for v in &m.vars {

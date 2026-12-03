@@ -112,9 +112,9 @@ enum Command {
         /// The maximum number of states to examine.
         #[arg(long, default_value_t = yomi_core::DEFAULT_MAX_STATES)]
         max_states: usize,
-        /// The maximum number of instructions of one run.
+        /// The maximum cost (amount of work) of one run.
         #[arg(long)]
-        max_steps: Option<u64>,
+        max_cost: Option<u64>,
         /// The data of an event to try at `event.wait` (`NAME=DATA`; repeatable).
         #[arg(long = "event", value_name = "NAME=DATA", value_parser = parse_event)]
         events: Vec<(String, String)>,
@@ -130,6 +130,12 @@ enum Command {
         /// Prints the result as JSON.
         #[arg(long)]
         json: bool,
+        /// A declaration file whose commands are added to the built-in registry (golden files are then not used).
+        #[arg(long, conflicts_with_all = ["golden", "update"])]
+        decls: Option<std::path::PathBuf>,
+        /// An answer to try at a host's stop command (`COMMAND=JSON`; repeatable).
+        #[arg(long = "answer", value_name = "COMMAND=JSON", value_parser = parse_answer_arg, conflicts_with_all = ["golden", "update"])]
+        answers: Vec<(String, String)>,
     },
     /// An interactive environment (REPL). Tries expressions, statements, declarations and script lines on the spot.
     Repl {
@@ -148,7 +154,7 @@ enum Command {
         #[arg(long)]
         lenient: bool,
     },
-    /// Writes the declaration file (JSON) of the built-in registry (the standard packages) to standard output.
+    /// Writes the declaration file (JSON) of the built-in registry (the standard packages and the sketch packages) to standard output.
     Decls,
     /// Checks scripts without the host's Rust code (does not run them).
     Check {
@@ -219,6 +225,19 @@ enum Command {
     /// Runs the MCP server over standard input and output.
     #[cfg(feature = "mcp")]
     Mcp,
+    /// Runs one job of the MCP play tools (used by `yomi mcp`; reads the job from standard input).
+    #[cfg(feature = "mcp")]
+    #[command(hide = true, name = "mcp-play")]
+    McpPlay {
+        /// The entry script.
+        file: std::path::PathBuf,
+        /// The directory to search for modules.
+        #[arg(long)]
+        root: Option<std::path::PathBuf>,
+        /// The declaration file.
+        #[arg(long)]
+        decls: Option<std::path::PathBuf>,
+    },
     /// Tools for text tables that replace bodies (localization).
     #[command(disable_help_subcommand = true)]
     Texts {
@@ -242,6 +261,9 @@ enum Command {
         /// Saves and persistent data (files or directories) to check loading of.
         #[arg(long, num_args = 1..)]
         saves: Vec<std::path::PathBuf>,
+        /// Makes lines without a stable ID an error (otherwise they are only reported).
+        #[arg(long)]
+        require_ids: bool,
         /// Only checks; does not write the frozen schema.
         #[arg(long)]
         dry_run: bool,
@@ -297,6 +319,19 @@ enum TextsCommand {
         #[arg(long)]
         root: Option<std::path::PathBuf>,
     },
+    /// Rewrites a text table to match the scripts (moves the items of edited bodies to their new keys, adds the missing ones).
+    Update {
+        /// The script file (the entry file).
+        script: std::path::PathBuf,
+        /// The text table file (rewritten).
+        table: std::path::PathBuf,
+        /// The directory to search for modules.
+        #[arg(long)]
+        root: Option<std::path::PathBuf>,
+        /// Only prints the changes; does not write the table.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Writes to standard output a template text table whose values are the originals, from the body lines of the scripts.
     Template {
         /// The script file (the entry file).
@@ -307,6 +342,9 @@ enum TextsCommand {
         /// The language name of the bodies written in the template (the `@lang` line).
         #[arg(long)]
         text_language: Option<String>,
+        /// Leaves the values empty (the keys and the fingerprints of the originals only).
+        #[arg(long)]
+        keys_only: bool,
     },
 }
 
@@ -370,12 +408,14 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             start,
             seeds,
             max_states,
-            max_steps,
+            max_cost,
             events,
             golden,
             update,
             require_coverage,
             json,
+            decls,
+            answers,
         } => finish(testcmd::run(
             loc,
             &testcmd::Options {
@@ -384,12 +424,14 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
                 start,
                 seeds,
                 max_states,
-                max_steps,
+                max_cost,
                 events,
                 golden,
                 update,
                 require_coverage,
                 json,
+                decls,
+                answers,
             },
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
@@ -428,6 +470,19 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             // MCP has no way to send a language, so the display language is decided from the environment (`--lang` has no effect)
             finish(mcp::run(lingokit::Localizer::from_env(&LOCALES, None)))
         }
+        #[cfg(feature = "mcp")]
+        Command::McpPlay { file, root, decls } => {
+            let mut input = String::new();
+            let _ = io::Read::read_to_string(&mut io::stdin().lock(), &mut input);
+            finish(mcp::run_play_child(
+                loc,
+                &file,
+                root.as_deref(),
+                decls.as_deref(),
+                &input,
+                &mut io::stdout().lock(),
+            ))
+        }
         Command::Texts { action } => texts_command(loc, action),
         Command::Schema { action } => match action {
             SchemaCommand::Freeze { root, decls } => finish(schema::freeze(
@@ -457,6 +512,7 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             root,
             decls,
             saves,
+            require_ids,
             dry_run,
         } => finish(release::run(
             loc,
@@ -464,6 +520,7 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
                 root,
                 decls,
                 saves,
+                require_ids,
                 dry_run,
             },
             &mut io::stdout().lock(),
@@ -554,15 +611,31 @@ fn texts_command(loc: &lingokit::Localizer, action: TextsCommand) -> ExitCode {
             &mut stdout,
             &mut io::stderr().lock(),
         ),
+        TextsCommand::Update {
+            script,
+            table,
+            root,
+            dry_run,
+        } => texts::update(
+            loc,
+            &script,
+            &table,
+            root.as_deref(),
+            dry_run,
+            &mut stdout,
+            &mut io::stderr().lock(),
+        ),
         TextsCommand::Template {
             script,
             root,
             text_language,
+            keys_only,
         } => texts::template(
             loc,
             &script,
             root.as_deref(),
             text_language.as_deref().unwrap_or(""),
+            keys_only,
             &mut stdout,
             &mut io::stderr().lock(),
         ),
@@ -780,6 +853,14 @@ fn parse_event(s: &str) -> Result<(String, String), String> {
     match s.split_once('=') {
         Some((name, data)) if !name.is_empty() => Ok((name.to_string(), data.to_string())),
         _ => Err("expected NAME=DATA".to_string()),
+    }
+}
+
+/// Parses `COMMAND=JSON` of `yomi test --answer` (split at the first `=`; the command cannot be empty).
+fn parse_answer_arg(s: &str) -> Result<(String, String), String> {
+    match s.split_once('=') {
+        Some((name, value)) if !name.is_empty() => Ok((name.to_string(), value.to_string())),
+        _ => Err("expected COMMAND=JSON".to_string()),
     }
 }
 

@@ -43,15 +43,16 @@ pub enum RegistryError {
         /// The name of the type, command or variable that uses that type.
         used_by: String,
     },
-    /// A type contains itself (even directly).
+    /// A type needs itself for its default value (it contains itself outside `list`, `map` and `Option`, or in the first
+    /// variant of an `enum`).
     RecursiveType(String),
     /// Uses a type that cannot be a `map` key (`float`, `list`, `map`, `Option`, and so on). The argument is the name of the
     /// user.
     InvalidMapKey(String),
     /// The nesting of types is too deep (`MAX_TYPE_DEPTH`). The argument is the name of the user.
     TypeTooDeep(String),
-    /// A type declaration is invalid (names of fields or variants are not identifiers or collide, there are no variants, or a
-    /// field is `()`).
+    /// A type declaration is invalid (names of fields or variants are not identifiers or collide, there are no variants, a
+    /// field is `()`, or it has type parameters).
     InvalidTypeDecl(String),
     /// There is no command to attach an alias, description or parameter names to (no command was registered just before).
     NoCommand,
@@ -84,7 +85,9 @@ impl std::fmt::Display for RegistryError {
             RegistryError::UnknownType { name, used_by } => {
                 write!(f, "type {name} (used by {used_by}) is not registered")
             }
-            RegistryError::RecursiveType(n) => write!(f, "type {n} contains itself"),
+            RegistryError::RecursiveType(n) => {
+                write!(f, "type {n} needs itself for its default value")
+            }
             RegistryError::InvalidMapKey(n) => write!(f, "invalid map key type in {n}"),
             RegistryError::TypeTooDeep(n) => write!(f, "type nesting too deep in {n}"),
             RegistryError::InvalidTypeDecl(n) => write!(f, "invalid type declaration: {n}"),

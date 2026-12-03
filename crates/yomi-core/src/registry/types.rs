@@ -53,6 +53,12 @@ impl YomiType for Identity {
         Ty::Identity
     }
 }
+/// A `Box<T>` is the same type as `T` in scripts (for Rust types that contain themselves directly).
+impl<T: YomiType> YomiType for Box<T> {
+    fn ty() -> Ty {
+        T::ty()
+    }
+}
 impl<T: YomiType> YomiType for Vec<T> {
     fn ty() -> Ty {
         Ty::List(Box::new(T::ty()))
@@ -61,6 +67,11 @@ impl<T: YomiType> YomiType for Vec<T> {
 impl<T: YomiType> YomiType for Option<T> {
     fn ty() -> Ty {
         Ty::Option(Box::new(T::ty()))
+    }
+}
+impl<T: YomiType, E: YomiType> YomiType for Result<T, E> {
+    fn ty() -> Ty {
+        Ty::Result(Box::new(T::ty()), Box::new(E::ty()))
     }
 }
 
@@ -163,6 +174,16 @@ impl FromValue for Identity {
         }
     }
 }
+impl<T: IntoValue> IntoValue for Box<T> {
+    fn into_value(self) -> Value {
+        (*self).into_value()
+    }
+}
+impl<T: FromValue> FromValue for Box<T> {
+    fn from_value(v: &Value) -> Option<Self> {
+        T::from_value(v).map(Box::new)
+    }
+}
 impl<T: IntoValue> IntoValue for Vec<T> {
     fn into_value(self) -> Value {
         Value::List(self.into_iter().map(IntoValue::into_value).collect())
@@ -208,6 +229,25 @@ impl<T: FromValue> FromValue for Option<T> {
         match v {
             Value::Option(None) => Some(None),
             Value::Option(Some(inner)) => T::from_value(inner).map(Some),
+            _ => None,
+        }
+    }
+}
+impl<T: IntoValue, E: IntoValue> IntoValue for Result<T, E> {
+    fn into_value(self) -> Value {
+        Value::Result(Box::new(match self {
+            Ok(v) => Ok(v.into_value()),
+            Err(e) => Err(e.into_value()),
+        }))
+    }
+}
+impl<T: FromValue, E: FromValue> FromValue for Result<T, E> {
+    fn from_value(v: &Value) -> Option<Self> {
+        match v {
+            Value::Result(r) => match &**r {
+                Ok(v) => T::from_value(v).map(Ok),
+                Err(e) => E::from_value(e).map(Err),
+            },
             _ => None,
         }
     }

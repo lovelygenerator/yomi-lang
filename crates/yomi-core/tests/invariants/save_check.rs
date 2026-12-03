@@ -38,7 +38,7 @@ pub(super) fn check_save_restore(prog: &Program, reg: &Registry, what: &str) {
             if vm.call_depth() > 0 {
                 // Call lines have no IDs (found by hash)
                 assert!(
-                    matches!(report.resolved_by, ResolvedBy::Hash | ResolvedBy::Ordinal),
+                    matches!(report.resolved_by, ResolvedBy::Hash),
                     "{what}: 停止点 {index}: {:?}",
                     report.resolved_by
                 );
@@ -46,7 +46,7 @@ pub(super) fn check_save_restore(prog: &Program, reg: &Registry, what: &str) {
                 assert_eq!(report.resolved_by, ResolvedBy::Id, "{what}: 停止点 {index}");
             } else {
                 assert!(
-                    matches!(report.resolved_by, ResolvedBy::Hash | ResolvedBy::Ordinal),
+                    matches!(report.resolved_by, ResolvedBy::Hash),
                     "{what}: 停止点 {index}: {:?}",
                     report.resolved_by
                 );

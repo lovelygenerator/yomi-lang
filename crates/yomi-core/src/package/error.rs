@@ -23,6 +23,8 @@ pub enum CommandErrorKind {
     DivisionByZero,
     /// The command stopped because an interrupt was requested (`VmErrorKind::Interrupted`).
     Interrupted,
+    /// The cost added by the command ([`Ctx::charge`]) went over the limit of the run (`VmErrorKind::CostLimitExceeded`).
+    CostLimitExceeded,
 }
 
 /// A failure returned by a command function. When `Err` is returned, the VM returns it from `run` as a runtime error (the
@@ -96,6 +98,13 @@ impl CommandError {
         }
     }
 
+    /// The cost added by the command went over the limit of the run ([`Ctx::charge`]).
+    pub fn cost_limit_exceeded() -> Self {
+        Self {
+            kind: CommandErrorKind::CostLimitExceeded,
+        }
+    }
+
     /// The kind of failure.
     pub fn kind(&self) -> &CommandErrorKind {
         &self.kind
@@ -106,6 +115,7 @@ impl CommandError {
         match &self.kind {
             CommandErrorKind::Failed { code, .. } => code,
             CommandErrorKind::IntegerOverflow => "integer_overflow",
+            CommandErrorKind::CostLimitExceeded => "cost_limit_exceeded",
             CommandErrorKind::NonFiniteFloat => "non_finite_float",
             CommandErrorKind::FloatOutOfRange => "float_out_of_range",
             CommandErrorKind::DivisionByZero => "division_by_zero",
@@ -118,18 +128,6 @@ impl CommandError {
         match &self.kind {
             CommandErrorKind::Failed { args, .. } => args,
             _ => &[],
-        }
-    }
-
-    /// Turns it into the kind of a VM runtime error.
-    pub(crate) fn into_vm_kind(self) -> VmErrorKind {
-        match self.kind {
-            CommandErrorKind::Failed { code, args } => VmErrorKind::CommandFailed { code, args },
-            CommandErrorKind::IntegerOverflow => VmErrorKind::IntegerOverflow,
-            CommandErrorKind::NonFiniteFloat => VmErrorKind::NonFiniteFloat,
-            CommandErrorKind::FloatOutOfRange => VmErrorKind::FloatOutOfRange,
-            CommandErrorKind::DivisionByZero => VmErrorKind::DivisionByZero,
-            CommandErrorKind::Interrupted => VmErrorKind::Interrupted,
         }
     }
 }

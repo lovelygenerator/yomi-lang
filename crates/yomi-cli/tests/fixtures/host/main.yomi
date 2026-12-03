@@ -1,0 +1,19 @@
+import game
+
+label start {
+  @game.give("薬草")
+  let gold = game.gold()
+  所持金は${gold}
+  let buy = @game.ask("買う？")
+  if buy {
+    買った
+  }
+  let mood = @game.mood()
+  match mood {
+    Happy => 笑った
+    Angry => 怒った
+  }
+  let who = @game.name()
+  ${who}さん
+  end
+}

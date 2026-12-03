@@ -1,0 +1,12 @@
+struct Quest { title: str, reward: int }
+
+label start {
+  let q = Quest { title: "a", reward: 1 }
+  let { name } = q
+  let { title, title } = q
+  let { title as a, reward as a } = q
+  let { x } = 3
+  let Quest { title as t } = 4
+  let { unused } = Quest { title: "b", reward: 2 }
+  end
+}

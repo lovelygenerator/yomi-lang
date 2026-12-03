@@ -111,19 +111,19 @@ fn reload_command_keeps_running_the_old_script_when_the_new_one_does_not_compile
 }
 
 #[test]
-fn reload_command_falls_back_to_the_nearest_stop_point_when_ids_are_gone() {
+fn reload_command_resolves_by_rank_when_ids_are_gone() {
     let (mut live, script) = Live::start("reload_gone", &[], V1);
     assert_eq!(live.line(), "一行目");
     live.send("\n");
     assert_eq!(live.line(), "二行目");
     std::fs::write(
         &script,
-        "label start {\n    別の行 #x\n}\nlabel other {\n    もう一つ\n}\n",
+        "label start {\n    甲 #x\n    乙 #y\n    丙 #z\n}\nlabel other {\n    もう一つ\n}\n",
     )
     .unwrap();
     live.send(":reload\n");
     live.send("\n");
-    assert_eq!(live.line(), "別の行");
+    assert_eq!(live.line(), "乙");
     assert_eq!(live.finish(), 0);
 }
 

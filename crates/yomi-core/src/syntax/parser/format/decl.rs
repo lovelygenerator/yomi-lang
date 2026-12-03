@@ -5,22 +5,79 @@ use super::*;
 impl<'a> Formatter<'a> {
     /// A line outside labels: a declaration.
     pub(super) fn top_line(&mut self, raw: &'a str, no: u32, off: usize) -> FResult<()> {
+        if let Some(n) = crate::syntax::parser::decl_private_prefix(&raw[off..]) {
+            let first = self.out.len();
+            self.top_line(raw, no, off + n)?;
+            if let Some(Out::Line(_, t)) = self.out[first..]
+                .iter_mut()
+                .find(|o| matches!(o, Out::Line(..)))
+            {
+                t.insert_str(0, "private ");
+            }
+            return Ok(());
+        }
         let t = &raw[off..];
         let word = first_word(t);
         if t.starts_with('}') {
             return Err(FormatError::Unverified);
         }
-        let joined = if matches!(word, "save" | "persistent") {
+        let constant = crate::syntax::parser::decl_is_const(t);
+        let joined = if matches!(word, "save" | "persistent") || constant {
             syntax(self.p.join_statement(raw, no, off, off))?
         } else {
             None
         };
-        let comment = comment_of(self.p.lines[self.p.i - 1]);
-        let line = match &joined {
-            Some(j) => Line::joined(&j.text, no, j.segs.clone()),
-            None => Line::new(raw, no),
+        let joined = if constant || matches!(word, "save" | "persistent") {
+            match self.flows_of(raw, no, off, joined) {
+                Some((j, _)) => j,
+                None => {
+                    self.keep_lines(no as usize - 1, off);
+                    return Ok(());
+                }
+            }
+        } else {
+            joined
         };
+        let mut comment = comment_of(self.p.lines[self.p.i - 1]);
+        // The groups of brackets over several lines are laid out as in statements (8.5a)
+        let mut marked = String::new();
+        let mut pair = None;
+        if let Some(j) = &joined
+            && let Some(l) = super::layout::Layout::new(j, false)
+        {
+            let (m, used) = l.marked_text();
+            marked = m;
+            comment = None;
+            pair = Some((l, used));
+        }
+        let line = match (&joined, &pair) {
+            (Some(_), Some(_)) => Line::new(&marked, no),
+            (Some(j), None) => Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks),
+            _ => Line::new(raw, no),
+        };
+        self.layout = pair;
         match word {
+            _ if constant => {
+                let mut ep = ExprParser::new(&line, off + "const".len());
+                let (name, _) = syntax(ep.expect_name())?;
+                syntax(ep.skip_ws())?;
+                let ty = if ep.peek() == Some(':') {
+                    ep.bump();
+                    Some(syntax(ep.parse_type_name())?)
+                } else {
+                    None
+                };
+                syntax(ep.expect_char('='))?;
+                let value = syntax(ep.parse_expr())?;
+                let head = match ty {
+                    Some(t) => format!("const {name}: {}", canon::ty(&t)),
+                    None => format!("const {name}"),
+                };
+                self.line(with_comment(
+                    format!("{head} = {}", canon::expr(&value)),
+                    comment,
+                ));
+            }
             "import" => {
                 let code = strip_comment(raw).trim();
                 let text = import_text(&code["import".len()..])?;
@@ -56,7 +113,104 @@ impl<'a> Formatter<'a> {
             }
             "label" | "fn" => self.label_header(&line, off, word == "fn", comment)?,
             "struct" | "enum" => self.type_decl(raw, no, off, word == "enum")?,
+            "trait" => {
+                let mut ep = ExprParser::new(&line, off + "trait".len());
+                let (name, _) = syntax(ep.expect_name())?;
+                syntax(ep.expect_char('{'))?;
+                syntax(ep.expect_end())?;
+                self.line(with_comment(format!("trait {name} {{"), comment));
+                self.ctx.push(Ctx::Members);
+            }
+            "impl" => {
+                let mut ep = ExprParser::new(&line, off + "impl".len());
+                syntax(ep.skip_ws())?;
+                let tps = if ep.peek() == Some('<') {
+                    syntax(super::super::decl::parse_type_params(&mut ep))?
+                } else {
+                    Vec::new()
+                };
+                let (mut tr, _) = syntax(ep.expect_name())?;
+                if ep.peek() == Some('.') {
+                    ep.bump();
+                    let (member, _) = syntax(ep.expect_name())?;
+                    tr = format!("{tr}.{member}");
+                }
+                match syntax(ep.ident())? {
+                    Some((w, _)) if w == "for" => {}
+                    _ => return Err(FormatError::Unverified),
+                }
+                let target = syntax(parse_type(&mut ep))?;
+                syntax(ep.expect_char('{'))?;
+                syntax(ep.expect_end())?;
+                self.line(with_comment(
+                    format!(
+                        "impl{} {tr} for {} {{",
+                        canon::type_params(&tps),
+                        canon::ty(&target)
+                    ),
+                    comment,
+                ));
+                self.ctx.push(Ctx::Members);
+            }
             _ => return Err(FormatError::Unverified),
+        }
+        Ok(())
+    }
+
+    /// A line among the methods of a `trait` or `impl`: a method header, or the closing `}`.
+    pub(super) fn member_line(&mut self, raw: &'a str, no: u32, off: usize) -> FResult<()> {
+        let t = &raw[off..];
+        if t.starts_with('}') {
+            return self.close_line(raw, no, off);
+        }
+        if first_word(t) != "fn" {
+            return Err(FormatError::Unverified);
+        }
+        let comment = comment_of(raw);
+        let line = Line::new(raw, no);
+        let mut ep = ExprParser::new(&line, off + "fn".len());
+        let (name, _) = syntax(ep.expect_name())?;
+        syntax(ep.expect_char('('))?;
+        syntax(ep.skip_ws())?;
+        match syntax(ep.ident())? {
+            Some((w, _)) if w == "self" => {}
+            _ => return Err(FormatError::Unverified),
+        }
+        syntax(ep.skip_ws())?;
+        let params = if ep.peek() == Some(',') {
+            ep.bump();
+            syntax(parse_params(&mut ep))?
+        } else {
+            syntax(ep.expect_char(')'))?;
+            Vec::new()
+        };
+        syntax(ep.skip_ws())?;
+        let mut ret = None;
+        if ep.rest().starts_with("->") {
+            ep.pos += 2;
+            ret = Some(syntax(parse_type(&mut ep))?);
+        }
+        syntax(ep.skip_ws())?;
+        let body = ep.peek() == Some('{');
+        if body {
+            ep.bump();
+        }
+        syntax(ep.expect_end())?;
+        let mut ps = vec!["self".to_string()];
+        ps.extend(params.iter().map(|p| match &p.default {
+            Some(d) => format!("{}: {} = {}", p.name, canon::ty(&p.ty), canon::expr(d)),
+            None => format!("{}: {}", p.name, canon::ty(&p.ty)),
+        }));
+        let mut text = format!("fn {name}({})", ps.join(", "));
+        if let Some(r) = &ret {
+            text.push_str(&format!(" -> {}", canon::ty(r)));
+        }
+        if body {
+            text.push_str(" {");
+        }
+        self.line(with_comment(text, comment));
+        if body {
+            self.ctx.push(Ctx::Block);
         }
         Ok(())
     }
@@ -75,6 +229,10 @@ impl<'a> Formatter<'a> {
         let mut ret = None;
         let mut parens = is_fn;
         syntax(ep.skip_ws())?;
+        let mut type_params = Vec::new();
+        if is_fn && ep.peek() == Some('<') {
+            type_params = syntax(super::super::decl::parse_type_params(&mut ep))?;
+        }
         if is_fn {
             syntax(ep.expect_char('('))?;
         }
@@ -91,7 +249,7 @@ impl<'a> Formatter<'a> {
             }
         }
         syntax(ep.expect_char('{'))?;
-        let mut text = format!("{kw} {name}");
+        let mut text = format!("{kw} {name}{}", canon::type_params(&type_params));
         if parens && (is_fn || !params.is_empty() || ret.is_some()) {
             let ps: Vec<String> = params
                 .iter()
@@ -143,6 +301,13 @@ impl<'a> Formatter<'a> {
         let jl = Line::joined(&text, no, segs);
         let mut ep = ExprParser::new(&jl, off + kw.len());
         let (name, _) = syntax(ep.expect_name())?;
+        syntax(ep.skip_ws())?;
+        let tps = if ep.peek() == Some('<') {
+            syntax(super::super::decl::parse_type_params(&mut ep))?
+        } else {
+            Vec::new()
+        };
+        let name = format!("{name}{}", canon::type_params(&tps));
         syntax(ep.expect_char('{'))?;
         // The items: (line number, text without the separator, width of the name part for a struct)
         let items: Vec<(u32, String, String)> = if is_enum {

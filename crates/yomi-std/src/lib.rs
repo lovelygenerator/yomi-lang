@@ -8,6 +8,9 @@
 //! Sound (`audio`), images (`image`) and screen effects (`screen`) have state and cues (`cues`). The host reads them from
 //! `Vm::package_state` at stop points to play sounds and draw pictures. Input (`input`) consists of stop commands that
 //! return values.
+//!
+//! For [`yomi_core::explore`], [`test_answers`] and [`test_answers_with_events`] give the answers to try at the stop
+//! commands of these packages (`input.*` and `event.wait`). Add the answers for the host's own commands to them.
 
 #![forbid(unsafe_code)]
 
@@ -53,6 +56,7 @@ pub fn error_codes() -> &'static [ErrorCodeInfo] {
         ErrorCodeInfo::new("flow.negative_seconds", &["seconds"]),
         ErrorCodeInfo::new("math.bounds_reversed", &["command", "lo", "hi"]),
         ErrorCodeInfo::new("math.pow_negative_exp", &["exp"]),
+        ErrorCodeInfo::new("math.empty_range", &["from"]),
         ErrorCodeInfo::new("text.empty_arg", &["command", "arg"]),
         ErrorCodeInfo::new("text.fill_not_grapheme", &["command"]),
         ErrorCodeInfo::new("text.negative", &["command", "arg"]),

@@ -1,0 +1,21 @@
+label start {
+    let a = if true { 1 }
+    let b = if true { let x = 1 } else { 2 }
+    let c = if true {
+        let y = 1
+    } else {
+        2
+    }
+    let d = if true { 1 } else { "x" }
+    let e = if true {
+        jump start
+        1
+    } else { 2 }
+    let n = 1
+    let f = [1].map(|x| if true {
+        n += 1
+        x
+    } else { x })
+    let g = match 1 { 1 => 2 }
+    end
+}
