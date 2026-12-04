@@ -2,7 +2,7 @@
 //! `fn` with one loop. The lambdas of the stages are called per element through all stages, so no intermediate `list` is made.
 
 use super::body::Lowered;
-use super::lambda::{LAMBDA_NAME, inline_lambda};
+use super::lambda::inline_lambda;
 use super::*;
 use crate::syntax::ast::Lambda;
 
@@ -111,7 +111,7 @@ impl Compiler<'_> {
                     });
                     cur = b;
                 }
-                Expr::QueryCall(pkg, n, a, p)
+                Expr::QueryCall(pkg, n, a, p, ..)
                     if stage_lambda(n, a).is_some() && self.var_exists(pkg) =>
                 {
                     calls.push(Call {
@@ -196,195 +196,14 @@ impl Compiler<'_> {
                 }
             }
         }
-
-        // Slots: xs, acc (fold), captured values, out, keys, $list, $idx, x, then the value of each `map`.
-        let has_acc = matches!(term, Term::Fold(..));
-        let cap0 = 1 + u32::from(has_acc);
-        let params = cap0 + caps.len() as u32;
-        let sorted = matches!(term, Term::Keyed(Method::ListSortBy, _));
-        // `min_by` and `max_by` keep the best element and its key instead of collecting them
-        let extreme = matches!(term, Term::Keyed(m, _) if *m != Method::ListSortBy);
-        let has_out = matches!(term, Term::Collect | Term::Count(_) | Term::Sum) || sorted;
-        let has_keys = sorted;
-        let out = params;
-        let keys = params + u32::from(has_out);
-        let (best, best_key, have, key) = (params, params + 1, params + 2, params + 3);
-        let list = if extreme {
-            key + 1
-        } else {
-            keys + u32::from(has_keys)
-        };
-        let (idx, x) = (list + 1, list + 2);
-        let mut locals = vec![LocalInfo {
-            name: "xs".to_string(),
-            ty: Ty::Unit,
-        }];
-        let hidden = |n: &str| LocalInfo {
-            name: n.to_string(),
-            ty: Ty::Unit,
-        };
-        if let Some(t) = &acc_ty {
-            locals.push(LocalInfo {
-                name: "acc".to_string(),
-                ty: t.clone(),
-            });
-        }
-        let mut base_scope: HashMap<String, (u32, Option<Ty>)> = HashMap::new();
-        for (i, (name, _, ty)) in caps.iter().enumerate() {
-            base_scope.insert(name.clone(), (cap0 + i as u32, ty.clone()));
-            locals.push(LocalInfo {
-                name: name.clone(),
-                ty: ty.clone().unwrap_or(Ty::Int),
-            });
-        }
-        if has_out {
-            locals.push(hidden("out"));
-        }
-        if has_keys {
-            locals.push(hidden("keys"));
-        }
-        if extreme {
-            locals.extend(["best", "best_key", "have", "key"].map(hidden));
-        }
-        locals.extend(["$list", "$idx"].map(hidden));
-        locals.push(LocalInfo {
-            name: "x".to_string(),
-            ty: elem.clone(),
-        });
-        let mut next = x + 1;
-        for (kind, _) in stages {
-            if matches!(kind, StageKind::Map) {
-                locals.push(LocalInfo {
-                    name: format!("$v{}", locals.len()),
-                    ty: Ty::Unit,
-                });
-            }
-        }
-        let outer = self.cur.replace(LabelCtx {
-            ir: Ir::default(),
-            locals,
-            scopes: vec![HashMap::new()],
-            ids: HashSet::new(),
-            refs: LabelRefs::default(),
-            loop_depth: 0,
-            name: LAMBDA_NAME.to_string(),
-            ret: RetTy::None,
-            in_fn: true,
-            live: Default::default(),
-            lets: Default::default(),
-        });
+        let slots = FusedSlots::new(term, caps.len() as u32);
+        let (locals, base_scope) = fused_locals(&slots, &elem, acc_ty.as_ref(), &caps, stages);
+        let outer = self.cur.replace(LabelCtx::lambda(locals, HashMap::new()));
         let f = self.fn_total + self.lambdas.len() as u32;
         self.lambdas.push(None);
-
-        // Compile the lambdas in the order written, each with its parameters bound to the slots of the values it receives.
-        let mut cur_slot = x;
-        let mut cur_ty = Some(elem.clone());
-        let mut ok = true;
-        let mut ir_stages = Vec::new();
-        let run = |this: &mut Self,
-                   l: &Lambda,
-                   slots: &[u32],
-                   hints: &[Ty],
-                   ret: Option<&Ty>|
-         -> (Option<Ty>, ExprId) {
-            let mut scope = base_scope.clone();
-            let mut seen: Vec<&str> = Vec::new();
-            for ((p, slot), ty) in l.params.iter().zip(slots).zip(hints) {
-                if seen.contains(&p.name.as_str()) {
-                    this.name_error(p.pos, DiagCode::DuplicateName, &p.name);
-                }
-                seen.push(&p.name);
-                this.warn_if_builtin(&p.name, p.pos);
-                scope.insert(p.name.clone(), (*slot, Some(ty.clone())));
-            }
-            this.ctx().scopes = vec![scope];
-            let (mut bt, body) = this.expr_ir(&l.body, ret);
-            if let Some(want) = ret {
-                this.expect_ty(&l.body, bt.clone(), want.clone());
-                if bt.is_some() {
-                    bt = Some(want.clone());
-                }
-            }
-            (bt, body)
-        };
-        for (kind, l) in stages {
-            let Some(t) = cur_ty.clone() else {
-                ok = false;
-                break;
-            };
-            match kind {
-                StageKind::Map => {
-                    let (r, body) = run(self, l, &[cur_slot], &[t], None);
-                    let value = next;
-                    next += 1;
-                    self.ctx().locals[value as usize].ty = r.clone().unwrap_or(Ty::Unit);
-                    ir_stages.push(StageIr::Map { value, body });
-                    cur_slot = value;
-                    cur_ty = r;
-                }
-                StageKind::Filter => {
-                    let (_, cond) = run(self, l, &[cur_slot], &[t], Some(&Ty::Bool));
-                    ir_stages.push(StageIr::Filter { cond });
-                }
-            }
-        }
-        let mut term_body = None;
-        let mut result_ty = None;
-        if let (true, Some(t)) = (ok, cur_ty.clone()) {
-            match term {
-                Term::Collect => result_ty = Some(Ty::List(Box::new(t))),
-                Term::Sum => match t {
-                    Ty::Int | Ty::Float => result_ty = Some(t),
-                    _ => self.unsupported_element("sum", &t, pos),
-                },
-                Term::Count(l) => {
-                    term_body = Some(run(self, l, &[cur_slot], &[t], Some(&Ty::Bool)).1);
-                    result_ty = Some(Ty::Int);
-                }
-                Term::Any(l) | Term::All(l) => {
-                    term_body = Some(run(self, l, &[cur_slot], &[t], Some(&Ty::Bool)).1);
-                    result_ty = Some(Ty::Bool);
-                }
-                Term::Find(l) => {
-                    term_body = Some(
-                        run(
-                            self,
-                            l,
-                            &[cur_slot],
-                            std::slice::from_ref(&t),
-                            Some(&Ty::Bool),
-                        )
-                        .1,
-                    );
-                    result_ty = Some(Ty::Option(Box::new(t)));
-                }
-                Term::Keyed(method, l) => {
-                    let (k, body) = run(self, l, &[cur_slot], std::slice::from_ref(&t), None);
-                    term_body = Some(body);
-                    match k {
-                        Some(k) if !self.meets(&k, &Constraint::Ord) => {
-                            self.unsupported_element(last.name, &k, pos);
-                        }
-                        Some(_) => {
-                            result_ty = Some(if *method == Method::ListSortBy {
-                                Ty::List(Box::new(t))
-                            } else {
-                                Ty::Option(Box::new(t))
-                            });
-                        }
-                        None => {}
-                    }
-                }
-                Term::Fold(_, l) => {
-                    let acc = acc_ty.clone().expect("fold は初期値を持つ");
-                    let (_, body) = run(self, l, &[1, cur_slot], &[acc.clone(), t], Some(&acc));
-                    term_body = Some(body);
-                    result_ty = Some(acc);
-                }
-            }
-        }
+        let typed = self.type_fused(stages, term, last, &slots, &base_scope, (elem, acc_ty));
         let mut ctx = std::mem::replace(&mut self.cur, outer).expect("連鎖の途中");
-        if !ok || result_ty.is_none() {
+        let Some(typed) = typed else {
             // A diagnostic was already emitted. The reserved function is never called.
             let empty = Lowered::default();
             self.lambdas[(f - self.fn_total) as usize] = Some(FnCode {
@@ -393,255 +212,14 @@ impl Compiler<'_> {
                 reg: empty.reg,
                 lines: empty.lines,
                 locals: Vec::new(),
-                params,
+                params: slots.params,
                 captures: 0,
                 ret: None,
             });
             return self.failed();
-        }
-
-        // The body of the hidden function.
-        let ir = &mut ctx.ir;
-        let var = |ir: &mut Ir, slot: u32| ir.expr(ExprKind::Var(PlaceRef::Local(slot)), line);
-        let konst = |ir: &mut Ir, v: Value| ir.expr(ExprKind::Const(v), line);
-        let when = |ir: &mut Ir, cond: ExprId, body: Vec<StmtId>| {
-            ir.stmt(
-                StmtKind::If {
-                    arms: vec![IfArm { cond, body, line }],
-                    else_body: Vec::new(),
-                },
-                line,
-            )
         };
-        let push = |ir: &mut Ir, slot: u32, v: ExprId| {
-            ir.stmt(
-                StmtKind::Mutate {
-                    place: PlaceRef::Local(slot),
-                    path: Vec::new(),
-                    indices: Vec::new(),
-                    operands: vec![v],
-                    action: Action::Push,
-                },
-                line,
-            )
-        };
-        let mut stmts = Vec::new();
-        let init_value = match term {
-            Term::Count(_) => Some(Value::Int(0)),
-            Term::Sum if result_ty == Some(Ty::Float) => Some(Value::Float(0.0)),
-            Term::Sum => Some(Value::Int(0)),
-            Term::Collect => Some(Value::List(Vec::new().into())),
-            Term::Keyed(..) if sorted => Some(Value::List(Vec::new().into())),
-            _ => None,
-        };
-        if extreme {
-            let value = konst(ir, Value::Bool(false));
-            stmts.push(ir.stmt(
-                StmtKind::Store {
-                    place: PlaceRef::Local(have),
-                    value,
-                },
-                line,
-            ));
-        }
-        if let Some(v) = init_value {
-            let value = konst(ir, v);
-            stmts.push(ir.stmt(
-                StmtKind::Store {
-                    place: PlaceRef::Local(out),
-                    value,
-                },
-                line,
-            ));
-        }
-        if has_keys {
-            let value = konst(ir, Value::List(Vec::new().into()));
-            stmts.push(ir.stmt(
-                StmtKind::Store {
-                    place: PlaceRef::Local(keys),
-                    value,
-                },
-                line,
-            ));
-        }
-        let ret = |ir: &mut Ir, v: ExprId| ir.stmt(StmtKind::Return(Some(v)), line);
-        let tb = term_body;
-        let mut body: Vec<StmtId> = match term {
-            Term::Collect => {
-                let v = var(ir, cur_slot);
-                vec![push(ir, out, v)]
-            }
-            Term::Count(_) => {
-                let one = konst(ir, Value::Int(1));
-                let add = ir.stmt(
-                    StmtKind::Compound {
-                        place: PlaceRef::Local(out),
-                        op: ArithOp::Add,
-                        ty: Operand::Int,
-                        value: one,
-                    },
-                    line,
-                );
-                vec![when(ir, tb.expect("本体"), vec![add])]
-            }
-            Term::Sum => {
-                let v = var(ir, cur_slot);
-                let ty = if result_ty == Some(Ty::Float) {
-                    Operand::Float
-                } else {
-                    Operand::Int
-                };
-                vec![ir.stmt(
-                    StmtKind::Compound {
-                        place: PlaceRef::Local(out),
-                        op: ArithOp::Add,
-                        ty,
-                        value: v,
-                    },
-                    line,
-                )]
-            }
-            Term::Any(_) | Term::All(_) | Term::Find(_) => {
-                let mut c = tb.expect("本体");
-                if matches!(term, Term::All(_)) {
-                    c = ir.expr(
-                        ExprKind::Unary {
-                            op: UnOp::Not,
-                            operand: c,
-                        },
-                        line,
-                    );
-                }
-                let v = match term {
-                    Term::Find(_) => {
-                        let v = var(ir, cur_slot);
-                        ir.expr(ExprKind::Some(v), line)
-                    }
-                    _ => konst(ir, Value::Bool(matches!(term, Term::Any(_)))),
-                };
-                let r = ret(ir, v);
-                vec![when(ir, c, vec![r])]
-            }
-            Term::Fold(..) => vec![ir.stmt(
-                StmtKind::Store {
-                    place: PlaceRef::Local(1),
-                    value: tb.expect("本体"),
-                },
-                line,
-            )],
-            Term::Keyed(method, _) if extreme => {
-                let store = |ir: &mut Ir, place: u32, value: ExprId| {
-                    ir.stmt(
-                        StmtKind::Store {
-                            place: PlaceRef::Local(place),
-                            value,
-                        },
-                        line,
-                    )
-                };
-                let k = store(ir, key, tb.expect("本体"));
-                let better = {
-                    let (base, other) = (var(ir, key), var(ir, best_key));
-                    let m = if *method == Method::ListMaxBy {
-                        Method::KeyGreater
-                    } else {
-                        Method::KeyLess
-                    };
-                    ir.expr(
-                        ExprKind::Method {
-                            method: m,
-                            base,
-                            args: vec![other],
-                        },
-                        line,
-                    )
-                };
-                let (v, kv) = (var(ir, cur_slot), var(ir, key));
-                let (u1, u2) = (store(ir, best, v), store(ir, best_key, kv));
-                let replace = when(ir, better, vec![u1, u2]);
-                let (v, kv) = (var(ir, cur_slot), var(ir, key));
-                let (f1, f2) = (store(ir, best, v), store(ir, best_key, kv));
-                let t = konst(ir, Value::Bool(true));
-                let f3 = store(ir, have, t);
-                let cond = var(ir, have);
-                let branch = ir.stmt(
-                    StmtKind::If {
-                        arms: vec![IfArm {
-                            cond,
-                            body: vec![replace],
-                            line,
-                        }],
-                        else_body: vec![f1, f2, f3],
-                    },
-                    line,
-                );
-                vec![k, branch]
-            }
-            Term::Keyed(..) => {
-                let v = var(ir, cur_slot);
-                let a = push(ir, out, v);
-                let b = push(ir, keys, tb.expect("本体"));
-                vec![a, b]
-            }
-        };
-        for stage in ir_stages.into_iter().rev() {
-            body = match stage {
-                StageIr::Filter { cond } => vec![when(ir, cond, body)],
-                StageIr::Map { value, body: e } => {
-                    let store = ir.stmt(
-                        StmtKind::Store {
-                            place: PlaceRef::Local(value),
-                            value: e,
-                        },
-                        line,
-                    );
-                    let mut v = vec![store];
-                    v.extend(body);
-                    v
-                }
-            };
-        }
-        let iter = var(ir, 0);
-        stmts.push(ir.stmt(
-            StmtKind::For {
-                iter,
-                list,
-                idx,
-                var: x,
-                key: None,
-                kind: ForKind::List,
-                body,
-            },
-            line,
-        ));
-        let result = match term {
-            Term::Collect | Term::Count(_) | Term::Sum => var(ir, out),
-            Term::Fold(..) => var(ir, 1),
-            Term::Find(_) => konst(ir, Value::Option(None)),
-            Term::Any(_) | Term::All(_) => konst(ir, Value::Bool(matches!(term, Term::All(_)))),
-            Term::Keyed(..) if extreme => {
-                let c = var(ir, have);
-                let b = var(ir, best);
-                let some = ir.expr(ExprKind::Some(b), line);
-                let r = ret(ir, some);
-                stmts.push(when(ir, c, vec![r]));
-                konst(ir, Value::Option(None))
-            }
-            Term::Keyed(method, _) => {
-                let base = var(ir, out);
-                let k = var(ir, keys);
-                ir.expr(
-                    ExprKind::Method {
-                        method: *method,
-                        base,
-                        args: vec![k],
-                    },
-                    line,
-                )
-            }
-        };
-        stmts.push(ret(ir, result));
-
+        let result_ty = typed.result.clone();
+        let stmts = fused_stmts(&mut ctx.ir, term, &slots, typed, line);
         let nlocals = ctx.locals.len() as u32;
         let code = Body {
             ir: std::mem::take(&mut ctx.ir),
@@ -658,7 +236,7 @@ impl Compiler<'_> {
             reg: lowered.reg,
             lines: lowered.lines,
             locals: ctx.locals,
-            params,
+            params: slots.params,
             captures: 0,
             ret: None,
         });
@@ -668,6 +246,497 @@ impl Compiler<'_> {
             ids.push(self.node(ExprKind::Var(*place), line));
         }
         let id = self.node(ExprKind::CallFn { f, args: ids }, line);
-        (result_ty, id)
+        (Some(result_ty), id)
+    }
+
+    /// Type-checks the lambdas of a fused chain in the order written, each with its parameters bound to the slots of the
+    /// values it receives. `None` when a diagnostic was emitted.
+    fn type_fused(
+        &mut self,
+        stages: &[(StageKind, &Lambda)],
+        term: &Term,
+        last: &Call,
+        slots: &FusedSlots,
+        base_scope: &Scope,
+        (elem, acc_ty): (Ty, Option<Ty>),
+    ) -> Option<FusedTyped> {
+        let pos = last.pos;
+        let mut cur_slot = slots.x;
+        let mut cur_ty = elem;
+        let mut next = slots.x + 1;
+        let mut ir_stages = Vec::new();
+        for (kind, l) in stages {
+            match kind {
+                StageKind::Map => {
+                    let (r, body) = self.fused_lambda(base_scope, l, &[cur_slot], &[cur_ty], None);
+                    let value = next;
+                    next += 1;
+                    self.ctx().locals[value as usize].ty = r.clone().unwrap_or(Ty::Unit);
+                    ir_stages.push(StageIr::Map { value, body });
+                    cur_slot = value;
+                    cur_ty = r?;
+                }
+                StageKind::Filter => {
+                    let t = cur_ty.clone();
+                    let (_, cond) =
+                        self.fused_lambda(base_scope, l, &[cur_slot], &[t], Some(&Ty::Bool));
+                    ir_stages.push(StageIr::Filter { cond });
+                }
+            }
+        }
+        let t = cur_ty;
+        let mut term_body = None;
+        let mut pred = |this: &mut Self, l: &Lambda| {
+            let r = this.fused_lambda(
+                base_scope,
+                l,
+                &[cur_slot],
+                std::slice::from_ref(&t),
+                Some(&Ty::Bool),
+            );
+            term_body = Some(r.1);
+        };
+        let result = match term {
+            Term::Collect => Ty::List(Box::new(t.clone())),
+            Term::Sum => match t {
+                Ty::Int | Ty::Float => t.clone(),
+                _ => {
+                    self.unsupported_element("sum", &t, pos);
+                    return None;
+                }
+            },
+            Term::Count(l) => {
+                pred(self, l);
+                Ty::Int
+            }
+            Term::Any(l) | Term::All(l) => {
+                pred(self, l);
+                Ty::Bool
+            }
+            Term::Find(l) => {
+                pred(self, l);
+                Ty::Option(Box::new(t.clone()))
+            }
+            Term::Keyed(method, l) => {
+                let (k, body) =
+                    self.fused_lambda(base_scope, l, &[cur_slot], std::slice::from_ref(&t), None);
+                term_body = Some(body);
+                let k = k?;
+                if !self.meets(&k, &Constraint::Ord) {
+                    self.unsupported_element(last.name, &k, pos);
+                    return None;
+                }
+                if *method == Method::ListSortBy {
+                    Ty::List(Box::new(t.clone()))
+                } else {
+                    Ty::Option(Box::new(t.clone()))
+                }
+            }
+            Term::Fold(_, l) => {
+                let acc = acc_ty.expect("fold は初期値を持つ");
+                let (_, body) = self.fused_lambda(
+                    base_scope,
+                    l,
+                    &[1, cur_slot],
+                    &[acc.clone(), t.clone()],
+                    Some(&acc),
+                );
+                term_body = Some(body);
+                acc
+            }
+        };
+        Some(FusedTyped {
+            stages: ir_stages,
+            term_body,
+            result,
+            cur_slot,
+        })
+    }
+
+    /// Compiles one lambda of a fused chain with its parameters bound to `slots` (with the types `hints`) on top of the
+    /// captured variables. With `ret`, the body must have that type.
+    fn fused_lambda(
+        &mut self,
+        base_scope: &Scope,
+        l: &Lambda,
+        slots: &[u32],
+        hints: &[Ty],
+        ret: Option<&Ty>,
+    ) -> (Option<Ty>, ExprId) {
+        let mut scope = base_scope.clone();
+        let mut seen: Vec<&str> = Vec::new();
+        for ((p, slot), ty) in l.params.iter().zip(slots).zip(hints) {
+            if seen.contains(&p.name.as_str()) {
+                self.name_error(p.pos, DiagCode::DuplicateName, &p.name);
+            }
+            seen.push(&p.name);
+            self.warn_if_builtin(&p.name, p.pos);
+            scope.insert(p.name.clone(), (*slot, Some(ty.clone())));
+        }
+        self.ctx().scopes = vec![scope];
+        let (mut bt, body) = self.expr_ir(&l.body, ret);
+        if let Some(want) = ret {
+            self.expect_ty(&l.body, bt.clone(), want.clone());
+            if bt.is_some() {
+                bt = Some(want.clone());
+            }
+        }
+        (bt, body)
+    }
+}
+
+/// The local slots of the hidden function of a fused chain: `xs`, `acc` (fold), the captured values, `out`, `keys` (or
+/// `best`, `best_key`, `have`, `key` for `min_by`/`max_by`), `$list`, `$idx`, `x`, then the value of each `map`.
+struct FusedSlots {
+    cap0: u32,
+    params: u32,
+    out: u32,
+    keys: u32,
+    best: u32,
+    best_key: u32,
+    have: u32,
+    key: u32,
+    list: u32,
+    idx: u32,
+    x: u32,
+    has_out: bool,
+    has_keys: bool,
+    /// `min_by` and `max_by` keep the best element and its key instead of collecting them.
+    extreme: bool,
+}
+
+impl FusedSlots {
+    fn new(term: &Term, captures: u32) -> Self {
+        let cap0 = 1 + u32::from(matches!(term, Term::Fold(..)));
+        let params = cap0 + captures;
+        let sorted = matches!(term, Term::Keyed(Method::ListSortBy, _));
+        let extreme = matches!(term, Term::Keyed(m, _) if *m != Method::ListSortBy);
+        let has_out = matches!(term, Term::Collect | Term::Count(_) | Term::Sum) || sorted;
+        let has_keys = sorted;
+        let keys = params + u32::from(has_out);
+        let key = params + 3;
+        let list = if extreme {
+            key + 1
+        } else {
+            keys + u32::from(has_keys)
+        };
+        Self {
+            cap0,
+            params,
+            out: params,
+            keys,
+            best: params,
+            best_key: params + 1,
+            have: params + 2,
+            key,
+            list,
+            idx: list + 1,
+            x: list + 2,
+            has_out,
+            has_keys,
+            extreme,
+        }
+    }
+}
+
+/// What type-checking a fused chain gives: the stages, the body of the terminal's lambda, the result type and the slot of
+/// the value reaching the terminal.
+struct FusedTyped {
+    stages: Vec<StageIr>,
+    term_body: Option<ExprId>,
+    result: Ty,
+    cur_slot: u32,
+}
+
+/// The locals of the hidden function (in the order of [`FusedSlots`]) and the scope of the captured values.
+fn fused_locals(
+    slots: &FusedSlots,
+    elem: &Ty,
+    acc_ty: Option<&Ty>,
+    caps: &[(String, PlaceRef, Option<Ty>)],
+    stages: &[(StageKind, &Lambda)],
+) -> (Vec<LocalInfo>, Scope) {
+    let local = |n: &str, ty: Ty| LocalInfo {
+        name: n.to_string(),
+        ty,
+    };
+    let hidden = |n: &str| local(n, Ty::Unit);
+    let mut locals = vec![hidden("xs")];
+    if let Some(t) = acc_ty {
+        locals.push(local("acc", t.clone()));
+    }
+    let mut base_scope = HashMap::new();
+    for (i, (name, _, ty)) in caps.iter().enumerate() {
+        base_scope.insert(name.clone(), (slots.cap0 + i as u32, ty.clone()));
+        locals.push(local(name, ty.clone().unwrap_or(Ty::Int)));
+    }
+    if slots.has_out {
+        locals.push(hidden("out"));
+    }
+    if slots.has_keys {
+        locals.push(hidden("keys"));
+    }
+    if slots.extreme {
+        locals.extend(["best", "best_key", "have", "key"].map(hidden));
+    }
+    locals.extend(["$list", "$idx"].map(hidden));
+    locals.push(local("x", elem.clone()));
+    for (kind, _) in stages {
+        if matches!(kind, StageKind::Map) {
+            let name = format!("$v{}", locals.len());
+            locals.push(hidden(&name));
+        }
+    }
+    (locals, base_scope)
+}
+
+/// Small builders of IR nodes for the hidden function of a fused chain (all on one line).
+struct FusedIr<'a> {
+    ir: &'a mut Ir,
+    line: u32,
+}
+
+impl FusedIr<'_> {
+    fn var(&mut self, slot: u32) -> ExprId {
+        self.ir
+            .expr(ExprKind::Var(PlaceRef::Local(slot)), self.line)
+    }
+
+    fn konst(&mut self, v: Value) -> ExprId {
+        self.ir.expr(ExprKind::Const(v), self.line)
+    }
+
+    fn when(&mut self, cond: ExprId, body: Vec<StmtId>) -> StmtId {
+        let line = self.line;
+        self.ir.stmt(
+            StmtKind::If {
+                arms: vec![IfArm { cond, body, line }],
+                else_body: Vec::new(),
+            },
+            line,
+        )
+    }
+
+    fn push(&mut self, slot: u32, v: ExprId) -> StmtId {
+        self.ir.stmt(
+            StmtKind::Mutate {
+                place: PlaceRef::Local(slot),
+                path: Vec::new(),
+                indices: Vec::new(),
+                operands: vec![v],
+                action: Action::Push,
+            },
+            self.line,
+        )
+    }
+
+    fn store(&mut self, slot: u32, value: ExprId) -> StmtId {
+        self.ir.stmt(
+            StmtKind::Store {
+                place: PlaceRef::Local(slot),
+                value,
+            },
+            self.line,
+        )
+    }
+
+    fn store_const(&mut self, slot: u32, v: Value) -> StmtId {
+        let value = self.konst(v);
+        self.store(slot, value)
+    }
+
+    fn ret(&mut self, v: ExprId) -> StmtId {
+        self.ir.stmt(StmtKind::Return(Some(v)), self.line)
+    }
+
+    fn add_to(&mut self, slot: u32, ty: Operand, value: ExprId) -> StmtId {
+        self.ir.stmt(
+            StmtKind::Compound {
+                place: PlaceRef::Local(slot),
+                op: ArithOp::Add,
+                ty,
+                value,
+            },
+            self.line,
+        )
+    }
+
+    fn method(&mut self, method: Method, base: ExprId, arg: ExprId) -> ExprId {
+        self.ir.expr(
+            ExprKind::Method {
+                method,
+                base,
+                args: vec![arg],
+            },
+            self.line,
+        )
+    }
+}
+
+/// The statements of the hidden function of a fused chain: setting up the results, one loop over the list running the
+/// stages and the terminal, and returning the result.
+fn fused_stmts(
+    ir: &mut Ir,
+    term: &Term,
+    s: &FusedSlots,
+    typed: FusedTyped,
+    line: u32,
+) -> Vec<StmtId> {
+    let mut b = FusedIr { ir, line };
+    let float_sum = typed.result == Ty::Float;
+    let mut stmts = Vec::new();
+    if s.extreme {
+        stmts.push(b.store_const(s.have, Value::Bool(false)));
+    }
+    let init_value = match term {
+        Term::Count(_) => Some(Value::Int(0)),
+        Term::Sum if float_sum => Some(Value::Float(0.0)),
+        Term::Sum => Some(Value::Int(0)),
+        Term::Collect => Some(Value::List(Vec::new().into())),
+        Term::Keyed(..) if s.has_keys => Some(Value::List(Vec::new().into())),
+        _ => None,
+    };
+    if let Some(v) = init_value {
+        stmts.push(b.store_const(s.out, v));
+    }
+    if s.has_keys {
+        stmts.push(b.store_const(s.keys, Value::List(Vec::new().into())));
+    }
+    let mut body = term_step(&mut b, term, s, &typed, float_sum);
+    for stage in typed.stages.into_iter().rev() {
+        body = match stage {
+            StageIr::Filter { cond } => vec![b.when(cond, body)],
+            StageIr::Map { value, body: e } => {
+                let mut v = vec![b.store(value, e)];
+                v.extend(body);
+                v
+            }
+        };
+    }
+    let iter = b.var(0);
+    stmts.push(b.ir.stmt(
+        StmtKind::For {
+            iter,
+            list: s.list,
+            idx: s.idx,
+            var: s.x,
+            key: None,
+            kind: ForKind::List,
+            body,
+        },
+        line,
+    ));
+    let result = match term {
+        Term::Collect | Term::Count(_) | Term::Sum => b.var(s.out),
+        Term::Fold(..) => b.var(1),
+        Term::Find(_) => b.konst(Value::Option(None)),
+        Term::Any(_) | Term::All(_) => b.konst(Value::Bool(matches!(term, Term::All(_)))),
+        Term::Keyed(..) if s.extreme => {
+            let c = b.var(s.have);
+            let best = b.var(s.best);
+            let some = b.ir.expr(ExprKind::Some(best), line);
+            let r = b.ret(some);
+            stmts.push(b.when(c, vec![r]));
+            b.konst(Value::Option(None))
+        }
+        Term::Keyed(method, _) => {
+            let base = b.var(s.out);
+            let k = b.var(s.keys);
+            b.method(*method, base, k)
+        }
+    };
+    stmts.push(b.ret(result));
+    stmts
+}
+
+/// What the terminal does with each value that reaches it.
+fn term_step(
+    b: &mut FusedIr<'_>,
+    term: &Term,
+    s: &FusedSlots,
+    typed: &FusedTyped,
+    float_sum: bool,
+) -> Vec<StmtId> {
+    let cur = typed.cur_slot;
+    let tb = || typed.term_body.expect("本体");
+    match term {
+        Term::Collect => {
+            let v = b.var(cur);
+            vec![b.push(s.out, v)]
+        }
+        Term::Count(_) => {
+            let one = b.konst(Value::Int(1));
+            let add = b.add_to(s.out, Operand::Int, one);
+            vec![b.when(tb(), vec![add])]
+        }
+        Term::Sum => {
+            let v = b.var(cur);
+            let ty = if float_sum {
+                Operand::Float
+            } else {
+                Operand::Int
+            };
+            vec![b.add_to(s.out, ty, v)]
+        }
+        Term::Any(_) | Term::All(_) | Term::Find(_) => {
+            let mut c = tb();
+            if matches!(term, Term::All(_)) {
+                c = b.ir.expr(
+                    ExprKind::Unary {
+                        op: UnOp::Not,
+                        operand: c,
+                    },
+                    b.line,
+                );
+            }
+            let v = match term {
+                Term::Find(_) => {
+                    let v = b.var(cur);
+                    b.ir.expr(ExprKind::Some(v), b.line)
+                }
+                _ => b.konst(Value::Bool(matches!(term, Term::Any(_)))),
+            };
+            let r = b.ret(v);
+            vec![b.when(c, vec![r])]
+        }
+        Term::Fold(..) => vec![b.store(1, tb())],
+        Term::Keyed(method, _) if s.extreme => {
+            let k = b.store(s.key, tb());
+            let better = {
+                let (base, other) = (b.var(s.key), b.var(s.best_key));
+                let m = if *method == Method::ListMaxBy {
+                    Method::KeyGreater
+                } else {
+                    Method::KeyLess
+                };
+                b.method(m, base, other)
+            };
+            let (v, kv) = (b.var(cur), b.var(s.key));
+            let (u1, u2) = (b.store(s.best, v), b.store(s.best_key, kv));
+            let replace = b.when(better, vec![u1, u2]);
+            let (v, kv) = (b.var(cur), b.var(s.key));
+            let (f1, f2) = (b.store(s.best, v), b.store(s.best_key, kv));
+            let f3 = b.store_const(s.have, Value::Bool(true));
+            let cond = b.var(s.have);
+            let line = b.line;
+            let branch = b.ir.stmt(
+                StmtKind::If {
+                    arms: vec![IfArm {
+                        cond,
+                        body: vec![replace],
+                        line,
+                    }],
+                    else_body: vec![f1, f2, f3],
+                },
+                line,
+            );
+            vec![k, branch]
+        }
+        Term::Keyed(..) => {
+            let v = b.var(cur);
+            let a = b.push(s.out, v);
+            let k = b.push(s.keys, tb());
+            vec![a, k]
+        }
     }
 }

@@ -369,7 +369,7 @@ impl Walker<'_, '_> {
 
     pub(super) fn parts(&mut self, parts: &[StrPart]) {
         for p in parts {
-            if let StrPart::Interp(e) = p {
+            if let StrPart::Interp(e, ..) = p {
                 self.expr(e);
             }
         }
@@ -640,7 +640,7 @@ impl Walker<'_, '_> {
                     self.expr(a);
                 }
             }
-            Expr::QueryCall(m, member, args, pos) => {
+            Expr::QueryCall(m, member, args, pos, ..) => {
                 if !self.value_base(m, *pos)
                     && self.lookup_local(m).is_none()
                     && let Some(tr) = self.trait_ref(m, *pos)

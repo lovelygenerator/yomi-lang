@@ -34,6 +34,7 @@ impl Compiler<'_> {
         }];
         let stop = self.make_stop(&name, args, id, hash, pos, false);
         self.mark_text_stop(stop, StopKind::Plain, parts);
+        self.stop_info_mut(stop).map = Some(body_map(parts, pos, None));
         self.push_stmt(out, StmtKind::Eval(stop), pos.line);
     }
 
@@ -172,6 +173,8 @@ impl Compiler<'_> {
         ];
         let stop = self.make_stop(&name, args, id, hash, pos, false);
         self.mark_text_stop(stop, StopKind::Quote, parts);
+        let identity = resolved.as_ref().map(|i| i.id.clone());
+        self.stop_info_mut(stop).map = Some(body_map(parts, pos, identity));
         self.push_stmt(out, StmtKind::Eval(stop), pos.line);
     }
 
@@ -246,6 +249,7 @@ impl Compiler<'_> {
                 id: o.id.as_ref().map(|i| i.id.clone()),
                 text: text_parts_of(&o.parts),
                 line,
+                map: Some(body_map(&o.parts, o.pos, None)),
             });
         }
         // Stop
@@ -274,8 +278,10 @@ impl Compiler<'_> {
             hash,
             nth: 0,
             line: pos.line,
+            col: pos.col,
             choice: Some(ChoiceInfo { options: infos }),
             binds: false,
+            map: None,
         };
         self.fn_stop(pos, "stop");
         Some(ChoiceState {
@@ -323,8 +329,8 @@ impl Compiler<'_> {
         let mut pieces = Vec::new();
         for p in parts {
             match p {
-                StrPart::Text(t, _) => pieces.push(TextPiece::Lit(t.clone())),
-                StrPart::Interp(e) => {
+                StrPart::Text(t, ..) => pieces.push(TextPiece::Lit(t.clone())),
+                StrPart::Interp(e, ..) => {
                     let (t, expr) = self.expr_ir(e, None);
                     pieces.push(TextPiece::Interp {
                         expr,
@@ -409,8 +415,10 @@ impl Compiler<'_> {
             hash,
             nth: 0,
             line: pos.line,
+            col: pos.col,
             choice: None,
             binds: bind,
+            map: None,
         };
         let stop = Stop {
             cmd,
@@ -453,4 +461,57 @@ fn quoted_body(parts: &[StrPart]) -> String {
     body.strip_prefix('「')
         .and_then(|b| b.strip_suffix('」'))
         .map_or(body.clone(), str::to_string)
+}
+
+/// Where a body is in the source. `empty_at` is used as the range of a body with no characters.
+pub(super) fn body_map(
+    parts: &[StrPart],
+    empty_at: Pos,
+    identity: Option<String>,
+) -> std::sync::Arc<BodyMap> {
+    let mut start = None;
+    let mut end = src_pos(empty_at);
+    let mut out = Vec::with_capacity(parts.len());
+    for p in parts {
+        match p {
+            StrPart::Text(_, _, loc) => {
+                let spans: Vec<TextSpan> = loc
+                    .0
+                    .iter()
+                    .map(|s| TextSpan::new(s.offset, s.len, src_pos(s.at), s.escaped))
+                    .collect();
+                if let Some(first) = spans.first() {
+                    start.get_or_insert(first.at);
+                }
+                if let Some(last) = spans.last() {
+                    end = SourcePos::new(
+                        last.at.line,
+                        last.at.col + if last.escaped { 2 } else { last.len },
+                    );
+                }
+                out.push(PartMap::Text(spans));
+            }
+            StrPart::Interp(_, loc) => {
+                let range = src_range(loc.0, loc.1);
+                start.get_or_insert(range.start);
+                end = range.end;
+                out.push(PartMap::Interp(range));
+            }
+        }
+    }
+    std::sync::Arc::new(BodyMap {
+        range: SourceRange::new(start.unwrap_or(end), end),
+        parts: out,
+        identity,
+    })
+}
+
+/// A position of the parser as a public source position.
+pub(super) fn src_pos(p: Pos) -> SourcePos {
+    SourcePos::new(p.line, p.col)
+}
+
+/// A range between two positions of the parser.
+pub(super) fn src_range(start: Pos, end: Pos) -> SourceRange {
+    SourceRange::new(src_pos(start), src_pos(end))
 }

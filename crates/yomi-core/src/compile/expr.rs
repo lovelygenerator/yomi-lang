@@ -230,12 +230,14 @@ impl Compiler<'_> {
                     self.node(ExprKind::Var(PlaceRef::Global(slot)), p.line),
                 )
             }
-            Expr::QueryCall(package, member, args, p) if self.var_exists(package) => {
+            Expr::QueryCall(package, member, args, p, ..) if self.var_exists(package) => {
                 // A method of a variable, `variable.method(...)`
                 let base = Expr::Name(package.clone(), *p);
                 self.method_expr(&base, member, args, *p)
             }
-            Expr::QueryCall(package, member, args, p) => self.query_call(package, member, args, *p),
+            Expr::QueryCall(package, member, args, p, spans) => {
+                self.query_call(package, member, args, *p, Some(spans))
+            }
             Expr::LabelCall(call) => {
                 let (t, id) = self.label_call(call, true);
                 (t, id)
@@ -335,7 +337,7 @@ impl Compiler<'_> {
                     pos: *p,
                 })
             }
-            Expr::QueryCall(a, v, args, p) if !self.var_exists(a) => {
+            Expr::QueryCall(a, v, args, p, ..) if !self.var_exists(a) => {
                 let ty = *self.md().type_map.get(a)?;
                 Some(VariantRef {
                     ty,

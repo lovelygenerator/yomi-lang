@@ -1,6 +1,6 @@
 [package]
 name = "yomi-sketch-bevy"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
@@ -11,9 +11,9 @@ keywords = ["bevy", "scripting", "creative-coding", "graphics", "gamedev"]
 categories = ["game-development", "graphics"]
 
 [dependencies]
-yomi-core = { path = "../yomi-core", version = "=0.2.0" }
-yomi-sketch = { path = "../yomi-sketch", version = "=0.2.0" }
-yomi-bevy = { path = "../yomi-bevy", version = "=0.2.0" }
+yomi-core = { path = "../yomi-core", version = "=0.3.0" }
+yomi-sketch = { path = "../yomi-sketch", version = "=0.3.0" }
+yomi-bevy = { path = "../yomi-bevy", version = "=0.3.0" }
 bevy_app = "0.20"
 bevy_ecs = "0.20"
 bevy_asset = "0.20"
@@ -34,7 +34,7 @@ bevy = { version = "0.20", optional = true, default-features = false, features =
 lyon_tessellation = "1.0.23"
 
 [dev-dependencies]
-yomi-std = { path = "../yomi-std", version = "=0.2.0" }
+yomi-std = { path = "../yomi-std", version = "=0.3.0" }
 bevy_image = "0.20"
 
 [features]

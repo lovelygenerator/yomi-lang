@@ -138,6 +138,7 @@ enum Input {
 - `vm.current()` は、停止中の `Yield` を、そのまま返す（host/04-save.md の 4.6）。
 - `vm.refresh_current()` は、停止中だけ呼べる。今の差し替え表で、本文を作り直した `Yield` を返す（式は評価し直さない。host/05-texts.md の 5.3）。
 - `vm.set_texts(表)` は、いつでも呼べる。次の停止点から、差し替えが変わる（今の `Yield` は変わらない。host/05-texts.md の 5.3）。
+- `vm.stop_position()` は、今の停止点を作った行のソースの位置（モジュール・ラベル・行・桁）を返す（host/13-source-map.md の 13.3）。
 
 ## 1.5 実行時エラー
 

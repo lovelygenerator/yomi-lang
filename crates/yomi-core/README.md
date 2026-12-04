@@ -23,6 +23,7 @@ vm.resume(Input::Return(Value::Int(42)))?;
 assert_eq!(vm.run()?, Yield::End);
 ```
 
+- Tools that point back into scripts can map bodies (character by character), stop points, host command calls (with constant argument values) and identity declarations to their positions in the source (`Program::bodies`, `Vm::stop_position`, `Program::command_calls`, `Program::identities`).
 - The standard packages (`flow`, `math`, `text`, `json`, `audio`, `image`, `screen`, `input`, `event`) are in `yomi-std`.
 - Keeping many sleeping runs in a store and resuming them on events and time limits is `yomi-runs`.
 - The `yomi` command (checking, running, formatting, testing all branches, a debugger, REPL, Language Server, MCP server) is in `yomi-cli`.

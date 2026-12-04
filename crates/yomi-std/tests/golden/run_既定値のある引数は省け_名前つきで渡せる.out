@@ -1,7 +1,7 @@
   合図 音 Play { channel: "bgm", name: "town", volume: 1.0, fade: 0.0 }
   合図 音 Play { channel: "rain", name: "rain_soft", volume: 1.0, fade: 2.0 }
-  合図 画像 Show { slot: "bg", fade: 0.0 }
-  合図 画像 Show { slot: "left", fade: 0.5 }
+  合図 画像 Show { slot: "bg", name: "street", x: 0.0, y: 0.0, layer: 0, scale: 1.0, flip: false, alpha: 1.0, fade: 0.0 }
+  合図 画像 Show { slot: "left", name: "guide", x: 0.2, y: 0.0, layer: 0, scale: 1.0, flip: false, alpha: 1.0, fade: 0.5 }
   合図 画面 FadeOut { color: "black", seconds: 0.0 }
   合図 画面 FadeIn { seconds: 1.0 }
 停止 ui.say("abc 007 [x  ]")

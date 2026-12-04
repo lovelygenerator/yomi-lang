@@ -2,6 +2,25 @@
 
 All notable changes to the `yomi-core`, `yomi-std`, `yomi-sketch`, `yomi-runs`, `yomi-cli`, `yomi-derive`, `yomi-bevy` and `yomi-sketch-bevy` crates are listed here. The crates share one version.
 
+## 0.3.0 (2026-12-04)
+
+### Breaking
+
+- The `image` cues carry the values after each command, so several cues for one slot at the same stop point can be drawn in order: `ImageCue::Show` has `name`, `x`, `y`, `layer`, `scale`, `flip` and `alpha`, `Move` has `x` and `y`, `Scale` has `scale`, `Alpha` has `alpha`, `Layer` has `layer` and `Flip` has `flip`. The state slice of `image` is version 3; saves of versions 1 and 2 load with their cues dropped (cues are emptied right after a load anyway).
+
+### Changed
+
+- `yomi run` and `yomi debug` print each image cue with its own values (the values after that command), not the last values of the stop point.
+
+### Added
+
+Host API (`yomi-core`):
+
+- `Program::bodies` lists the bodies a text table can replace (plain lines, quote lines, options and translatable command arguments) with their stable ID, derived key, the position of their stop point, the range of the body, and where each character and `${expr}` is in the source (`Body`, `BodyKind`, `BodyPart`, `TextSpan`, `SourcePos`, `SourceRange`).
+- `Vm::stop_position` gives the module, label, line and column of the line that made the current stop point (`StopPosition`). It is also available right after a load, `restore` or `reload`.
+- `Program::command_calls` lists the calls of host commands written in the scripts, with the command, the label or `fn` containing the call, its range, and for each argument the parameter it is passed to, its range and its value when it is a constant expression (`CommandCall`, `CallArg`). Literals, `const`s, operators and `${expr}` on constants count, and so does a `let` of the label or `fn` with a scalar type, an initial value of this kind (which may use other such `let`s) and no assignment (`let ch = "bgm"` then `@audio.play(ch, …)`). `CallArg::origins` lists the `let`s and `const`s the value came from, with where they are declared (`ValueOrigin`, `OriginKind`).
+- `Program::identities` lists the `identity` declarations with where the name and the display name are (`IdentityDecl`).
+
 ## 0.2.0 (2026-12-04)
 
 ### Breaking

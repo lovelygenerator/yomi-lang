@@ -14,7 +14,7 @@ fn parses_plain_lines_assignments_and_if() {
     match &body[1] {
         Stmt::Plain { parts, id, .. } => {
             assert_eq!(id.as_ref().map(|i| i.id.as_str()), Some("hello"));
-            assert!(matches!(parts[1], StrPart::Interp(Expr::Name(..))));
+            assert!(matches!(parts[1], StrPart::Interp(Expr::Name(..), ..)));
         }
         other => panic!("{other:?}"),
     }
@@ -106,7 +106,8 @@ fn trailing_stable_id_is_not_part_of_text() {
                 parts,
                 &vec![StrPart::Text(
                     "価格は#100".to_string(),
-                    "価格は\\#100".to_string()
+                    "価格は\\#100".to_string(),
+                    Default::default()
                 )]
             );
         }
@@ -119,7 +120,7 @@ pub(super) fn plain_text(src: &str) -> String {
     assert!(d.is_empty(), "{d:?}");
     match &m.labels[0].body[0] {
         Stmt::Plain { parts, .. } => match &parts[0] {
-            StrPart::Text(t, _) => t.clone(),
+            StrPart::Text(t, ..) => t.clone(),
             other => panic!("{other:?}"),
         },
         other => panic!("{other:?}"),
@@ -233,7 +234,7 @@ fn parenthesis_right_after_name_is_a_call() {
     ));
     // `package.name(args)` is a call of a query command
     match init_of("label a {\n  let x = math.abs(-3, y)\n}\n") {
-        Expr::QueryCall(pkg, name, args, _) => {
+        Expr::QueryCall(pkg, name, args, ..) => {
             assert_eq!((pkg.as_str(), name.as_str()), ("math", "abs"));
             assert_eq!(args.len(), 2);
         }
@@ -241,7 +242,7 @@ fn parenthesis_right_after_name_is_a_call() {
     }
     assert!(matches!(
         init_of("label a {\n  let x = text.len()\n}\n"),
-        Expr::QueryCall(_, _, args, _) if args.is_empty()
+        Expr::QueryCall(_, _, args, ..) if args.is_empty()
     ));
     // The arguments are not closed
     assert_eq!(

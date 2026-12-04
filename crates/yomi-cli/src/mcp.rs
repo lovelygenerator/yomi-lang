@@ -575,6 +575,19 @@ impl Server {
         }
     }
 
+    /// Checks a request against the limits and runs it in a child process of this executable.
+    async fn sandboxed(
+        &self,
+        request: &sandbox::Request,
+        limits: &sandbox::Limits,
+    ) -> Result<sandbox::Outcome, ErrorData> {
+        sandbox::validate(request, limits).map_err(|e| self.sandbox_error(&e))?;
+        let spawn =
+            |e: std::io::Error| self.invalid("mcp-error-spawn", &[("reason", e.to_string())]);
+        let exe = std::env::current_exe().map_err(spawn)?;
+        sandbox::run(&exe, request, limits).await.map_err(spawn)
+    }
+
     fn play_state(&self, id: &str) -> Result<play::PlayState, ErrorData> {
         let states = self.play.lock().unwrap_or_else(|e| e.into_inner());
         states
@@ -606,12 +619,7 @@ impl Server {
             }),
         };
         let limits = sandbox::Limits::default();
-        sandbox::validate(&request, &limits).map_err(|e| self.sandbox_error(&e))?;
-        let exe = std::env::current_exe()
-            .map_err(|e| self.invalid("mcp-error-spawn", &[("reason", e.to_string())]))?;
-        let out = sandbox::run(&exe, &request, &limits)
-            .await
-            .map_err(|e| self.invalid("mcp-error-spawn", &[("reason", e.to_string())]))?;
+        let out = self.sandboxed(&request, &limits).await?;
         if out.timed_out {
             return Ok((play::ChildResult::default(), true));
         }
@@ -1002,12 +1010,7 @@ impl Server {
             play: None,
         };
         let limits = sandbox::Limits::default();
-        sandbox::validate(&request, &limits).map_err(|e| self.sandbox_error(&e))?;
-        let exe = std::env::current_exe()
-            .map_err(|e| self.invalid("mcp-error-spawn", &[("reason", e.to_string())]))?;
-        let out = sandbox::run(&exe, &request, &limits)
-            .await
-            .map_err(|e| self.invalid("mcp-error-spawn", &[("reason", e.to_string())]))?;
+        let out = self.sandboxed(&request, &limits).await?;
         Ok(Json(RunResult {
             stdout: out.stdout,
             stderr: out.stderr,
@@ -1075,12 +1078,7 @@ impl Server {
             timeout: TEST_TIMEOUT,
             ..sandbox::Limits::default()
         };
-        sandbox::validate(&request, &limits).map_err(|e| self.sandbox_error(&e))?;
-        let exe = std::env::current_exe()
-            .map_err(|e| self.invalid("mcp-error-spawn", &[("reason", e.to_string())]))?;
-        let out = sandbox::run(&exe, &request, &limits)
-            .await
-            .map_err(|e| self.invalid("mcp-error-spawn", &[("reason", e.to_string())]))?;
+        let out = self.sandboxed(&request, &limits).await?;
         let report = serde_json::from_str::<serde_json::Value>(&out.stdout)
             .ok()
             .map(|mut v| {

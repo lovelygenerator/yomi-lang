@@ -221,32 +221,13 @@ impl Compiler<'_> {
         } else {
             vec!["o", "arg", "v"]
         };
-        let locals: Vec<LocalInfo> = names
-            .iter()
-            .map(|n| LocalInfo {
-                name: (*n).to_string(),
-                ty: Ty::Unit,
-            })
-            .collect();
-        let body = Body {
-            ir,
-            stmts,
-            tail: Tail::Return,
-            in_fn: true,
-            locals: locals.len() as u32,
-            line,
-        };
-        let code = self.lower_body(&body, Pos { line, col: 0 });
-        FnCode {
-            module: 0,
-            name: format!("<Option.{}>", m.name()),
-            reg: code.reg,
-            lines: code.lines,
-            locals,
+        self.builtin_fn_code(
+            format!("<Option.{}>", m.name()),
+            (ir, stmts),
+            &names,
             params,
-            captures: 0,
-            ret: None,
-        }
+            line,
+        )
     }
 }
 

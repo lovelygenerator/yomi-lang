@@ -58,6 +58,20 @@ pub fn registry_for(loc: &Localizer, decls: Option<&Path>) -> Result<Registry, S
     }
 }
 
+/// The registry of `result`, or `None` after writing its error line to `err`.
+pub fn or_report<E: std::io::Write>(
+    result: Result<Registry, String>,
+    err: &mut E,
+) -> Option<Registry> {
+    match result {
+        Ok(r) => Some(r),
+        Err(line) => {
+            let _ = writeln!(err, "{line}");
+            None
+        }
+    }
+}
+
 /// Reads a declaration file into a registry. On failure, returns a line to write to standard error.
 pub fn read_decls(loc: &Localizer, path: &Path) -> Result<Registry, String> {
     let (shown, source) = read_decls_source(loc, path)?;
@@ -97,12 +111,8 @@ pub fn check<O: Write, E: Write>(
     out: &mut O,
     err: &mut E,
 ) -> i32 {
-    let reg = match registry_for(loc, decls) {
-        Ok(r) => r,
-        Err(line) => {
-            let _ = writeln!(err, "{line}");
-            return 1;
-        }
+    let Some(reg) = or_report(registry_for(loc, decls), err) else {
+        return 1;
     };
     let (files, entry): (Vec<SourceFile>, usize) = match modules::collect(script, root) {
         Ok(found) => found,

@@ -1,6 +1,7 @@
 //! `yomi debug`: runs a script a source line at a time, with breakpoints and inspection (`spec/host/06-cli.md`, 6.18;
 //! `spec/host/09-debug.md`).
 
+use crate::motion::Motion;
 use std::cell::RefCell;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -10,9 +11,6 @@ use yomi_core::{
     DebugYield, Debugger, EvalCache, FrameInfo, Input, Program, Registry, StepMode, Value,
     Variable, Vm, VmConfig, VmError, Yield,
 };
-use yomi_std::audio::Audio;
-use yomi_std::image::Image;
-use yomi_std::screen::Screen;
 
 use crate::dap::cond::{CondError, Condition};
 use crate::dap::eval_failure;
@@ -22,8 +20,8 @@ use crate::dap::setvalue::{ValueError, evaluate_value};
 use crate::diag::{error_line, vm_error_message};
 use crate::modules::{self, SourceFile};
 use crate::session::{
-    self, Answer, AnswerError, Expect, eof_answer, event_names, expectation, one_arg, parse_answer,
-    write_cues, write_vars,
+    self, Answer, AnswerError, Expect, answer_complaint, eof_answer, expectation, one_arg,
+    parse_answer, write_vars, write_vm_cues,
 };
 use crate::texts;
 
@@ -40,26 +38,6 @@ pub struct Options {
     pub texts: Option<PathBuf>,
     /// Whether standard input is a terminal (decides whether to show the prompt).
     pub interactive: bool,
-}
-
-/// A command that runs the script on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Motion {
-    Step,
-    Next,
-    Finish,
-    Continue,
-}
-
-impl Motion {
-    fn mode(self) -> StepMode {
-        match self {
-            Motion::Step => StepMode::In,
-            Motion::Next => StepMode::Over,
-            Motion::Finish => StepMode::Out,
-            Motion::Continue => StepMode::Continue,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,11 +61,10 @@ enum Cmd {
 }
 
 fn parse_command(name: &str) -> Option<Cmd> {
+    if let Some(motion) = Motion::parse(name) {
+        return Some(Cmd::Motion(motion));
+    }
     Some(match name {
-        "step" | "s" => Cmd::Motion(Motion::Step),
-        "next" | "n" => Cmd::Motion(Motion::Next),
-        "finish" | "fin" => Cmd::Motion(Motion::Finish),
-        "continue" | "c" => Cmd::Motion(Motion::Continue),
         "break" | "b" => Cmd::Break,
         "delete" | "d" => Cmd::Delete,
         "breaks" => Cmd::Breaks,
@@ -348,13 +325,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     }
 
     fn show_cues(&mut self, vm: &Vm<'a>) -> Result<(), Fatal> {
-        write_cues(
-            self.loc,
-            self.out,
-            vm.package_state::<Audio>(),
-            vm.package_state::<Image>(),
-            vm.package_state::<Screen>(),
-        )?;
+        write_vm_cues(self.loc, self.out, vm)?;
         Ok(())
     }
 
@@ -450,36 +421,9 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
 
     /// Handles input that is not a valid answer: fatal for numbers and yes/no, a complaint (and waiting again) otherwise.
     fn answer_error(&mut self, expect: &Expect, e: AnswerError) -> Result<(), Fatal> {
-        let count = match expect {
-            Expect::Choice(ids) => ids.len(),
-            _ => 0,
-        };
-        match e {
-            AnswerError::BadInt(text) => Err(Fatal::BadInput("run-input-invalid-int", text)),
-            AnswerError::BadConfirm(text) => {
-                Err(Fatal::BadInput("run-input-invalid-confirm", text))
-            }
-            AnswerError::UnknownEvent(text) => {
-                let mut args = one_arg("name", &text);
-                args.set("names", event_names(expect));
-                self.complain("run-event-unknown", Some(&args))
-            }
-            AnswerError::EmptyEvent => {
-                let args = one_arg("names", &event_names(expect));
-                self.complain("run-event-empty", Some(&args))
-            }
-            AnswerError::UnknownId(text) | AnswerError::Invalid(text) => {
-                let key = if text.starts_with('#') {
-                    "run-choose-unknown-id"
-                } else {
-                    "run-choose-invalid"
-                };
-                let mut args = FluentArgs::new();
-                args.set("count", count as i64);
-                args.set("id", text.trim_start_matches('#').to_string());
-                self.complain(key, Some(&args))
-            }
-        }
+        let (key, args) =
+            answer_complaint(expect, e, false).map_err(|(key, text)| Fatal::BadInput(key, text))?;
+        self.complain(key, Some(&args))
     }
 
     fn run_motion(&mut self, dbg: &mut Debugger, motion: Motion) {

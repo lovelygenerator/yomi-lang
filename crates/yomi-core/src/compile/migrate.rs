@@ -6,7 +6,8 @@ use super::*;
 use crate::program::{FrozenSchema, MigrateBlock, MigrateCode, MigrateOp};
 use crate::syntax::ast::{Expr, Module, TyName, TypeDeclAst, TypeDeclKind};
 use crate::syntax::parser::schema::{
-    MigrateStmt, MigrationsAst, SchemaFileAst, VarRef, parse_migrations, parse_schema_file,
+    MigrateAst, MigrateStmt, MigrationsAst, SchemaFileAst, VarRef, parse_migrations,
+    parse_schema_file,
 };
 use crate::type_expand::Expander;
 
@@ -342,9 +343,9 @@ struct Side<'a> {
     prefix: Option<u32>,
 }
 
-impl Side<'_> {
+impl<'a> Side<'a> {
     /// Looks up a variable named in the block. Returns the key (`module.variable`) and the variable.
-    fn find(&self, r: &VarRef) -> Option<(String, &SchemaVar)> {
+    fn find(&self, r: &VarRef) -> Option<(String, &'a SchemaVar)> {
         if r.version != self.prefix || r.module.is_empty() {
             return None;
         }
@@ -520,246 +521,35 @@ pub(super) fn plan(
             },
         );
     }
-    let blocks: Vec<_> = {
-        let mut seen: BTreeSet<i64> = BTreeSet::new();
-        info.migrations
-            .blocks
-            .iter()
-            .filter(|b| b.version >= 2 && seen.insert(b.version))
-            .collect()
-    };
-    // The blocks whose schemas are available; the old side is `v{n-1}`, the new side the frozen `v{n}` or the scripts
-    let usable: Vec<_> = blocks
-        .iter()
-        .filter(|b| frozen.contains_key(&(b.version as u32 - 1)))
-        .collect();
-    // Versioned copies of types are needed for the blocks that have a `convert`
-    let mut needed: BTreeSet<u32> = BTreeSet::new();
-    for b in &usable {
-        let n = b.version as u32;
-        if b.stmts
-            .iter()
-            .any(|(_, st)| matches!(st, MigrateStmt::Convert { .. }))
-        {
-            needed.insert(n - 1);
-            if frozen.contains_key(&n) {
-                needed.insert(n);
-            }
-        }
-    }
+    let usable = usable_blocks(&info.migrations, &frozen);
     let prev_mod = c.cur_mod;
     let migrate_idx = c.modules.len();
+    let needed = needed_versions(&usable, &frozen);
     if !needed.is_empty() {
-        c.modules.push(mod_decl(MIGRATIONS_MODULE));
-        let mut imports: HashMap<String, usize> = c
-            .module_index
-            .iter()
-            .filter(|(_, i)| **i < migrate_idx)
-            .map(|(p, i)| (p.clone(), *i))
-            .collect();
-        for k in &needed {
-            let versioned = register_old_types(c, *k, &info.frozen[k]);
-            if let Some(f) = out.code.schemas.get_mut(k) {
-                f.versioned = versioned;
-            }
-        }
-        for (name, i) in c.module_index.iter().filter(|(_, i)| **i > migrate_idx) {
-            imports.insert(name.clone(), *i);
-        }
-        let packages: HashSet<String> = c.types[..c.registry_types]
-            .iter()
-            .filter_map(|t| t.name.rsplit_once('.').map(|(ns, _)| ns.to_string()))
-            .collect();
-        c.modules[migrate_idx].imports = imports;
-        c.modules[migrate_idx].pkg_imports = packages;
+        set_up_migrations_module(c, info, &needed, &mut out);
     }
-    let mut label_no = 0;
+    let mut planner = BlockPlanner {
+        c,
+        migrate_idx,
+        base_label,
+        label_no: 0,
+        out,
+        found,
+    };
     for block in usable {
         let n = block.version as u32;
-        let old_model = &frozen[&(n - 1)];
         let new_frozen = frozen.contains_key(&n);
-        let new_model = frozen.get(&n).unwrap_or(&script);
         let old = Side {
-            model: old_model,
+            model: &frozen[&(n - 1)],
             prefix: Some(n - 1),
         };
         let new = Side {
-            model: new_model,
+            model: frozen.get(&n).unwrap_or(&script),
             prefix: new_frozen.then_some(n),
         };
-        let m = MIGRATIONS_MODULE;
-        let mut ops: Vec<MigrateOp> = Vec::new();
-        let mut handled_old: BTreeSet<String> = BTreeSet::new();
-        let mut created: BTreeSet<String> = BTreeSet::new();
-        for (pos, stmt) in &block.stmts {
-            let first = found.len();
-            let (old_ref, new_ref, old_ty, new_ty) = match stmt {
-                MigrateStmt::Rename { old, new } => (old, Some(new), None, None),
-                MigrateStmt::Convert {
-                    old,
-                    old_ty,
-                    new,
-                    new_ty,
-                    ..
-                } => (old, new.as_ref(), Some(old_ty), Some(new_ty)),
-                MigrateStmt::Drop { old } => (old, None, None, None),
-            };
-            let found_old = old.find(old_ref);
-            if found_old.is_none() {
-                found.push(unknown_name(m, old_ref, &old, n - 1, old_ref.pos));
-            }
-            // `convert` without a new name keeps the name
-            let same_name;
-            let new_ref = match (new_ref, stmt) {
-                (Some(r), _) => Some(r),
-                (None, MigrateStmt::Convert { old, .. }) => {
-                    same_name = VarRef {
-                        version: new.prefix,
-                        ..old.clone()
-                    };
-                    Some(&same_name)
-                }
-                (None, _) => None,
-            };
-            let found_new = new_ref.and_then(|r| {
-                let f = new.find(r);
-                if f.is_none() {
-                    found.push(unknown_name(m, r, &new, n, r.pos));
-                }
-                f
-            });
-            if let Some((key, _)) = &found_old
-                && !handled_old.insert(key.clone())
-            {
-                found.push(error(
-                    m,
-                    old_ref.pos.line,
-                    old_ref.pos.col,
-                    DiagCode::DuplicateMigrateTarget,
-                    vec![("name", DiagArg::Str(written(old_ref)))],
-                ));
-            }
-            if let (Some((key, _)), Some(r)) = (&found_new, new_ref)
-                && !created.insert(key.clone())
-            {
-                found.push(error(
-                    m,
-                    r.pos.line,
-                    r.pos.col,
-                    DiagCode::DuplicateMigrateTarget,
-                    vec![("name", DiagArg::Str(written(r)))],
-                ));
-            }
-            if let (Some((_, v)), Some(t)) = (&found_old, old_ty) {
-                type_check(m, *pos, old_ref, &old, v, t, found);
-            }
-            if let (Some((_, v)), Some(t), Some(r)) = (&found_new, new_ty, new_ref) {
-                type_check(m, *pos, r, &new, v, t, found);
-            }
-            if let (Some((_, old_var)), Some((_, new_var))) = (&found_old, &found_new) {
-                if old_var.persistent != new_var.persistent {
-                    found.push(error(
-                        m,
-                        pos.line,
-                        pos.col,
-                        DiagCode::MigrateKindMismatch,
-                        vec![("name", DiagArg::Str(written(old_ref)))],
-                    ));
-                }
-                if let MigrateStmt::Rename { new: new_r, .. } = stmt {
-                    let (a, b) = (old.model.expand(&old_var.ty), new.model.expand(&new_var.ty));
-                    if a != b {
-                        found.push(error(
-                            m,
-                            pos.line,
-                            pos.col,
-                            DiagCode::MigrateTypeMismatch,
-                            vec![
-                                ("name", DiagArg::Str(written(new_r))),
-                                ("expected", DiagArg::Str(a)),
-                                ("found", DiagArg::Str(b)),
-                            ],
-                        ));
-                    }
-                }
-            }
-            if found[first..].iter().any(|d| d.severity == Severity::Error) {
-                continue;
-            }
-            let (Some((old_key, old_var)), found_new_opt) = (found_old, found_new) else {
-                continue;
-            };
-            match stmt {
-                MigrateStmt::Drop { .. } => ops.push(MigrateOp::Drop {
-                    old: old_key,
-                    persistent: old_var.persistent,
-                }),
-                MigrateStmt::Rename { .. } => {
-                    if let Some((new_key, _)) = found_new_opt {
-                        ops.push(MigrateOp::Rename {
-                            old: old_key,
-                            new: new_key,
-                            persistent: old_var.persistent,
-                        });
-                    }
-                }
-                MigrateStmt::Convert {
-                    old_ty,
-                    new_ty,
-                    lambda,
-                    ..
-                } => {
-                    let Some((new_key, _)) = found_new_opt else {
-                        continue;
-                    };
-                    let Some(label) = compile_convert(
-                        c,
-                        migrate_idx,
-                        &format!("$migrate.{n}.{label_no}"),
-                        (old_ty, new_ty),
-                        lambda,
-                        *pos,
-                    ) else {
-                        continue;
-                    };
-                    label_no += 1;
-                    ops.push(MigrateOp::Convert {
-                        old: old_key,
-                        new: new_key,
-                        persistent: old_var.persistent,
-                        old_ty: old.ty(old_ty).0,
-                        new_ty: new.ty(new_ty).0,
-                        label: base_label + out.labels.len(),
-                        new_frozen,
-                    });
-                    out.labels.push(label);
-                }
-            }
-        }
-        out.code.blocks.push(MigrateBlock { version: n, ops });
-        // Variables whose type changed and that the block does not handle
-        for (key, old_var) in &old.model.vars {
-            let Some(new_var) = new.model.vars.get(key) else {
-                continue;
-            };
-            if !handled_old.contains(key)
-                && old.model.expand(&old_var.ty) != new.model.expand(&new_var.ty)
-            {
-                let mut d = error(
-                    m,
-                    block.pos.line,
-                    block.pos.col,
-                    DiagCode::UnhandledTypeChange,
-                    vec![
-                        ("name", DiagArg::Str(key.clone())),
-                        ("version", DiagArg::Int(i64::from(n))),
-                    ],
-                );
-                d.severity = Severity::Warning;
-                found.push(d);
-            }
-        }
+        planner.block(block, (&old, &new), new_frozen);
     }
+    let BlockPlanner { c, out, found, .. } = planner;
     c.cur_mod = prev_mod;
     // The latest frozen schema differs from the current scripts, with no newer `migrate`
     if let Some((&latest, model)) = frozen.iter().next_back()
@@ -779,6 +569,291 @@ pub(super) fn plan(
     out
 }
 
+/// The blocks to check: one per version from 2 (the first of duplicates), whose old schema `v{n-1}` is frozen.
+fn usable_blocks<'m>(
+    migrations: &'m MigrationsAst,
+    frozen: &BTreeMap<u32, Model>,
+) -> Vec<&'m MigrateAst> {
+    let mut seen: BTreeSet<i64> = BTreeSet::new();
+    migrations
+        .blocks
+        .iter()
+        .filter(|b| b.version >= 2 && seen.insert(b.version))
+        .filter(|b| frozen.contains_key(&(b.version as u32 - 1)))
+        .collect()
+}
+
+/// The frozen versions whose types need versioned copies: both sides of the blocks that have a `convert`.
+fn needed_versions(usable: &[&MigrateAst], frozen: &BTreeMap<u32, Model>) -> BTreeSet<u32> {
+    let mut needed = BTreeSet::new();
+    for b in usable {
+        let n = b.version as u32;
+        if b.stmts
+            .iter()
+            .any(|(_, st)| matches!(st, MigrateStmt::Convert { .. }))
+        {
+            needed.insert(n - 1);
+            if frozen.contains_key(&n) {
+                needed.insert(n);
+            }
+        }
+    }
+    needed
+}
+
+/// Adds the hidden `migrations` module with the versioned copies of the old types, importing every module and package, so
+/// that `convert` expressions can be compiled in it.
+fn set_up_migrations_module(
+    c: &mut Compiler<'_>,
+    info: &MigrateInfo,
+    needed: &BTreeSet<u32>,
+    out: &mut Planned,
+) {
+    let migrate_idx = c.modules.len();
+    c.modules.push(mod_decl(MIGRATIONS_MODULE));
+    let mut imports: HashMap<String, usize> = c
+        .module_index
+        .iter()
+        .filter(|(_, i)| **i < migrate_idx)
+        .map(|(p, i)| (p.clone(), *i))
+        .collect();
+    for k in needed {
+        let versioned = register_old_types(c, *k, &info.frozen[k]);
+        if let Some(f) = out.code.schemas.get_mut(k) {
+            f.versioned = versioned;
+        }
+    }
+    for (name, i) in c.module_index.iter().filter(|(_, i)| **i > migrate_idx) {
+        imports.insert(name.clone(), *i);
+    }
+    let packages: HashSet<String> = c.types[..c.registry_types]
+        .iter()
+        .filter_map(|t| t.name.rsplit_once('.').map(|(ns, _)| ns.to_string()))
+        .collect();
+    c.modules[migrate_idx].imports = imports;
+    c.modules[migrate_idx].pkg_imports = packages;
+}
+
+/// Checks the blocks one by one and collects their operations and the labels of their `convert`s.
+struct BlockPlanner<'c, 'r, 'f> {
+    c: &'c mut Compiler<'r>,
+    migrate_idx: usize,
+    base_label: usize,
+    /// The number of the next `convert` label (counted across the blocks).
+    label_no: usize,
+    out: Planned,
+    found: &'f mut Vec<Diagnostic>,
+}
+
+/// The variables a statement of a `migrate` block names, as found on each side (key and variable).
+type Targets<'s> = (
+    Option<(String, &'s SchemaVar)>,
+    Option<(String, &'s SchemaVar)>,
+);
+
+impl BlockPlanner<'_, '_, '_> {
+    /// Checks one `migrate N` block: its statements become operations, and type changes it does not handle are warned.
+    fn block(&mut self, block: &MigrateAst, (old, new): (&Side<'_>, &Side<'_>), new_frozen: bool) {
+        let n = block.version as u32;
+        let mut ops: Vec<MigrateOp> = Vec::new();
+        let mut handled_old: BTreeSet<String> = BTreeSet::new();
+        let mut created: BTreeSet<String> = BTreeSet::new();
+        for (pos, stmt) in &block.stmts {
+            let first = self.found.len();
+            let (found_old, found_new) =
+                self.check_stmt(stmt, *pos, (old, new), n, (&mut handled_old, &mut created));
+            if self.found[first..]
+                .iter()
+                .any(|d| d.severity == Severity::Error)
+            {
+                continue;
+            }
+            let Some((old_key, old_var)) = found_old else {
+                continue;
+            };
+            let persistent = old_var.persistent;
+            let new_key = found_new.map(|(k, _)| k);
+            match (stmt, new_key) {
+                (MigrateStmt::Drop { .. }, _) => ops.push(MigrateOp::Drop {
+                    old: old_key,
+                    persistent,
+                }),
+                (MigrateStmt::Rename { .. }, Some(new_key)) => ops.push(MigrateOp::Rename {
+                    old: old_key,
+                    new: new_key,
+                    persistent,
+                }),
+                (
+                    MigrateStmt::Convert {
+                        old_ty,
+                        new_ty,
+                        lambda,
+                        ..
+                    },
+                    Some(new_key),
+                ) => {
+                    let Some(label) = compile_convert(
+                        self.c,
+                        self.migrate_idx,
+                        &format!("$migrate.{n}.{}", self.label_no),
+                        (old_ty, new_ty),
+                        lambda,
+                        *pos,
+                    ) else {
+                        continue;
+                    };
+                    self.label_no += 1;
+                    ops.push(MigrateOp::Convert {
+                        old: old_key,
+                        new: new_key,
+                        persistent,
+                        old_ty: old.ty(old_ty).0,
+                        new_ty: new.ty(new_ty).0,
+                        label: self.base_label + self.out.labels.len(),
+                        new_frozen,
+                    });
+                    self.out.labels.push(label);
+                }
+                _ => {}
+            }
+        }
+        self.out.code.blocks.push(MigrateBlock { version: n, ops });
+        self.warn_unhandled(block, (old, new), &handled_old);
+    }
+
+    /// Finds the variables a statement names on each side and reports what is wrong with them (unknown names, a name
+    /// handled twice, written types that do not match, a `rename` between kinds or types that differ).
+    fn check_stmt<'s>(
+        &mut self,
+        stmt: &MigrateStmt,
+        pos: Pos,
+        (old, new): (&Side<'s>, &Side<'s>),
+        n: u32,
+        (handled_old, created): (&mut BTreeSet<String>, &mut BTreeSet<String>),
+    ) -> Targets<'s> {
+        let m = MIGRATIONS_MODULE;
+        let found = &mut *self.found;
+        let (old_ref, new_ref, old_ty, new_ty) = match stmt {
+            MigrateStmt::Rename { old, new } => (old, Some(new), None, None),
+            MigrateStmt::Convert {
+                old,
+                old_ty,
+                new,
+                new_ty,
+                ..
+            } => (old, new.as_ref(), Some(old_ty), Some(new_ty)),
+            MigrateStmt::Drop { old } => (old, None, None, None),
+        };
+        let found_old = old.find(old_ref);
+        if found_old.is_none() {
+            found.push(unknown_name(m, old_ref, old, n - 1, old_ref.pos));
+        }
+        // `convert` without a new name keeps the name
+        let same_name;
+        let new_ref = match (new_ref, stmt) {
+            (Some(r), _) => Some(r),
+            (None, MigrateStmt::Convert { old, .. }) => {
+                same_name = VarRef {
+                    version: new.prefix,
+                    ..old.clone()
+                };
+                Some(&same_name)
+            }
+            (None, _) => None,
+        };
+        let found_new = new_ref.and_then(|r| {
+            let f = new.find(r);
+            if f.is_none() {
+                found.push(unknown_name(m, r, new, n, r.pos));
+            }
+            f
+        });
+        let duplicate = |r: &VarRef| {
+            error(
+                m,
+                r.pos.line,
+                r.pos.col,
+                DiagCode::DuplicateMigrateTarget,
+                vec![("name", DiagArg::Str(written(r)))],
+            )
+        };
+        if let Some((key, _)) = &found_old
+            && !handled_old.insert(key.clone())
+        {
+            found.push(duplicate(old_ref));
+        }
+        if let (Some((key, _)), Some(r)) = (&found_new, new_ref)
+            && !created.insert(key.clone())
+        {
+            found.push(duplicate(r));
+        }
+        if let (Some((_, v)), Some(t)) = (&found_old, old_ty) {
+            type_check(m, pos, old_ref, old, v, t, found);
+        }
+        if let (Some((_, v)), Some(t), Some(r)) = (&found_new, new_ty, new_ref) {
+            type_check(m, pos, r, new, v, t, found);
+        }
+        if let (Some((_, old_var)), Some((_, new_var))) = (&found_old, &found_new) {
+            if old_var.persistent != new_var.persistent {
+                found.push(error(
+                    m,
+                    pos.line,
+                    pos.col,
+                    DiagCode::MigrateKindMismatch,
+                    vec![("name", DiagArg::Str(written(old_ref)))],
+                ));
+            }
+            if let MigrateStmt::Rename { new: new_r, .. } = stmt {
+                let (a, b) = (old.model.expand(&old_var.ty), new.model.expand(&new_var.ty));
+                if a != b {
+                    found.push(error(
+                        m,
+                        pos.line,
+                        pos.col,
+                        DiagCode::MigrateTypeMismatch,
+                        vec![
+                            ("name", DiagArg::Str(written(new_r))),
+                            ("expected", DiagArg::Str(a)),
+                            ("found", DiagArg::Str(b)),
+                        ],
+                    ));
+                }
+            }
+        }
+        (found_old, found_new)
+    }
+
+    /// Warns about variables whose type changed between the sides and that the block does not handle.
+    fn warn_unhandled(
+        &mut self,
+        block: &MigrateAst,
+        (old, new): (&Side<'_>, &Side<'_>),
+        handled_old: &BTreeSet<String>,
+    ) {
+        for (key, old_var) in &old.model.vars {
+            let Some(new_var) = new.model.vars.get(key) else {
+                continue;
+            };
+            if !handled_old.contains(key)
+                && old.model.expand(&old_var.ty) != new.model.expand(&new_var.ty)
+            {
+                let mut d = error(
+                    MIGRATIONS_MODULE,
+                    block.pos.line,
+                    block.pos.col,
+                    DiagCode::UnhandledTypeChange,
+                    vec![
+                        ("name", DiagArg::Str(key.clone())),
+                        ("version", DiagArg::Int(i64::from(block.version as u32))),
+                    ],
+                );
+                d.severity = Severity::Warning;
+                self.found.push(d);
+            }
+        }
+    }
+}
+
 /// Compiles the lambda of a `convert` into a hidden label. The label's parameter 0 is the old value; running it leaves the new
 /// value on the stack. `None` if the types or the expression have errors (diagnostics were emitted).
 fn compile_convert(
@@ -790,6 +865,7 @@ fn compile_convert(
     pos: Pos,
 ) -> Option<LabelCode> {
     c.cur_mod = module;
+    c.unit = None;
     let (old_ty, new_ty) = (c.ty_from_name(old_ast), c.ty_from_name(new_ast));
     let (old_ty, new_ty) = (old_ty?, new_ty?);
     let Expr::Lambda(l) = lambda else {
@@ -800,19 +876,7 @@ fn compile_convert(
         .iter()
         .filter(|d| d.severity == Severity::Error)
         .count();
-    c.cur = Some(LabelCtx {
-        ir: Ir::default(),
-        locals: Vec::new(),
-        scopes: vec![HashMap::new()],
-        ids: HashSet::new(),
-        refs: LabelRefs::default(),
-        loop_depth: 0,
-        name: name.to_string(),
-        ret: RetTy::None,
-        in_fn: false,
-        live: Default::default(),
-        lets: Default::default(),
-    });
+    c.cur = Some(LabelCtx::new(name.to_string(), RetTy::None, false));
     let ctx = c.ctx();
     ctx.locals.push(LocalInfo {
         name: "$arg".to_string(),

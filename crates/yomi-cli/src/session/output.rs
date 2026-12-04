@@ -32,6 +32,17 @@ pub(crate) fn say<O: Write>(
 /// Prints sound and image cues to standard output, one line each (`[audio] ...`, `[image] ...`).
 ///
 /// Cues are in the state and are emptied at the start of `run` / `resume` and right after loading or restoring.
+/// Prints the sound, image and screen cues of the VM's standard packages.
+pub(crate) fn write_vm_cues<O: Write>(loc: &Localizer, out: &mut O, vm: &Vm<'_>) -> io::Result<()> {
+    write_cues(
+        loc,
+        out,
+        vm.package_state::<Audio>(),
+        vm.package_state::<Image>(),
+        vm.package_state::<Screen>(),
+    )
+}
+
 pub(crate) fn write_cues<O: Write>(
     loc: &Localizer,
     out: &mut O,
@@ -80,21 +91,30 @@ pub(crate) fn write_cues<O: Write>(
     if let Some(state) = image {
         for cue in &state.cues {
             let (key, args) = match cue {
-                ImageCue::Show { slot, fade } => {
+                ImageCue::Show {
+                    slot,
+                    name,
+                    x,
+                    y,
+                    fade,
+                    ..
+                } => {
                     let mut a = one_arg("slot", slot);
-                    // Images to show are taken from the state
-                    let item = state.items.iter().find(|i| i.slot == *slot);
-                    a.set("name", item.map(|i| i.name.clone()).unwrap_or_default());
-                    a.set("x", item.map(|i| i.x.to_string()).unwrap_or_default());
-                    a.set("y", item.map(|i| i.y.to_string()).unwrap_or_default());
+                    a.set("name", name.clone());
+                    a.set("x", x.to_string());
+                    a.set("y", y.to_string());
                     a.set("fade", fade.to_string());
                     ("run-cue-image-show", a)
                 }
-                ImageCue::Move { slot, seconds } => {
+                ImageCue::Move {
+                    slot,
+                    x,
+                    y,
+                    seconds,
+                } => {
                     let mut a = one_arg("slot", slot);
-                    let item = state.items.iter().find(|i| i.slot == *slot);
-                    a.set("x", item.map(|i| i.x.to_string()).unwrap_or_default());
-                    a.set("y", item.map(|i| i.y.to_string()).unwrap_or_default());
+                    a.set("x", x.to_string());
+                    a.set("y", y.to_string());
                     a.set("seconds", seconds.to_string());
                     ("run-cue-image-move", a)
                 }
@@ -106,39 +126,33 @@ pub(crate) fn write_cues<O: Write>(
                 ImageCue::Clear { fade } => {
                     ("run-cue-image-clear", one_arg("fade", &fade.to_string()))
                 }
-                // Stacking values and transforms are taken from the state
-                ImageCue::Layer { slot } => {
+                ImageCue::Layer { slot, layer } => {
                     let mut a = one_arg("slot", slot);
-                    let item = state.items.iter().find(|i| i.slot == *slot);
-                    a.set(
-                        "layer",
-                        item.map(|i| i.layer.to_string()).unwrap_or_default(),
-                    );
+                    a.set("layer", layer.to_string());
                     ("run-cue-image-layer", a)
                 }
-                ImageCue::Scale { slot, seconds } => {
+                ImageCue::Scale {
+                    slot,
+                    scale,
+                    seconds,
+                } => {
                     let mut a = one_arg("slot", slot);
-                    let item = state.items.iter().find(|i| i.slot == *slot);
-                    a.set(
-                        "scale",
-                        item.map(|i| i.scale.to_string()).unwrap_or_default(),
-                    );
+                    a.set("scale", scale.to_string());
                     a.set("seconds", seconds.to_string());
                     ("run-cue-image-scale", a)
                 }
-                ImageCue::Flip { slot } => {
+                ImageCue::Flip { slot, flip } => {
                     let mut a = one_arg("slot", slot);
-                    let item = state.items.iter().find(|i| i.slot == *slot);
-                    a.set("flip", item.map(|i| i.flip.to_string()).unwrap_or_default());
+                    a.set("flip", flip.to_string());
                     ("run-cue-image-flip", a)
                 }
-                ImageCue::Alpha { slot, seconds } => {
+                ImageCue::Alpha {
+                    slot,
+                    alpha,
+                    seconds,
+                } => {
                     let mut a = one_arg("slot", slot);
-                    let item = state.items.iter().find(|i| i.slot == *slot);
-                    a.set(
-                        "alpha",
-                        item.map(|i| i.alpha.to_string()).unwrap_or_default(),
-                    );
+                    a.set("alpha", alpha.to_string());
                     a.set("seconds", seconds.to_string());
                     ("run-cue-image-alpha", a)
                 }

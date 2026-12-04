@@ -155,12 +155,11 @@ pub fn run<O: Write, E: Write>(
     out: &mut O,
     err: &mut E,
 ) -> i32 {
-    let reg = match crate::decls::registry_for(loc, options.decls.as_deref()) {
-        Ok(r) => r,
-        Err(line) => {
-            let _ = writeln!(err, "{line}");
-            return 1;
-        }
+    let Some(reg) = crate::decls::or_report(
+        crate::decls::registry_for(loc, options.decls.as_deref()),
+        err,
+    ) else {
+        return 1;
     };
     let root = options.root.clone().unwrap_or_else(|| PathBuf::from("."));
     let files = match modules::collect_dir(&root) {

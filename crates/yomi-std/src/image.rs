@@ -54,23 +54,42 @@ impl Item {
     }
 }
 
-/// A one-time image event.
+/// A one-time image event. Each cue carries the values right after the command ran, so several cues for one slot at the same
+/// stop point can be drawn in order (`items` holds only the last values).
 ///
-/// The cues of version 1 are the first 4. New variants are added at the end (so cues in saves of older versions can be
-/// read as they are).
+/// The cues of version 1 are the first 4. New variants are added at the end.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ImageCue {
-    /// An image was placed in a slot (appears over `fade` seconds).
+    /// An image was placed in a slot (appears over `fade` seconds). The values are those of the image in the slot after it
+    /// was placed (a replaced image keeps its stacking value and transforms).
     Show {
         /// The name of the slot.
         slot: String,
+        /// The name of the asset.
+        name: String,
+        /// The x position.
+        x: f64,
+        /// The y position.
+        y: f64,
+        /// The stacking value.
+        layer: i64,
+        /// The scale.
+        scale: f64,
+        /// Whether it is flipped horizontally.
+        flip: bool,
+        /// Opacity.
+        alpha: f64,
         /// Fade duration in seconds (0 or more).
         fade: f64,
     },
-    /// The image in a slot was moved (over `seconds` seconds).
+    /// The image in a slot was moved to (`x`, `y`) (over `seconds` seconds).
     Move {
         /// The name of the slot.
         slot: String,
+        /// The x position after the move.
+        x: f64,
+        /// The y position after the move.
+        y: f64,
         /// Movement duration in seconds (0 or more).
         seconds: f64,
     },
@@ -90,11 +109,15 @@ pub enum ImageCue {
     Layer {
         /// The name of the slot.
         slot: String,
+        /// The stacking value after the change.
+        layer: i64,
     },
     /// The scale of the image in a slot was changed (over `seconds` seconds).
     Scale {
         /// The name of the slot.
         slot: String,
+        /// The scale after the change.
+        scale: f64,
         /// Duration of the change in seconds (0 or more).
         seconds: f64,
     },
@@ -102,14 +125,31 @@ pub enum ImageCue {
     Flip {
         /// The name of the slot.
         slot: String,
+        /// Whether it is flipped after the change.
+        flip: bool,
     },
     /// The opacity of the image in a slot was changed (over `seconds` seconds).
     Alpha {
         /// The name of the slot.
         slot: String,
+        /// The opacity after the change.
+        alpha: f64,
         /// Duration of the change in seconds (0 or more).
         seconds: f64,
     },
+}
+
+/// The cues of versions 1 and 2 (no values). Used only to read saves of older versions; their cues are dropped.
+#[derive(Serialize, Deserialize)]
+enum OldImageCue {
+    Show { slot: String, fade: f64 },
+    Move { slot: String, seconds: f64 },
+    Hide { slot: String, fade: f64 },
+    Clear { fade: f64 },
+    Layer { slot: String },
+    Scale { slot: String, seconds: f64 },
+    Flip { slot: String },
+    Alpha { slot: String, seconds: f64 },
 }
 
 /// An image of version 1 (no transforms). Used only when reading saves of an older version.
@@ -125,7 +165,14 @@ struct ItemV1 {
 #[derive(Serialize, Deserialize)]
 struct ImageStateV1 {
     items: Vec<ItemV1>,
-    cues: Vec<ImageCue>,
+    cues: Vec<OldImageCue>,
+}
+
+/// The state slice of version 2.
+#[derive(Serialize, Deserialize)]
+struct ImageStateV2 {
+    items: Vec<Item>,
+    cues: Vec<OldImageCue>,
 }
 
 /// The error when a slot is empty.
@@ -149,8 +196,9 @@ pub struct ImageState {
 impl Package for Image {
     const NAME: &'static str = "image";
     const STD: bool = true;
-    /// Version 2 added the stacking value and transforms (`layer`, `scale`, `flip`, `alpha`) to `Item`.
-    const VERSION: u32 = 2;
+    /// Version 2 added the stacking value and transforms (`layer`, `scale`, `flip`, `alpha`) to `Item`. Version 3 added the
+    /// values to the cues.
+    const VERSION: u32 = 3;
     type State = ImageState;
     type Persistent = ();
 
@@ -164,7 +212,14 @@ impl Package for Image {
                         .into_iter()
                         .map(|i| Item::new(i.slot, i.name, i.x, i.y))
                         .collect(),
-                    cues: old.cues,
+                    cues: Vec::new(),
+                })
+            }
+            2 => {
+                let old: ImageStateV2 = decode_slice(raw)?;
+                Ok(ImageState {
+                    items: old.items,
+                    cues: Vec::new(),
                 })
             }
             v => Err(MigrateError::unsupported_version(v)),
@@ -188,15 +243,31 @@ impl Package for Image {
                 non_negative("image.show", "fade", fade)?;
                 let s = ctx.state_mut();
                 // If the slot already has one, replace the image and position (the stacking order and transforms do not change)
-                match s.items.iter_mut().find(|i| i.slot == slot) {
-                    Some(item) => {
+                let item = match s.items.iter().position(|i| i.slot == slot) {
+                    Some(at) => {
+                        let item = &mut s.items[at];
                         item.name = name;
                         item.x = x;
                         item.y = y;
+                        item.clone()
                     }
-                    None => s.items.push(Item::new(slot.clone(), name, x, y)),
-                }
-                s.cues.push(ImageCue::Show { slot, fade });
+                    None => {
+                        let item = Item::new(slot, name, x, y);
+                        s.items.push(item.clone());
+                        item
+                    }
+                };
+                s.cues.push(ImageCue::Show {
+                    slot: item.slot,
+                    name: item.name,
+                    x: item.x,
+                    y: item.y,
+                    layer: item.layer,
+                    scale: item.scale,
+                    flip: item.flip,
+                    alpha: item.alpha,
+                    fade,
+                });
                 Ok::<(), CommandError>(())
             },
         )
@@ -219,7 +290,12 @@ impl Package for Image {
                 };
                 item.x = x;
                 item.y = y;
-                s.cues.push(ImageCue::Move { slot, seconds });
+                s.cues.push(ImageCue::Move {
+                    slot,
+                    x,
+                    y,
+                    seconds,
+                });
                 Ok(())
             },
         )
@@ -263,7 +339,7 @@ impl Package for Image {
                     return Err(slot_empty("image.layer", slot));
                 };
                 item.layer = layer;
-                s.cues.push(ImageCue::Layer { slot });
+                s.cues.push(ImageCue::Layer { slot, layer });
                 Ok(())
             },
         )
@@ -279,7 +355,11 @@ impl Package for Image {
                     return Err(slot_empty("image.scale", slot));
                 };
                 item.scale = scale;
-                s.cues.push(ImageCue::Scale { slot, seconds });
+                s.cues.push(ImageCue::Scale {
+                    slot,
+                    scale,
+                    seconds,
+                });
                 Ok(())
             },
         )
@@ -294,7 +374,7 @@ impl Package for Image {
                     return Err(slot_empty("image.flip", slot));
                 };
                 item.flip = flip;
-                s.cues.push(ImageCue::Flip { slot });
+                s.cues.push(ImageCue::Flip { slot, flip });
                 Ok(())
             },
         )
@@ -310,7 +390,11 @@ impl Package for Image {
                     return Err(slot_empty("image.alpha", slot));
                 };
                 item.alpha = alpha;
-                s.cues.push(ImageCue::Alpha { slot, seconds });
+                s.cues.push(ImageCue::Alpha {
+                    slot,
+                    alpha,
+                    seconds,
+                });
                 Ok(())
             },
         )
@@ -351,7 +435,7 @@ mod tests {
                 x: 0.5,
                 y: 0.25,
             }],
-            cues: vec![ImageCue::Show {
+            cues: vec![OldImageCue::Show {
                 slot: "bg".into(),
                 fade: 1.0,
             }],
@@ -364,7 +448,29 @@ mod tests {
         );
         assert_eq!(state.items[0].scale, 1.0);
         assert_eq!(state.items[0].alpha, 1.0);
-        assert_eq!(state.cues.len(), 1);
-        assert!(Image::migrate(3, &raw).is_err());
+        assert!(state.cues.is_empty());
+        assert!(Image::migrate(4, &raw).is_err());
+    }
+
+    #[test]
+    fn version_2_state_keeps_items_and_drops_cues() {
+        let mut item = Item::new("left".into(), "guide".into(), 0.2, 0.0);
+        item.scale = 1.5;
+        let old = ImageStateV2 {
+            items: vec![item.clone()],
+            cues: vec![
+                OldImageCue::Move {
+                    slot: "left".into(),
+                    seconds: 0.5,
+                },
+                OldImageCue::Flip {
+                    slot: "left".into(),
+                },
+            ],
+        };
+        let raw = encode_slice(&old).unwrap();
+        let state = Image::migrate(2, &raw).unwrap();
+        assert_eq!(state.items, vec![item]);
+        assert!(state.cues.is_empty());
     }
 }

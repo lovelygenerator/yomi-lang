@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::source_pos::{SourcePos, SourceRange, TextSpan};
+
 use crate::backend::Backend as _;
 use crate::backend::register::{MAX_REGS, RegBackend, TooManyRegisters};
 use crate::diag::{DiagArg, DiagCode, Diagnostic, Severity};
@@ -11,16 +13,17 @@ use crate::ir::{
     MatchArm as IrArm, Method, Operand, Pat, StmtId, StmtKind, Stop, StopArg, Tail, TextPiece,
 };
 use crate::program::{
-    Action, ArithOp, CallSite, ChoiceInfo, ChoiceOptInfo, FnCode, GlobalInfo, IdSite, IdentityInfo,
-    LabelCode, LocalInfo, PathStep, PlaceRef, Program, RegCode, StopInfo, StopKind, TextArg,
-    TextPart, fnv1a,
+    Action, ArithOp, BodyMap, CallSite, ChoiceInfo, ChoiceOptInfo, FnCode, GlobalInfo, IdSite,
+    IdentityInfo, LabelCode, LocalInfo, PartMap, PathStep, PlaceRef, Program, RegCode, StopInfo,
+    StopKind, TextArg, TextPart, fnv1a,
 };
 use crate::registry::{Binding, CommandKind, Registry};
 use crate::suggest::suggest;
 use crate::syntax::ast::{
-    AssignOp, BinOp, ChoiceOpt, CommandCall, Expr, FieldBind, FieldInit, IdentRef, IdentityDecl,
-    ImplDecl, LabelCall, LabelDecl, LabelRef, MatchArm, Module, Param, PathElem, Pattern, Pos,
-    StableId, Stmt, StrPart, TyName, TypeDeclKind, TypeParamAst, TypeRef, UnOp, VarDecl,
+    AssignOp, BinOp, CallSpans, ChoiceOpt, CommandCall, Expr, FieldBind, FieldInit, IdentRef,
+    IdentityDecl, ImplDecl, LabelCall, LabelDecl, LabelRef, MatchArm, Module, Param, PathElem,
+    Pattern, Pos, StableId, Stmt, StrPart, TyName, TypeDeclKind, TypeParamAst, TypeRef, UnOp,
+    VarDecl,
 };
 use crate::syntax::keywords::is_reserved;
 use crate::syntax::parser::{IdentMap, parse_with, scan_identities};

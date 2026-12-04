@@ -154,8 +154,8 @@ fn write_list(items: &[Expr], out: &mut String) {
 fn write_parts(parts: &[StrPart], out: &mut String) {
     for p in parts {
         match p {
-            StrPart::Text(_, written) => out.push_str(written),
-            StrPart::Interp(e) => {
+            StrPart::Text(_, written, ..) => out.push_str(written),
+            StrPart::Interp(e, ..) => {
                 out.push_str("${");
                 write_expr(e, out);
                 out.push('}');
@@ -351,7 +351,7 @@ fn write_expr(e: &Expr, out: &mut String) {
             write_list(a, out);
             out.push(')');
         }
-        Expr::QueryCall(package, name, a, _) => {
+        Expr::QueryCall(package, name, a, ..) => {
             out.push_str(package);
             out.push('.');
             out.push_str(name);

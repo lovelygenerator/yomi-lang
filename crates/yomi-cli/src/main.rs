@@ -16,6 +16,7 @@ mod lsp;
 #[cfg(feature = "mcp")]
 mod mcp;
 mod modules;
+mod motion;
 mod release;
 mod repl;
 mod schema;
@@ -450,6 +451,19 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             persistent,
             lenient,
         ),
+        Command::Texts { action } => texts_command(loc, action),
+        #[cfg(feature = "lsp")]
+        command @ Command::Lsp { .. } => server_command(loc, command),
+        #[cfg(feature = "mcp")]
+        command @ (Command::Mcp | Command::McpPlay { .. }) => server_command(loc, command),
+        command => project_command(loc, command),
+    }
+}
+
+/// The servers for editors and AI tools (`yomi lsp`, `yomi mcp`, and the child process of the MCP `play_*` tools).
+#[cfg(any(feature = "lsp", feature = "mcp"))]
+fn server_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
+    match command {
         #[cfg(feature = "lsp")]
         Command::Lsp { decls } => {
             let registry = match decls::registry_for(loc, decls.as_deref()) {
@@ -483,7 +497,13 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
                 &mut io::stdout().lock(),
             ))
         }
-        Command::Texts { action } => texts_command(loc, action),
+        _ => unreachable!("only server commands are passed"),
+    }
+}
+
+/// The commands that check, format or prepare the files of a project.
+fn project_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
+    match command {
         Command::Schema { action } => match action {
             SchemaCommand::Freeze { root, decls } => finish(schema::freeze(
                 loc,
@@ -583,6 +603,7 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
         )),
+        _ => unreachable!("the other commands are handled by `run`"),
     }
 }
 

@@ -68,19 +68,13 @@ impl Compiler<'_> {
         sig: &Sig,
         in_fn: bool,
     ) -> (LabelCtx, Lowered, bool) {
-        self.cur = Some(LabelCtx {
-            ir: Ir::default(),
-            locals: Vec::new(),
-            scopes: vec![HashMap::new()],
-            ids: HashSet::new(),
-            refs: LabelRefs::default(),
-            loop_depth: 0,
-            name: l.name.clone(),
-            ret: sig.ret.clone(),
-            in_fn,
-            live: Default::default(),
-            lets: Default::default(),
-        });
+        let kind = if in_fn {
+            crate::source_map::UnitKind::Fn
+        } else {
+            crate::source_map::UnitKind::Label
+        };
+        self.unit = Some((l.name.clone(), kind));
+        self.cur = Some(LabelCtx::new(l.name.clone(), sig.ret.clone(), in_fn));
         // Parameters are the first local variables
         for (p, ty) in l.params.iter().zip(&sig.params) {
             if self.lookup(&p.name).is_some() || self.is_import(&p.name) || self.is_const(&p.name) {
@@ -114,6 +108,12 @@ impl Compiler<'_> {
             Tail::End
         };
         let mut ctx = self.cur.take().expect("ラベルの途中");
+        self.unit = None;
+        for (call, arg, slots) in std::mem::take(&mut ctx.lets.pending) {
+            if slots.iter().any(|s| ctx.lets.assigned.contains(s)) {
+                self.calls[call].args[arg].value = None;
+            }
+        }
         let body = Body {
             ir: std::mem::take(&mut ctx.ir),
             stmts,

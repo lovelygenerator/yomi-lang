@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 pub use crate::ops::StopKind;
 pub(crate) use crate::ops::{
-    Action, ArithOp, ChoiceInfo, ChoiceOptInfo, PathStep, PlaceRef, StopInfo, TextArg, TextPart,
+    Action, ArithOp, BodyMap, ChoiceInfo, ChoiceOptInfo, PartMap, PathStep, PlaceRef, StopInfo,
+    TextArg, TextPart,
 };
 use crate::pool::{Idx, Pool};
 use crate::value::{Ty, TypeDecl, Value};
@@ -651,6 +652,9 @@ pub(crate) struct IdentityInfo {
     pub display: String,
     /// The display name as parts of the original text of a body (has no `${expr}`).
     pub parts: Vec<TextPart>,
+    /// Where the name and the display name are in the source.
+    pub name_at: crate::source_pos::SourcePos,
+    pub map: std::sync::Arc<BodyMap>,
 }
 
 /// A local variable.
@@ -800,6 +804,8 @@ pub struct Program {
     pub(crate) types: Vec<TypeDecl>,
     /// The lines that can have stable IDs (in script order; used by `assign-ids`).
     pub(crate) id_sites: Vec<IdSite>,
+    /// The calls of host commands (in module order, then source order).
+    pub(crate) command_calls: Vec<crate::source_map::CommandCall>,
     /// Identity declarations (in module order, then declaration order).
     pub(crate) identities: Vec<IdentityInfo>,
     /// The compiled sources (in the same order, from the start of `modules`). Kept so that the REPL can build an extended
@@ -928,6 +934,101 @@ impl Program {
             first
         };
         Some(identity_key(m, id))
+    }
+
+    /// The bodies that a text table can replace and that are inside labels (plain lines, quote lines, options and
+    /// translatable arguments of stop commands), with where they are in the source, in the order of the text table template
+    /// (`spec/host/13-source-map.md` 13.2). Display names of identities are not included.
+    pub fn bodies(&self) -> Vec<crate::source_map::Body> {
+        use crate::source_map::{Body, BodyKind};
+        let mut out = Vec::new();
+        for l in &self.labels {
+            let module = &self.modules[l.module as usize];
+            let path = format!("{module}.{}", l.name);
+            let mut seen: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+            for st in &l.stops {
+                let n = item_count(st);
+                for oi in 0..n {
+                    let h = item_hash(st, oi).expect("item_count counts only items");
+                    let c = seen.entry(h).or_insert(0);
+                    *c += 1;
+                    let (kind, id, parts, map, option) = match &st.choice {
+                        Some(ch) => {
+                            let o = &ch.options[oi];
+                            (
+                                BodyKind::ChoiceOption,
+                                o.id.as_ref(),
+                                &o.text,
+                                o.map.as_deref(),
+                                Some(oi as u32),
+                            )
+                        }
+                        None => {
+                            let kind = match st.kind {
+                                StopKind::Plain => BodyKind::Plain,
+                                StopKind::Quote => BodyKind::Quote,
+                                _ => BodyKind::CommandArg,
+                            };
+                            (kind, st.id.as_ref(), &st.text, st.map.as_deref(), None)
+                        }
+                    };
+                    let Some(map) = map else {
+                        continue;
+                    };
+                    out.push(Body {
+                        module: module.clone(),
+                        label: l.name.clone(),
+                        kind,
+                        id: id.cloned(),
+                        key: derived_key_text(&path, h, *c),
+                        identity: map.identity.clone(),
+                        stop: crate::source_map::SourcePos::new(st.line, st.col),
+                        option,
+                        range: map.range,
+                        parts: body_parts(parts, &map.parts),
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// The `identity` declarations of the scripts with where their names and display names are, in the order of the text
+    /// table template (module order, then declaration order; `spec/host/13-source-map.md` 13.5).
+    pub fn identities(&self) -> Vec<crate::source_map::IdentityDecl> {
+        use crate::source_map::IdentityDecl;
+        self.identities
+            .iter()
+            .map(|d| {
+                let module = self.modules[d.module as usize].clone();
+                let spans = d
+                    .map
+                    .parts
+                    .iter()
+                    .flat_map(|p| match p {
+                        PartMap::Text(s) => s.as_slice(),
+                        PartMap::Interp(..) => &[],
+                    })
+                    .copied()
+                    .collect();
+                IdentityDecl {
+                    key: identity_key(&module, &d.name),
+                    module,
+                    name: d.name.clone(),
+                    display: d.display.clone(),
+                    name_at: d.name_at,
+                    range: d.map.range,
+                    spans,
+                }
+            })
+            .collect()
+    }
+
+    /// The calls of host commands written in the scripts, in module order, then source order: `@` calls of effect and stop
+    /// commands, and query commands called in expressions (`spec/host/13-source-map.md` 13.4). Calls of `fn`s, built-in
+    /// functions and methods, calls made from sugar, and the `migrations` module are not included.
+    pub fn command_calls(&self) -> Vec<crate::source_map::CommandCall> {
+        self.command_calls.clone()
     }
 
     /// The name of the first module (for a program with one module, that module).
@@ -1121,4 +1222,27 @@ impl Program {
             None => true,
         }
     }
+}
+
+/// The parts of a body with their positions (`Program::bodies`).
+fn body_parts(parts: &[TextPart], maps: &[PartMap]) -> Vec<crate::source_map::BodyPart> {
+    use crate::source_map::BodyPart;
+    let mut n = 0;
+    parts
+        .iter()
+        .zip(maps)
+        .map(|(p, m)| match (p, m) {
+            (TextPart::Lit(text), PartMap::Text(spans)) => BodyPart::Text {
+                text: text.clone(),
+                spans: spans.clone(),
+            },
+            (_, PartMap::Interp(range)) => {
+                n += 1;
+                BodyPart::Interp { n, range: *range }
+            }
+            (TextPart::Interp, PartMap::Text(_)) => {
+                unreachable!("parts and maps are made together")
+            }
+        })
+        .collect()
 }

@@ -608,8 +608,8 @@ impl Compiler<'_> {
                 let mut out = String::new();
                 for p in parts {
                     match p {
-                        StrPart::Text(t, _) => out.push_str(t),
-                        StrPart::Interp(x) => {
+                        StrPart::Text(t, ..) => out.push_str(t),
+                        StrPart::Interp(x, ..) => {
                             let v = self.const_rec(x, None)?;
                             out.push_str(&v.to_text());
                         }
@@ -727,6 +727,29 @@ impl Compiler<'_> {
                 })))
             }
             Expr::Name(name, p) => {
+                if self.const_trace.is_some()
+                    && let Some((local, slot, _)) = self.lookup(name)
+                {
+                    // Module variables (`save var`, `persistent var`) are never followed; their slots are not local slots
+                    if !local || !self.const_trace.as_ref().is_some_and(|t| t.follow_lets) {
+                        return None;
+                    }
+                    let lv = self.ctx().lets.values.get(&slot).cloned()?;
+                    let module = self.md().name.clone();
+                    let trace = self.const_trace.as_mut().expect("checked");
+                    trace.slots.push(slot);
+                    trace.slots.extend(lv.slots);
+                    trace.add_origin(crate::source_map::ValueOrigin {
+                        kind: crate::source_map::OriginKind::Let,
+                        module,
+                        name: name.clone(),
+                        at: text::src_pos(lv.at),
+                    });
+                    for o in lv.origins {
+                        trace.add_origin(o);
+                    }
+                    return Some(lv.value);
+                }
                 if let Some(r) = self.const_ref(e) {
                     return self.const_use(r);
                 }

@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 
 use super::ast::{
-    BinOp, CommandCall, Expr, FieldInit, Lambda, LambdaParam, Pattern, Pos, StrPart, TyName,
-    TypeRef, UnOp,
+    BinOp, CallSpans, CommandCall, Expr, FieldInit, InterpLoc, Lambda, LambdaParam, Pattern, Pos,
+    StrPart, TextLoc, TyName, TypeRef, UnOp,
 };
 use super::keywords::is_reserved;
 use crate::diag::{DiagArg, DiagCode};
@@ -585,9 +585,10 @@ impl<'a> ExprParser<'a> {
                         if self.peek() == Some('(') {
                             self.nest_in(p)?;
                             self.bump();
-                            let args = self.parse_call_args();
+                            let args = self.parse_call_args_spanned();
                             self.nest -= 1;
-                            return Ok(Expr::QueryCall(name, member, args?, p));
+                            let (args, spans) = args?;
+                            return Ok(Expr::QueryCall(name, member, args, p, Box::new(spans)));
                         }
                         let mpos = self.line.pos(self.pos - member.len());
                         let tr = TypeRef {

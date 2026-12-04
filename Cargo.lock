@@ -1722,7 +1722,7 @@ checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
 name = "yomi-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "clap",
@@ -1745,7 +1745,7 @@ dependencies = [
 
 [[package]]
 name = "yomi-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hashbrown",
  "postcard",
@@ -1762,11 +1762,11 @@ dependencies = [
 
 [[package]]
 name = "yomi-derive"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "yomi-runs"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom",
  "serde",
@@ -1778,7 +1778,7 @@ dependencies = [
 
 [[package]]
 name = "yomi-sketch"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "yomi-core",
  "yomi-std",
@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "yomi-std"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libm",
  "serde",

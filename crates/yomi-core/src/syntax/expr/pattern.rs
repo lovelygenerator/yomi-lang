@@ -31,7 +31,7 @@ impl<'a> ExprParser<'a> {
             None => unexpected_eol(pos),
             Some('"') => match self.parse_string()? {
                 Expr::Str(parts, p) => match parts.as_slice() {
-                    [StrPart::Text(t, _)] => Ok(Pattern::Str(t.clone(), p)),
+                    [StrPart::Text(t, ..)] => Ok(Pattern::Str(t.clone(), p)),
                     [] => Ok(Pattern::Str(String::new(), p)),
                     _ => err(DiagCode::NotConstant, vec![], p),
                 },

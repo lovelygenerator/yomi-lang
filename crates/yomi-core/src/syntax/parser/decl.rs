@@ -118,19 +118,27 @@ impl<'a> Parser<'a> {
         let value = ep.parse_expr()?;
         ep.expect_end()?;
         // The display name is a string literal (without `${expr}`)
-        let display = match value {
-            Expr::Str(parts, _) if parts.iter().all(|p| matches!(p, StrPart::Text(..))) => parts
-                .iter()
-                .filter_map(|p| match p {
-                    StrPart::Text(t, _) => Some(t.as_str()),
-                    StrPart::Interp(_) => None,
-                })
-                .collect::<String>(),
+        let (display, display_parts, display_at) = match value {
+            Expr::Str(parts, at) if parts.iter().all(|p| matches!(p, StrPart::Text(..))) => (
+                parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        StrPart::Text(t, ..) => Some(t.as_str()),
+                        StrPart::Interp(..) => None,
+                    })
+                    .collect::<String>(),
+                parts,
+                at,
+            ),
             _ => return err(DiagCode::NotConstant, vec![], value_pos),
         };
-        self.out
-            .identities
-            .push(IdentityDecl { name, display, pos });
+        self.out.identities.push(IdentityDecl {
+            name,
+            display,
+            pos,
+            display_parts,
+            display_at,
+        });
         Ok(())
     }
 

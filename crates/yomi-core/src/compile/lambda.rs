@@ -246,7 +246,7 @@ fn free_names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
     let add = |n: &str, bound: &Vec<String>, out: &mut Vec<String>| add_free(n, bound, out);
     match e {
         Expr::Name(n, _) | Expr::Qualified(n, _, _) => add(n, bound, out),
-        Expr::Call(n, args, _) | Expr::QueryCall(n, _, args, _) => {
+        Expr::Call(n, args, _) | Expr::QueryCall(n, _, args, ..) => {
             add(n, bound, out);
             args.iter().for_each(|a| free_names(a, bound, out));
         }
@@ -256,7 +256,7 @@ fn free_names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
             free_names(v, bound, out);
         }),
         Expr::Str(parts, _) => parts.iter().for_each(|p| {
-            if let StrPart::Interp(x) = p {
+            if let StrPart::Interp(x, ..) = p {
                 free_names(x, bound, out);
             }
         }),
@@ -564,19 +564,9 @@ impl Compiler<'_> {
         let caps = self.captures_of(l);
         let f = self.fn_total + self.lambdas.len() as u32;
         self.lambdas.push(None);
-        let outer = self.cur.replace(LabelCtx {
-            ir: Ir::default(),
-            locals: Vec::new(),
-            scopes: vec![HashMap::new()],
-            ids: HashSet::new(),
-            refs: LabelRefs::default(),
-            loop_depth: 0,
-            name: LAMBDA_NAME.to_string(),
-            ret: RetTy::None,
-            in_fn: true,
-            live: Default::default(),
-            lets: Default::default(),
-        });
+        let outer = self
+            .cur
+            .replace(LabelCtx::lambda(Vec::new(), HashMap::new()));
         let named = l
             .params
             .iter()
@@ -844,7 +834,26 @@ impl Compiler<'_> {
             line,
         );
         let stmts = vec![ir.stmt(StmtKind::Return(Some(value)), line)];
-        let locals: Vec<LocalInfo> = ["xs", "f"]
+        self.builtin_fn_code(
+            format!("<{}>", hof.name()),
+            (ir, stmts),
+            &["xs", "f"],
+            2,
+            line,
+        )
+    }
+
+    /// The code of a function the compiler makes for a built-in method (`<name>`). Its locals have no types (all are given
+    /// values before use); the first `params` are the parameters.
+    pub(super) fn builtin_fn_code(
+        &mut self,
+        name: String,
+        (ir, stmts): (Ir, Vec<StmtId>),
+        names: &[&str],
+        params: u32,
+        line: u32,
+    ) -> FnCode {
+        let locals: Vec<LocalInfo> = names
             .iter()
             .map(|n| LocalInfo {
                 name: (*n).to_string(),
@@ -862,11 +871,11 @@ impl Compiler<'_> {
         let code = self.lower_body(&body, Pos { line, col: 0 });
         FnCode {
             module: 0,
-            name: format!("<{}>", hof.name()),
+            name,
             reg: code.reg,
             lines: code.lines,
             locals,
-            params: 2,
+            params,
             captures: 0,
             ret: None,
         }
@@ -890,33 +899,14 @@ impl Compiler<'_> {
             names.push("out");
         }
         names.extend(["$list", "$idx", "x"]);
-        let locals: Vec<LocalInfo> = names
-            .iter()
-            .map(|n| LocalInfo {
-                name: (*n).to_string(),
-                ty: Ty::Unit,
-            })
-            .collect();
         let line = 0;
-        let body = Body {
-            ir,
-            stmts,
-            tail: Tail::Return,
-            in_fn: true,
-            locals: locals.len() as u32,
+        self.builtin_fn_code(
+            format!("<{}>", hof.name()),
+            (ir, stmts),
+            &names,
+            s.params,
             line,
-        };
-        let code = self.lower_body(&body, Pos { line, col: 0 });
-        FnCode {
-            module: 0,
-            name: format!("<{}>", hof.name()),
-            reg: code.reg,
-            lines: code.lines,
-            locals,
-            params: s.params,
-            captures: 0,
-            ret: None,
-        }
+        )
     }
 
     /// A higher-order method whose function argument is the lambda literal `l`: one hidden `fn` per call site with the body
@@ -945,7 +935,7 @@ impl Compiler<'_> {
                 ty: hints[0].clone(),
             });
         }
-        let mut scope: HashMap<String, (u32, Option<Ty>)> = HashMap::new();
+        let mut scope: Scope = HashMap::new();
         for (i, (name, _, ty)) in caps.iter().enumerate() {
             scope.insert(name.clone(), (s.f + i as u32, ty.clone()));
             locals.push(LocalInfo {
@@ -980,19 +970,7 @@ impl Compiler<'_> {
             self.warn_if_builtin(&p.name, p.pos);
             scope.insert(p.name.clone(), (*slot, Some(ty.clone())));
         }
-        let outer = self.cur.replace(LabelCtx {
-            ir: Ir::default(),
-            locals,
-            scopes: vec![scope],
-            ids: HashSet::new(),
-            refs: LabelRefs::default(),
-            loop_depth: 0,
-            name: LAMBDA_NAME.to_string(),
-            ret: RetTy::None,
-            in_fn: true,
-            live: Default::default(),
-            lets: Default::default(),
-        });
+        let outer = self.cur.replace(LabelCtx::lambda(locals, scope));
         let (mut bt, body) = self.expr_ir(&l.body, ret);
         if let Some(want) = ret {
             self.expect_ty(&l.body, bt.clone(), want.clone());

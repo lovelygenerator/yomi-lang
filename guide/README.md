@@ -20,10 +20,10 @@ yomi を、Rust のアプリケーションに組み込んで使うための入�
 
 ## 例のファイル
 
-- 台本：[`examples/approval/approval.yomi`](../examples/approval/approval.yomi)
-- ホスト（Rust）：[`crates/yomi-std/examples/approval.rs`](../crates/yomi-std/examples/approval.rs)（`cargo run -p yomi-std --example approval`）
-- 多くの実行をまとめて扱うホスト（05 章）：[`crates/yomi-runs/examples/approval_runs.rs`](../crates/yomi-runs/examples/approval_runs.rs)（`cargo run -p yomi-runs --example approval_runs`）
-- スケッチ（09 章）：[`crates/yomi-sketch-bevy/assets/bouncing.yomi`](../crates/yomi-sketch-bevy/assets/bouncing.yomi)・[`crates/yomi-sketch-bevy/examples/bouncing.rs`](../crates/yomi-sketch-bevy/examples/bouncing.rs)
+- 台本：[`examples/approval/approval.yomi`](https://github.com/lovelygenerator/yomi-lang/blob/main/examples/approval/approval.yomi)
+- ホスト（Rust）：[`crates/yomi-std/examples/approval.rs`](https://github.com/lovelygenerator/yomi-lang/blob/main/crates/yomi-std/examples/approval.rs)（`cargo run -p yomi-std --example approval`）
+- 多くの実行をまとめて扱うホスト（05 章）：[`crates/yomi-runs/examples/approval_runs.rs`](https://github.com/lovelygenerator/yomi-lang/blob/main/crates/yomi-runs/examples/approval_runs.rs)（`cargo run -p yomi-runs --example approval_runs`）
+- スケッチ（09 章）：[`crates/yomi-sketch-bevy/assets/bouncing.yomi`](https://github.com/lovelygenerator/yomi-lang/blob/main/crates/yomi-sketch-bevy/assets/bouncing.yomi)・[`crates/yomi-sketch-bevy/examples/bouncing.rs`](https://github.com/lovelygenerator/yomi-lang/blob/main/crates/yomi-sketch-bevy/examples/bouncing.rs)
 
 本文のコードは、台本は `yomi check` に通るもの、Rust はこれらのホストの抜き出しです。テストが、実装とずれていないことを確かめています。
 

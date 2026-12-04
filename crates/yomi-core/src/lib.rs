@@ -38,6 +38,10 @@
 //! - **Debugging**: [`Vm::run_debug`] runs with a [`DebugHook`]; [`Debugger`] has breakpoints and steps. While paused, at a
 //!   stop point, or after a runtime error, [`Vm::call_stack`], [`Vm::frame_variables`] and [`Vm::evaluate`] show where the
 //!   script is; [`Vm::set_frame_variable`] writes variables (not after an error).
+//! - **Mapping to the source**: [`Program::bodies`] lists the bodies with where each character is, [`Vm::stop_position`]
+//!   gives the line of the current stop point, [`Program::command_calls`] lists the host command calls with their
+//!   arguments and constant values, and [`Program::identities`] lists the identity declarations (for tools that point back
+//!   into scripts, such as checking asset names before running).
 //! - **Testing**: [`explore`] tries every branch of a script (choices, and the answers the host gives for its stop
 //!   commands) and reports error paths, stops that cannot be answered and what was never reached. [`Repl`] evaluates
 //!   expressions and runs lines on the spot.
@@ -69,6 +73,8 @@ mod registry;
 mod repl;
 mod rng;
 mod schema_file;
+mod source_map;
+mod source_pos;
 mod suggest;
 mod syntax;
 mod texts;
@@ -109,6 +115,10 @@ pub use repl::{
     Evaluated, InputKind, Name, Repl, ReplYield, Submitted, completeness,
 };
 pub use schema_file::{ExtractError, extract_schema, frozen_schema, migrate_template};
+pub use source_map::{
+    Body, BodyKind, BodyPart, CallArg, CommandCall, IdentityDecl, OriginKind, SourcePos,
+    SourceRange, StopPosition, TextSpan, ValueOrigin,
+};
 pub use syntax::keywords::{
     CONTEXTUAL_KEYWORDS, ContextualKeyword, ContextualPosition, KEYWORDS, Keyword, KeywordKind,
     is_reserved, keyword,

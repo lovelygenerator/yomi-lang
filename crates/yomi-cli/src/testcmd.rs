@@ -408,12 +408,11 @@ pub fn run<O: Write, E: Write>(loc: &Localizer, opts: &Options, out: &mut O, err
     let start = modules::start_label(&files, entry, opts.start.clone());
     let builtin = session::registry();
     let host_mode = opts.host_mode();
-    let reg = match crate::decls::runnable_registry_for(loc, opts.decls.as_deref()) {
-        Ok(r) => r,
-        Err(line) => {
-            let _ = writeln!(err, "{line}");
-            return 1;
-        }
+    let Some(reg) = crate::decls::or_report(
+        crate::decls::runnable_registry_for(loc, opts.decls.as_deref()),
+        err,
+    ) else {
+        return 1;
     };
     let given = match host_answers(loc, &builtin, &reg, &opts.answers) {
         Ok(g) => g,

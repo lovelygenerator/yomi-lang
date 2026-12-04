@@ -112,6 +112,13 @@ fn state_and_cues_are_readable_at_stop_point_and_only_cues_clear_on_next_resume(
         i.cues,
         [ImageCue::Show {
             slot: "left".into(),
+            name: "guide".into(),
+            x: 0.2,
+            y: 0.4,
+            layer: 0,
+            scale: 1.0,
+            flip: false,
+            alpha: 1.0,
             fade: 0.5
         }]
     );
@@ -124,6 +131,8 @@ fn state_and_cues_are_readable_at_stop_point_and_only_cues_clear_on_next_resume(
         i.cues,
         [ImageCue::Move {
             slot: "left".into(),
+            x: 0.6,
+            y: 0.4,
             seconds: 1.0
         }]
     );
@@ -366,5 +375,78 @@ fn json_commands_run_in_a_script() {
     assert_eq!(
         shown,
         [r#"{"a":{"b":[7,"x"]}}"#, "5", "Some(3)", "Some([a, b])"]
+    );
+}
+
+#[test]
+fn image_cues_carry_values_after_each_command_at_the_same_stop_point() {
+    let reg = registry();
+    let src = "import std::image\nlabel start {\n  @image.show(\"left\", \"guide\", 0.0, 0.5, 0.5)\n  @image.move(\"left\", 0.3, 0.5, 1.0)\n  @image.move(\"left\", 0.6, 0.5, 1.0)\n  @image.scale(\"left\", 1.5, 0.2)\n  @image.scale(\"left\", 1.2)\n  @image.alpha(\"left\", 0.5, 0.3)\n  @image.layer(\"left\", 2)\n  @image.flip(\"left\", true)\n  @image.show(\"left\", \"guide2\", 0.1, 0.5)\n  一\n}\n";
+    let prog = compile(src, "main", &reg).unwrap();
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default().start("main.start")).unwrap();
+    stop(&mut vm);
+    let i = vm.package_state::<Image>().unwrap();
+    let slot = || "left".to_string();
+    assert_eq!(
+        i.cues,
+        [
+            ImageCue::Show {
+                slot: slot(),
+                name: "guide".into(),
+                x: 0.0,
+                y: 0.5,
+                layer: 0,
+                scale: 1.0,
+                flip: false,
+                alpha: 1.0,
+                fade: 0.5
+            },
+            ImageCue::Move {
+                slot: slot(),
+                x: 0.3,
+                y: 0.5,
+                seconds: 1.0
+            },
+            ImageCue::Move {
+                slot: slot(),
+                x: 0.6,
+                y: 0.5,
+                seconds: 1.0
+            },
+            ImageCue::Scale {
+                slot: slot(),
+                scale: 1.5,
+                seconds: 0.2
+            },
+            ImageCue::Scale {
+                slot: slot(),
+                scale: 1.2,
+                seconds: 0.0
+            },
+            ImageCue::Alpha {
+                slot: slot(),
+                alpha: 0.5,
+                seconds: 0.3
+            },
+            ImageCue::Layer {
+                slot: slot(),
+                layer: 2
+            },
+            ImageCue::Flip {
+                slot: slot(),
+                flip: true
+            },
+            ImageCue::Show {
+                slot: slot(),
+                name: "guide2".into(),
+                x: 0.1,
+                y: 0.5,
+                layer: 2,
+                scale: 1.2,
+                flip: true,
+                alpha: 0.5,
+                fade: 0.0
+            },
+        ]
     );
 }

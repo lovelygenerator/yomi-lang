@@ -179,11 +179,15 @@ pub(super) struct ModDecl {
 
 /// The state of one label (or `fn`) being compiled: instructions, line numbers, local variables, scopes, loops, return
 /// type, and so on.
+/// The variables of one scope: name → (slot, type). The type is `None` when it could not be decided (a diagnostic was
+/// emitted).
+pub(super) type Scope = HashMap<String, (u32, Option<Ty>)>;
+
 pub(super) struct LabelCtx {
     pub(super) ir: Ir,
     pub(super) locals: Vec<LocalInfo>,
     /// Name → (slot, type) for each scope. `None` when the type could not be decided (a diagnostic was emitted).
-    pub(super) scopes: Vec<HashMap<String, (u32, Option<Ty>)>>,
+    pub(super) scopes: Vec<Scope>,
     pub(super) ids: HashSet<String>,
     pub(super) refs: LabelRefs,
     /// The number of loops currently entered (whether `break` and `continue` can be written).
@@ -200,11 +204,77 @@ pub(super) struct LabelCtx {
     pub(super) lets: LetUse,
 }
 
+impl LabelCtx {
+    /// The state for compiling the body of a label or `fn` called `name`.
+    pub(super) fn new(name: String, ret: RetTy, in_fn: bool) -> Self {
+        Self {
+            ir: Ir::default(),
+            locals: Vec::new(),
+            scopes: vec![HashMap::new()],
+            ids: HashSet::new(),
+            refs: LabelRefs::default(),
+            loop_depth: 0,
+            name,
+            ret,
+            in_fn,
+            live: Default::default(),
+            lets: Default::default(),
+        }
+    }
+
+    /// The state for compiling a lambda or a fused chain (a function the compiler makes) with these locals and first scope.
+    pub(super) fn lambda(locals: Vec<LocalInfo>, scope: Scope) -> Self {
+        let mut ctx = Self::new(super::lambda::LAMBDA_NAME.to_string(), RetTy::None, true);
+        ctx.locals = locals;
+        ctx.scopes = vec![scope];
+        ctx
+    }
+}
+
+/// The constant value of a `let`, with the `let` slots it was computed from (to drop values that depend on an assigned
+/// `let`) and where it came from.
+#[derive(Clone)]
+pub(super) struct LetValue {
+    pub(super) value: Value,
+    /// The position of the name in the `let`.
+    pub(super) at: Pos,
+    pub(super) slots: Vec<u32>,
+    pub(super) origins: Vec<crate::source_map::ValueOrigin>,
+}
+
+/// What a traced constant computation used (`Program::command_calls`).
+#[derive(Default)]
+pub(super) struct ConstTrace {
+    /// Whether `let`s of the body may be used (not inside lambdas and fused chains, which have their own locals).
+    pub(super) follow_lets: bool,
+    pub(super) slots: Vec<u32>,
+    pub(super) origins: Vec<crate::source_map::ValueOrigin>,
+}
+
+impl ConstTrace {
+    pub(super) fn add_origin(&mut self, o: crate::source_map::ValueOrigin) {
+        if !self
+            .origins
+            .iter()
+            .any(|x| x.kind == o.kind && x.module == o.module && x.name == o.name)
+        {
+            self.origins.push(o);
+        }
+    }
+}
+
 /// `let` variables declared in a label or `fn` and the slots read so far.
 #[derive(Default)]
 pub(super) struct LetUse {
     pub(super) decls: Vec<(u32, String, Pos)>,
     pub(super) read: HashSet<u32>,
+    /// `let`s of a scalar type whose initial value is a constant (for `Program::command_calls`).
+    pub(super) values: HashMap<u32, LetValue>,
+    /// Slots assigned after their `let`.
+    pub(super) assigned: HashSet<u32>,
+    /// Argument values of recorded calls that used `let`s: (call, argument, slots used). Dropped at the end of the body
+    /// if any of the slots was assigned.
+    pub(super) pending: Vec<(usize, usize, Vec<u32>)>,
 }
 
 /// The state of the whole compiler: the registry, diagnostics, declarations per module, the module and label being looked
@@ -296,10 +366,17 @@ pub(super) struct Compiler<'a> {
     pub(super) const_stack: Vec<(usize, String)>,
     /// A failed `const` was used while computing a constant (its diagnostic is already out, so `not_constant` is not added).
     pub(super) const_quiet: bool,
+    /// While computing the value of a command argument or of a `let` (`Program::command_calls`): what it used so far.
+    /// `None` otherwise (constant expressions cannot use variables).
+    pub(super) const_trace: Option<ConstTrace>,
     /// The number of value blocks being compiled (stop points cannot be written in them).
     pub(super) value_depth: u32,
     /// The type parameters of the `fn` (or type declaration) whose signature or body is being compiled.
     pub(super) type_params: Vec<TypeParam>,
+    /// The label or `fn` whose body is being compiled (lambdas inside it keep it). `None` outside bodies.
+    pub(super) unit: Option<(String, crate::source_map::UnitKind)>,
+    /// The calls of host commands compiled so far (`Program::command_calls`).
+    pub(super) calls: Vec<crate::source_map::CommandCall>,
 }
 
 impl Compiler<'_> {

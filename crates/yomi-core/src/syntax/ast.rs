@@ -3,7 +3,7 @@
 pub(crate) use crate::ops::{BinOp, UnOp};
 
 /// A position in the source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Pos {
     pub line: u32,
     pub col: u32,
@@ -12,10 +12,76 @@ pub(crate) struct Pos {
 /// Parts of strings and bodies.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum StrPart {
-    /// A run of text: the value (escapes resolved) and the characters as written in the source (the input of the position
-    /// hash).
-    Text(String, String),
-    Interp(Expr),
+    /// A run of text: the value (escapes resolved), the characters as written in the source (the input of the position
+    /// hash), and where the characters are.
+    Text(String, String, TextLoc),
+    /// `${expr}` and where it is (from `$` to right after `}`).
+    Interp(Expr, InterpLoc),
+}
+
+/// Where the characters of a run of text are in the source (for `Program::bodies`). Not part of the meaning, so `==` ignores
+/// it and `Debug` does not show it.
+#[derive(Clone, Default)]
+pub(crate) struct TextLoc(pub Vec<RawSpan>);
+
+/// A run of characters of a text part (offset and length in characters of the value).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RawSpan {
+    pub offset: u32,
+    pub len: u32,
+    pub at: Pos,
+    /// One escape: one character of the value, two in the source.
+    pub escaped: bool,
+}
+
+impl TextLoc {
+    /// Adds the character at `offset` of the value, found at `at` in the source.
+    pub fn push(&mut self, offset: u32, at: Pos, escaped: bool) {
+        if !escaped
+            && let Some(last) = self.0.last_mut()
+            && !last.escaped
+            && last.at.line == at.line
+            && last.at.col + last.len == at.col
+            && last.offset + last.len == offset
+        {
+            last.len += 1;
+            return;
+        }
+        self.0.push(RawSpan {
+            offset,
+            len: 1,
+            at,
+            escaped,
+        });
+    }
+}
+
+impl PartialEq for TextLoc {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for TextLoc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TextLoc")
+    }
+}
+
+/// Where `${expr}` is: from `$` to right after `}`. `==` ignores it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct InterpLoc(pub Pos, pub Pos);
+
+impl PartialEq for InterpLoc {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for InterpLoc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InterpLoc")
+    }
 }
 
 /// Expressions.
@@ -52,7 +118,7 @@ pub(crate) enum Expr {
     /// A function call `name(expr, ...)`. The position is the position of the name.
     Call(String, Vec<Expr>, Pos),
     /// A call of a package's query command `package.name(expr, ...)`. The position is the position of the package name.
-    QueryCall(String, String, Vec<Expr>, Pos),
+    QueryCall(String, String, Vec<Expr>, Pos, Box<CallSpans>),
     /// A label call `call name(expr, ...)`. Appears only as the initial value of `let` and the right-hand side of `=` (cannot
     /// be written in the middle of an expression). The position is the position of `call`.
     LabelCall(LabelCall),
@@ -237,10 +303,33 @@ pub(crate) struct CommandCall {
     pub args: Vec<Expr>,
     /// The stable ID at the end of the line (only for stop lines).
     pub id: Option<StableId>,
-    /// The position right after `)` (where a stable ID is appended; used by `assign-ids`).
-    pub id_at: Pos,
     /// The position of `@`.
     pub pos: Pos,
+    /// Where the arguments are. `spans.end` (right after `)`) is also where a stable ID is appended (used by `assign-ids`).
+    pub spans: Box<CallSpans>,
+}
+
+/// Where the arguments of a call are in the source (for `Program::command_calls`). Not part of the meaning, so `==` ignores
+/// it and `Debug` does not show it.
+#[derive(Clone, Default)]
+pub(crate) struct CallSpans {
+    /// For each argument as written: the start and the end (exclusive) of its value expression (after `name:` for a named
+    /// argument).
+    pub args: Vec<(Pos, Pos)>,
+    /// The position right after `)`.
+    pub end: Pos,
+}
+
+impl PartialEq for CallSpans {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for CallSpans {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CallSpans")
+    }
 }
 
 impl Expr {
@@ -249,7 +338,7 @@ impl Expr {
             Expr::Int(_, p)
             | Expr::Float(_, p)
             | Expr::Call(_, _, p)
-            | Expr::QueryCall(_, _, _, p)
+            | Expr::QueryCall(_, _, _, p, _)
             | Expr::Bool(_, p)
             | Expr::Str(_, p)
             | Expr::Name(_, p)
@@ -675,11 +764,15 @@ impl Import {
 }
 
 /// `identity name = "display name"`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct IdentityDecl {
     pub name: String,
     pub display: String,
+    /// The position of the name.
     pub pos: Pos,
+    /// The display name as parsed (for where its characters are) and the position of its opening `"`.
+    pub display_parts: Vec<StrPart>,
+    pub display_at: Pos,
 }
 
 /// `const name: type = constant expression` (the type can be omitted).

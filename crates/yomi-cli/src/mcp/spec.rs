@@ -36,6 +36,7 @@ pub const PARTS: &[(&str, &str)] = parts!(
     "host/10-bevy",
     "host/11-sketch-bevy",
     "host/12-runs",
+    "host/13-source-map",
     "packages/audio",
     "packages/event",
     "packages/json",

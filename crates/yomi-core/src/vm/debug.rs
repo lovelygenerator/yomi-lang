@@ -7,14 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::{Inner, State, Variable, Vm, VmError, VmErrorKind, Yield};
 use crate::program::Program;
 
-/// Whether a line belongs to a label or to a `fn` (including lambdas and the functions the compiler makes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnitKind {
-    /// A label.
-    Label,
-    /// A `fn`.
-    Fn,
-}
+pub use crate::source_map::UnitKind;
 
 /// What the hook decides at a line event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

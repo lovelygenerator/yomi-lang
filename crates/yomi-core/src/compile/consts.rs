@@ -64,6 +64,8 @@ impl Compiler<'_> {
             ConstState::Pending => {}
         }
         let decl = entry.decl.clone();
+        // A `const` computed on first use is not part of what a traced computation used
+        let trace = self.const_trace.take();
         self.set_const(midx, name, ConstState::Evaluating);
         self.const_stack.push((midx, name.to_string()));
         let saved = std::mem::replace(&mut self.cur_mod, midx);
@@ -76,6 +78,7 @@ impl Compiler<'_> {
         ) {
             self.set_const(midx, name, ConstState::Done(result.clone()));
         }
+        self.const_trace = trace;
         Some(result)
     }
 
@@ -156,7 +159,9 @@ impl Compiler<'_> {
         match e {
             Expr::Name(name, _) => {
                 if self.modules[self.cur_mod].consts.contains_key(name) {
-                    return self.const_get(self.cur_mod, name);
+                    let r = self.const_get(self.cur_mod, name);
+                    self.trace_const(self.cur_mod, name);
+                    return r;
                 }
                 if let Some(r) = self.repl_const(name) {
                     return Some(Some(r));
@@ -168,10 +173,26 @@ impl Compiler<'_> {
                 if !self.modules[midx].consts.contains_key(name) {
                     return None;
                 }
-                self.const_get(midx, name)
+                let r = self.const_get(midx, name);
+                self.trace_const(midx, name);
+                r
             }
             _ => None,
         }
+    }
+
+    /// Records a `const` used by a traced computation (`Program::command_calls`).
+    fn trace_const(&mut self, midx: usize, name: &str) {
+        let Some(trace) = self.const_trace.as_mut() else {
+            return;
+        };
+        let decl = &self.modules[midx].consts[name].decl;
+        trace.add_origin(crate::source_map::ValueOrigin {
+            kind: crate::source_map::OriginKind::Const,
+            module: self.modules[midx].name.clone(),
+            name: name.to_string(),
+            at: text::src_pos(decl.pos),
+        });
     }
 
     /// The value of a `const` used in a constant expression (a failed one gives `None` without another diagnostic).

@@ -155,7 +155,7 @@ impl Compiler<'_> {
                     }
                     Candidate::Query { package } => {
                         self.mark_import(&package);
-                        self.query_call(&package, name, &full, call_pos)
+                        self.query_call(&package, name, &full, call_pos, None)
                     }
                 })
             }

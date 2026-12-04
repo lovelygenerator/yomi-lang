@@ -50,16 +50,7 @@ pub(super) fn compile_modules_core(
     } else {
         migrate::check_structure(options, &mut migrate_diags)
     };
-    let mut label_base = Vec::new();
-    let mut fn_base = Vec::new();
-    let mut total_labels = 0;
-    let mut total_fns = 0;
-    for ast in &asts {
-        label_base.push(total_labels);
-        total_labels += ast.labels.len();
-        fn_base.push(total_fns);
-        total_fns += ast.fns.len();
-    }
+    let (label_base, fn_base, total_labels, total_fns) = module_bases(&asts);
     if let Some(inc) = incremental {
         let usable = inc.base.migrate == MigrateCode::default()
             && inc.base.labels.len() == label_base[n_base]
@@ -70,144 +61,22 @@ pub(super) fn compile_modules_core(
             return Err(Vec::new());
         }
     }
-    let mut module_last: HashMap<String, usize> = HashMap::new();
-    for (path, &i) in &module_index {
-        let e = module_last
-            .entry(last_segment(path).to_string())
-            .or_insert(i);
-        *e = (*e).min(i);
-    }
-    let mut c = Compiler {
+    let mut c = Compiler::start(
         registry,
-        diags: Vec::new(),
-        modules: decls,
+        options,
+        decls,
         module_index,
-        used_imports: std::cell::RefCell::new(HashSet::new()),
-        import_sites: Vec::new(),
-        module_last,
-        cur_mod: 0,
-        globals: Vec::new(),
-        sigs: vec![Sig::default(); total_labels],
-        fn_sigs: vec![Sig::default(); total_fns],
-        commands: Vec::new(),
-        natives: Vec::new(),
-        host_vars: Vec::new(),
-        cur: None,
-        literals: Vec::new(),
-        types: registry.types().to_vec(),
-        registry_types: registry.types().len(),
-        types_ready: false,
-        pending_keys: Vec::new(),
-        pending_bounds: Vec::new(),
-        traits: Vec::new(),
-        impls: Vec::new(),
-        impl_index: HashMap::new(),
-        trait_slots: 0,
-        require_text_ids: options.require_text_ids,
-        keep_variables: options.keep_variables,
-        id_sites: Vec::new(),
-        local_types: Vec::new(),
-        repl: None,
-        reg_overflow: Vec::new(),
-        unused_vars: Vec::new(),
-        fn_total: total_fns as u32,
-        lambdas: Vec::new(),
-        hofs: HashMap::new(),
-        opt_fns: HashMap::new(),
-        res_fns: HashMap::new(),
-        migrate_expr: false,
-        const_stack: Vec::new(),
-        const_quiet: false,
-        value_depth: 0,
-        type_params: Vec::new(),
-    };
+        (total_labels, total_fns),
+    );
     if let (Some(rc), Some(idx)) = (repl, repl_idx) {
         c.repl = Some(repl::ReplState::new(rc, idx, repl_cur));
     }
     if let Some(inc) = incremental {
-        c.commands = inc.base.commands.clone();
-        c.natives = inc.base.natives.clone();
-        c.host_vars = inc.base.host_vars.clone();
-        c.id_sites = inc.base.id_sites.clone();
-        c.hofs = inc.base.shared_fns.hofs.clone();
-        c.opt_fns = inc.base.shared_fns.options.clone();
-        c.res_fns = inc.base.shared_fns.results.clone();
-        // The base's lambdas are taken as they are; only their numbers are reserved
-        c.lambdas = vec![None; inc.base.fns.len() - fn_base[n_base]];
+        c.seed_from_base(inc, fn_base[n_base]);
     }
     // With a base program, only the `<repl>` module's labels and `fn`s are compiled: the others are taken from the base.
     let first = if incremental.is_some() { n_base } else { 0 };
-    for (m, ast) in asts.iter().enumerate() {
-        c.cur_mod = m;
-        c.repl_seed(repl::Seed::Imports);
-        c.declare_imports(ast);
-    }
-    c.declare_builtin_traits();
-    for (m, ast) in asts.iter().enumerate() {
-        c.cur_mod = m;
-        c.repl_seed(repl::Seed::Traits);
-        c.declare_trait_names(ast);
-    }
-    let mut type_slots: Vec<Vec<Option<u32>>> = Vec::new();
-    for (m, ast) in asts.iter().enumerate() {
-        c.cur_mod = m;
-        c.repl_seed(repl::Seed::Types);
-        type_slots.push(c.declare_type_names(ast));
-    }
-    c.show_ordering();
-    for (m, ast) in asts.iter().enumerate() {
-        c.cur_mod = m;
-        c.resolve_type_decls(ast, &type_slots[m]);
-    }
-    c.check_type_graph(&asts, &type_slots);
-    c.types_ready = true;
-    let mut impl_slots: Vec<Vec<Option<usize>>> = Vec::new();
-    for (m, ast) in asts.iter().enumerate() {
-        c.cur_mod = m;
-        impl_slots.push(c.declare_impls(ast));
-    }
-    for (m, pos, key) in std::mem::take(&mut c.pending_keys) {
-        c.cur_mod = m;
-        if !key.is_key_in(&c.types) || c.has_custom_eq(&key) {
-            c.error(pos, DiagCode::InvalidMapKey, vec![("type", s(&key.name()))]);
-        }
-    }
-    for (m, pos, name, ty, bound, ctx) in std::mem::take(&mut c.pending_bounds) {
-        c.cur_mod = m;
-        let outer = std::mem::replace(&mut c.type_params, ctx);
-        if !c.meets(&ty, &bound) {
-            c.constraint_error(pos, &name, &ty, &bound);
-        }
-        c.type_params = outer;
-    }
-    for (m, ast) in asts.iter().enumerate() {
-        c.cur_mod = m;
-        c.repl_seed(repl::Seed::EarlyIdentities);
-        for d in &ast.identities {
-            c.modules[m]
-                .early_identities
-                .entry(d.name.clone())
-                .or_insert_with(|| d.display.clone());
-        }
-    }
-    for (m, ast) in asts.iter().enumerate() {
-        c.cur_mod = m;
-        c.declare_consts(ast);
-    }
-    c.compute_consts();
-    for (m, ast) in asts.iter().enumerate() {
-        c.cur_mod = m;
-        c.repl_seed(repl::Seed::Decls);
-        c.declare(ast, label_base[m], fn_base[m]);
-    }
-    for (m, ast) in asts.iter().enumerate() {
-        c.cur_mod = m;
-        c.resolve_trait_methods(ast, fn_base[m]);
-    }
-    for (m, ast) in asts.iter().enumerate() {
-        c.cur_mod = m;
-        c.check_impls(ast, fn_base[m], &impl_slots[m]);
-    }
+    c.declare_all(&asts, &label_base, &fn_base);
     let mut labels: Vec<Arc<LabelCode>> =
         incremental.map_or_else(Vec::new, |inc| inc.base.labels.clone());
     let mut refs: Vec<LabelRefs> = Vec::new();
@@ -277,42 +146,13 @@ pub(super) fn compile_modules_core(
         c.warn_unused_imports();
         c.warn_unused_variables();
     }
-    // The warning for labels that are never `call`ed or `jump`ed to, are not the start label, and may reach the end
-    let mut referenced: HashSet<u32> = HashSet::new();
-    for r in &refs {
-        referenced.extend(&r.targets);
-    }
-    let single_module = modules.len() == 1;
-    let is_entry = |m: usize, name: &str| {
-        if options.entry_labels.is_empty() {
-            return name == "start";
-        }
-        options
-            .entry_labels
-            .iter()
-            .any(|e| match e.split_once('.') {
-                Some((em, el)) => el == name && modules[m].0 == em,
-                None => single_module && e == name,
-            })
-    };
-    for flat in 0..label_pos.len() {
-        let (m, pos) = label_pos[flat];
-        if quiet || incremental.is_some() || Some(m) == repl_idx {
-            continue;
-        }
-        // When a label with a return type may reach the end, it is already an error (`missing_return`)
-        if matches!(c.sigs[flat].ret, RetTy::None)
-            && falls[flat]
-            && !referenced.contains(&(flat as u32))
-            && !is_entry(m, &labels[flat].name)
-        {
-            c.cur_mod = m;
-            c.warn(
-                pos,
-                DiagCode::LabelFallsThrough,
-                vec![("name", s(&labels[flat].name))],
-            );
-        }
+    if !quiet && incremental.is_none() {
+        c.warn_falling_labels(
+            (&labels, &refs, &falls, &label_pos),
+            modules,
+            options,
+            |m| Some(m) == repl_idx,
+        );
     }
     diags.append(&mut c.diags);
     diags.append(&mut migrate_diags);
@@ -350,6 +190,7 @@ pub(super) fn compile_modules_core(
     let trait_dispatch = c.trait_dispatch();
     let dyn_impls = c.dyn_impls();
     let (eq_impls, ord_impls) = c.builtin_impls();
+    let command_calls = sorted_calls(c.calls, &module_names);
     let program = Program {
         modules: module_names,
         globals: c.globals,
@@ -360,6 +201,7 @@ pub(super) fn compile_modules_core(
         host_vars: c.host_vars,
         types: c.types,
         id_sites: c.id_sites,
+        command_calls,
         identities: collect_identities(&asts),
         sources: match incremental {
             Some(inc) => inc.base.sources.clone(),
@@ -382,6 +224,231 @@ pub(super) fn compile_modules_core(
         },
     };
     Ok((program, diags))
+}
+
+/// The compiled labels with, for each, what it refers to, whether it may reach the end, and its module and position.
+type CompiledLabels<'a> = (
+    &'a [Arc<LabelCode>],
+    &'a [LabelRefs],
+    &'a [bool],
+    &'a [(usize, Pos)],
+);
+
+/// For each module, the number of its first label and first `fn` in the whole program, and the totals.
+fn module_bases(asts: &[&Module]) -> (Vec<usize>, Vec<usize>, usize, usize) {
+    let mut label_base = Vec::new();
+    let mut fn_base = Vec::new();
+    let mut total_labels = 0;
+    let mut total_fns = 0;
+    for ast in asts {
+        label_base.push(total_labels);
+        total_labels += ast.labels.len();
+        fn_base.push(total_fns);
+        total_fns += ast.fns.len();
+    }
+    (label_base, fn_base, total_labels, total_fns)
+}
+
+impl<'a> Compiler<'a> {
+    /// A compiler with the declarations of the modules, before any declaration is resolved.
+    fn start(
+        registry: &'a Registry,
+        options: &CompileOptions,
+        decls: Vec<ModDecl>,
+        module_index: HashMap<String, usize>,
+        (total_labels, total_fns): (usize, usize),
+    ) -> Self {
+        let mut module_last: HashMap<String, usize> = HashMap::new();
+        for (path, &i) in &module_index {
+            let e = module_last
+                .entry(last_segment(path).to_string())
+                .or_insert(i);
+            *e = (*e).min(i);
+        }
+        Compiler {
+            registry,
+            diags: Vec::new(),
+            modules: decls,
+            module_index,
+            used_imports: std::cell::RefCell::new(HashSet::new()),
+            import_sites: Vec::new(),
+            module_last,
+            cur_mod: 0,
+            globals: Vec::new(),
+            sigs: vec![Sig::default(); total_labels],
+            fn_sigs: vec![Sig::default(); total_fns],
+            commands: Vec::new(),
+            natives: Vec::new(),
+            host_vars: Vec::new(),
+            cur: None,
+            literals: Vec::new(),
+            types: registry.types().to_vec(),
+            registry_types: registry.types().len(),
+            types_ready: false,
+            pending_keys: Vec::new(),
+            pending_bounds: Vec::new(),
+            traits: Vec::new(),
+            impls: Vec::new(),
+            impl_index: HashMap::new(),
+            trait_slots: 0,
+            require_text_ids: options.require_text_ids,
+            keep_variables: options.keep_variables,
+            id_sites: Vec::new(),
+            local_types: Vec::new(),
+            repl: None,
+            reg_overflow: Vec::new(),
+            unused_vars: Vec::new(),
+            fn_total: total_fns as u32,
+            lambdas: Vec::new(),
+            hofs: HashMap::new(),
+            opt_fns: HashMap::new(),
+            res_fns: HashMap::new(),
+            migrate_expr: false,
+            const_stack: Vec::new(),
+            const_quiet: false,
+            const_trace: None,
+            value_depth: 0,
+            type_params: Vec::new(),
+            unit: None,
+            calls: Vec::new(),
+        }
+    }
+
+    /// Takes over what an incremental compilation shares with its base program.
+    fn seed_from_base(&mut self, inc: &repl::Incremental<'_>, base_fns: usize) {
+        self.commands = inc.base.commands.clone();
+        self.natives = inc.base.natives.clone();
+        self.host_vars = inc.base.host_vars.clone();
+        self.id_sites = inc.base.id_sites.clone();
+        self.calls = inc.base.command_calls.clone();
+        self.hofs = inc.base.shared_fns.hofs.clone();
+        self.opt_fns = inc.base.shared_fns.options.clone();
+        self.res_fns = inc.base.shared_fns.results.clone();
+        // The base's lambdas are taken as they are; only their numbers are reserved
+        self.lambdas = vec![None; inc.base.fns.len() - base_fns];
+    }
+
+    /// Declares everything of the modules in order (imports, traits, types, `impl`s, identities, `const`s, variables, labels
+    /// and `fn`s), so that bodies can be compiled.
+    fn declare_all(&mut self, asts: &[&Module], label_base: &[usize], fn_base: &[usize]) {
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            self.repl_seed(repl::Seed::Imports);
+            self.declare_imports(ast);
+        }
+        self.declare_builtin_traits();
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            self.repl_seed(repl::Seed::Traits);
+            self.declare_trait_names(ast);
+        }
+        let mut type_slots: Vec<Vec<Option<u32>>> = Vec::new();
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            self.repl_seed(repl::Seed::Types);
+            type_slots.push(self.declare_type_names(ast));
+        }
+        self.show_ordering();
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            self.resolve_type_decls(ast, &type_slots[m]);
+        }
+        self.check_type_graph(asts, &type_slots);
+        self.types_ready = true;
+        let mut impl_slots: Vec<Vec<Option<usize>>> = Vec::new();
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            impl_slots.push(self.declare_impls(ast));
+        }
+        for (m, pos, key) in std::mem::take(&mut self.pending_keys) {
+            self.cur_mod = m;
+            if !key.is_key_in(&self.types) || self.has_custom_eq(&key) {
+                self.error(pos, DiagCode::InvalidMapKey, vec![("type", s(&key.name()))]);
+            }
+        }
+        for (m, pos, name, ty, bound, ctx) in std::mem::take(&mut self.pending_bounds) {
+            self.cur_mod = m;
+            let outer = std::mem::replace(&mut self.type_params, ctx);
+            if !self.meets(&ty, &bound) {
+                self.constraint_error(pos, &name, &ty, &bound);
+            }
+            self.type_params = outer;
+        }
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            self.repl_seed(repl::Seed::EarlyIdentities);
+            for d in &ast.identities {
+                self.modules[m]
+                    .early_identities
+                    .entry(d.name.clone())
+                    .or_insert_with(|| d.display.clone());
+            }
+        }
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            self.declare_consts(ast);
+        }
+        self.compute_consts();
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            self.repl_seed(repl::Seed::Decls);
+            self.declare(ast, label_base[m], fn_base[m]);
+        }
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            self.resolve_trait_methods(ast, fn_base[m]);
+        }
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            self.check_impls(ast, fn_base[m], &impl_slots[m]);
+        }
+    }
+
+    /// Warns about labels that are never `call`ed or `jump`ed to, are not an entry label, and may reach the end.
+    fn warn_falling_labels(
+        &mut self,
+        (labels, refs, falls, label_pos): CompiledLabels<'_>,
+        modules: &[(&str, &str)],
+        options: &CompileOptions,
+        skip: impl Fn(usize) -> bool,
+    ) {
+        let mut referenced: HashSet<u32> = HashSet::new();
+        for r in refs {
+            referenced.extend(&r.targets);
+        }
+        let single_module = modules.len() == 1;
+        let is_entry = |m: usize, name: &str| {
+            if options.entry_labels.is_empty() {
+                return name == "start";
+            }
+            options
+                .entry_labels
+                .iter()
+                .any(|e| match e.split_once('.') {
+                    Some((em, el)) => el == name && modules[m].0 == em,
+                    None => single_module && e == name,
+                })
+        };
+        for flat in 0..label_pos.len() {
+            let (m, pos) = label_pos[flat];
+            if skip(m) {
+                continue;
+            }
+            // When a label with a return type may reach the end, it is already an error (`missing_return`)
+            if matches!(self.sigs[flat].ret, RetTy::None)
+                && falls[flat]
+                && !referenced.contains(&(flat as u32))
+                && !is_entry(m, &labels[flat].name)
+            {
+                self.cur_mod = m;
+                self.warn(
+                    pos,
+                    DiagCode::LabelFallsThrough,
+                    vec![("name", s(&labels[flat].name))],
+                );
+            }
+        }
+    }
 }
 
 /// To classify lines (whether `name「` is a quote line), first picks up the identity names of all modules, then parses the
@@ -505,6 +572,15 @@ fn collect_identities(asts: &[&Module]) -> Vec<IdentityInfo> {
                     name: d.name.clone(),
                     display: d.display.clone(),
                     parts: vec![TextPart::Lit(d.display.clone())],
+                    name_at: text::src_pos(d.pos),
+                    map: text::body_map(
+                        &d.display_parts,
+                        Pos {
+                            line: d.display_at.line,
+                            col: d.display_at.col + 1,
+                        },
+                        None,
+                    ),
                 });
             }
         }
@@ -517,8 +593,8 @@ pub(super) fn text_parts_of(parts: &[StrPart]) -> Vec<TextPart> {
     parts
         .iter()
         .map(|p| match p {
-            StrPart::Text(t, _) => TextPart::Lit(t.clone()),
-            StrPart::Interp(_) => TextPart::Interp,
+            StrPart::Text(t, ..) => TextPart::Lit(t.clone()),
+            StrPart::Interp(..) => TextPart::Interp,
         })
         .collect()
 }
@@ -542,4 +618,15 @@ pub(super) const STD_NAMESPACE: &str = "std";
 /// The last word of a module path (`story::ch1`) (the name used in the script when the `import` has no alias).
 pub(super) fn last_segment(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
+}
+
+/// The command calls in module order, then source order. A body compiled twice records its calls twice; they are kept once.
+fn sorted_calls(
+    mut calls: Vec<crate::source_map::CommandCall>,
+    modules: &[String],
+) -> Vec<crate::source_map::CommandCall> {
+    let order = |m: &str| modules.iter().position(|n| n == m).unwrap_or(usize::MAX);
+    calls.sort_by_key(|c| (order(&c.module), c.range.start));
+    calls.dedup_by(|a, b| a.module == b.module && a.range == b.range);
+    calls
 }

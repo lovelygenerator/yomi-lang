@@ -326,7 +326,7 @@ impl Compiler<'_> {
         // The existence of the string literals of `seen` and `visited` is checked after all labels are compiled
         if matches!(b, Builtin::Seen | Builtin::Visited)
             && let Expr::Str(parts, _) = &args[0]
-            && let [StrPart::Text(text, _)] = parts.as_slice()
+            && let [StrPart::Text(text, ..)] = parts.as_slice()
         {
             self.literals.push(LiteralArg {
                 module: self.cur_mod,

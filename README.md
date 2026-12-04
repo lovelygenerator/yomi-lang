@@ -107,11 +107,11 @@ Rust 1.91 or later (edition 2024) is required. `crates/yomi-bevy` and `crates/yo
 
 ```toml
 [dependencies]
-yomi-core = "0.2"
-yomi-std = "0.2"   # when you use the standard packages
-yomi-sketch = "0.2"   # when you draw every frame (gfx, frame)
-yomi-runs = "0.2"   # when many runs sleep until events or time limits
-yomi-bevy = "0.2"   # in a Bevy 0.20 game (Rust 1.97.1 or later)
+yomi-core = "0.3"
+yomi-std = "0.3"   # when you use the standard packages
+yomi-sketch = "0.3"   # when you draw every frame (gfx, frame)
+yomi-runs = "0.3"   # when many runs sleep until events or time limits
+yomi-bevy = "0.3"   # in a Bevy 0.20 game (Rust 1.97.1 or later)
 ```
 
 ```bash

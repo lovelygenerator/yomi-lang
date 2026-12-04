@@ -5,9 +5,6 @@ use super::*;
 use crate::ir::ValueArm;
 use crate::syntax::ast::{IfCond, IfExpr, MatchExpr, ValueBlock};
 
-/// The names a branch sees besides its own (those its pattern bound).
-type Scope = HashMap<String, (u32, Option<Ty>)>;
-
 /// Whether the type of an expression is decided only by the type expected where it is written.
 fn needs_hint(e: &Expr) -> bool {
     match e {

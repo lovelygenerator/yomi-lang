@@ -68,6 +68,13 @@ impl Compiler<'_> {
         if !self.check_command_args(written, &info.args, args, &types, pos) {
             return (bind.then(|| info.ret.clone()), self.error_node());
         }
+        self.record_call(
+            name,
+            (info.kind, &info.params, &info.args),
+            &call.args,
+            &call.spans,
+            pos,
+        );
         let native = self.native_index(name);
         // Even for functions that return values, an `@` statement discards the return value
         let id = self.node(ExprKind::CallEffect { native, args: ids }, pos.line);
@@ -92,7 +99,9 @@ impl Compiler<'_> {
         member: &str,
         args: &[Expr],
         p: Pos,
+        spans: Option<&CallSpans>,
     ) -> Typed {
+        let written_args = args;
         if let Some(r) = self.qualified_trait_call((None, package), member, args, p) {
             return r;
         }
@@ -160,6 +169,15 @@ impl Compiler<'_> {
         self.check_package_imported(&info.package, p);
         if !self.check_command_args(&name, &info.args, args, &types, p) {
             return (Some(info.ret), self.error_node());
+        }
+        if let Some(spans) = spans {
+            self.record_call(
+                &info.name,
+                (info.kind, &info.params, &info.args),
+                written_args,
+                spans,
+                p,
+            );
         }
         let native = self.native_index(&info.name);
         let id = self.node(ExprKind::CallQuery { native, args: ids }, p.line);
@@ -309,26 +327,41 @@ impl Compiler<'_> {
         if !self.check_command_args(written, &decl.args, args, &types, pos) {
             return (bind.then(|| decl.ret.clone()), self.error_node());
         }
+        if let Some(info) = &found {
+            let args_ty = decl.args.clone();
+            self.record_call(
+                name,
+                (CommandKind::Stop, &info.params, &args_ty),
+                &call.args,
+                &call.spans,
+                pos,
+            );
+        }
         let written_args = crate::syntax::canon::args(&call.args);
         let hash = fnv1a(&[name.as_bytes(), written_args.as_bytes()]);
-        self.note_id_site(StopKind::Command, id, call.id_at);
+        self.note_id_site(StopKind::Command, id, call.spans.end);
         // When a translatable argument (such as an input prompt) is written as a string literal, require an ID on that line
         // (`require_text_ids`) and keep the original text
         let text_arg = decl.text_param.and_then(|i| match args.get(i) {
-            Some(Expr::Str(parts, _)) => Some((i, parts)),
+            Some(Expr::Str(parts, p)) => Some((i, parts, *p)),
             _ => None,
         });
         if text_arg.is_some() {
             self.require_id(id, "command", pos);
         }
         let stop = self.make_stop(name, stop_args, id, hash, pos, bind);
-        if let Some((i, parts)) = text_arg {
+        if let Some((i, parts, at)) = text_arg {
             let values = args[..i]
                 .iter()
                 .filter(|a| matches!(a, Expr::Str(..)))
                 .count() as u32;
             let text = text_parts_of(parts);
+            let after_quote = Pos {
+                line: at.line,
+                col: at.col + 1,
+            };
             let info = self.stop_info_mut(stop);
+            info.map = Some(text::body_map(parts, after_quote, None));
             info.text = text;
             info.text_arg = Some(TextArg {
                 arg: i as u32,
@@ -388,5 +421,103 @@ impl Compiler<'_> {
                 }
             }
         }
+    }
+}
+
+impl Compiler<'_> {
+    /// Records a call of a host command written in a script (`Program::command_calls`). `args` are the arguments as written;
+    /// `params` are the command's parameter names. Calls outside label and `fn` bodies (such as in `migrations`) are not
+    /// recorded.
+    fn record_call(
+        &mut self,
+        name: &str,
+        (kind, params, types): (CommandKind, &[Option<String>], &[Ty]),
+        args: &[Expr],
+        spans: &CallSpans,
+        pos: Pos,
+    ) {
+        if self.migrate_expr || self.repl.is_some() {
+            return;
+        }
+        let Some((unit, unit_kind)) = self.unit.clone() else {
+            return;
+        };
+        // `let`s are followed only in the body itself: lambdas and fused chains have their own locals
+        let follow_lets = self
+            .cur
+            .as_ref()
+            .is_some_and(|c| c.name != lambda::LAMBDA_NAME);
+        let call = self.calls.len();
+        let mut positional = 0u32;
+        let mut out = Vec::with_capacity(args.len());
+        for (a, &span) in args.iter().zip(&spans.args) {
+            let (arg_name, value, param) = match a {
+                Expr::Named(n, v, _) => {
+                    let Some(i) = params.iter().position(|q| q.as_deref() == Some(n.as_str()))
+                    else {
+                        continue;
+                    };
+                    (Some(n.clone()), v.as_ref(), i as u32)
+                }
+                v => {
+                    positional += 1;
+                    (None, v, positional - 1)
+                }
+            };
+            let hint = types.get(param as usize);
+            let (v, trace) = self.traced_const(value, hint, follow_lets);
+            if v.is_some() && !trace.slots.is_empty() {
+                self.ctx().lets.pending.push((call, out.len(), trace.slots));
+            }
+            let origins = if v.is_some() {
+                trace.origins
+            } else {
+                Vec::new()
+            };
+            out.push(crate::source_map::CallArg {
+                name: arg_name,
+                param,
+                range: text::src_range(span.0, span.1),
+                value: v,
+                origins,
+            });
+        }
+        let module = self.md().name.clone();
+        self.calls.push(crate::source_map::CommandCall {
+            name: name.to_string(),
+            kind,
+            module,
+            unit,
+            unit_kind,
+            range: text::src_range(pos, spans.end),
+            args: out,
+        });
+    }
+
+    /// [`Self::quiet_const`], also returning the `let`s and `const`s it used. With `follow_lets`, the body's `let`s with
+    /// constant values count as constants.
+    pub(super) fn traced_const(
+        &mut self,
+        e: &Expr,
+        hint: Option<&Ty>,
+        follow_lets: bool,
+    ) -> (Option<Value>, ConstTrace) {
+        let saved = self.const_trace.replace(ConstTrace {
+            follow_lets,
+            ..ConstTrace::default()
+        });
+        let v = self.quiet_const(e, hint);
+        let trace = std::mem::replace(&mut self.const_trace, saved).unwrap_or_default();
+        (v, trace)
+    }
+
+    /// The value of `e` if it is a constant expression, without leaving diagnostics (`Program::command_calls`).
+    pub(super) fn quiet_const(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
+        let before = self.diags.len();
+        let quiet = std::mem::replace(&mut self.const_quiet, true);
+        let v = self.const_rec(e, hint);
+        self.const_quiet = quiet;
+        self.diags.truncate(before);
+        v
     }
 }

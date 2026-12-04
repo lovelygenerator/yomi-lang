@@ -24,21 +24,21 @@ struct Item {
     alpha: f64,              // 不透明度。既定 1.0
 }
 enum ImageCue {
-    Show { slot: Str, fade: f64 },
-    Move { slot: Str, seconds: f64 },
+    Show { slot: Str, name: Str, x: f64, y: f64, layer: i64, scale: f64, flip: bool, alpha: f64, fade: f64 },
+    Move { slot: Str, x: f64, y: f64, seconds: f64 },
     Hide { slot: Str, fade: f64 },
     Clear { fade: f64 },
-    Layer { slot: Str },
-    Scale { slot: Str, seconds: f64 },
-    Flip { slot: Str },
-    Alpha { slot: Str, seconds: f64 },
+    Layer { slot: Str, layer: i64 },
+    Scale { slot: Str, scale: f64, seconds: f64 },
+    Flip { slot: Str, flip: bool },
+    Alpha { slot: Str, alpha: f64, seconds: f64 },
 }
 ```
 
 - `items` が、永続的な部分。ホストは、ロード・ロールバックの後、これを読んで、描き直す。
-- `cues` は、次の `run`・`resume` の始めと、ロード・ロールバックの直後に、空になる（`Package::clear_cues`。host/03-packages.md の 3.6）。合図は、状態の一部として、セーブ・スナップショットに入る。ホストは、停止点で `vm.package_state::<Image>()` を読み、`cues` の合図に従って描き、次の `resume` の前に読み終える。位置・画像の名前・重なりの値・変形は、`items` から引く（合図は、枠の名前と、時間だけを持つ）。
+- `cues` は、次の `run`・`resume` の始めと、ロード・ロールバックの直後に、空になる（`Package::clear_cues`。host/03-packages.md の 3.6）。合図は、状態の一部として、セーブ・スナップショットに入る。ホストは、停止点で `vm.package_state::<Image>()` を読み、`cues` の合図に従って描き、次の `resume` の前に読み終える。合図は、そのコマンドを実行した直後の値を持つ（`Show` は、置いた後の枠の画像のすべての値。`Move`・`Layer`・`Scale`・`Flip`・`Alpha` は、変えた後の値）。同じ停止点で、同じ枠に、いくつも合図が出たときは、ホストは、合図の順に、それぞれの値へ向けて描く。`items` は、停止点の時点の最後の値である。
 - 永続スライスは、持たない（`Persistent = ()`）。
-- 状態スライスの版は 2（`Package::VERSION`）。版 1 のセーブは、重なりの値と変形を既定の値として読む（`Package::migrate`）。
+- 状態スライスの版は 3（`Package::VERSION`）。版 1 のセーブは、重なりの値と変形を既定の値として読む。版 1・2 のセーブの合図は、読まずに空にする（合図は、ロードの直後に空になるため、失うものはない）（`Package::migrate`）。
 
 ## コマンド
 

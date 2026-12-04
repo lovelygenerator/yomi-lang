@@ -1,5 +1,7 @@
 //! Operand and stop-point types shared by the IR (`ir.rs`), the program (`program.rs`) and the compiler. They depend on
-//! nothing else in the crate, so that the IR and the program do not depend on each other.
+//! nothing else in the crate but the leaf `source_pos`, so that the IR and the program do not depend on each other.
+
+use crate::source_pos::{SourceRange, TextSpan};
 
 /// The variable of the place to update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,8 +112,12 @@ pub(crate) struct StopInfo {
     pub nth: u32,
     /// Line.
     pub line: u32,
+    /// Column of the first character of the line (`spec/host/13-source-map.md` 13.3).
+    pub col: u32,
     /// For a choice stop point, information about its options.
     pub choice: Option<ChoiceInfo>,
+    /// For a plain line, a quote line or a command with a translatable argument, where the body is in the source.
+    pub map: Option<std::sync::Arc<BodyMap>>,
     /// Whether the stop point receives the return value in a variable (`let name = @command(...)`, `name = @command(...)`).
     /// If true, the resume value (`resume`) is pushed onto the stack, and the instruction after the stop stores it in the
     /// variable.
@@ -142,6 +148,26 @@ pub(crate) struct ChoiceOptInfo {
     pub text: Vec<TextPart>,
     /// The line of the option.
     pub line: u32,
+    /// Where the text is in the source.
+    pub map: Option<std::sync::Arc<BodyMap>>,
+}
+
+/// Where a body is in the source (`spec/host/13-source-map.md` 13.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BodyMap {
+    pub range: SourceRange,
+    /// One entry per part of the original text (`StopInfo::text`), in the same order.
+    pub parts: Vec<PartMap>,
+    /// For a quote line, the declared name of its identity.
+    pub identity: Option<String>,
+}
+
+/// Where a part of a body is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PartMap {
+    Text(Vec<TextSpan>),
+    /// From `$` to right after `}`.
+    Interp(SourceRange),
 }
 
 /// Higher-order methods of `list`. The body is a hidden `fn` made by the compiler (one regardless of the element type).

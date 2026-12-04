@@ -93,7 +93,7 @@ fn children(e: &Expr) -> Vec<&Expr> {
             std::iter::once(&**x).chain(args).collect()
         }
         Expr::StructLit(_, fields, _) => fields.iter().map(|f| &f.value).collect(),
-        Expr::Call(_, args, _) | Expr::QueryCall(_, _, args, _) => args.iter().collect(),
+        Expr::Call(_, args, _) | Expr::QueryCall(_, _, args, ..) => args.iter().collect(),
         Expr::LabelCall(c) => c.args.iter().collect(),
         Expr::Command(c) | Expr::MisplacedCommand(c) => c.args.iter().collect(),
         Expr::Lambda(l) => vec![&l.body],
@@ -115,7 +115,7 @@ fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
             std::iter::once(&mut **x).chain(args).collect()
         }
         Expr::StructLit(_, fields, _) => fields.iter_mut().map(|f| &mut f.value).collect(),
-        Expr::Call(_, args, _) | Expr::QueryCall(_, _, args, _) => args.iter_mut().collect(),
+        Expr::Call(_, args, _) | Expr::QueryCall(_, _, args, ..) => args.iter_mut().collect(),
         Expr::LabelCall(c) => c.args.iter_mut().collect(),
         Expr::Command(c) | Expr::MisplacedCommand(c) => c.args.iter_mut().collect(),
         Expr::Lambda(l) => vec![&mut l.body],

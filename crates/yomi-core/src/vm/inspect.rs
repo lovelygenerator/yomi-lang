@@ -136,6 +136,20 @@ impl<'a> Vm<'a> {
         Ok(self.program.derived_key(self.label, ordinal as usize, 0))
     }
 
+    /// The position of the line that made the current stop point (`spec/host/13-source-map.md` 13.3): the module, the label
+    /// containing it, and the first character of the line. Available while stopped, including right after a load, `restore`
+    /// or `reload`. `None` when not stopped.
+    pub fn stop_position(&self) -> Option<StopPosition> {
+        let (label, ordinal) = self.stop_at()?;
+        let code = &self.program.labels[label];
+        let stop = &code.stops[ordinal as usize];
+        Some(StopPosition {
+            module: self.program.modules[code.module as usize].clone(),
+            label: code.name.clone(),
+            at: SourcePos::new(stop.line, stop.col),
+        })
+    }
+
     /// The history of stop points (oldest first; up to the newest `VmConfig::history_limit` entries). Recorded every time a
     /// stop point is reached. Included in saves and undone by rollback.
     pub fn history(&self) -> &[Arc<StopRecord>] {
@@ -144,7 +158,7 @@ impl<'a> Vm<'a> {
     }
 
     /// The label (index into `Program::labels`) and the sequential number of the stop point in it, while stopped.
-    pub(crate) fn stop_position(&self) -> Option<(usize, u32)> {
+    pub(crate) fn stop_at(&self) -> Option<(usize, u32)> {
         match self.state {
             State::Stopped { ordinal } => Some((self.label, ordinal)),
             _ => None,

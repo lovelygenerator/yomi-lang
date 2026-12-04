@@ -399,9 +399,7 @@ impl<'p, 'f> Explorer<'p, 'f> {
         edges: &[Edge],
         seed: u64,
     ) -> Result<Option<Frame>, VmError> {
-        let (label, ordinal) = vm
-            .stop_position()
-            .expect("the VM is stopped at a stop point");
+        let (label, ordinal) = vm.stop_at().expect("the VM is stopped at a stop point");
         let Some(Yield::Stop { command, .. }) = vm.current().cloned() else {
             return Ok(None);
         };

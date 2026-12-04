@@ -44,13 +44,10 @@ fn load<E: Write>(
     options: &ProjectOptions,
     err: &mut E,
 ) -> Option<(PathBuf, Vec<SourceFile>, Program)> {
-    let reg = match crate::decls::registry_for(loc, options.decls.as_deref()) {
-        Ok(r) => r,
-        Err(line) => {
-            let _ = writeln!(err, "{line}");
-            return None;
-        }
-    };
+    let reg = crate::decls::or_report(
+        crate::decls::registry_for(loc, options.decls.as_deref()),
+        err,
+    )?;
     let root = options.root.clone().unwrap_or_else(|| PathBuf::from("."));
     let files = match modules::collect_dir(&root) {
         Ok(f) => f,

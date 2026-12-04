@@ -4,9 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use super::ast::{
     AssignOp, ChoiceOpt, ConstDecl, Expr, FieldBind, IdentRef, IdentityDecl, ImplDecl, Import,
-    LabelCall, LabelDecl, LabelRef, MatchArm, MethodAst, Module, Param, PathElem, Pattern, Pos,
-    STATEMENT_METHODS, StableId, Stmt, StrPart, TraitDecl, TyName, TypeDeclAst, TypeDeclKind,
-    TypeParamAst, VarDecl, VariantAst,
+    InterpLoc, LabelCall, LabelDecl, LabelRef, MatchArm, MethodAst, Module, Param, PathElem,
+    Pattern, Pos, STATEMENT_METHODS, StableId, Stmt, StrPart, TextLoc, TraitDecl, TyName,
+    TypeDeclAst, TypeDeclKind, TypeParamAst, VarDecl, VariantAst,
 };
 use super::expr::{
     BLOCK_MARK, ExprParser, Line, PErr, PResult, Seg, VBlock, err, first_word, is_ident_continue,
@@ -984,6 +984,8 @@ fn parse_body(line: &Line<'_>, start: usize, end: usize) -> PResult<Vec<StrPart>
     let mut parts = Vec::new();
     let mut text = String::new();
     let mut written = String::new();
+    let mut loc = TextLoc::default();
+    let mut count = 0u32;
     let mut pos = start;
     while pos < end {
         let c = line.text[pos..].chars().next().expect("範囲の中");
@@ -997,6 +999,8 @@ fn parse_body(line: &Line<'_>, start: usize, end: usize) -> PResult<Vec<StrPart>
                         text.push(n);
                         written.push('\\');
                         written.push(n);
+                        loc.push(count, line.pos(here), true);
+                        count += 1;
                         pos += n.len_utf8();
                     }
                     Some(n) => {
@@ -1020,22 +1024,26 @@ fn parse_body(line: &Line<'_>, start: usize, end: usize) -> PResult<Vec<StrPart>
                     parts.push(StrPart::Text(
                         std::mem::take(&mut text),
                         std::mem::take(&mut written),
+                        std::mem::take(&mut loc),
                     ));
+                    count = 0;
                 }
                 let mut ep = ExprParser::new(line, pos + 1);
                 let e = ep.parse_expr()?;
                 ep.expect_char('}')?;
                 pos = ep.pos;
-                parts.push(StrPart::Interp(e));
+                parts.push(StrPart::Interp(e, InterpLoc(line.pos(here), line.pos(pos))));
             }
             c => {
                 text.push(c);
                 written.push(c);
+                loc.push(count, line.pos(here), false);
+                count += 1;
             }
         }
     }
     if !text.is_empty() || parts.is_empty() {
-        parts.push(StrPart::Text(text, written));
+        parts.push(StrPart::Text(text, written, loc));
     }
     Ok(parts)
 }

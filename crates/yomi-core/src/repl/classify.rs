@@ -75,7 +75,7 @@ pub(super) fn classify(
             // `@` commands, `call` and updating methods (such as `push`) are read as statements
             let stmt = match &e {
                 Expr::Command(_) | Expr::MisplacedCommand(_) | Expr::LabelCall(_) => true,
-                Expr::Method(_, name, _, _) | Expr::QueryCall(_, name, _, _) => {
+                Expr::Method(_, name, _, _) | Expr::QueryCall(_, name, ..) => {
                     STATEMENT_METHODS.contains(&name.as_str())
                 }
                 _ => false,

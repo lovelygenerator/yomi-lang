@@ -328,9 +328,24 @@ impl Compiler<'_> {
                 c.scopes
                     .last_mut()
                     .expect("スコープ")
-                    .insert(name.clone(), (slot, ty_final));
+                    .insert(name.clone(), (slot, ty_final.clone()));
                 if !name.starts_with('_') {
                     c.lets.decls.push((slot, name.clone(), *name_pos));
+                }
+                if matches!(ty_final, Some(Ty::Int | Ty::Float | Ty::Bool | Ty::Str)) {
+                    let follow = self.ctx().name != lambda::LAMBDA_NAME;
+                    if let (Some(value), trace) = self.traced_const(init, ty_final.as_ref(), follow)
+                    {
+                        self.ctx().lets.values.insert(
+                            slot,
+                            LetValue {
+                                value,
+                                at: *name_pos,
+                                slots: trace.slots,
+                                origins: trace.origins,
+                            },
+                        );
+                    }
                 }
                 let place = PlaceRef::Local(slot);
                 self.push_stmt(out, StmtKind::Store { place, value }, pos.line);
@@ -585,6 +600,13 @@ impl Compiler<'_> {
         out: &mut Vec<StmtId>,
     ) {
         let target = self.target(module, name, path, pos);
+        if let Some(TargetInfo {
+            place: PlaceRef::Local(slot),
+            ..
+        }) = &target
+        {
+            self.ctx().lets.assigned.insert(*slot);
+        }
         // Only a plain `x = value` does not read `x`. A compound assignment and a write into a part of `x` do
         if let Some(TargetInfo {
             place: PlaceRef::Local(slot),

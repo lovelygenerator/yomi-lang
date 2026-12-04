@@ -202,3 +202,43 @@ pub(crate) fn expectation(reg: &Registry, command: CommandId, args: &[Value]) ->
         _ => Expect::Next,
     }
 }
+
+/// What to do with input that is not a valid answer: a message to show before waiting again (`Ok`), or a fatal error (the
+/// message key and the input; `Err`).
+/// Numbers and yes/no that do not parse are fatal. With `auto` (answers from a file), every misfit is fatal, because later
+/// answers would be misaligned.
+pub(crate) fn answer_complaint(
+    expect: &Expect,
+    e: AnswerError,
+    auto: bool,
+) -> Result<(&'static str, FluentArgs<'static>), (&'static str, String)> {
+    match e {
+        AnswerError::BadInt(text) => Err(("run-input-invalid-int", text)),
+        AnswerError::BadConfirm(text) => Err(("run-input-invalid-confirm", text)),
+        AnswerError::UnknownEvent(text) if auto => Err(("run-auto-unknown-event", text)),
+        AnswerError::EmptyEvent if auto => Err(("run-auto-event-empty", String::new())),
+        AnswerError::UnknownId(text) if auto => Err(("run-auto-unknown-id", text)),
+        AnswerError::Invalid(text) if auto => Err(("run-auto-invalid-answer", text)),
+        AnswerError::UnknownEvent(text) => {
+            let mut args = one_arg("name", &text);
+            args.set("names", event_names(expect));
+            Ok(("run-event-unknown", args))
+        }
+        AnswerError::EmptyEvent => Ok(("run-event-empty", one_arg("names", &event_names(expect)))),
+        AnswerError::UnknownId(text) | AnswerError::Invalid(text) => {
+            let key = if text.starts_with('#') {
+                "run-choose-unknown-id"
+            } else {
+                "run-choose-invalid"
+            };
+            let count = match expect {
+                Expect::Choice(ids) => ids.len(),
+                _ => 0,
+            };
+            let mut args = FluentArgs::new();
+            args.set("count", count as i64);
+            args.set("id", text.trim_start_matches('#').to_string());
+            Ok((key, args))
+        }
+    }
+}

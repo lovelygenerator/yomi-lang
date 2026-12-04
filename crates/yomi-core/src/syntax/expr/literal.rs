@@ -172,6 +172,8 @@ impl<'a> ExprParser<'a> {
         let mut parts = Vec::new();
         let mut text = String::new();
         let mut written = String::new();
+        let mut loc = TextLoc::default();
+        let mut count = 0u32;
         loop {
             let at = self.here();
             match self.bump() {
@@ -186,6 +188,8 @@ impl<'a> ExprParser<'a> {
                             't' => '\t',
                             c => c,
                         });
+                        loc.push(count, at, true);
+                        count += 1;
                     }
                     Some(c) => {
                         return err(
@@ -202,7 +206,9 @@ impl<'a> ExprParser<'a> {
                         parts.push(StrPart::Text(
                             std::mem::take(&mut text),
                             std::mem::take(&mut written),
+                            std::mem::take(&mut loc),
                         ));
+                        count = 0;
                     }
                     self.node(at)?;
                     self.nest_in(at)?;
@@ -210,16 +216,18 @@ impl<'a> ExprParser<'a> {
                     self.nest -= 1;
                     let e = e?;
                     self.expect_char('}')?;
-                    parts.push(StrPart::Interp(e));
+                    parts.push(StrPart::Interp(e, InterpLoc(at, self.here())));
                 }
                 Some(c) => {
                     text.push(c);
                     written.push(c);
+                    loc.push(count, at, false);
+                    count += 1;
                 }
             }
         }
         if !text.is_empty() || parts.is_empty() {
-            parts.push(StrPart::Text(text, written));
+            parts.push(StrPart::Text(text, written, loc));
         }
         Ok(Expr::Str(parts, pos))
     }

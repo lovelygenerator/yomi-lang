@@ -4,6 +4,7 @@
 
 yomi 言語のコア（解析・型検査・VM・セーブ）です。yomi は、Rust のアプリケーションに組み込む、静的型付きの小さなスクリプト言語です。実行を途中で止めて、その状態をバイト列に保存し、あとで再開できます。
 
+- 台本の位置に戻るツールのために、本文（1 文字ずつ）・停止点・ホストのコマンドの呼び出し（引数の定数の値つき）・identity の宣言を、ソースの位置に対応づけられます（`Program::bodies`・`Vm::stop_position`・`Program::command_calls`・`Program::identities`）。
 - 標準パッケージ（`flow`・`math`・`text`・`json`・`audio`・`image`・`screen`・`input`・`event`）は `yomi-std` です。
 - 休眠する多くの実行を保存先に置き、イベントや期限で再開するのは `yomi-runs` です。
 - `yomi` コマンド（検査・実行・整形・分岐をすべてたどるテスト・デバッガ・REPL・Language Server・MCP サーバー）は `yomi-cli` です。

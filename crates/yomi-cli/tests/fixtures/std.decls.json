@@ -2637,7 +2637,7 @@
       "depends": [],
       "name": "image",
       "std": true,
-      "version": 2
+      "version": 3
     },
     {
       "depends": [],

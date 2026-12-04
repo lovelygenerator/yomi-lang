@@ -3,6 +3,7 @@
 //! The reading of messages is on its own thread, so that a running script can notice `pause` and `disconnect` at each line
 //! event. Everything else happens on the calling thread.
 
+use crate::motion::Motion;
 use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
@@ -142,35 +143,6 @@ impl<O: Write> Io<O> {
             return Ok(());
         }
         self.event("output", json!({ "category": category, "output": text }))
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Motion {
-    Step,
-    Next,
-    Finish,
-    Continue,
-}
-
-impl Motion {
-    fn mode(self) -> StepMode {
-        match self {
-            Motion::Step => StepMode::In,
-            Motion::Next => StepMode::Over,
-            Motion::Finish => StepMode::Out,
-            Motion::Continue => StepMode::Continue,
-        }
-    }
-
-    fn parse(name: &str) -> Option<Motion> {
-        match name {
-            "step" | "s" => Some(Motion::Step),
-            "next" | "n" => Some(Motion::Next),
-            "finish" | "fin" => Some(Motion::Finish),
-            "continue" | "c" => Some(Motion::Continue),
-            _ => None,
-        }
     }
 }
 

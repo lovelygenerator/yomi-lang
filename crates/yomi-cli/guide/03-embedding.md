@@ -1,6 +1,6 @@
 # 03 Rust に組み込む
 
-台本は、ホスト（Rust のアプリケーション）が動かします。台本は、ホストが登録したコマンドで止まり、ホストが値を返すと続きを実行します。このガイドのホストは、[`crates/yomi-std/examples/approval.rs`](../crates/yomi-std/examples/approval.rs) にあります。
+台本は、ホスト（Rust のアプリケーション）が動かします。台本は、ホストが登録したコマンドで止まり、ホストが値を返すと続きを実行します。このガイドのホストは、[`crates/yomi-std/examples/approval.rs`](https://github.com/lovelygenerator/yomi-lang/blob/main/crates/yomi-std/examples/approval.rs) にあります。
 
 ```text
 cargo run -p yomi-std --example approval
@@ -10,8 +10,8 @@ cargo run -p yomi-std --example approval
 
 ```toml
 [dependencies]
-yomi-core = "0.2"
-yomi-std = "0.2"
+yomi-core = "0.3"
+yomi-std = "0.3"
 ```
 
 `yomi-core` が、コンパイラと VM とセーブです。`yomi-std` は、標準パッケージ（`event`・`json`・`text` など）です。公開前は、リポジトリのパスを指定します。

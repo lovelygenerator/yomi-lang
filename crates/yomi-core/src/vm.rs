@@ -30,6 +30,7 @@ use crate::program::{
     Action, ArithOp, LabelCode, PathStep, PlaceRef, ProgRef, Program, RegOp, StopInfo, StopKind,
 };
 use crate::registry::{CommandId, Kind, RegRef, Registry};
+use crate::source_map::{SourcePos, StopPosition};
 use crate::texts::TextTable;
 use crate::value::{ListData, MapData, Ty, TypeKind, Value, finite_float};
 

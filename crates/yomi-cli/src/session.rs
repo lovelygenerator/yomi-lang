@@ -426,13 +426,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
 
     /// Prints the sound, image and screen cues before the stop point.
     fn show_cues(&mut self, vm: &Vm<'static>) -> Result<(), Fatal> {
-        write_cues(
-            self.loc,
-            self.out,
-            vm.package_state::<Audio>(),
-            vm.package_state::<Image>(),
-            vm.package_state::<Screen>(),
-        )?;
+        write_vm_cues(self.loc, self.out, vm)?;
         Ok(())
     }
 
@@ -487,54 +481,10 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 return Ok(Step::Stay);
             }
             Err(e) => {
-                let count = match expect {
-                    Expect::Choice(ids) => ids.len(),
-                    _ => 0,
-                };
-                return match e {
-                    AnswerError::BadInt(text) => {
-                        Err(Fatal::BadInput("run-input-invalid-int", text))
-                    }
-                    AnswerError::BadConfirm(text) => {
-                        Err(Fatal::BadInput("run-input-invalid-confirm", text))
-                    }
-                    AnswerError::UnknownEvent(text) if self.auto => {
-                        Err(Fatal::BadInput("run-auto-unknown-event", text))
-                    }
-                    AnswerError::EmptyEvent if self.auto => {
-                        Err(Fatal::BadInput("run-auto-event-empty", String::new()))
-                    }
-                    AnswerError::UnknownEvent(text) => {
-                        let mut args = one_arg("name", &text);
-                        args.set("names", event_names(expect));
-                        self.complain("run-event-unknown", Some(&args))?;
-                        Ok(Step::Stay)
-                    }
-                    AnswerError::EmptyEvent => {
-                        let args = one_arg("names", &event_names(expect));
-                        self.complain("run-event-empty", Some(&args))?;
-                        Ok(Step::Stay)
-                    }
-                    // In automatic play, when an answer does not fit, later input would be misaligned, so stop instead of continuing
-                    AnswerError::UnknownId(text) if self.auto => {
-                        Err(Fatal::BadInput("run-auto-unknown-id", text))
-                    }
-                    AnswerError::Invalid(text) if self.auto => {
-                        Err(Fatal::BadInput("run-auto-invalid-answer", text))
-                    }
-                    AnswerError::UnknownId(text) | AnswerError::Invalid(text) => {
-                        let key = if text.starts_with('#') {
-                            "run-choose-unknown-id"
-                        } else {
-                            "run-choose-invalid"
-                        };
-                        let mut args = FluentArgs::new();
-                        args.set("count", count as i64);
-                        args.set("id", text.trim_start_matches('#').to_string());
-                        self.complain(key, Some(&args))?;
-                        Ok(Step::Stay)
-                    }
-                };
+                let (key, args) = answer_complaint(expect, e, self.auto)
+                    .map_err(|(key, text)| Fatal::BadInput(key, text))?;
+                self.complain(key, Some(&args))?;
+                return Ok(Step::Stay);
             }
         };
         let (name, arg) = match rest.split_once(char::is_whitespace) {

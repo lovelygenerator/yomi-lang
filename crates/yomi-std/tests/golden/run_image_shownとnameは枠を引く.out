@@ -1,5 +1,5 @@
 停止 ui.say("左は false None")
-  合図 画像 Show { slot: "left", fade: 0.0 }
+  合図 画像 Show { slot: "left", name: "guide", x: 0.2, y: 0.3, layer: 0, scale: 1.0, flip: false, alpha: 1.0, fade: 0.0 }
 停止 ui.say("左は true Some(guide)")
 停止 ui.say("右は false None")
   合図 画像 Hide { slot: "left", fade: 0.0 }

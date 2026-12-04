@@ -11,7 +11,7 @@ yomi は、Rust のアプリケーションに組み込む、途中で止めて�
 | 部 | 内容 |
 | --- | --- |
 | [language/](language/) | 言語仕様。字句、行の分類、文と式、型、ラベルとモジュール、診断 |
-| [host/](host/) | ホスト連携仕様。`Yield` / `Input`、コマンド登録表、`Package`、状態、セーブの形式、本文の差し替え、コマンドライン、REPL、分岐の探索、デバッグ、Bevy との連携、休眠する実行 |
+| [host/](host/) | ホスト連携仕様。`Yield` / `Input`、コマンド登録表、`Package`、状態、セーブの形式、本文の差し替え、コマンドライン、REPL、分岐の探索、デバッグ、Bevy との連携、休眠する実行、ソースとの対応 |
 | [packages/](packages/) | パッケージ仕様。yomi-std の `flow` `math` `text` `json` `audio` `image` `screen` `input` `event` と、yomi-sketch（毎フレーム描く使い方）の `gfx` `frame`。用途別（会話の表示・UI など）のコマンドは、ホストのアプリケーションが登録する（yomi の側のライブラリには置かない） |
 
 ### language/ の章
@@ -43,6 +43,7 @@ yomi は、Rust のアプリケーションに組み込む、途中で止めて�
 | [10-bevy.md](host/10-bevy.md) | Bevy との連携（`yomi-bevy`。プラグイン・台本のアセット・実行時に足すプログラム・実行の `Component`・メッセージ・ホットリロード・セーブ） |
 | [11-sketch-bevy.md](host/11-sketch-bevy.md) | スケッチを Bevy で描く（`yomi-sketch-bevy`。`frame.next` の図形を描き、経過時間で再開する。キャンバス・座標） |
 | [12-runs.md](host/12-runs.md) | 休眠する実行をまとめて扱う（`yomi-runs`。実行の開始・イベントの配達・期限・ホストのコマンドの休眠・隔離・永続データの共有・保存先と索引の形式） |
+| [13-source-map.md](host/13-source-map.md) | ソースとの対応（本文の一覧と文字の位置・停止点の位置・コマンドの呼び出しと引数の一覧・identity の宣言の一覧） |
 
 ## 書き方
 
