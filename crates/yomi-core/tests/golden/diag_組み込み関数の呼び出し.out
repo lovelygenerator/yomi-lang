@@ -8,7 +8,7 @@
 11:11 unknown_function name="foo"
 12:11 not_yet_supported what="call"
 13:11 not_yet_supported what="call"
-14:11 unexpected_token found="int"
+14:11 unknown_function name="int"
 15:23 not_callable type="int"
 16:18 not_callable type="int"
 17:11 unknown_name name="to_int"

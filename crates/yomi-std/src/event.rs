@@ -1,13 +1,13 @@
 //! The `event` package: waiting for events from outside (`spec/packages/event.md`).
 //!
-//! `event.wait` is a stop command. The host waits for an event to arrive and passes the result with `Input::Return`. It has
+//! `event::wait` is a stop command. The host waits for an event to arrive and passes the result with `Input::Return`. It has
 //! neither state nor a persistent slice. The time limit is measured by the host. Arguments that break the constraints are
 //! runtime errors before stopping, and a value returned by the host that does not fit the arguments is a runtime error from
 //! `resume` (`PackageReg::stop_validated`).
 
 use yomi_core::{CommandError, Package, PackageReg, Value, YomiType};
 
-/// The result of `event.wait` (the type `event.Outcome` in scripts).
+/// The result of `event::wait` (the type `event::Outcome` in scripts).
 #[derive(Debug, Clone, PartialEq, YomiType)]
 #[yomi(namespace = "event")]
 pub enum Outcome {
@@ -19,7 +19,7 @@ pub enum Outcome {
 
 /// The `event` package. It has no state.
 ///
-/// - `event.wait(names, timeout = None) -> event.Outcome`: waits until one of the events named in `names` arrives. If
+/// - `event::wait(names, timeout = None) -> event::Outcome`: waits until one of the events named in `names` arrives. If
 ///   `timeout` is `Some(seconds)`, the wait ends with `TimedOut` after that many seconds (measured by the host).
 pub struct Event;
 
@@ -28,12 +28,13 @@ impl Package for Event {
     const STD: bool = true;
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.ty::<Outcome>()
-            .doc("event.wait の結果（届いたイベントの名前とデータ、または期限切れ）");
+            .doc("event::wait の結果（届いたイベントの名前とデータ、または期限切れ）");
         reg.stop_validated::<(Vec<String>, Option<f64>), Outcome, _, _>(
-            "event.wait",
+            "event::wait",
             |(names, timeout)| check_args(names, *timeout),
             |(names, timeout), outcome| check_outcome(names, *timeout, outcome),
         )

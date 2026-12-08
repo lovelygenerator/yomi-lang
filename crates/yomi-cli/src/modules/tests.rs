@@ -98,7 +98,7 @@ fn entry_file_is_shown_with_given_path() {
     write(&dir.join("util.yomi"), "u");
     let entry = dir.join("main.yomi");
     let (files, i) = collect(&entry, None).unwrap();
-    assert_eq!(files[i].path, entry.display().to_string());
+    assert_eq!(files[i].path, shown(&entry));
 }
 
 #[test]
@@ -130,4 +130,19 @@ fn entry_file_is_collected_even_under_hidden_files_or_dirs() {
     let mut names: Vec<_> = files.iter().map(|f| f.module.as_str()).collect();
     names.sort();
     assert_eq!(names, vec![".work::lib", ".work::main"]);
+}
+
+#[test]
+fn found_files_are_shown_with_slashes_and_without_a_dot_in_front() {
+    let found = Path::new(".").join("schema").join("v1.yomi");
+    assert_eq!(shown_under(Path::new("."), &found), "schema/v1.yomi");
+    let found = Path::new("story").join("ch1.yomi");
+    assert_eq!(shown_under(Path::new("story"), &found), "story/ch1.yomi");
+    assert_eq!(shown_under(Path::new("story/"), &found), "story/ch1.yomi");
+}
+
+#[test]
+fn backslashes_become_slashes_only_where_they_separate_paths() {
+    assert_eq!(with_slashes(r".\schema\v1.yomi", '\\'), "./schema/v1.yomi");
+    assert_eq!(with_slashes(r"a\b.yomi", '/'), r"a\b.yomi");
 }

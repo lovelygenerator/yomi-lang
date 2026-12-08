@@ -1,0 +1,6 @@
+// @packages: counter other mirror
+use mirror
+
+label start {
+  ${mirror::peek_other()}
+}

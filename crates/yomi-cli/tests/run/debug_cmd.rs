@@ -18,7 +18,7 @@ label start {
 
 fn debug(test: &str, stdin: &str) -> Output {
     let dir = scratch(test);
-    let script = dir.join("a.yomi");
+    let script = dir.join("a.script.yomi");
     std::fs::write(&script, SCRIPT).unwrap();
     yomi(&["--lang", "en", "debug", script.to_str().unwrap()], stdin)
 }
@@ -112,7 +112,7 @@ fn unknown_commands_are_reported_and_ignored() {
 
 #[test]
 fn a_runtime_error_exits_with_one() {
-    let path = fixture("divzero.yomi");
+    let path = fixture("divzero.script.yomi");
     let o = yomi(&["--lang", "en", "debug", path.to_str().unwrap()], "c\n");
     assert_eq!(o.code, 1);
     assert!(!o.stderr.is_empty());
@@ -121,7 +121,7 @@ fn a_runtime_error_exits_with_one() {
 #[test]
 fn a_runtime_error_stops_where_it_happened_for_inspection_only() {
     let dir = scratch("debug_error");
-    let script = dir.join("a.yomi");
+    let script = dir.join("a.script.yomi");
     std::fs::write(
         &script,
         "fn share(total: int, people: int) -> int {\n    let each = total / people\n    return each\n}\n\nlabel start {\n    let n = share(120, 0)\n    n\n}\n",
@@ -148,7 +148,7 @@ fn missing_script_is_an_argument_error() {
 #[test]
 fn a_variable_read_for_the_last_time_still_shows_its_value() {
     let dir = scratch("debug_keep_vars");
-    let script = dir.join("a.yomi");
+    let script = dir.join("a.script.yomi");
     std::fs::write(
         &script,
         "fn count(xs: list<int>) -> int {\n    let n = xs.len()\n    return n\n}\n\nlabel start {\n    let v = count([1, 2])\n    end\n}\n",
@@ -177,7 +177,7 @@ label start {
 
 fn debug_thrice(test: &str, stdin: &str) -> Output {
     let dir = scratch(test);
-    let script = dir.join("a.yomi");
+    let script = dir.join("a.script.yomi");
     std::fs::write(&script, THRICE).unwrap();
     yomi(&["--lang", "en", "debug", script.to_str().unwrap()], stdin)
 }
@@ -268,7 +268,7 @@ const LISTS: &str = "label start {
 
 fn debug_lists(test: &str, stdin: &str) -> Output {
     let dir = scratch(test);
-    let script = dir.join("a.yomi");
+    let script = dir.join("a.script.yomi");
     std::fs::write(&script, LISTS).unwrap();
     yomi(&["--lang", "en", "debug", script.to_str().unwrap()], stdin)
 }
@@ -328,12 +328,15 @@ fn a_condition_that_is_not_one_comparison_is_evaluated_as_an_expression() {
 
 #[test]
 fn the_commands_are_those_in_the_spec() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/host/06-cli.md");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/host/06-cli/18-debug.md"
+    );
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
     };
     let start = text.find("## 6.18").unwrap();
-    let section = &text[start..start + text[start..].find("\n## 6.19").unwrap()];
+    let section = &text[start..];
     let table = &section[section.find("| コマンド | 略称 | 動作 |").unwrap()..];
     let mut in_spec: Vec<String> = Vec::new();
     for line in table.lines().skip(2) {

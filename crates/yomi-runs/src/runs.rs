@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::time::Duration;
 
 use yomi_core::{
     FromValue, Input, IntoValue, LoadReport, PendingStop, Program, Registry, Value, Vm, VmConfig,
@@ -8,11 +9,11 @@ use yomi_core::{
 use yomi_std::event::Outcome;
 
 use crate::{
-    Clock, Group, RunId, RunKey, RunMeta, RunState, RunsError, Step, Store, SystemClock, Timestamp,
-    Wait,
+    Clock, Group, Observer, RunCounts, RunId, RunKey, RunMeta, RunState, RunsError, Step, StepKind,
+    StepStart, Store, SystemClock, Timestamp, Wait,
 };
 
-/// What the handler does at a stop command other than `event.wait` and `flow.wait`.
+/// What the handler does at a stop command other than `event::wait` and `flow::wait`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
@@ -24,7 +25,7 @@ pub enum Reply {
     Fail(String),
 }
 
-/// The host's side of the stop commands other than `event.wait` and `flow.wait`.
+/// The host's side of the stop commands other than `event::wait` and `flow::wait`.
 pub trait Handler: Send {
     /// Called when the run `run` stops at `command` (the name in the registry) with the evaluated `args`. `id` is the
     /// stable ID of the line.
@@ -49,6 +50,9 @@ pub struct Runs<S: Store, H: Handler> {
     store: S,
     handler: H,
     clock: Box<dyn Clock>,
+    observer: Option<Box<dyn Observer>>,
+    /// Kept up to date by `write` and `remove`, so that the observer is told the counts without walking the index.
+    counts: BTreeMap<Group, RunCounts>,
     index: BTreeMap<RunId, RunMeta>,
     by_key: HashMap<RunKey, RunId>,
 }
@@ -96,6 +100,8 @@ impl<S: Store, H: Handler> Runs<S, H> {
             store,
             handler,
             clock: Box::new(SystemClock),
+            observer: None,
+            counts: count(index.values()),
             index,
             by_key,
         })
@@ -105,6 +111,19 @@ impl<S: Store, H: Handler> Runs<S, H> {
     pub fn clock(mut self, clock: impl Clock + 'static) -> Self {
         self.clock = Box::new(clock);
         self
+    }
+
+    /// Sets the observer called before and after a run is advanced and at each stop (`spec/host/12-runs.md` 12.3.3).
+    pub fn with_observer(mut self, observer: impl Observer + 'static) -> Self {
+        let mut observer = Box::new(observer);
+        observer.counts(&self.counts);
+        self.observer = Some(observer);
+        self
+    }
+
+    /// The runs of the index, counted by group and by state. Groups with no runs are left out.
+    pub fn counts(&self) -> BTreeMap<Group, RunCounts> {
+        self.counts.clone()
     }
 
     /// Makes a new run numbered in the default group, advances it to its first wait or its end, and stores it. `label`
@@ -129,7 +148,13 @@ impl<S: Store, H: Handler> Runs<S, H> {
             group: group.clone(),
             seq,
         };
-        self.advance(id, key, None, Answer::Start(label.map(str::to_string)))
+        self.observed(
+            id,
+            key,
+            StepKind::Start,
+            None,
+            Answer::Start(label.map(str::to_string)),
+        )
     }
 
     /// The default group of the store.
@@ -161,13 +186,13 @@ impl<S: Store, H: Handler> Runs<S, H> {
         let value = Outcome::Arrived(name.to_string(), data.to_string()).into_value();
         let mut steps = Vec::new();
         for id in targets {
-            steps.push(self.wake(&id, value.clone())?);
+            steps.push(self.wake(&id, StepKind::Deliver, value.clone())?);
         }
         Ok(steps)
     }
 
-    /// Resumes the runs whose time limit is now or earlier, in the order of the limits (then of the names): `event.wait`
-    /// with `TimedOut`, `flow.wait` with `()`.
+    /// Resumes the runs whose time limit is now or earlier, in the order of the limits (then of the names): `event::wait`
+    /// with `TimedOut`, `flow::wait` with `()`.
     pub fn tick(&mut self) -> Result<Vec<Step>, RunsError> {
         let now = self.clock.now();
         let mut due: Vec<(Timestamp, RunId, Value)> = self
@@ -187,7 +212,7 @@ impl<S: Store, H: Handler> Runs<S, H> {
         due.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
         let mut steps = Vec::new();
         for (_, id, value) in due {
-            steps.push(self.wake(&id, value)?);
+            steps.push(self.wake(&id, StepKind::Tick, value)?);
         }
         Ok(steps)
     }
@@ -201,7 +226,7 @@ impl<S: Store, H: Handler> Runs<S, H> {
         if !matches!(meta.state, RunState::Waiting(Wait::Host { .. })) {
             return Err(RunsError::NotWaiting(id.clone()));
         }
-        self.wake(id, value)
+        self.wake(id, StepKind::Resume, value)
     }
 
     /// Loads a quarantined run again with the current program. On success it is waiting again (not resumed).
@@ -213,7 +238,7 @@ impl<S: Store, H: Handler> Runs<S, H> {
         if !matches!(meta.state, RunState::Quarantined { .. }) {
             return Err(RunsError::NotWaiting(id.clone()));
         }
-        let key = meta.key.clone();
+        let (key, trace) = (meta.key.clone(), meta.trace.clone());
         let bytes = self.store.load(&key)?.ok_or_else(|| missing_save(&key))?;
         let cfg = self.config_with_persistent()?;
         let (state, bytes, report) =
@@ -240,7 +265,7 @@ impl<S: Store, H: Handler> Runs<S, H> {
                     ),
                 },
             };
-        self.write(id, &key, state.clone(), Some(&bytes))?;
+        self.write(id, &key, state.clone(), Some(&bytes), trace)?;
         Ok(step(id, &key, state, report))
     }
 
@@ -257,9 +282,13 @@ impl<S: Store, H: Handler> Runs<S, H> {
         else {
             return Err(RunsError::NotWaiting(id.clone()));
         };
-        let (key, state) = (meta.key.clone(), RunState::Waiting(wait.clone()));
+        let (key, state, trace) = (
+            meta.key.clone(),
+            RunState::Waiting(wait.clone()),
+            meta.trace.clone(),
+        );
         let bytes = self.store.load(&key)?.ok_or_else(|| missing_save(&key))?;
-        self.write(id, &key, state.clone(), Some(&bytes))?;
+        self.write(id, &key, state.clone(), Some(&bytes), trace)?;
         Ok(step(id, &key, state, None))
     }
 
@@ -271,8 +300,11 @@ impl<S: Store, H: Handler> Runs<S, H> {
             .ok_or_else(|| RunsError::UnknownRun(id.clone()))?;
         let key = meta.key.clone();
         self.store.remove(&key)?;
-        self.index.remove(id);
+        if let Some(old) = self.index.remove(id) {
+            add(&mut self.counts, &old, false);
+        }
         self.by_key.remove(&key);
+        self.notify_counts();
         Ok(())
     }
 
@@ -339,14 +371,46 @@ impl<S: Store, H: Handler> Runs<S, H> {
     }
 
     /// Loads a waiting run and resumes it with `value`.
-    fn wake(&mut self, id: &RunId, value: Value) -> Result<Step, RunsError> {
+    fn wake(&mut self, id: &RunId, kind: StepKind, value: Value) -> Result<Step, RunsError> {
         let meta = &self.index[id];
         let RunState::Waiting(wait) = &meta.state else {
             return Err(RunsError::NotWaiting(id.clone()));
         };
         let (key, wait) = (meta.key.clone(), wait.clone());
-        let bytes = self.store.load(&key)?.ok_or_else(|| missing_save(&key))?;
-        self.advance(id.clone(), key, Some((bytes, wait)), Answer::Return(value))
+        self.observed(id.clone(), key, kind, Some(wait), Answer::Return(value))
+    }
+
+    /// [`Self::advance`] between [`Observer::step_started`] and [`Observer::step_finished`] (or `step_aborted`).
+    fn observed(
+        &mut self,
+        id: RunId,
+        key: RunKey,
+        kind: StepKind,
+        prev: Option<Wait>,
+        answer: Answer,
+    ) -> Result<Step, RunsError> {
+        let prev_meta = self.index.get(&id);
+        let trace = prev_meta.and_then(|m| m.trace.clone());
+        if let Some(o) = self.observer.as_mut() {
+            let now = self.clock.now();
+            o.step_started(&StepStart {
+                id: &id,
+                key: &key,
+                kind,
+                trace: trace.as_deref(),
+                wait: prev.as_ref(),
+                waited: prev_meta.map(|m| Duration::from_millis(now.saturating_sub(m.saved_at))),
+            });
+        }
+        let result = self.advance(&id, &key, prev, answer, trace);
+        if let Some(o) = self.observer.as_mut() {
+            match (&result, self.index.get(&id)) {
+                (Ok(_), Some(meta)) => o.step_finished(meta),
+                (Err(e), _) => o.step_aborted(&id, e),
+                (Ok(_), None) => {}
+            }
+        }
+        result
     }
 
     fn config_with_persistent(&self) -> Result<VmConfig, RunsError> {
@@ -359,11 +423,20 @@ impl<S: Store, H: Handler> Runs<S, H> {
     /// Advances one run (section 12.3.1). `prev` is the save and the wait it is resumed from (`None` for a new run).
     fn advance(
         &mut self,
-        id: RunId,
-        key: RunKey,
-        prev: Option<(Vec<u8>, Wait)>,
+        id: &RunId,
+        key: &RunKey,
+        prev: Option<Wait>,
         answer: Answer,
+        trace: Option<String>,
     ) -> Result<Step, RunsError> {
+        let prev = match prev {
+            Some(wait) => {
+                let bytes = self.store.load(key)?.ok_or_else(|| missing_save(key))?;
+                Some((bytes, wait))
+            }
+            None => None,
+        };
+        let (id, key) = (id.clone(), key.clone());
         let mut cfg = self.config_with_persistent()?;
         let (mut vm, report, mut input) = match (&prev, answer) {
             (None, Answer::Start(label)) => {
@@ -381,7 +454,8 @@ impl<S: Store, H: Handler> Runs<S, H> {
                         let state = RunState::Quarantined {
                             reason: e.to_string(),
                         };
-                        self.write(&id, &key, state.clone(), Some(bytes))?;
+                        let trace = self.observed_trace(&id, trace);
+                        self.write(&id, &key, state.clone(), Some(bytes), trace)?;
                         return Ok(step(&id, &key, state, None));
                     }
                 }
@@ -394,22 +468,21 @@ impl<S: Store, H: Handler> Runs<S, H> {
             wait: prev_wait.clone(),
         };
         let (state, save) = loop {
-            if let Some(v) = input.take()
-                && let Err(e) = vm.resume(Input::Return(v))
-            {
-                break (fail(e.to_string()), None);
+            let result = match input.take() {
+                Some(v) => vm.resume(Input::Return(v)).and_then(|()| vm.run()),
+                None => vm.run(),
+            };
+            if let Some(o) = self.observer.as_mut() {
+                o.on_yield(&id, &vm, &result);
             }
-            let y = match vm.run() {
+            let y = match result {
                 Ok(y) => y,
                 Err(e) => break (fail(e.to_string()), None),
             };
-            let Yield::Stop {
-                command,
-                args,
-                id: line_id,
-            } = &y
-            else {
-                break (RunState::Ended, None);
+            let (command, args, line_id) = match &y {
+                Yield::Stop { command, args, id } => (command, args, id),
+                // `End`, or `Returned` from a label the host started with `start_label` (its value is not kept)
+                _ => break (RunState::Ended, None),
             };
             if let Some(wait) = self.wait_of(&y) {
                 match vm.save() {
@@ -433,19 +506,20 @@ impl<S: Store, H: Handler> Runs<S, H> {
             RunState::Failed { .. } => prev.as_ref().map(|(b, _)| b.clone()),
             _ => save,
         };
-        self.write(&id, &key, state.clone(), save.as_deref())?;
+        let trace = self.observed_trace(&id, trace);
+        self.write(&id, &key, state.clone(), save.as_deref(), trace)?;
         self.store.save_persistent(&vm.save_persistent())?;
         Ok(step(&id, &key, state, report))
     }
 
-    /// The wait `Runs` handles itself at a stop (`event.wait`, `flow.wait`), with its deadline from now.
+    /// The wait `Runs` handles itself at a stop (`event::wait`, `flow::wait`), with its deadline from now.
     fn wait_of(&self, y: &Yield) -> Option<Wait> {
         let Yield::Stop { command, args, .. } = y else {
             return None;
         };
         let now = self.clock.now();
         match self.registry.command(*command).name.as_str() {
-            "event.wait" => {
+            "event::wait" => {
                 let names = Vec::<String>::from_value(args.first()?)?;
                 let timeout = Option::<f64>::from_value(args.get(1)?)?;
                 Some(Wait::Event {
@@ -453,7 +527,7 @@ impl<S: Store, H: Handler> Runs<S, H> {
                     deadline: timeout.map(|t| deadline(now, t)),
                 })
             }
-            "flow.wait" => Some(Wait::Timer {
+            "flow::wait" => Some(Wait::Timer {
                 deadline: deadline(now, f64::from_value(args.first()?)?),
             }),
             _ => None,
@@ -472,18 +546,57 @@ impl<S: Store, H: Handler> Runs<S, H> {
         })
     }
 
+    /// The context the observer gives for the index entry of `id` (`trace` if it gives none).
+    fn observed_trace(&mut self, id: &RunId, trace: Option<String>) -> Option<String> {
+        self.observer.as_mut().and_then(|o| o.trace(id)).or(trace)
+    }
+
     fn write(
         &mut self,
         id: &RunId,
         key: &RunKey,
         state: RunState,
         save: Option<&[u8]>,
+        trace: Option<String>,
     ) -> Result<(), RunsError> {
-        let meta = RunMeta::new(id.clone(), key.clone(), state, self.clock.now());
+        let meta = RunMeta::new(id.clone(), key.clone(), state, self.clock.now()).with_trace(trace);
         self.store.save(&meta, save)?;
         self.by_key.insert(key.clone(), id.clone());
-        self.index.insert(id.clone(), meta);
+        add(&mut self.counts, &meta, true);
+        if let Some(old) = self.index.insert(id.clone(), meta) {
+            add(&mut self.counts, &old, false);
+        }
+        self.notify_counts();
         Ok(())
+    }
+
+    fn notify_counts(&mut self) {
+        if let Some(o) = self.observer.as_mut() {
+            o.counts(&self.counts);
+        }
+    }
+}
+
+fn count<'a>(metas: impl Iterator<Item = &'a RunMeta>) -> BTreeMap<Group, RunCounts> {
+    let mut counts = BTreeMap::new();
+    for m in metas {
+        add(&mut counts, m, true);
+    }
+    counts
+}
+
+/// Adds the run to the counts, or takes it away.
+fn add(counts: &mut BTreeMap<Group, RunCounts>, meta: &RunMeta, plus: bool) {
+    let c = counts.entry(meta.key.group.clone()).or_default();
+    let n = match meta.state {
+        RunState::Waiting(_) => &mut c.waiting,
+        RunState::Ended => &mut c.ended,
+        RunState::Failed { .. } => &mut c.failed,
+        RunState::Quarantined { .. } => &mut c.quarantined,
+    };
+    *n = if plus { *n + 1 } else { n.saturating_sub(1) };
+    if c.is_empty() {
+        counts.remove(&meta.key.group);
     }
 }
 

@@ -27,6 +27,18 @@ pub(crate) fn unexpected<T>(found: &str, pos: Pos) -> PResult<T> {
     )
 }
 
+/// A name inside a module, package or type reached with `.` (`written`); the suggestion writes the same with `::`.
+pub(crate) fn legacy_dot<T>(written: &str, pos: Pos) -> PResult<T> {
+    err(
+        DiagCode::LegacyPathDot,
+        vec![
+            ("written", DiagArg::Str(written.to_string())),
+            ("suggestion", DiagArg::Str(written.replace('.', "::"))),
+        ],
+        pos,
+    )
+}
+
 /// The line ended where more was expected.
 pub(crate) fn unexpected_eol<T>(pos: Pos) -> PResult<T> {
     err(DiagCode::UnexpectedEol, vec![], pos)

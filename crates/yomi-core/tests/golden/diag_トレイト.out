@@ -7,15 +7,15 @@
 44:14 invalid_impl_target type="Item"
 46:6 unknown_type name="Unknown"
 48:6 unused_type_param name="T"
-57:12 unknown_method name="name" type="T"
-61:7 ambiguous_method name="name" candidates=["Describe.name", "Named.name"]
+57:14 unknown_method name="name" type="T"
+61:9 ambiguous_method name="name" candidates=["Describe::name", "Named::name"]
 62:7 constraint_not_met name="T" type="float" constraint="Describe"
 74:13 invalid_dyn trait="Same"
 77:13 invalid_dyn trait="Eq"
-81:27 type_mismatch expected="dyn main.Describe" found="float"
+81:27 type_mismatch expected="dyn main::Describe" found="float"
 84:9 dyn_pattern_type type="float"
 85:9 dyn_pattern_type type="Box"
 警告 85:9 unreachable_pattern
 89:9 dyn_pattern_type type="int"
 92:13 non_exhaustive_match missing=["_"]
-95:10 invalid_operation op="==" type="dyn main.Describe"
+95:10 invalid_operation op="==" type="dyn main::Describe"

@@ -1,3 +1,3 @@
-停止 ui.say("150 3.0 Point { x: 0.0, y: 0.5 } [a, b]")
-停止 ui.say("HP は 100 Mode.Hard(51) true 100 -14 -7")
+停止 ui::say("150 3.0 Point { x: 0.0, y: 0.5 } [a, b]")
+停止 ui::say("HP は 100 Mode::Hard(51) true 100 -14 -7")
 終了

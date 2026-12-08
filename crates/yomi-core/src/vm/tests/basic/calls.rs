@@ -1,8 +1,7 @@
 //! call, return and modules
 
 use super::*;
-
-use crate::compile::compile_modules;
+use crate::compile::compile_script_modules;
 
 pub(super) fn compile_ok(src: &str) -> Program {
     util::compile_ok(src, &registry())
@@ -12,7 +11,7 @@ pub(super) fn compile_ok(src: &str) -> Program {
 pub(super) fn next_text(vm: &mut Vm<'_>) -> Option<String> {
     match vm.run().unwrap() {
         Yield::Stop { args, .. } => Some(args[0].to_text()),
-        Yield::End => None,
+        Yield::End | Yield::Returned(_) => None,
     }
 }
 
@@ -278,7 +277,7 @@ fn return_values_can_be_used_in_caller_variables_and_arguments() {
 #[test]
 fn can_start_with_module_given() {
     let reg = registry();
-    let prog = compile_modules(
+    let prog = compile_script_modules(
         &[
             ("main", "label start {\n  main\n}\n"),
             (
@@ -294,11 +293,11 @@ fn can_start_with_module_given() {
         let t = next_text(&mut vm);
         (t, vm.module_name().to_string())
     };
-    assert_eq!(run("main.start"), (Some("main".into()), "main".into()));
-    assert_eq!(run("lib.start"), (Some("lib".into()), "lib".into()));
-    assert_eq!(run("lib.other"), (Some("lib other".into()), "lib".into()));
+    assert_eq!(run("main::start"), (Some("main".into()), "main".into()));
+    assert_eq!(run("lib::start"), (Some("lib".into()), "lib".into()));
+    assert_eq!(run("lib::other"), (Some("lib other".into()), "lib".into()));
     // With multiple modules, names without a module are not allowed
-    for bad in ["start", "nothing.start", "lib.nothing", "lib."] {
+    for bad in ["start", "nothing::start", "lib::nothing", "lib."] {
         let e = Vm::new(&prog, &reg, VmConfig::default().start(bad)).unwrap_err();
         assert_eq!(
             e.kind,
@@ -309,7 +308,7 @@ fn can_start_with_module_given() {
     // With one module, just the label name is fine
     let single = compile_ok("label start {\n  あ\n}\nlabel x {\n}\n");
     assert!(Vm::new(&single, &reg, VmConfig::default().start("x")).is_ok());
-    assert!(Vm::new(&single, &reg, VmConfig::default().start("main.x")).is_ok());
+    assert!(Vm::new(&single, &reg, VmConfig::default().start("main::x")).is_ok());
 }
 
 #[test]
@@ -318,12 +317,12 @@ fn cross_module_variables_are_saved_with_module_names() {
     let sources = [
         (
             "main",
-            "import lib\nsave var n: int = 1\nlabel start {\n  lib.n += 5\n  ${n} ${lib.n} #p\n}\n",
+            "use lib\nsave var n: int = 1\nlabel start {\n  lib::n += 5\n  ${n} ${lib::n} #p\n}\n",
         ),
         ("lib", "save var n: int = 10\nlabel x {\n}\n"),
     ];
-    let prog = compile_modules(&sources, &reg).unwrap();
-    let mut vm = Vm::new(&prog, &reg, VmConfig::default().start("main.start")).unwrap();
+    let prog = compile_script_modules(&sources, &reg).unwrap();
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default().start("main::start")).unwrap();
     assert_eq!(next_text(&mut vm).as_deref(), Some("1 15"));
     let vars: Vec<_> = vm
         .variables()
@@ -342,7 +341,7 @@ fn cross_module_variables_are_saved_with_module_names() {
     assert_eq!(vm2.variables(), vm.variables());
     assert!(report.added_vars.is_empty());
     // A save with more variables in lib is reported with names
-    let more = compile_modules(
+    let more = compile_script_modules(
         &[
             sources[0],
             (
@@ -354,7 +353,7 @@ fn cross_module_variables_are_saved_with_module_names() {
     )
     .unwrap();
     let (vm3, report) = Vm::load(&more, &reg, VmConfig::default(), &bytes).unwrap();
-    assert_eq!(report.added_vars, vec!["lib.m"]);
+    assert_eq!(report.added_vars, vec!["lib::m"]);
     assert_eq!(report.resolved_by, ResolvedBy::Id);
     assert_eq!(vm3.variables()[2].value, Value::Int(3));
 }
@@ -362,28 +361,28 @@ fn cross_module_variables_are_saved_with_module_names() {
 #[test]
 fn save_with_missing_saved_module_is_module_mismatch_error() {
     let reg = registry();
-    let a = compile("label start {\n  あ #p\n}\n", "a", &reg).unwrap();
+    let a = compile_script("label start {\n  あ #p\n}\n", "a", &reg).unwrap();
     let mut vm = Vm::new(&a, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let bytes = vm.save().unwrap();
-    let b = compile("label start {\n  あ #p\n}\n", "b", &reg).unwrap();
+    let b = compile_script("label start {\n  あ #p\n}\n", "b", &reg).unwrap();
     let e = Vm::load(&b, &reg, VmConfig::default(), &bytes).unwrap_err();
     assert_eq!(e.kind, LoadErrorKind::ModuleMismatch("a".to_string()));
     // If the module exists but the label does not, a label error
-    let c = compile("label other {\n  あ #p\n}\n", "a", &reg).unwrap();
+    let c = compile_script("label other {\n  あ #p\n}\n", "a", &reg).unwrap();
     let e = Vm::load(&c, &reg, VmConfig::default(), &bytes).unwrap_err();
     assert_eq!(e.kind, LoadErrorKind::LabelNotFound("start".to_string()));
 }
 
 #[test]
-fn saves_of_versions_1_to_14_cannot_be_read() {
+fn saves_of_versions_1_to_18_cannot_be_read() {
     let reg = registry();
     let prog = compile_ok("label start {\n  あ\n}\n");
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let mut bytes = vm.save().unwrap();
-    assert_eq!(&bytes[4..8], &15u32.to_le_bytes());
-    for old in 1u32..=14 {
+    assert_eq!(&bytes[4..8], &19u32.to_le_bytes());
+    for old in 1u32..=18 {
         bytes[4..8].copy_from_slice(&old.to_le_bytes());
         let n = bytes.len() - 4;
         let crc = crate::vm::save::crc32(&bytes[..n]);

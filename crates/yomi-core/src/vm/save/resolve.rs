@@ -4,10 +4,10 @@
 use super::prints::{StopPrint, match_stops};
 use super::*;
 
-/// A name in the form `module.label.variable`.
+/// A name in the form `module::label::variable`.
 pub(super) fn local_path(program: &Program, code: &LabelCode, name: &str) -> String {
     format!(
-        "{}.{}.{name}",
+        "{}::{}::{name}",
         program.modules[code.module as usize], code.name
     )
 }
@@ -34,9 +34,9 @@ pub(super) fn local_type_changes(
         .collect()
 }
 
-/// A name in the form `module.variable`.
+/// A name in the form `module::variable`.
 pub(super) fn global_name(program: &Program, module: u32, name: &str) -> String {
-    format!("{}.{name}", program.modules[module as usize])
+    crate::base::ident::join(&program.modules[module as usize], name)
 }
 
 /// Turns local variables into the form to save (slot number, name, value). Variables of function types are not used at
@@ -109,28 +109,44 @@ pub(super) fn restore_frames(
     program: &Program,
     saved: &[FrameBody],
     top: usize,
+    in_block: &[bool],
     compat: &Compat<'_>,
 ) -> Option<(Vec<Frame>, ResolvedBy)> {
     let mut frames = Vec::with_capacity(saved.len());
     // The label called by the call line of each frame
     let mut targets = Vec::with_capacity(saved.len());
     let mut by = ResolvedBy::Id;
-    for fb in saved {
+    for (i, fb) in saved.iter().enumerate() {
         let p = &fb.position;
         let label = find_label(program, &p.module, &p.label)?;
         let code = &program.labels[label];
-        let locals = restore_locals(program, code, &fb.locals, compat)?;
+        // An entry running a block has no locals of its own (they are its owner's)
+        let locals = if in_block[i] {
+            Vec::new()
+        } else {
+            restore_locals(program, code, &fb.locals, compat)?
+        };
         let (site, how) = resolve_call(code, p, &fb.calls)?;
         by = weakest(by, how);
         frames.push(Frame {
             label,
             ret_pc: code.calls[site].pc as usize + 1,
             locals,
+            in_block: in_block[i],
         });
-        targets.push(code.calls[site].target as usize);
+        targets.push(code.calls[site].target);
     }
+    let label_of = |i: usize| frames.get(i).map_or(top, |f: &Frame| f.label);
     for (i, &target) in targets.iter().enumerate() {
-        let above = frames.get(i + 1).map_or(top, |f| f.label);
+        let above = label_of(i + 1);
+        // A `yield` line: above it runs the block of the call in the frame below (the same label)
+        if target == crate::program::YIELD_SITE {
+            if i == 0 || !in_block[i + 1] || above != label_of(i - 1) {
+                return None;
+            }
+            continue;
+        }
+        let target = target as usize;
         let above_code = &program.labels[above];
         let consistent = if above_code.callable() {
             // A label that can only be entered with `call` is exactly the label that its call line called

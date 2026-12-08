@@ -17,6 +17,6 @@ label start {
   let n = to_int
   let o = to_int(
   let p = to_int(1.5
-  let q = math.floor(1.5)
+  let q = math::pi()
   let r = to_int(to_int(fval) + 1)
 }

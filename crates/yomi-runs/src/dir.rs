@@ -202,6 +202,8 @@ struct Entry {
     reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trace: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -267,6 +269,7 @@ impl Entry {
             wait,
             reason,
             error,
+            trace: m.trace.clone(),
         }
     }
 
@@ -297,6 +300,7 @@ impl Entry {
             },
             state,
             self.saved_at,
-        ))
+        )
+        .with_trace(self.trace))
     }
 }

@@ -40,10 +40,11 @@ impl Package for Counter {
     const NAME: &'static str = "counter";
     type State = CounterState;
     type Persistent = CounterPersistent;
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.effect(
-            "counter.inc",
+            "counter::inc",
             |ctx: &mut Ctx<Counter>, by: i64| -> Result<(), CommandError> {
                 let next = ctx
                     .state()
@@ -56,20 +57,20 @@ impl Package for Counter {
                 Ok(())
             },
         );
-        reg.effect("counter.note", |ctx: &mut Ctx<Counter>, text: String| {
+        reg.effect("counter::note", |ctx: &mut Ctx<Counter>, text: String| {
             ctx.state_mut().log.push(text);
         });
-        reg.effect("counter.add_total", |ctx: &mut Ctx<Counter>, by: i64| {
+        reg.effect("counter::add_total", |ctx: &mut Ctx<Counter>, by: i64| {
             ctx.persistent_mut().total += by;
         });
         // Draw a random number, write it to the state, and also return the value (`@` statements discard the value)
-        reg.effect("counter.roll", |ctx: &mut Ctx<Counter>, max: i64| -> i64 {
+        reg.effect("counter::roll", |ctx: &mut Ctx<Counter>, max: i64| -> i64 {
             let v = ctx.rng().range_inclusive(1, max);
             ctx.state_mut().n = v;
             v
         });
         reg.effect(
-            "counter.fail",
+            "counter::fail",
             |_ctx: &mut Ctx<Counter>, message: String| -> Result<(), CommandError> {
                 Err(CommandError::with_code(
                     "counter.failed",
@@ -77,16 +78,18 @@ impl Package for Counter {
                 ))
             },
         );
-        reg.query("counter.get", |ctx: &Ctx<Counter>| -> i64 { ctx.state().n });
-        reg.query("counter.total", |ctx: &Ctx<Counter>| -> i64 {
+        reg.query("counter::get", |ctx: &Ctx<Counter>| -> i64 {
+            ctx.state().n
+        });
+        reg.query("counter::total", |ctx: &Ctx<Counter>| -> i64 {
             ctx.persistent().total
         });
         reg.query(
-            "counter.describe",
+            "counter::describe",
             |ctx: &Ctx<Counter>, prefix: String| -> String { format!("{prefix}{}", ctx.state().n) },
         );
         reg.query(
-            "counter.divide",
+            "counter::divide",
             |_ctx: &Ctx<Counter>, a: f64, b: f64| -> Result<f64, CommandError> {
                 if b == 0.0 {
                     return Err(CommandError::division_by_zero());
@@ -96,7 +99,7 @@ impl Package for Counter {
         );
         // 6 arguments
         reg.query(
-            "counter.six",
+            "counter::six",
             |_ctx: &Ctx<Counter>,
              a: String,
              b: i64,
@@ -106,7 +109,7 @@ impl Package for Counter {
              f: i64|
              -> String { format!("{a}{b}{c}{d}{e}{f}") },
         );
-        reg.stop_checked::<(i64,), (), _>("counter.wait", |(n,)| {
+        reg.stop_checked::<(i64,), (), _>("counter::wait", |(n,)| {
             if n < 0 {
                 Err(CommandError::with_code(
                     "counter.negative_wait",
@@ -116,11 +119,11 @@ impl Package for Counter {
                 Ok(())
             }
         });
-        reg.var::<i64>("counter.step", Kind::Save, 1);
-        reg.var::<i64>("counter.best", Kind::Persistent, 0);
-        reg.var::<bool>("counter.locked", Kind::Save, false)
+        reg.var::<i64>("counter::step", Kind::Save, 1);
+        reg.var::<i64>("counter::best", Kind::Persistent, 0);
+        reg.var::<bool>("counter::locked", Kind::Save, false)
             .read_only();
-        reg.var::<String>("counter.title", Kind::Save, "無題".to_string());
+        reg.var::<String>("counter::title", Kind::Save, "無題".to_string());
     }
 }
 
@@ -136,16 +139,19 @@ impl Package for Other {
     const NAME: &'static str = "other";
     type State = OtherState;
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.effect("other.set", |ctx: &mut Ctx<Other>, v: i64| {
+        reg.effect("other::set", |ctx: &mut Ctx<Other>, v: i64| {
             ctx.state_mut().value = v;
         });
-        reg.query("other.get", |ctx: &Ctx<Other>| -> i64 { ctx.state().value });
+        reg.query("other::get", |ctx: &Ctx<Other>| -> i64 {
+            ctx.state().value
+        });
     }
 }
 
-/// A package with the standard package mark (`Package::STD`) (imported with `import std::probe`).
+/// A package with the standard package mark (`Package::STD`) (imported with `use std::probe`).
 pub struct Probe;
 
 impl Package for Probe {
@@ -153,9 +159,10 @@ impl Package for Probe {
     const STD: bool = true;
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.query("probe.get", |_ctx: &Ctx<Probe>| -> i64 { 7 });
+        reg.query("probe::get", |_ctx: &Ctx<Probe>| -> i64 { 7 });
     }
 }
 
@@ -172,10 +179,11 @@ impl Package for Mirror {
     const DEPENDS: &'static [&'static str] = &["counter"];
     type State = MirrorState;
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.effect(
-            "mirror.copy",
+            "mirror::copy",
             |ctx: &mut Ctx<Mirror>| -> Result<(), CommandError> {
                 let n = ctx.dep::<Counter>()?.n;
                 ctx.state_mut().copied = n;
@@ -183,7 +191,7 @@ impl Package for Mirror {
             },
         );
         reg.query(
-            "mirror.double",
+            "mirror::double",
             |ctx: &Ctx<Mirror>| -> Result<i64, CommandError> {
                 ctx.dep::<Counter>()?
                     .n
@@ -191,12 +199,12 @@ impl Package for Mirror {
                     .ok_or_else(CommandError::integer_overflow)
             },
         );
-        reg.query("mirror.copied", |ctx: &Ctx<Mirror>| -> i64 {
+        reg.query("mirror::copied", |ctx: &Ctx<Mirror>| -> i64 {
             ctx.state().copied
         });
         // `Other` is not declared in DEPENDS, so it is a runtime error
         reg.query(
-            "mirror.peek_other",
+            "mirror::peek_other",
             |ctx: &Ctx<Mirror>| -> Result<i64, CommandError> { Ok(ctx.dep::<Other>()?.value) },
         );
     }
@@ -219,12 +227,13 @@ impl Package for VerV1 {
     const NAME: &'static str = "ver";
     type State = VerStateV1;
     type Persistent = VerPersistentV1;
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.effect("ver.bump", |ctx: &mut Ctx<VerV1>| {
+        reg.effect("ver::bump", |ctx: &mut Ctx<VerV1>| {
             ctx.state_mut().count += 1;
         });
-        reg.effect("ver.visit", |ctx: &mut Ctx<VerV1>| {
+        reg.effect("ver::visit", |ctx: &mut Ctx<VerV1>| {
             ctx.persistent_mut().visits += 1;
         });
     }
@@ -251,15 +260,16 @@ impl Package for VerV2 {
     const PERSISTENT_VERSION: u32 = 2;
     type State = VerStateV2;
     type Persistent = VerPersistentV2;
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.effect("ver.bump", |ctx: &mut Ctx<VerV2>| {
+        reg.effect("ver::bump", |ctx: &mut Ctx<VerV2>| {
             ctx.state_mut().count += 1;
         });
-        reg.effect("ver.visit", |ctx: &mut Ctx<VerV2>| {
+        reg.effect("ver::visit", |ctx: &mut Ctx<VerV2>| {
             ctx.persistent_mut().visits += 1;
         });
-        reg.query("ver.tag", |ctx: &Ctx<VerV2>| -> String {
+        reg.query("ver::tag", |ctx: &Ctx<VerV2>| -> String {
             ctx.state().label.clone()
         });
     }
@@ -291,37 +301,33 @@ impl Package for VerV2 {
     }
 }
 
-/// The state slice of `Cued` (has cues `cues`).
+/// The state slice of `Cued`.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CuedState {
-    /// Cues (emptied by `clear_cues`).
-    pub cues: Vec<String>,
-    /// The number of times cues were added (the persistent part that is not emptied).
+    /// The number of times cues were added (the part that is not emptied).
     pub count: i64,
 }
 
-/// A test package that holds cues (one-time events) in its state.
+/// A test package that has cues (one-time events).
 pub struct Cued;
 
 impl Package for Cued {
     const NAME: &'static str = "cued";
     type State = CuedState;
     type Persistent = ();
-
-    fn clear_cues(state: &mut CuedState) {
-        state.cues.clear();
-    }
+    type Cues = Vec<String>;
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.effect("cued.cue", |ctx: &mut Ctx<Cued>, name: String| {
-            let s = ctx.state_mut();
-            s.cues.push(name);
-            s.count += 1;
+        reg.effect("cued::cue", |ctx: &mut Ctx<Cued>, name: String| {
+            ctx.cues_mut().push(name);
+            ctx.state_mut().count += 1;
         });
-        reg.query("cued.count", |ctx: &Ctx<Cued>| -> i64 { ctx.state().count });
+        reg.query("cued::count", |ctx: &Ctx<Cued>| -> i64 {
+            ctx.state().count
+        });
         // A stop command with return value checks: accepts only integers up to `max`
         reg.stop_validated::<(i64,), i64, _, _>(
-            "cued.ask",
+            "cued::ask",
             |(max,)| {
                 if *max < 0 {
                     Err(CommandError::with_code(
@@ -349,17 +355,17 @@ impl Package for Cued {
 /// The standard stop commands and sugar bindings (the same as `golden.rs`).
 pub fn host_registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.stop::<(Option<Identity>, String), ()>("ui.say_as")
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.stop::<(Option<Identity>, String), ()>("ui::say_as")
         .unwrap();
-    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")
+    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
         .unwrap();
-    r.stop::<(String, i64), ()>("game.give").unwrap();
-    r.stop::<(i64,), i64>("game.roll").unwrap();
-    r.stop::<(), ()>("game.pause").unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
-    r.bind(Sugar::Quote, "ui.say_as").unwrap();
-    r.bind(Sugar::Choice, "ui.choose").unwrap();
+    r.stop::<(String, i64), ()>("game::give").unwrap();
+    r.stop::<(i64,), i64>("game::roll").unwrap();
+    r.stop::<(), ()>("game::pause").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
+    r.bind(Sugar::Quote, "ui::say_as").unwrap();
+    r.bind(Sugar::Choice, "ui::choose").unwrap();
     r
 }
 

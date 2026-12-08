@@ -1,0 +1,28 @@
+// 負荷用: 当たり判定の総当たり。整数の list を添字で読む（200 体の組を 20 回）。
+fn hits(xs: list<int>, ys: list<int>) -> int {
+    let n = 0
+    let len = xs.len()
+    for i in range(0, len) {
+        for j in range(i + 1, len) {
+            let dx = xs[i] - xs[j]
+            let dy = ys[i] - ys[j]
+            if dx * dx + dy * dy < 40000 {
+                n += 1
+            }
+        }
+    }
+    return n
+}
+label start {
+    let xs: list<int> = []
+    let ys: list<int> = []
+    for i in range(0, 200) {
+        xs.push(i * 7919 % 3200)
+        ys.push(i * 104729 % 2400)
+    }
+    let t = 0
+    for _ in range(0, 20) {
+        t += hits(xs, ys)
+    }
+    当たり: ${t}
+}

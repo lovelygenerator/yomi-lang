@@ -228,28 +228,29 @@ impl Package for Json {
     const STD: bool = true;
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.query("json.valid", |_: &Ctx<Json>, s: String| {
+        reg.query("json::valid", |_: &Ctx<Json>, s: String| {
             parse_doc(&s).is_some()
         })
         .charge_by_size()
         .doc("文字列が、ちょうど 1 つの正しい JSON の値か")
         .param_names(&["s"]);
-        reg.query("json.has", |_: &Ctx<Json>, s: String, path: String| {
+        reg.query("json::has", |_: &Ctx<Json>, s: String, path: String| {
             at(&s, &path).is_some()
         })
         .charge_by_size()
         .doc("パスに値があるか（null も値）")
         .param_names(&["s", "path"]);
-        reg.query("json.kind", |_: &Ctx<Json>, s: String, path: String| {
+        reg.query("json::kind", |_: &Ctx<Json>, s: String, path: String| {
             at(&s, &path).map(|v| kind(&v).to_string())
         })
         .charge_by_size()
         .doc("値の種類（null・bool・number・string・array・object）")
         .param_names(&["s", "path"]);
         reg.query(
-            "json.get_str",
+            "json::get_str",
             |_: &Ctx<Json>, s: String, path: String| match at(&s, &path)? {
                 Value::String(x) => Some(x),
                 _ => None,
@@ -258,14 +259,14 @@ impl Package for Json {
         .charge_by_size()
         .doc("文字列の値を取り出す")
         .param_names(&["s", "path"]);
-        reg.query("json.get_int", |_: &Ctx<Json>, s: String, path: String| {
+        reg.query("json::get_int", |_: &Ctx<Json>, s: String, path: String| {
             at(&s, &path)?.as_i64()
         })
         .charge_by_size()
         .doc("整数の値を取り出す（小数点・指数のある書き方と範囲の外は None）")
         .param_names(&["s", "path"]);
         reg.query(
-            "json.get_float",
+            "json::get_float",
             |_: &Ctx<Json>, s: String, path: String| {
                 at(&s, &path)?.as_f64().filter(|x| x.is_finite())
             },
@@ -273,20 +274,21 @@ impl Package for Json {
         .charge_by_size()
         .doc("数の値を取り出す（整数も含む）")
         .param_names(&["s", "path"]);
-        reg.query("json.get_bool", |_: &Ctx<Json>, s: String, path: String| {
-            at(&s, &path)?.as_bool()
-        })
+        reg.query(
+            "json::get_bool",
+            |_: &Ctx<Json>, s: String, path: String| at(&s, &path)?.as_bool(),
+        )
         .charge_by_size()
         .doc("真偽の値を取り出す")
         .param_names(&["s", "path"]);
-        reg.query("json.get_raw", |_: &Ctx<Json>, s: String, path: String| {
+        reg.query("json::get_raw", |_: &Ctx<Json>, s: String, path: String| {
             dump(at(&s, &path)?)
         })
         .charge_by_size()
         .doc("値を、コンパクトな JSON の文字列として取り出す")
         .param_names(&["s", "path"]);
         reg.query(
-            "json.len",
+            "json::len",
             |_: &Ctx<Json>, s: String, path: String| match at(&s, &path)? {
                 Value::Array(a) => i64::try_from(a.len()).ok(),
                 Value::Object(o) => i64::try_from(o.len()).ok(),
@@ -297,7 +299,7 @@ impl Package for Json {
         .doc("配列の要素数、またはオブジェクトのキーの数")
         .param_names(&["s", "path"]);
         reg.query(
-            "json.keys",
+            "json::keys",
             |_: &Ctx<Json>, s: String, path: String| match at(&s, &path)? {
                 Value::Object(o) => Some(keys(&o)),
                 _ => None,
@@ -306,20 +308,20 @@ impl Package for Json {
         .charge_by_size()
         .doc("オブジェクトのキー（コードポイント順）")
         .param_names(&["s", "path"]);
-        reg.query("json.quote", |_: &Ctx<Json>, s: String| {
+        reg.query("json::quote", |_: &Ctx<Json>, s: String| {
             Value::String(s).to_string()
         })
         .charge_by_size()
         .doc("文字列を JSON の文字列のリテラルにする")
         .param_names(&["s"]);
         reg.query(
-            "json.set",
+            "json::set",
             |_: &Ctx<Json>, s: String, path: String, value: String| set(&s, &path, &value),
         )
         .charge_by_size()
         .doc("パスの値を、JSON の文字列 value で置き換えた文書を返す")
         .param_names(&["s", "path", "value"]);
-        reg.query("json.remove", |_: &Ctx<Json>, s: String, path: String| {
+        reg.query("json::remove", |_: &Ctx<Json>, s: String, path: String| {
             remove(&s, &path)
         })
         .charge_by_size()

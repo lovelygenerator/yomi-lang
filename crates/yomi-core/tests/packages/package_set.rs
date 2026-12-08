@@ -22,10 +22,10 @@ fn package_set_registers_dependencies_first_even_if_written_later() {
     let names: Vec<String> = reg.packages().map(|p| p.name).collect();
     // Packages unrelated by dependencies keep the given order (mirror goes after counter)
     assert_eq!(names, ["other", "counter", "mirror"]);
-    assert_eq!(reg.command_kind("mirror.copy"), Some(CommandKind::Effect));
+    assert_eq!(reg.command_kind("mirror::copy"), Some(CommandKind::Effect));
     // Even after reordering, they can be used from scripts
     let prog = compile_ok(
-        "import counter\nimport mirror\nlabel start {\n  @counter.inc(4)\n  @mirror.copy()\n  ${mirror.double()}\n}\n",
+        "use counter\nuse mirror\nlabel start {\n  @counter::inc(4)\n  @mirror::copy()\n  ${mirror::double()}\n}\n",
         &reg,
     );
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -59,7 +59,7 @@ fn package_set_keeps_registry_when_dependency_is_missing() {
         })
     );
     assert_eq!(shape(&reg), before);
-    assert_eq!(reg.command_kind("cued.cue"), None);
+    assert_eq!(reg.command_kind("cued::cue"), None);
     // Even after a failure, the same name can be registered
     reg.package_set(&packages![Cued, Counter, Mirror]).unwrap();
 }
@@ -77,7 +77,7 @@ fn package_set_rejects_dependency_cycles_including_self_and_keeps_registry() {
         Err(RegistryError::DependencyCycle("selfdep".to_string()))
     );
     assert_eq!(shape(&reg), before);
-    assert_eq!(reg.command_kind("cued.cue"), None);
+    assert_eq!(reg.command_kind("cued::cue"), None);
 }
 
 #[test]
@@ -88,10 +88,10 @@ fn package_set_keeps_registry_when_a_package_fails_midway() {
     // The second, `Stray`, fails with `InvalidName`. The first, `Counter`, does not remain either
     assert_eq!(
         reg.package_set(&packages![Counter, Stray]),
-        Err(RegistryError::InvalidName("elsewhere.bad".to_string()))
+        Err(RegistryError::InvalidName("elsewhere::bad".to_string()))
     );
     assert_eq!(shape(&reg), before);
-    assert_eq!(reg.command_kind("counter.inc"), None);
+    assert_eq!(reg.command_kind("counter::inc"), None);
 }
 
 #[test]

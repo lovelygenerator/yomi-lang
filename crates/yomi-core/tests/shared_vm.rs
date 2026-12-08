@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use yomi_core::{
-    Input, Program, Registry, Repl, ResolvedBy, Sugar, Ty, Value, Vm, VmConfig, Yield, compile,
+    Input, Program, Registry, Repl, ResolvedBy, Sugar, Ty, Value, Vm, VmConfig, Yield,
 };
 
 fn registry() -> Arc<Registry> {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
     Arc::new(r)
 }
 
@@ -26,7 +26,7 @@ fn text(y: &Yield) -> Value {
 }
 
 fn program(source: &str, reg: &Registry) -> Arc<Program> {
-    Arc::new(compile(source, "main", reg).unwrap())
+    Arc::new(compile_script(source, "main", reg).unwrap())
 }
 
 /// Built in a function, so nothing it returns borrows from its frame.
@@ -120,4 +120,26 @@ fn a_repl_attaches_to_a_shared_vm() {
     let repl = Repl::attach(&vm).unwrap();
     assert_eq!(repl.type_of("n").unwrap(), Ty::Int);
     assert_eq!(vm.evaluate(0, "n + 1").unwrap().value, Value::Int(2));
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

@@ -79,7 +79,7 @@ fn can_save_after_calling_fn_from_label_mid_call() {
 
 #[test]
 fn result_values_survive_save_and_load() {
-    let src = "enum E { Lost, Bad(str) }\nsave var a: Result<int, E> = Ok(1)\nsave var b: list<Result<str, E>> = []\nlabel start {\n  a = Err(E.Bad(\"x\"))\n  b.push(Ok(\"y\"))\n  b.push(Err(E.Lost))\n  一 #a\n  ${a} ${b}\n}\n";
+    let src = "enum E { Lost, Bad(str) }\nsave var a: Result<int, E> = Ok(1)\nsave var b: list<Result<str, E>> = []\nlabel start {\n  a = Err(E::Bad(\"x\"))\n  b.push(Ok(\"y\"))\n  b.push(Err(E::Lost))\n  一 #a\n  ${a} ${b}\n}\n";
     let reg = registry();
     let prog = compile_ok(src);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -88,13 +88,13 @@ fn result_values_survive_save_and_load() {
     let (mut vm2, _) = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap();
     assert_eq!(
         run_all(&mut vm2),
-        ["Err(E.Bad(x)) [Ok(y), Err(E.Lost)]", "<end>"]
+        ["Err(E::Bad(x)) [Ok(y), Err(E::Lost)]", "<end>"]
     );
 }
 
 #[test]
 fn values_of_generic_types_survive_save_and_load() {
-    let src = "struct Pair<A, B> { a: A, b: B }\nenum Tree<T> { Leaf, Node(T, list<Tree<T>>) }\nsave var p: Pair<str, int> = Pair { a: \"\", b: 0 }\nsave var t: Tree<int> = Tree.Leaf\nlabel start {\n  p = Pair { a: \"剣\", b: 3 }\n  t = Tree.Node(1, [Tree.Node(2, [])])\n  一 #a\n  ${p.a}${p.b} ${t}\n}\n";
+    let src = "struct Pair<A, B> { a: A, b: B }\nenum Tree<T> { Leaf, Node(T, list<Tree<T>>) }\nsave var p: Pair<str, int> = Pair { a: \"\", b: 0 }\nsave var t: Tree<int> = Tree::Leaf\nlabel start {\n  p = Pair { a: \"剣\", b: 3 }\n  t = Tree::Node(1, [Tree::Node(2, [])])\n  一 #a\n  ${p.a}${p.b} ${t}\n}\n";
     let reg = registry();
     let prog = compile_ok(src);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -104,7 +104,7 @@ fn values_of_generic_types_survive_save_and_load() {
     assert!(report.type_changed_vars.is_empty() && report.changed_types.is_empty());
     assert_eq!(
         run_all(&mut vm2),
-        ["剣3 Tree.Node(1, [Tree.Node(2, [])])", "<end>"]
+        ["剣3 Tree::Node(1, [Tree::Node(2, [])])", "<end>"]
     );
     // Changing a type argument changes the type of the variable
     let changed: &'static Program = Box::leak(Box::new(compile_ok(
@@ -124,11 +124,11 @@ fn values_of_generic_types_survive_save_and_load() {
         panic!("{e:?}");
     };
     assert_eq!(diffs.len(), 1);
-    assert_eq!(diffs[0].name, "main.p");
+    assert_eq!(diffs[0].name, "main::p");
     assert!(
         diffs[0]
             .current
-            .starts_with("main.Pair<str, str> struct<A, B>")
+            .starts_with("main::Pair<str, str> struct<A, B>")
     );
 }
 
@@ -157,5 +157,5 @@ fn dyn_values_survive_save_and_load_and_lost_impls_are_reported() {
     let LoadErrorKind::SchemaMismatch(diffs) = e.kind else {
         panic!("{e:?}");
     };
-    assert_eq!(diffs[0].name, "main.shelf");
+    assert_eq!(diffs[0].name, "main::shelf");
 }

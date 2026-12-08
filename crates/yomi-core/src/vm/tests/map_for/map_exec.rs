@@ -61,14 +61,14 @@ fn keys_can_also_be_struct_enum_bool_identity() {
     let src = "struct P { x: int, y: int }\nenum D { N, S(int) }\nidentity 案内人 = \"あんないにん\"\nlabel start {\n  let a: map<P, str> = map {}\n  a[P { x: 1, y: 2 }] = \"一\"\n  a[P { x: 1, y: 2 }] += \"\"\n  ${a}\n}\n";
     // `+=` on `str` cannot be used
     assert_eq!(compile_codes(src), ["invalid_operation"]);
-    let body = "  let a: map<P, str> = map {}\n  a[P { x: 1, y: 2 }] = \"一\"\n  a[P { x: 1, y: 2 }] = \"二\"\n  a[P { x: 2, y: 1 }] = \"三\"\n  let d: map<D, int> = map { D.S(1): 1, D.N: 2, D.S(2): 3 }\n  d[D.S(1)] += 10\n  let b: map<bool, int> = map { true: 1 }\n  b[false] = 0\n  let i: map<Identity, int> = map { 案内人: 1 }\n  ${a} ${d} ${b} ${i}";
+    let body = "  let a: map<P, str> = map {}\n  a[P { x: 1, y: 2 }] = \"一\"\n  a[P { x: 1, y: 2 }] = \"二\"\n  a[P { x: 2, y: 1 }] = \"三\"\n  let d: map<D, int> = map { D::S(1): 1, D::N: 2, D::S(2): 3 }\n  d[D::S(1)] += 10\n  let b: map<bool, int> = map { true: 1 }\n  b[false] = 0\n  let i: map<Identity, int> = map { 案内人: 1 }\n  ${a} ${d} ${b} ${i}";
     let src = format!(
         "struct P {{ x: int, y: int }}\nenum D {{ N, S(int) }}\nidentity 案内人 = \"あんないにん\"\nlabel start {{\n{body}\n}}\n"
     );
     assert_eq!(
         texts(&src),
         [
-            "map { P { x: 1, y: 2 }: 二, P { x: 2, y: 1 }: 三 } map { D.S(1): 11, D.N: 2, D.S(2): 3 } map { true: 1, false: 0 } map { あんないにん: 1 }",
+            "map { P { x: 1, y: 2 }: 二, P { x: 2, y: 1 }: 三 } map { D::S(1): 11, D::N: 2, D::S(2): 3 } map { true: 1, false: 0 } map { あんないにん: 1 }",
             "<end>"
         ]
     );

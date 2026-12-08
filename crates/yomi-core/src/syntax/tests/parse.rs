@@ -11,13 +11,9 @@ fn parses_plain_lines_assignments_and_if() {
     assert_eq!(m.labels.len(), 1);
     let body = &m.labels[0].body;
     assert!(matches!(body[0], Stmt::Assign { .. }));
-    match &body[1] {
-        Stmt::Plain { parts, id, .. } => {
-            assert_eq!(id.as_ref().map(|i| i.id.as_str()), Some("hello"));
-            assert!(matches!(parts[1], StrPart::Interp(Expr::Name(..), ..)));
-        }
-        other => panic!("{other:?}"),
-    }
+    let (parts, id, _) = as_plain(&body[1]).expect("a plain line");
+    assert_eq!(id.as_ref().map(|i| i.id.as_str()), Some("hello"));
+    assert!(matches!(parts[1], StrPart::Interp(Expr::Name(..), ..)));
     assert!(matches!(body[2], Stmt::If { .. }));
 }
 
@@ -86,10 +82,8 @@ fn chained_comparisons_are_errors() {
 fn full_width_space_stays_in_bodies_and_is_error_in_code() {
     let (m, d) = parse("label a {\n　字下げ\n}\n", "m");
     assert!(d.is_empty(), "{d:?}");
-    match &m.labels[0].body[0] {
-        Stmt::Plain { raw, .. } => assert!(raw.starts_with('\u{3000}')),
-        other => panic!("{other:?}"),
-    }
+    let (_, _, raw) = as_plain(&m.labels[0].body[0]).expect("a plain line");
+    assert!(raw.starts_with('\u{3000}'));
     assert_eq!(
         codes("label a {\n  let x =\u{3000}1\n}\n"),
         vec![DiagCode::FullWidthSpace]
@@ -99,27 +93,23 @@ fn full_width_space_stays_in_bodies_and_is_error_in_code() {
 #[test]
 fn trailing_stable_id_is_not_part_of_text() {
     let (m, _) = parse("label a {\n  朝です #m1\n  価格は\\#100 #m2\n}\n", "m");
-    match &m.labels[0].body[1] {
-        Stmt::Plain { parts, id, .. } => {
-            assert_eq!(id.as_ref().unwrap().id, "m2");
-            assert_eq!(
-                parts,
-                &vec![StrPart::Text(
-                    "価格は#100".to_string(),
-                    "価格は\\#100".to_string(),
-                    Default::default()
-                )]
-            );
-        }
-        other => panic!("{other:?}"),
-    }
+    let (parts, id, _) = as_plain(&m.labels[0].body[1]).expect("a plain line");
+    assert_eq!(id.as_ref().unwrap().id, "m2");
+    assert_eq!(
+        parts,
+        &vec![StrPart::Text(
+            "価格は#100".to_string(),
+            "価格は\\#100".to_string(),
+            Default::default()
+        )]
+    );
 }
 
 pub(super) fn plain_text(src: &str) -> String {
     let (m, d) = parse(src, "m");
     assert!(d.is_empty(), "{d:?}");
-    match &m.labels[0].body[0] {
-        Stmt::Plain { parts, .. } => match &parts[0] {
+    match as_plain(&m.labels[0].body[0]).map(|(p, ..)| p) {
+        Some(parts) => match &parts[0] {
             StrPart::Text(t, ..) => t.clone(),
             other => panic!("{other:?}"),
         },
@@ -160,11 +150,11 @@ pub(super) fn init_of(src: &str) -> Expr {
 fn float_literals_can_be_parsed() {
     assert!(matches!(
         init_of("label a {\n  let x = 1.5\n}\n"),
-        Expr::Float(x, _) if x == 1.5
+        Expr::Float(x, ..) if x == 1.5
     ));
     assert!(matches!(
         init_of("label a {\n  let x = 1_000.2_5\n}\n"),
-        Expr::Float(x, _) if x == 1000.25
+        Expr::Float(x, ..) if x == 1000.25
     ));
     // Without digits after the decimal point, it is a `.` after an integer (no name follows either, so it is an unexpected
     // token)
@@ -232,8 +222,8 @@ fn parenthesis_right_after_name_is_a_call() {
         init_of("label a {\n  let x = a[0]\n}\n"),
         Expr::Index(..)
     ));
-    // `package.name(args)` is a call of a query command
-    match init_of("label a {\n  let x = math.abs(-3, y)\n}\n") {
+    // `package::name(args)` is a call of a query command
+    match init_of("label a {\n  let x = math::abs(-3, y)\n}\n") {
         Expr::QueryCall(pkg, name, args, ..) => {
             assert_eq!((pkg.as_str(), name.as_str()), ("math", "abs"));
             assert_eq!(args.len(), 2);
@@ -241,7 +231,7 @@ fn parenthesis_right_after_name_is_a_call() {
         other => panic!("{other:?}"),
     }
     assert!(matches!(
-        init_of("label a {\n  let x = text.len()\n}\n"),
+        init_of("label a {\n  let x = text::len()\n}\n"),
         Expr::QueryCall(_, _, args, ..) if args.is_empty()
     ));
     // The arguments are not closed
@@ -357,8 +347,7 @@ fn plain_line_ending_with_brace_does_not_skip_block() {
 #[test]
 fn keywords_that_cannot_start_statements_are_unexpected_tokens() {
     for w in [
-        "true", "false", "in", "var", "int", "float", "bool", "str", "list", "map", "Option",
-        "Identity", "Some", "None",
+        "true", "false", "in", "var", "Self", "dyn", "script", "spawn",
     ] {
         assert_eq!(
             codes(&format!("label a {{\n  {w} x\n}}\n")),
@@ -376,7 +365,7 @@ fn declarations_inside_labels_have_dedicated_code() {
         "save",
         "persistent",
         "identity",
-        "import",
+        "use",
         "label",
         "fn",
         "enum",
@@ -466,7 +455,7 @@ fn label_parameter_and_return_types_can_be_parsed() {
 
 #[test]
 fn call_can_be_statement_let_or_assignment_rhs() {
-    let src = "label a {\n  call f(1, 2)\n  let x = call m.g()\n  x = call f(x)\n  return\n}\n";
+    let src = "label a {\n  call f(1, 2)\n  let x = call m::g()\n  x = call f(x)\n  return\n}\n";
     let (m, d) = parse(src, "m");
     assert!(d.is_empty(), "{d:?}");
     let body = &m.labels[0].body;
@@ -481,7 +470,7 @@ fn call_can_be_statement_let_or_assignment_rhs() {
         Stmt::Let {
             init: Expr::LabelCall(c),
             ..
-        } => assert_eq!(c.target.written(), "m.g"),
+        } => assert_eq!(c.target.written(), "m::g"),
         other => panic!("{other:?}"),
     }
     assert!(matches!(
@@ -519,7 +508,7 @@ fn call_mid_expression_is_error() {
 #[test]
 fn module_qualified_names_can_be_read_in_expressions_assignments_and_jump() {
     let (m, d) = parse(
-        "label a {\n  let x = m.v + 1\n  m.v += 2\n  jump m.other\n}\n",
+        "label a {\n  let x = m::v + 1\n  m::v += 2\n  jump m::other\n}\n",
         "m",
     );
     assert!(d.is_empty(), "{d:?}");
@@ -537,17 +526,17 @@ fn module_qualified_names_can_be_read_in_expressions_assignments_and_jump() {
     ));
     assert!(matches!(
         &body[2],
-        Stmt::Jump { target, .. } if target.written() == "m.other"
+        Stmt::Jump { target, .. } if target.written() == "m::other"
     ));
     // Even with consecutive dots, if it is not in assignment form, it is a plain line
     let (m, d) = parse("label a {\n  a.b を読む\n}\n", "m");
     assert!(d.is_empty(), "{d:?}");
-    assert!(matches!(m.labels[0].body[0], Stmt::Plain { .. }));
+    assert!(as_plain(&m.labels[0].body[0]).is_some());
 }
 
 #[test]
 fn import_only_at_top() {
-    let (m, d) = parse("import a\nimport b\nlabel x {\n}\n", "m");
+    let (m, d) = parse("use a\nuse b\nlabel x {\n}\n", "m");
     assert!(d.is_empty(), "{d:?}");
     assert_eq!(
         m.imports
@@ -556,7 +545,7 @@ fn import_only_at_top() {
             .collect::<Vec<_>>(),
         vec!["a", "b"]
     );
-    let (m, d) = parse("save var n: int = 0\nimport a\n", "m");
+    let (m, d) = parse("save var n: int = 0\nuse a\n", "m");
     assert_eq!(
         d.iter()
             .map(|d| (d.code, d.line, d.col))
@@ -566,8 +555,8 @@ fn import_only_at_top() {
     // Imports that were read are kept even if misplaced (so "undeclared" does not cascade)
     assert_eq!(m.imports.len(), 1);
     // An import without a name, and reserved words
-    assert_eq!(codes("import\n"), vec![DiagCode::UnexpectedEol]);
-    assert_eq!(codes("import label\n"), vec![DiagCode::UnexpectedToken]);
+    assert_eq!(codes("use\n"), vec![DiagCode::UnexpectedEol]);
+    assert_eq!(codes("use label\n"), vec![DiagCode::UnexpectedToken]);
 }
 
 #[test]

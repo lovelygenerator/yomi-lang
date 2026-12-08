@@ -7,7 +7,7 @@ pub(super) const COMPOSITE_HEAD: &str = "enum Dir { N, S, Item(int), Pair(int, s
 struct Chara { name: str, hp: int, items: list<int> }
 struct Party { lead: Chara, members: list<Chara>, best: Option<int> }
 save var c: Chara = Chara { name: \"a\", hp: 3, items: [] }
-save var d: Dir = Dir.N
+save var d: Dir = Dir::N
 save var xs: list<int> = [1, 2]
 save var o: Option<int> = None
 save var names: list<str> = []
@@ -27,11 +27,11 @@ pub(super) fn gen_cvalue_int(rng: &mut Rng) -> String {
 
 pub(super) fn gen_cdir(rng: &mut Rng) -> String {
     match rng.below(4) {
-        0 => "Dir.N".to_string(),
-        1 => "Dir.S".to_string(),
-        2 => format!("Dir.Item({})", gen_cvalue_int(rng)),
+        0 => "Dir::N".to_string(),
+        1 => "Dir::S".to_string(),
+        2 => format!("Dir::Item({})", gen_cvalue_int(rng)),
         _ => format!(
-            "Dir.Pair({}, \"{}\")",
+            "Dir::Pair({}, \"{}\")",
             gen_cvalue_int(rng),
             rng.pick(&["x", "yy", "三"])
         ),
@@ -342,10 +342,10 @@ impl Scrut {
     /// The expression of a value and which case it is. When the case's binding has a value, how the binding is shown.
     pub(super) fn value_text(self, case: usize) -> String {
         match (self, case) {
-            (Scrut::Enum, 0) => "E.A".into(),
-            (Scrut::Enum, 1) => "E.B(7)".into(),
-            (Scrut::Enum, 2) => "E.C(8, \"z\")".into(),
-            (Scrut::Enum, _) => "E.D".into(),
+            (Scrut::Enum, 0) => "E::A".into(),
+            (Scrut::Enum, 1) => "E::B(7)".into(),
+            (Scrut::Enum, 2) => "E::C(8, \"z\")".into(),
+            (Scrut::Enum, _) => "E::D".into(),
             (Scrut::Opt, 0) => "Some(5)".into(),
             (Scrut::Opt, _) => "None".into(),
             (Scrut::Bool, 0) => "true".into(),

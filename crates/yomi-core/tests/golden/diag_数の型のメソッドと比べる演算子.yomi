@@ -1,0 +1,8 @@
+label start {
+  let a = 2.0.abs_f()
+  let b = 3.max(2.5)
+  let c = 3.sqrt()
+  let d = 3.abs(1)
+  let e = [1] < [2]
+  let f = "a" < true
+}

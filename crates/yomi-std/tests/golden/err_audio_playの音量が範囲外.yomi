@@ -1,5 +1,5 @@
-import std::audio
+use std::audio
 
 label start {
-  @audio.play("rain", "rain_soft", volume: 1.5)
+  @audio::play("rain", "rain_soft", volume: 1.5)
 }

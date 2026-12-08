@@ -1,4 +1,4 @@
-//! `yomi release` (section 6.16 of `spec/host/06-cli.md`).
+//! `yomi release` (section 6.16 of `spec/host/06-cli/`).
 
 use std::process::{Command, Output};
 
@@ -20,13 +20,13 @@ fn text(b: &[u8]) -> String {
 #[test]
 fn release_freezes_when_every_check_passes_and_dry_run_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("main.yomi"), GOOD).unwrap();
+    std::fs::write(dir.path().join("main.script.yomi"), GOOD).unwrap();
     let out = yomi(dir.path(), &["release", "--dry-run"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(!dir.path().join("schema").exists());
     let out = yomi(dir.path(), &["release"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    assert!(dir.path().join("schema/v1.yomi").exists());
+    assert!(dir.path().join("schema/v1.schema.yomi").exists());
     assert!(text(&out.stdout).contains("ready for release"));
     // running again is fine (the frozen schema is up to date)
     assert_eq!(yomi(dir.path(), &["release"]).status.code(), Some(0));
@@ -36,7 +36,7 @@ fn release_freezes_when_every_check_passes_and_dry_run_writes_nothing() {
 fn release_requires_ids_only_with_the_option_and_stops_on_formatting() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
-        dir.path().join("main.yomi"),
+        dir.path().join("main.script.yomi"),
         "label start {\n    one\n    end\n}\n",
     )
     .unwrap();
@@ -48,10 +48,10 @@ fn release_requires_ids_only_with_the_option_and_stops_on_formatting() {
     let out = yomi(dir.path(), &["release"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("no stable ID"));
-    assert!(dir.path().join("schema/v1.yomi").exists());
+    assert!(dir.path().join("schema/v1.schema.yomi").exists());
     std::fs::remove_dir_all(dir.path().join("schema")).unwrap();
     std::fs::write(
-        dir.path().join("main.yomi"),
+        dir.path().join("main.script.yomi"),
         "label start {\n  one #a1\n  end\n}\n",
     )
     .unwrap();
@@ -64,7 +64,7 @@ fn release_requires_ids_only_with_the_option_and_stops_on_formatting() {
 #[test]
 fn release_checks_that_saves_load() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("main.yomi"), GOOD).unwrap();
+    std::fs::write(dir.path().join("main.script.yomi"), GOOD).unwrap();
     std::fs::create_dir(dir.path().join("saves")).unwrap();
     std::fs::write(dir.path().join("saves/bad.sav"), b"garbage").unwrap();
     let out = yomi(dir.path(), &["release", "--saves", "saves"]);

@@ -18,7 +18,7 @@ fn branching_with_variables_if_and_jump() {
 fn save_and_restore_give_same_continuation() {
     let src = "save var n: int = 0\nlabel start {\n  let m = 10\n  a ${n} ${m} #p1\n  n += 1\n  b ${n} #p2\n}\n";
     let reg = registry();
-    let prog = compile(src, "main", &reg).unwrap();
+    let prog = compile_script(src, "main", &reg).unwrap();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     let y = vm.run().unwrap();
     assert!(matches!(y, Yield::Stop { .. }));
@@ -35,7 +35,7 @@ fn save_and_restore_give_same_continuation() {
 #[test]
 fn broken_saves_cannot_be_loaded() {
     let reg = registry();
-    let prog = compile("label start {\n  a\n}\n", "main", &reg).unwrap();
+    let prog = compile_script("label start {\n  a\n}\n", "main", &reg).unwrap();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let mut bytes = vm.save().unwrap();
@@ -48,7 +48,7 @@ fn broken_saves_cannot_be_loaded() {
 #[test]
 fn integer_overflow_and_division_by_zero_are_runtime_errors() {
     let reg = registry();
-    let prog = compile(
+    let prog = compile_script(
         "save var n: int = 9223372036854775807\nlabel start {\n  n += 1\n}\n",
         "main",
         &reg,
@@ -57,7 +57,7 @@ fn integer_overflow_and_division_by_zero_are_runtime_errors() {
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::IntegerOverflow);
     assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::Poisoned);
-    let prog = compile(
+    let prog = compile_script(
         "save var n: int = 0\nlabel start {\n  n = 1 / n\n}\n",
         "main",
         &reg,
@@ -70,7 +70,7 @@ fn integer_overflow_and_division_by_zero_are_runtime_errors() {
 #[test]
 fn exceeding_instruction_limit_is_error() {
     let reg = registry();
-    let prog = compile("label start {\n  jump start\n}\n", "main", &reg).unwrap();
+    let prog = compile_script("label start {\n  jump start\n}\n", "main", &reg).unwrap();
     let mut vm = Vm::new(
         &prog,
         &reg,
@@ -83,7 +83,7 @@ fn exceeding_instruction_limit_is_error() {
 #[test]
 fn save_with_mismatched_locals_returns_to_label_start() {
     let reg = registry();
-    let v1 = compile(
+    let v1 = compile_script(
         "label start {\n  let m = 10\n  値 ${m} #p1\n}\n",
         "main",
         &reg,
@@ -93,7 +93,7 @@ fn save_with_mismatched_locals_returns_to_label_start() {
     vm.run().unwrap();
     let bytes = vm.save().unwrap();
     // Editing the script changed the order of local variables
-    let v2 = compile(
+    let v2 = compile_script(
         "label start {\n  let k = 1\n  let m = 10\n  値 ${m} #p1\n}\n",
         "main",
         &reg,
@@ -112,7 +112,7 @@ fn save_with_mismatched_locals_returns_to_label_start() {
 #[test]
 fn save_whose_args_cannot_be_reevaluated_also_returns_to_label_start() {
     let reg = registry();
-    let v1 = compile(
+    let v1 = compile_script(
         "label start {\n  let m = 10\n  値 ${m} #p1\n}\n",
         "main",
         &reg,
@@ -121,7 +121,7 @@ fn save_whose_args_cannot_be_reevaluated_also_returns_to_label_start() {
     let mut vm = Vm::new(&v1, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let bytes = vm.save().unwrap();
-    let v2 = compile(
+    let v2 = compile_script(
         "label start {\n  let m = 10\n  値 ${100 / (m - 10)} #p1\n}\n",
         "main",
         &reg,
@@ -134,7 +134,7 @@ fn save_whose_args_cannot_be_reevaluated_also_returns_to_label_start() {
 #[test]
 fn vm_restored_at_label_start_is_not_stopped() {
     let reg = registry();
-    let prog = compile("label start {\n  a\n}\n", "main", &reg).unwrap();
+    let prog = compile_script("label start {\n  a\n}\n", "main", &reg).unwrap();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     assert!(!vm.is_stopped());
     vm.run().unwrap();
@@ -144,12 +144,12 @@ fn vm_restored_at_label_start_is_not_stopped() {
 /// Runs the script to the end and returns the kind of runtime error (`None` if there is no error).
 pub(super) fn run_error(src: &str) -> Option<VmError> {
     let reg = registry();
-    let prog = compile(src, "main", &reg).expect("コンパイルできる");
+    let prog = compile_script(src, "main", &reg).expect("コンパイルできる");
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     loop {
         match vm.run() {
             Ok(Yield::Stop { .. }) => vm.resume(Input::Return(Value::Unit)).unwrap(),
-            Ok(Yield::End) => return None,
+            Ok(Yield::End | Yield::Returned(_)) => return None,
             Err(e) => return Some(e),
         }
     }
@@ -203,7 +203,7 @@ label start {
     assert_eq!(texts(src), vec!["0.0 0.0 0.0 0.0 true"]);
     // The bits of the value are not negative zero either
     let reg = registry();
-    let prog = compile(src, "main", &reg).unwrap();
+    let prog = compile_script(src, "main", &reg).unwrap();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     for v in vm.variables() {
@@ -251,7 +251,7 @@ fn too_large_float_literals_are_not_numbers() {
     let big = format!("1{}.0", "0".repeat(400));
     let reg = registry();
     let src = format!("label start {{\n  let a = {big}\n}}\n");
-    let d = compile(&src, "main", &reg).unwrap_err();
+    let d = compile_script(&src, "main", &reg).unwrap_err();
     assert_eq!(d[0].code, crate::DiagCode::InvalidNumber);
 }
 
@@ -295,11 +295,13 @@ fn runtime_errors_have_module_label_and_line() {
     assert_eq!(e.module.as_deref(), Some("main"));
     assert_eq!(e.label.as_deref(), Some("b"));
     assert_eq!(e.line, Some(5));
-    assert_eq!(e.to_string(), "division_by_zero (label main.b, line 5)");
+    assert_eq!(e.to_string(), "division_by_zero (label main::b, line 5)");
     // Misuse has no position
     let reg = registry();
-    let prog = compile("label start {\n  a\n}\n", "main", &reg).unwrap();
-    let vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    let prog = compile_script("label start {\n  a\n}\n", "main", &reg).unwrap();
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    vm.run().unwrap();
+    vm.resume(Input::Return(Value::Unit)).unwrap();
     let e = vm.save().unwrap_err();
     assert_eq!((e.module, e.label, e.line), (None, None, None));
 }
@@ -363,7 +365,7 @@ label 次 {
 #[test]
 fn infinite_loops_stop_at_instruction_limit() {
     let reg = registry();
-    let prog = compile("label start {\n  while true {\n  }\n}\n", "main", &reg).unwrap();
+    let prog = compile_script("label start {\n  while true {\n  }\n}\n", "main", &reg).unwrap();
     let mut vm = Vm::new(
         &prog,
         &reg,
@@ -392,7 +394,7 @@ label start {
 }
 ";
     let reg = registry();
-    let prog = compile(src, "main", &reg).unwrap();
+    let prog = compile_script(src, "main", &reg).unwrap();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     // The third stop point
     for _ in 0..2 {
@@ -429,7 +431,7 @@ label start {
 }
 ";
     let reg = registry();
-    let prog = compile(src, "main", &reg).unwrap();
+    let prog = compile_script(src, "main", &reg).unwrap();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let before = vm.variables();
@@ -444,7 +446,7 @@ label start {
 #[test]
 fn float_variable_with_changed_type_resets_and_returns_to_label_start() {
     let reg = registry();
-    let v1 = compile(
+    let v1 = compile_script(
         "save var x: int = 4\nlabel start {\n  値 ${x} #p\n}\n",
         "main",
         &reg,
@@ -454,7 +456,7 @@ fn float_variable_with_changed_type_resets_and_returns_to_label_start() {
     vm.run().unwrap();
     let bytes = vm.save().unwrap();
     // `x` changed from int to float
-    let v2 = compile(
+    let v2 = compile_script(
         "save var x: float = 2.5\nlabel start {\n  値 ${x} #p\n}\n",
         "main",
         &reg,
@@ -467,7 +469,7 @@ fn float_variable_with_changed_type_resets_and_returns_to_label_start() {
         &bytes,
     )
     .unwrap();
-    assert_eq!(report.type_changed_vars, vec!["main.x"]);
+    assert_eq!(report.type_changed_vars, vec!["main::x"]);
     assert_eq!(report.resolved_by, ResolvedBy::LabelStart);
     assert_eq!(vm2.variables()[0].value, Value::Float(2.5));
 }
@@ -488,7 +490,7 @@ pub(super) fn patch_save(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 #[test]
 fn save_with_nan_or_infinity_is_broken() {
     let reg = registry();
-    let prog = compile(
+    let prog = compile_script(
         "save var x: float = 1.5\nlabel start {\n  値 ${x} #p\n}\n",
         "main",
         &reg,
@@ -515,8 +517,8 @@ fn save_with_nan_or_infinity_is_broken() {
 #[test]
 fn nan_cannot_be_passed_as_stop_command_return_value() {
     let mut reg = registry();
-    reg.stop::<(), f64>("game.measure").unwrap();
-    let prog = compile("label start {\n  @game.measure()\n}\n", "main", &reg).unwrap();
+    reg.stop::<(), f64>("game::measure").unwrap();
+    let prog = compile_script("label start {\n  @game::measure()\n}\n", "main", &reg).unwrap();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     for bad in [f64::NAN, f64::INFINITY] {

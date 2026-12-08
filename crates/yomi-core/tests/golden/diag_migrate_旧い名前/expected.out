@@ -1,0 +1,2 @@
+schema/v1:1:1 legacy_migration_file path="schema/v1.yomi"
+migrations:1:1 legacy_migration_file path="migrations.yomi"

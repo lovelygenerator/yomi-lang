@@ -1,0 +1,25 @@
+struct V { x: float }
+
+impl Mul<float> for V {
+    fn mul(self, rhs: float) -> V {
+        return V { x: self.x * rhs }
+    }
+}
+
+impl Neg<int> for V {
+    type Output = V
+    fn neg(self) -> V {
+        return self
+    }
+}
+
+struct Add { n: int }
+
+fn f<T: Add>(x: T) -> T {
+    return x
+}
+
+label start {
+    let v = V { x: 1.0 }
+    let w = v / 2.0
+}

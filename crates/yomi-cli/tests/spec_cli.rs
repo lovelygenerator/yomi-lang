@@ -1,11 +1,11 @@
-//! Checks that the CLI spec (`spec/host/06-cli.md`) matches the options of the actual `yomi`.
+//! Checks that the CLI spec (`spec/host/06-cli/`) matches the options of the actual `yomi`.
 //!
 //! - The set of options written in each subcommand's usage code block (those starting with `yomi …`) matches the options of
 //!   `yomi <subcommand> --help` (excluding `--help` and `--lang`). Both something in the spec but not implemented, and
 //!   something implemented but not in the spec, fail.
 //! - All subcommands of `yomi --help` appear in the spec.
 //!
-//! The spec file is relative to the workspace root (`CARGO_MANIFEST_DIR/../../spec/host/06-cli.md`).
+//! The spec file is relative to the workspace root (`CARGO_MANIFEST_DIR/../../spec/host/06-cli/`).
 //! If the file is missing (such as a public repository exported with only the spec), it finishes without checking
 //! anything.
 
@@ -20,11 +20,27 @@ fn spec_text() -> Option<String> {
         "..",
         "spec",
         "host",
-        "06-cli.md",
+        "06-cli",
     ]
     .iter()
     .collect();
-    std::fs::read_to_string(path).ok()
+    read_chapter(&path)
+}
+
+/// The text of a spec chapter split into a directory: its `README.md` first, then the section files in order.
+fn read_chapter(dir: &std::path::Path) -> Option<String> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "md"))
+        .collect();
+    files.sort_by_key(|p| (!p.ends_with("README.md"), p.clone()));
+    let texts: Vec<String> = files
+        .iter()
+        .map(std::fs::read_to_string)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    Some(texts.join("\n"))
 }
 
 /// The standard output of `yomi <args>` (with English display).

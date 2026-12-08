@@ -1,8 +1,8 @@
 //! Tests of compound values: running list, Option, struct, enum and match, value semantics, save, load and rollback.
 
 use super::util::{self, *};
+use crate::host::registry::Sugar;
 use crate::program::Program;
-use crate::registry::Sugar;
 use crate::vm::*;
 
 fn registry() -> Registry {
@@ -69,7 +69,7 @@ fn list_elements_of_mixed_types_are_error() {
 fn statement_methods_cannot_be_used_in_expressions() {
     assert_eq!(
         compile_codes("label start {\n  let a = [1]\n  let b = a.push(2)\n}\n"),
-        ["statement_method_in_expression"]
+        ["call_without_value"]
     );
 }
 
@@ -222,7 +222,7 @@ fn struct_fields_are_evaluated_in_written_order() {
 
 #[test]
 fn struct_and_enum_equality() {
-    let src = "enum E { A, B(int) }\nstruct P { e: E, xs: list<int> }\nlabel start {\n  let p = P { e: E.B(1), xs: [1] }\n  let q = P { e: E.B(1), xs: [1] }\n  let r = P { e: E.B(2), xs: [1] }\n  if p == q {\n    等しい\n  }\n  if p != r {\n    違う\n  }\n  if E.A != E.B(0) {\n    違う2\n  }\n}\n";
+    let src = "enum E { A, B(int) }\nstruct P { e: E, xs: list<int> }\nlabel start {\n  let p = P { e: E::B(1), xs: [1] }\n  let q = P { e: E::B(1), xs: [1] }\n  let r = P { e: E::B(2), xs: [1] }\n  if p == q {\n    等しい\n  }\n  if p != r {\n    違う\n  }\n  if E::A != E::B(0) {\n    違う2\n  }\n}\n";
     assert_eq!(texts(src), ["等しい", "違う", "違う2", "<end>"]);
 }
 
@@ -234,7 +234,7 @@ fn option_equality_and_match() {
 
 #[test]
 fn match_tries_top_down_and_bindings_live_only_in_arm() {
-    let src = "enum E { A(int), B }\nlabel start {\n  let x = E.A(4)\n  match x {\n    A(n) => ${n}\n    B => b\n  }\n  let n = 99\n  ${n}\n}\n";
+    let src = "enum E { A(int), B }\nlabel start {\n  let x = E::A(4)\n  match x {\n    A(n) => ${n}\n    B => b\n  }\n  let n = 99\n  ${n}\n}\n";
     assert_eq!(texts(src), ["4", "99", "<end>"]);
 }
 
@@ -248,7 +248,7 @@ fn match_arms_can_have_multiple_statements() {
 fn match_exhaustiveness_checks() {
     let codes = |body: &str| {
         compile_codes(&format!(
-            "enum E {{ A, B(int), C }}\nlabel start {{\n  let x = E.A\n  let o: Option<int> = None\n{body}}}\n"
+            "enum E {{ A, B(int), C }}\nlabel start {{\n  let x = E::A\n  let o: Option<int> = None\n{body}}}\n"
         ))
     };
     assert_eq!(
@@ -276,7 +276,7 @@ fn match_exhaustiveness_checks() {
 fn unreachable_patterns_warn_and_compile() {
     let src = "label start {\n  match 1 {\n    _ => 1\n    2 => 2\n  }\n}\n";
     let (_, warnings) =
-        crate::compile_modules_with_warnings(&[("main", src)], &registry()).expect("通る");
+        crate::tests::script_modules_with_warnings(&[("main", src)], &registry()).expect("通る");
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].code.as_str(), "unreachable_pattern");
 }
@@ -291,10 +291,10 @@ fn patterns_of_wrong_type_are_errors() {
 
 #[test]
 fn interpolation_prints_compound_values_in_fixed_notation() {
-    let src = "struct P { n: str, xs: list<int> }\nenum E { A, B(int, str) }\nlabel start {\n  let o: Option<str> = Some(\"s\")\n  ${P { n: \"a\", xs: [1, 2] }} ${E.B(1, \"x\")} ${E.A} ${o}\n}\n";
+    let src = "struct P { n: str, xs: list<int> }\nenum E { A, B(int, str) }\nlabel start {\n  let o: Option<str> = Some(\"s\")\n  ${P { n: \"a\", xs: [1, 2] }} ${E::B(1, \"x\")} ${E::A} ${o}\n}\n";
     assert_eq!(
         texts(src),
-        ["P { n: a, xs: [1, 2] } E.B(1, x) E.A Some(s)", "<end>"]
+        ["P { n: a, xs: [1, 2] } E::B(1, x) E::A Some(s)", "<end>"]
     );
 }
 
@@ -311,7 +311,7 @@ fn too_large_value_is_runtime_error() {
 // Save, load and rollback
 // ---------------------------------------------------------------------------
 
-const STATE_SRC: &str = "enum Mode { Idle, Run(int) }\nstruct Chara { name: str, hp: int, items: list<str> }\nsave var c: Chara = Chara { name: \"案内人\", hp: 10, items: [] }\nsave var mode: Mode = Mode.Idle\nsave var maybe: Option<list<int>> = None\nlabel start {\n  c.hp -= 1\n  c.items.push(\"薬\")\n  mode = Mode.Run(3)\n  maybe = Some([1, 2])\n  一 #a\n  c.hp -= 1\n  c.items.push(\"剣\")\n  maybe = None\n  二 #b\n  ${c} ${mode} ${maybe} #c\n}\n";
+const STATE_SRC: &str = "enum Mode { Idle, Run(int) }\nstruct Chara { name: str, hp: int, items: list<str> }\nsave var c: Chara = Chara { name: \"案内人\", hp: 10, items: [] }\nsave var mode: Mode = Mode::Idle\nsave var maybe: Option<list<int>> = None\nlabel start {\n  c.hp -= 1\n  c.items.push(\"薬\")\n  mode = Mode::Run(3)\n  maybe = Some([1, 2])\n  一 #a\n  c.hp -= 1\n  c.items.push(\"剣\")\n  maybe = None\n  二 #b\n  ${c} ${mode} ${maybe} #c\n}\n";
 
 #[test]
 fn compound_variables_continue_identically_after_save_and_reload() {
@@ -332,7 +332,7 @@ fn compound_variables_continue_identically_after_save_and_reload() {
     );
     assert!(
         rest_a.contains(
-            &"Chara { name: 案内人, hp: 8, items: [薬, 剣] } Mode.Run(3) None".to_string()
+            &"Chara { name: 案内人, hp: 8, items: [薬, 剣] } Mode::Run(3) None".to_string()
         )
     );
 }
@@ -420,8 +420,8 @@ fn changed_struct_fields_reset_variables_of_that_type() {
     let old = "struct P { hp: int }\nsave var p: P = P { hp: 5 }\nsave var k: int = 1\nlabel start {\n  p.hp = 7\n  k = 2\n  一 #a\n  二\n}\n";
     let new = "struct P { hp: int, mp: int }\nsave var p: P = P { hp: 1, mp: 2 }\nsave var k: int = 1\nlabel start {\n  p.hp = 7\n  k = 2\n  一 #a\n  二\n}\n";
     let (vm, report) = load_with(old, new);
-    assert_eq!(report.changed_types, ["main.P"]);
-    assert_eq!(report.type_changed_vars, ["main.p"]);
+    assert_eq!(report.changed_types, ["main::P"]);
+    assert_eq!(report.type_changed_vars, ["main::p"]);
     assert_eq!(report.resolved_by, ResolvedBy::LabelStart);
     assert_eq!(var(&vm, "k"), Value::Int(2));
     assert_eq!(var(&vm, "p").to_text(), "P { hp: 1, mp: 2 }");
@@ -429,12 +429,12 @@ fn changed_struct_fields_reset_variables_of_that_type() {
 
 #[test]
 fn detects_types_with_fewer_fields_and_changed_enum_variants() {
-    let old = "struct P { hp: int, mp: int }\nenum E { A, B }\nsave var p: P = P { hp: 1, mp: 1 }\nsave var e: E = E.B\nlabel start {\n  一 #a\n}\n";
-    let new = "struct P { hp: int }\nenum E { A, C }\nsave var p: P = P { hp: 9 }\nsave var e: E = E.C\nlabel start {\n  一 #a\n}\n";
+    let old = "struct P { hp: int, mp: int }\nenum E { A, B }\nsave var p: P = P { hp: 1, mp: 1 }\nsave var e: E = E::B\nlabel start {\n  一 #a\n}\n";
+    let new = "struct P { hp: int }\nenum E { A, C }\nsave var p: P = P { hp: 9 }\nsave var e: E = E::C\nlabel start {\n  一 #a\n}\n";
     let (vm, report) = load_with(old, new);
-    assert_eq!(report.changed_types, ["main.E", "main.P"]);
-    assert_eq!(report.type_changed_vars, ["main.p", "main.e"]);
-    assert_eq!(var(&vm, "e").to_text(), "E.C");
+    assert_eq!(report.changed_types, ["main::E", "main::P"]);
+    assert_eq!(report.type_changed_vars, ["main::p", "main::e"]);
+    assert_eq!(var(&vm, "e").to_text(), "E::C");
 }
 
 #[test]
@@ -442,8 +442,8 @@ fn types_containing_changed_types_and_lists_of_them_count_as_changed() {
     let old = "struct In { a: int }\nstruct Out { i: In }\nsave var o: Out = Out { i: In { a: 1 } }\nsave var l: list<In> = [In { a: 2 }]\nsave var ok: list<int> = [1]\nlabel start {\n  一 #a\n}\n";
     let new = "struct In { a: str }\nstruct Out { i: In }\nsave var o: Out = Out { i: In { a: \"x\" } }\nsave var l: list<In> = []\nsave var ok: list<int> = [1]\nlabel start {\n  一 #a\n}\n";
     let (vm, report) = load_with(old, new);
-    assert_eq!(report.changed_types, ["main.In", "main.Out"]);
-    assert_eq!(report.type_changed_vars, ["main.o", "main.l"]);
+    assert_eq!(report.changed_types, ["main::In", "main::Out"]);
+    assert_eq!(report.type_changed_vars, ["main::o", "main::l"]);
     assert_eq!(var(&vm, "ok").to_text(), "[1]");
 }
 
@@ -491,10 +491,10 @@ fn persistent_data_can_hold_compound_values() {
 fn host_declared_variables_can_be_list() {
     let mut r = registry();
     assert!(
-        r.var::<Vec<i64>>("host.scores", Kind::Save, vec![1])
+        r.var::<Vec<i64>>("host::scores", Kind::Save, vec![1])
             .is_ok()
     );
-    assert!(r.var::<i64>("host.gold", Kind::Save, 1).is_ok());
+    assert!(r.var::<i64>("host::gold", Kind::Save, 1).is_ok());
 }
 
 #[test]
@@ -523,7 +523,7 @@ fn recursive_values_may_nest_up_to_the_limit() {
     // `Nil` is 1 deep, so 63 `Cons` make 64 and the 64th fails
     let src = |n: u32| {
         format!(
-            "enum L {{ Nil, Cons(int, L) }}\nlabel start {{\n  let l = L.Nil\n  let i = 0\n  while i < {n} {{\n    l = L.Cons(i, l)\n    i += 1\n  }}\n  done\n}}\n"
+            "enum L {{ Nil, Cons(int, L) }}\nlabel start {{\n  let l = L::Nil\n  let i = 0\n  while i < {n} {{\n    l = L::Cons(i, l)\n    i += 1\n  }}\n  done\n}}\n"
         )
     };
     assert_eq!(texts(&src(63)), ["done", "<end>"]);
@@ -550,5 +550,151 @@ fn closures_capturing_closures_stop_at_the_limit() {
     assert_eq!(
         texts(src).last().map(String::as_str),
         Some("<value_too_deep>")
+    );
+}
+
+#[test]
+fn constants_defaults_and_built_values_share_names() {
+    let src = "struct P { x: int }\nenum E { A, B(int) }\nconst O: P = P { x: 1 }\nsave var c: P = O\nsave var m: P = P { x: 0 }\nsave var e1: E = E::A\nsave var e3: E = E::A\nlabel start {\n  m = P { x: c.x + 1 }\n  e3 = E::B(c.x)\n  end\n}\n";
+    let prog = compile_ok(src);
+    let reg = registry();
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    let _ = run_all(&mut vm);
+    let shape = |v: Value| match v {
+        Value::Struct(st) => st.shape().clone(),
+        v => panic!("{v:?}"),
+    };
+    let ty = |v: Value| match v {
+        Value::Enum(e) => e.ty().as_ptr(),
+        v => panic!("{v:?}"),
+    };
+    let c = shape(var(&vm, "c"));
+    assert!(Arc::ptr_eq(&c, &shape(var(&vm, "m"))));
+    assert!(Arc::ptr_eq(
+        &c,
+        &shape(prog.default_value(&Ty::Struct("main::P".into(), Vec::new())))
+    ));
+    let e = ty(var(&vm, "e1"));
+    assert_eq!(e, ty(var(&vm, "e3")));
+    assert_eq!(
+        e,
+        ty(prog.default_value(&Ty::Enum("main::E".into(), Vec::new())))
+    );
+}
+
+#[test]
+fn element_bound_only_to_read_fields_is_read_in_place() {
+    let src = "struct P { x: int, y: int }\nfn sum(bs: list<P>) -> int {\n  let t = 0\n  for j in range(0, bs.len()) {\n    let b = bs[j]\n    t += b.x * b.y\n  }\n  return t\n}\nfn changed_list(bs: list<P>) -> int {\n  let b = bs[0]\n  bs[0] = P { x: 100, y: 0 }\n  return b.x + bs[0].x\n}\nfn changed_index(bs: list<P>) -> int {\n  let j = 0\n  let b = bs[j]\n  j = 1\n  return b.x + bs[j].x\n}\nfn passed_on(bs: list<P>) -> int {\n  let b = bs[1]\n  return sum([b]) + b.x\n}\nfn out_of_range(bs: list<P>, k: int) -> int {\n  let b = bs[k]\n  return 0\n}\nlabel start {\n  let bs = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]\n  ${sum(bs)} ${changed_list(bs)} ${changed_index(bs)} ${passed_on(bs)}\n  ${out_of_range(bs, 5)}\n}\n";
+    assert_eq!(texts(src), ["14 101 4 15", "<index_out_of_range>"]);
+    let prog = compile_ok(src);
+    // The code of each `fn` itself (not the bodies of `fn`s expanded into it)
+    let aliased = |f: usize| {
+        let reg = &prog.fns[f].reg;
+        reg.ops[..reg.own_len()].iter().any(|op| {
+            matches!(
+                op,
+                RegOp::LoadIndexField { .. } | RegOp::ArithIndexFieldsI { .. }
+            )
+        })
+    };
+    assert!(aliased(0));
+    assert!(!aliased(1) && !aliased(2) && !aliased(3));
+    assert!(
+        prog.fns[4]
+            .reg
+            .ops
+            .iter()
+            .any(|op| matches!(op, RegOp::CheckIndex { .. }))
+    );
+}
+
+#[test]
+fn integer_constant_expressions_are_folded_but_overflow_stays_a_runtime_error() {
+    let src = "const R: int = 40\nconst BIG: int = 9223372036854775807\nfn near(d: int) -> bool {\n  return d < 4 * R * R\n}\nfn under(x: int) -> int {\n  return 10 - x + 2 * 3\n}\nfn over() -> int {\n  return BIG + 1\n}\nfn div() -> int {\n  return 1 / (2 - 2)\n}\nlabel start {\n  ${near(6399)} ${near(6400)} ${under(4)}\n  ${over()}\n}\nlabel d {\n  ${div()}\n}\n";
+    assert_eq!(texts(src), ["true false 12", "<integer_overflow>"]);
+    let prog = compile_ok(src);
+    assert!(prog.fns[0].reg.ops.iter().any(|op| matches!(
+        op,
+        RegOp::LtIK { k: 6400, .. } | RegOp::JumpUnlessLtIK { k: 6400, .. }
+    )));
+}
+
+#[test]
+fn mapping_to_a_field_gathers_the_fields_in_one_instruction() {
+    let src = "struct In { n: int, s: str }\nstruct P { x: int, inner: In }\nfn xs(ps: list<P>) -> list<int> {\n  return ps.map(|p| p.x)\n}\nlabel start {\n  let ps = [P { x: 1, inner: In { n: 10, s: \"a\" } }, P { x: 2, inner: In { n: 20, s: \"b\" } }]\n  ${xs(ps)} ${ps.map(|p| p.inner.s)} ${[P { x: 3, inner: In { n: 30, s: \"c\" } }].map(|p| p.inner)} ${ps.map(|p| p.x + 1)}\n}\n";
+    assert_eq!(
+        texts(src),
+        ["[1, 2] [a, b] [In { n: 30, s: c }] [2, 3]", "<end>"]
+    );
+    let prog = compile_ok(src);
+    assert!(
+        prog.fns[0]
+            .reg
+            .ops
+            .iter()
+            .any(|op| matches!(op, RegOp::MapField { .. }))
+    );
+}
+
+#[test]
+fn struct_literals_and_if_values_written_in_place_keep_their_meaning() {
+    let src = "struct P { a: int, b: int, q: list<int> }\nfn f(x: int, ok: bool, xs: list<int>) -> str {\n  let v = x\n  v = if v > 0 { -v } else { v + 1 }\n  let o = ok\n  o = if x > 0 { true && o } else { o }\n  let p = P { b: v + 1, a: v, q: xs }\n  let r = P { a: p.b, b: p.a, q: p.q }\n  xs.push(9)\n  return \"${v} ${o} ${p.a} ${p.b} ${p.q} ${r.a} ${r.b} ${r.q} ${xs}\"\n}\nlabel start {\n  ${f(3, false, [1])} ${f(-2, true, [])}\n}\n";
+    assert_eq!(
+        texts(src),
+        [
+            "-3 false -3 -2 [1] -2 -3 [1] [1, 9] -1 true -1 0 [] 0 -1 [] [9]",
+            "<end>"
+        ]
+    );
+    let prog = compile_ok(src);
+    assert!(
+        prog.fns[0]
+            .reg
+            .ops
+            .iter()
+            .any(|op| matches!(op, RegOp::MakeStructAt { .. }))
+    );
+}
+
+#[test]
+fn short_circuit_conditions_jump_straight_to_their_targets() {
+    let src = "fn c(x: int, y: int) -> str {\n  let s = \"\"\n  if x < 0 || x > 9 { s = \"${s}a\" } else { s = \"${s}A\" }\n  if x >= 0 && y != 3 { s = \"${s}b\" } else { s = \"${s}B\" }\n  if !(x == 1 || y <= 2) && x < y { s = \"${s}c\" } else { s = \"${s}C\" }\n  if (x > 2 || y > 2) && !(x > y) { s = \"${s}d\" } else { s = \"${s}D\" }\n  let n = 0\n  while n < 5 && !(n == x) { n += 1 }\n  let v = if x <= y || y < 0 { 1 } else { 2 }\n  return \"${s} ${n} ${v}\"\n}\nlabel start {\n  ${c(-1, 3)} ${c(1, 2)} ${c(4, 7)} ${c(12, 0)} ${c(3, 3)}\n}\n";
+    assert_eq!(
+        texts(src),
+        ["aBcd 5 1 AbCD 1 1 Abcd 4 1 abCD 5 2 ABCd 3 1", "<end>"]
+    );
+    // Only the comparison of two registers with `==` (not an integer instruction) keeps a separate jump
+    let prog = compile_ok(src);
+    let jumps = prog.fns[0]
+        .reg
+        .ops
+        .iter()
+        .filter(|op| matches!(op, RegOp::JumpIfTrue { .. } | RegOp::JumpIfFalse { .. }))
+        .count();
+    assert_eq!(jumps, 1);
+}
+
+#[test]
+fn arithmetic_on_two_fields_keeps_its_meaning_and_errors() {
+    let src = "struct B { x: int, v: int, n: str }\nfn f(b: B) -> int {\n  return b.x + b.v\n}\nfn g(xs: list<B>) -> int {\n  let t = 0\n  let n = xs.len()\n  for i in range(0, n) {\n    let a = xs[i]\n    for j in range(0, n) {\n      let b = xs[j]\n      t += a.x - b.v\n    }\n  }\n  return t\n}\nlabel start {\n  let xs = [B { x: 5, v: 2, n: \"a\" }, B { x: -1, v: 7, n: \"b\" }]\n  ${f(xs[0])} ${f(xs[1])} ${g(xs)}\n  ${f(B { x: 9223372036854775807, v: 1, n: \"c\" })}\n}\n";
+    assert_eq!(texts(src), ["7 6 -10", "<integer_overflow>"]);
+    let prog = compile_ok(src);
+    let has = |f: usize, p: fn(&RegOp) -> bool| prog.fns[f].reg.ops.iter().any(p);
+    assert!(has(0, |op| matches!(op, RegOp::ArithFieldsI { .. })));
+    assert!(has(1, |op| matches!(op, RegOp::ArithIndexFieldsI { .. })));
+}
+
+#[test]
+fn fields_of_list_elements_are_read_in_place_and_checked() {
+    let src = "struct Q { k: int }\nstruct B { x: int, v: int, q: Q, n: str }\nfn g(xs: list<B>) -> int {\n  let t = 0\n  for i in range(0, xs.len()) {\n    for j in range(0, xs.len()) {\n      t += xs[i].x - xs[j].v\n    }\n  }\n  return t + xs[1].q.k + xs[0].x * xs[1].x\n}\nfn h(xs: list<B>, i: int) -> str {\n  return \"${xs[i].n} ${xs[i - 1].q.k} ${xs[i].x - xs[i + 5].x}\"\n}\nlabel start {\n  let xs = [B { x: 5, v: 2, q: Q { k: 10 }, n: \"a\" }, B { x: -1, v: 7, q: Q { k: 20 }, n: \"b\" }]\n  ${g(xs)} ${xs[0].n} ${xs[1].q.k}\n  ${h(xs, 1)}\n}\n";
+    assert_eq!(texts(src), ["5 a 20", "<index_out_of_range>"]);
+    let prog = compile_ok(src);
+    let ops = |f: usize| prog.fns[f].reg.ops.iter();
+    assert!(ops(0).any(|op| matches!(op, RegOp::CheckedArithIndexFieldsI { .. })));
+    assert!(ops(1).any(|op| matches!(op, RegOp::IndexField { .. })));
+    assert!(
+        !ops(0)
+            .chain(ops(1))
+            .any(|op| matches!(op, RegOp::Index { .. }))
     );
 }

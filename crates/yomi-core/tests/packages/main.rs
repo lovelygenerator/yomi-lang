@@ -14,11 +14,11 @@ use common::{
 use serde::{Deserialize, Serialize};
 use yomi_core::{
     CommandKind, Ctx, DiagArg, Input, Kind, LoadErrorKind, Package, PackageReg, Program, Registry,
-    RegistryError, Snapshot, Value, Vm, VmConfig, VmErrorKind, Yield, compile,
+    RegistryError, Snapshot, Value, Vm, VmConfig, VmErrorKind, Yield,
 };
 
 fn compile_ok(src: &str, reg: &Registry) -> Program {
-    match compile(src, "main", reg) {
+    match compile_script(src, "main", reg) {
         Ok(p) => p,
         Err(d) => panic!("コンパイルできない: {d:?}"),
     }
@@ -46,3 +46,25 @@ mod snapshot;
 mod stop_validated;
 
 use registration::*;
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
+}

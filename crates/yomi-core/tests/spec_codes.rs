@@ -1,4 +1,4 @@
-//! Checks that the list of diagnostic codes in the spec (sections 6.5 to 6.9 of `spec/language/06-diagnostics.md`)
+//! Checks that the list of diagnostic codes in the spec (sections 6.5 to 6.9 of `spec/language/06-diagnostics/`)
 //! exactly matches the core's `all_codes()` (`DiagCode::ALL` and the codes of each kind).
 //!
 //! The spec files are relative to the workspace root (`CARGO_MANIFEST_DIR/../../spec/…`). If the files are missing (such
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use yomi_core::{CodeGroup, Severity, all_codes};
 
-const SPEC: &str = "spec/language/06-diagnostics.md";
+const SPEC: &str = "spec/language/06-diagnostics";
 
 /// One row of a table in the spec (code, argument names, severity).
 #[derive(Debug, PartialEq, Eq)]
@@ -118,7 +118,7 @@ fn spec_code_list_exactly_matches_implementation() {
     let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", "..", SPEC]
         .iter()
         .collect();
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Some(text) = read_chapter(&path) else {
         eprintln!("{} がないので、確かめない", path.display());
         return;
     };
@@ -226,4 +226,20 @@ fn spec_core_command_error_code_table_matches_core_command_error_codes() {
         })
         .collect();
     assert_eq!(doc, actual);
+}
+
+/// The text of a spec chapter split into a directory: its `README.md` first, then the section files in order.
+fn read_chapter(dir: &std::path::Path) -> Option<String> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "md"))
+        .collect();
+    files.sort_by_key(|p| (!p.ends_with("README.md"), p.clone()));
+    let texts: Vec<String> = files
+        .iter()
+        .map(std::fs::read_to_string)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    Some(texts.join("\n"))
 }

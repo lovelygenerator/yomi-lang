@@ -38,8 +38,11 @@ fn needed_parentheses_stay() {
 
 #[test]
 fn literals_have_one_form() {
-    assert_eq!(canon("1_000"), "1000");
+    assert_eq!(canon("1_000"), "1_000");
     assert_eq!(canon("007"), "7");
+    assert_eq!(canon("0xff_ff"), "0xFF_FF");
+    assert_eq!(canon("1 | 2 ^ 3 & 4 << 5"), "1 | 2 ^ 3 & 4 << 5");
+    assert_eq!(canon("(1 | 2) & 3"), "(1 | 2) & 3");
     assert_eq!(canon("1.50"), "1.5");
     assert_eq!(canon("3.0"), "3.0");
     assert_eq!(

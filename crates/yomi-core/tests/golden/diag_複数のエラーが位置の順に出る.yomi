@@ -3,7 +3,7 @@ label start {
   jump nowhere
   let b = c
   if 1 {
-    @no.such()
+    @no::such()
   }
   let s = "閉じない
   本文\q

@@ -5,7 +5,7 @@ use yomi_core::{IntoValue, Registry, Value, Yield};
 
 use crate::event::Outcome;
 
-/// The longest string tried for `input.text`, even if `max_len` is larger.
+/// The longest string tried for `input::text`, even if `max_len` is larger.
 const MAX_TEXT: i64 = 100_000;
 
 /// The candidate answers for a stop at a command of the standard packages (`None` for any other command).
@@ -16,7 +16,7 @@ pub fn test_answers(registry: &Registry, stop: &Yield) -> Option<Vec<Value>> {
     test_answers_with_events(registry, stop, &[])
 }
 
-/// Like [`test_answers`], with the data to try for the events of `event.wait`.
+/// Like [`test_answers`], with the data to try for the events of `event::wait`.
 ///
 /// `events` are pairs of an event name and data. A name that has data is tried with each of them (in the order given)
 /// instead of with empty data; a name without data is tried with empty data. Names that the stop does not wait for are
@@ -31,17 +31,17 @@ pub fn test_answers_with_events(
     };
     let mut out: Vec<Value> = Vec::new();
     match (registry.command(*command).name.as_str(), args.as_slice()) {
-        ("input.text", [_, Value::Str(default), Value::Int(max_len)]) => {
+        ("input::text", [_, Value::Str(default), Value::Int(max_len)]) => {
             out.push(Value::Str(default.to_string().into()));
             out.push(Value::Str(String::new().into()));
             let n = (*max_len).clamp(0, MAX_TEXT) as usize;
             out.push(Value::Str("a".repeat(n).into()));
         }
-        ("input.integer", [_, Value::Int(default), Value::Int(min), Value::Int(max)]) => {
+        ("input::integer", [_, Value::Int(default), Value::Int(min), Value::Int(max)]) => {
             out.extend([*default, *min, *max].map(Value::Int));
         }
-        ("input.confirm", _) => out.extend([Value::Bool(true), Value::Bool(false)]),
-        ("event.wait", [Value::List(names), timeout]) => {
+        ("input::confirm", _) => out.extend([Value::Bool(true), Value::Bool(false)]),
+        ("event::wait", [Value::List(names), timeout]) => {
             for name in names.iter() {
                 let name = name.to_text();
                 let data: Vec<&str> = events

@@ -1,0 +1,12 @@
+// @packages: probe counter
+use probe
+use std::counter
+use std::probe as p
+use counter as c
+use std
+use std::probe::x
+use {std::probe, counter}
+
+label start {
+  値 ${probe::get()}
+}

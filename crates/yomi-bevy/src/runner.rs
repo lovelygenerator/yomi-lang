@@ -7,8 +7,8 @@ use bevy_asset::{Assets, Handle};
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
 use yomi_core::{
-    CommandId, Input, IntoValue, LoadPolicy, Program, Registry, TextTable, Value, Vm, VmConfig,
-    Yield,
+    CommandId, FnEntry, Input, IntoValue, LabelEntry, LoadPolicy, Program, Registry, TextTable,
+    Value, Vm, VmConfig, VmError, Yield,
 };
 use yomi_std::audio::Audio;
 use yomi_std::event::Outcome;
@@ -27,13 +27,15 @@ pub(crate) enum Wait {
     Running,
     /// A stop command was sent to the game; waits for `YomiResume`.
     Command,
-    /// `flow.wait`, in seconds of virtual time.
+    /// `flow::wait`, in seconds of virtual time.
     Timer(f64),
-    /// `event.wait`: the names, and the seconds left (`None` waits for ever).
+    /// `event::wait`: the names, and the seconds left (`None` waits for ever).
     Event {
         names: Vec<String>,
         remaining: Option<f64>,
     },
+    /// Nothing runs: made without a start label, or a started label returned. `start_label` moves on.
+    Idle,
     Ended,
     Failed,
 }
@@ -60,14 +62,21 @@ pub(crate) struct Shared {
     pub max_steps_per_frame: usize,
 }
 
+/// The arguments of the label of [`YomiRunner::every_frame`], on the runner's entity. Game systems set them before
+/// [`crate::YomiSet`] to have them used in the same frame.
+#[derive(Component, Debug, Clone, Default, PartialEq)]
+pub struct YomiArgs(pub Vec<Value>);
+
 /// Runs one script. Spawn it as a component; it starts when the program is ready.
 ///
 /// ```ignore
-/// commands.spawn(YomiRunner::new().start("main.start").seed(7));
+/// commands.spawn(YomiRunner::new().start("main::start").seed(7));
 /// ```
 #[derive(Component)]
 pub struct YomiRunner {
     start: String,
+    /// The label started in every frame while idle (`every_frame`); the start label is not used then.
+    every_frame: Option<String>,
     seed: u64,
     config: Option<VmConfig>,
     /// The persistent data for the next `Vm` this runner makes (given with `persistent`, or kept over a restart).
@@ -101,6 +110,7 @@ impl YomiRunner {
     pub fn new() -> Self {
         Self {
             start: "start".to_string(),
+            every_frame: None,
             seed: 0,
             config: None,
             persistent: None,
@@ -153,9 +163,18 @@ impl YomiRunner {
         self.texts_waiting = false;
     }
 
-    /// Sets the start label (`module.label`, or just the label when there is one module).
+    /// Sets the start label (`module::label`, or just the label when there is one module).
     pub fn start(mut self, label: &str) -> Self {
         self.start = label.to_string();
+        self
+    }
+
+    /// Starts the label `label` (`module::label`) in every frame while the runner is idle, in [`crate::YomiSet`], with the
+    /// arguments in the [`YomiArgs`] of the same entity (none without it). The start label is not used. A frame in which the
+    /// label is still stopped is skipped; after `end`, frames are not started until `restart` or `load`. A label that cannot
+    /// be started gives [`YomiFailed`] and stops the runner.
+    pub fn every_frame(mut self, label: &str) -> Self {
+        self.every_frame = Some(label.to_string());
         self
     }
 
@@ -202,13 +221,78 @@ impl YomiRunner {
         self.wait == Wait::Ended
     }
 
-    /// Makes the save. Only while the script is stopped (waiting for a command, `flow.wait` or `event.wait`).
-    pub fn save(&self) -> Result<Vec<u8>, String> {
+    /// Whether the runner is idle: its `Vm` is made and runs nothing (made with `start("")`, after a started label returned
+    /// or `end`, or after loading a save taken while idle). [`YomiRunner::start_label`] can start a label then.
+    pub fn is_idle(&self) -> bool {
+        matches!(self.wait, Wait::Idle | Wait::Ended) && self.vm.as_ref().is_some_and(Vm::is_idle)
+    }
+
+    /// Starts the label `name` (`module::label`) with arguments while idle. It runs from the [`crate::YomiSet`] of this
+    /// frame (of the next frame when called after it); its stop points are handled as usual, and its end gives
+    /// [`YomiReturned`]. Errors (no `Vm` yet, not idle, no such label, arguments that do not fit) leave the runner as it was.
+    pub fn start_label(&mut self, name: &str, args: Vec<Value>) -> Result<(), String> {
+        let vm = self.idle_vm()?;
+        vm.start_label(name, args).map_err(|e| e.to_string())?;
+        self.wait = Wait::Running;
+        Ok(())
+    }
+
+    /// [`YomiRunner::start_label`] with a label resolved in advance ([`Program::label_entry`]).
+    pub fn start_label_entry(
+        &mut self,
+        label: &LabelEntry,
+        args: Vec<Value>,
+    ) -> Result<(), String> {
+        let vm = self.idle_vm()?;
+        vm.start_label_entry(label, args)
+            .map_err(|e| e.to_string())?;
+        self.wait = Wait::Running;
+        Ok(())
+    }
+
+    fn idle_vm(&mut self) -> Result<&mut Vm<'static>, String> {
+        if !matches!(self.wait, Wait::Idle | Wait::Ended) {
+            return match self.vm {
+                None => Err(NOT_STARTED.to_string()),
+                Some(_) => Err("not_idle".to_string()),
+            };
+        }
+        self.vm.as_mut().ok_or_else(|| NOT_STARTED.to_string())
+    }
+
+    /// Calls the `fn` `name` (`module::name`) and returns its value, while idle or stopped. The run does not change (see
+    /// `Vm::call_fn`); an error in the `fn` is returned and does not stop the run.
+    pub fn call_fn(&mut self, name: &str, args: Vec<Value>) -> Result<Value, String> {
+        let vm = self.vm.as_mut().ok_or_else(|| NOT_STARTED.to_string())?;
+        vm.call_fn(name, args).map_err(|e| e.to_string())
+    }
+
+    /// Resolves a label by name in advance for [`YomiRunner::start_label_entry`], in the program the runner uses now. `None`
+    /// if there is no `Vm` yet or no such label. After a hot reload, resolve it again.
+    pub fn label_entry(&self, name: &str) -> Option<LabelEntry> {
+        self.vm.as_ref()?.program().label_entry(name)
+    }
+
+    /// Resolves a `fn` by name in advance for [`YomiRunner::call_fn_entry`] (see [`YomiRunner::label_entry`]).
+    pub fn fn_entry(&self, name: &str) -> Option<FnEntry> {
+        self.vm.as_ref()?.program().fn_entry(name)
+    }
+
+    /// [`YomiRunner::call_fn`] with a `fn` resolved in advance ([`Program::fn_entry`]).
+    pub fn call_fn_entry(&mut self, f: &FnEntry, args: Vec<Value>) -> Result<Value, String> {
+        let vm = self.vm.as_mut().ok_or_else(|| NOT_STARTED.to_string())?;
+        vm.call_fn_entry(f, args).map_err(|e| e.to_string())
+    }
+
+    /// Makes the save. Only while the script is stopped (waiting for a command, `flow::wait` or `event::wait`) or idle.
+    pub fn save(&self) -> Result<Vec<u8>, SaveError> {
         match (&self.vm, &self.wait) {
+            (None, _) => Err(SaveError::NotStarted),
             (Some(vm), Wait::Command | Wait::Timer(_) | Wait::Event { .. }) => {
-                vm.save().map_err(|e| e.to_string())
+                vm.save().map_err(SaveError::Vm)
             }
-            _ => Err("the script is not stopped".to_string()),
+            (Some(vm), _) if self.is_idle() => vm.save().map_err(SaveError::Vm),
+            _ => Err(SaveError::NotStopped),
         }
     }
 
@@ -216,7 +300,7 @@ impl YomiRunner {
     pub fn save_persistent(&self) -> Result<Vec<u8>, String> {
         match &self.vm {
             Some(vm) => Ok(vm.save_persistent()),
-            None => Err("the script has not started".to_string()),
+            None => Err(NOT_STARTED.to_string()),
         }
     }
 
@@ -231,11 +315,38 @@ impl YomiRunner {
     }
 }
 
+const NOT_STARTED: &str = "the script has not started";
+
+/// Why [`YomiRunner::save`] failed.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub enum SaveError {
+    /// The runner has no running script yet.
+    NotStarted,
+    /// The script is neither stopped nor idle (it is running, loading or has ended).
+    NotStopped,
+    /// The core could not make the save (for example, a package state that cannot be serialized).
+    Vm(VmError),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SaveError::NotStarted => f.write_str(NOT_STARTED),
+            SaveError::NotStopped => f.write_str("the script is not stopped"),
+            SaveError::Vm(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for SaveError {}
+
 /// What the logic wants to tell the game.
 #[derive(Debug)]
 pub(crate) enum Out {
     Command(YomiCommand),
     Ended(YomiEnded),
+    Returned(YomiReturned),
     Failed(YomiFailed),
     Reloaded(YomiReloaded),
     Loaded(YomiLoaded),
@@ -249,6 +360,8 @@ pub(crate) enum Out {
 #[derive(Default)]
 pub(crate) struct Inbox {
     pub resumes: Vec<Input>,
+    /// The arguments for `every_frame` (the entity's `YomiArgs`).
+    pub args: Option<Vec<Value>>,
     /// The events for this runner (`runner` was `None` or this one), in order: (name, data).
     pub events: Vec<(String, String)>,
 }
@@ -264,8 +377,8 @@ fn emit_cues(out: &mut Vec<Out>, runner: Entity, vm: &Vm<'static>) {
         match cue.package {
             "audio" => {
                 if let Some(c) = vm
-                    .package_state::<Audio>()
-                    .and_then(|s| s.cues.get(cue.index))
+                    .package_cues::<Audio>()
+                    .and_then(|c| c.get(cue.index))
                 {
                     out.push(Out::Audio(YomiAudioCue {
                         runner,
@@ -275,8 +388,8 @@ fn emit_cues(out: &mut Vec<Out>, runner: Entity, vm: &Vm<'static>) {
             }
             "image" => {
                 if let Some(c) = vm
-                    .package_state::<Image>()
-                    .and_then(|s| s.cues.get(cue.index))
+                    .package_cues::<Image>()
+                    .and_then(|c| c.get(cue.index))
                 {
                     out.push(Out::Image(YomiImageCue {
                         runner,
@@ -286,8 +399,8 @@ fn emit_cues(out: &mut Vec<Out>, runner: Entity, vm: &Vm<'static>) {
             }
             "screen" => {
                 if let Some(c) = vm
-                    .package_state::<Screen>()
-                    .and_then(|s| s.cues.get(cue.index))
+                    .package_cues::<Screen>()
+                    .and_then(|c| c.get(cue.index))
                 {
                     out.push(Out::Screen(YomiScreenCue {
                         runner,
@@ -457,7 +570,11 @@ fn config(state: &YomiRunner, shared: &Shared) -> VmConfig {
         .config
         .clone()
         .unwrap_or_else(|| shared.config.clone())
-        .start(&state.start)
+        .start(if state.every_frame.is_some() {
+            ""
+        } else {
+            &state.start
+        })
         .seed(state.seed);
     if let Some(policy) = shared.policy {
         cfg = cfg.load_policy(policy);
@@ -486,6 +603,10 @@ fn run_until_wait(shared: &Shared, out: &mut Vec<Out>, runner: Entity, state: &m
                         state.wait = Wait::Ended;
                         out.push(Out::Ended(YomiEnded { runner }));
                     }
+                    Yield::Returned(value) => {
+                        state.wait = Wait::Idle;
+                        out.push(Out::Returned(YomiReturned { runner, value }));
+                    }
                     stop => enter_stop(shared, out, runner, state, &stop, true),
                 }
             }
@@ -503,6 +624,7 @@ pub(crate) fn step(
     inbox: Inbox,
     dt: f64,
 ) {
+    let inbox_args = inbox.args.clone();
     let Some(slot) = shared.programs.get(&state.program_name) else {
         if !matches!(state.wait, Wait::Failed | Wait::Ended) {
             let error = if state.program_name.is_empty() {
@@ -530,7 +652,7 @@ pub(crate) fn step(
         let stopped = matches!(
             state.wait,
             Wait::Command | Wait::Timer(_) | Wait::Event { .. }
-        );
+        ) || state.is_idle();
         if let (Some(vm), true) = (state.vm.as_ref(), stopped) {
             let result = match vm.reload_shared(program.clone()) {
                 Ok((mut new, _)) => {
@@ -571,6 +693,8 @@ pub(crate) fn step(
                 }));
                 if let Some(stop) = stop {
                     enter_stop(shared, out, runner, state, &stop, true);
+                } else if state.vm.as_ref().is_some_and(Vm::is_idle) {
+                    state.wait = Wait::Idle;
                 } else {
                     state.wait = Wait::Running;
                 }
@@ -589,7 +713,11 @@ pub(crate) fn step(
         match Vm::new_shared(program, shared.registry.clone(), cfg) {
             Ok(vm) => {
                 state.vm = Some(vm);
-                state.wait = Wait::Running;
+                state.wait = if state.start.is_empty() || state.every_frame.is_some() {
+                    Wait::Idle
+                } else {
+                    Wait::Running
+                };
             }
             Err(e) => fail(out, runner, state, e.to_string()),
         }
@@ -634,6 +762,15 @@ pub(crate) fn step(
             }
         }
         _ => {}
+    }
+    if state.wait == Wait::Idle
+        && let Some(label) = state.every_frame.clone()
+        && let Some(vm) = state.vm.as_mut()
+    {
+        match vm.start_label(&label, inbox_args.unwrap_or_default()) {
+            Ok(()) => state.wait = Wait::Running,
+            Err(e) => fail(out, runner, state, e.to_string()),
+        }
     }
     run_until_wait(shared, out, runner, state);
 }

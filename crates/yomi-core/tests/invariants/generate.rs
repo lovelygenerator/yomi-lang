@@ -14,7 +14,7 @@ pub(super) enum Kind {
 #[derive(Clone)]
 pub(super) struct ModPlan {
     pub(super) name: String,
-    /// Modules to `import` (indices).
+    /// Modules to `use` (indices).
     pub(super) imports: Vec<usize>,
     /// Its own variables (excluding `fuel`).
     /// Name, type, whether it is a `persistent var` (false means `save var`).
@@ -220,7 +220,7 @@ impl<'r> Gen<'r> {
                 let path = if self.rng.chance(1, 2) {
                     format!("{}#i{k}", self.cur_label)
                 } else {
-                    format!("{}.{}#i{k}", self.plans[self.cur].name, self.cur_label)
+                    format!("{}::{}#i{k}", self.plans[self.cur].name, self.cur_label)
                 };
                 format!("seen(\"{path}\")")
             }
@@ -353,20 +353,20 @@ impl<'r> Gen<'r> {
             4 => {
                 let (a, b) = (self.str_expr(2), self.int_expr(2));
                 let id = self.maybe_id();
-                self.line(&format!("@game.give({a}, {b}){id}"));
+                self.line(&format!("@game::give({a}, {b}){id}"));
             }
             5 => {
                 let a = self.int_expr(2);
                 let id = self.maybe_id();
-                self.line(&format!("@game.roll({a}){id}"));
+                self.line(&format!("@game::roll({a}){id}"));
             }
             6 => {
                 let id = self.maybe_id();
                 if self.rng.chance(1, 2) {
-                    self.line(&format!("@game.pause(){id}"));
+                    self.line(&format!("@game::pause(){id}"));
                 } else {
                     let a = self.str_expr(2);
-                    self.line(&format!("@ui.say({a}){id}"));
+                    self.line(&format!("@ui::say({a}){id}"));
                 }
             }
             7 => {
@@ -435,10 +435,10 @@ impl<'r> Gen<'r> {
     pub(super) fn bind_stmt(&mut self) {
         let kind = *self.rng.pick(KINDS);
         let call = match kind {
-            Kind::Int => format!("@game.roll(({}) % 1000)", self.int_expr(1)),
-            Kind::Str => format!("@game.ask({})", self.str_expr(1)),
-            Kind::Bool => format!("@game.yes({})", self.str_expr(1)),
-            Kind::Float => format!("@game.half({})", self.float_expr(1)),
+            Kind::Int => format!("@game::roll(({}) % 1000)", self.int_expr(1)),
+            Kind::Str => format!("@game::ask({})", self.str_expr(1)),
+            Kind::Bool => format!("@game::yes({})", self.str_expr(1)),
+            Kind::Float => format!("@game::half({})", self.float_expr(1)),
         };
         let id = self.maybe_id();
         let targets: Vec<String> = self
@@ -486,7 +486,7 @@ impl<'r> Gen<'r> {
         let mods = self.visible_modules();
         let m = *self.rng.pick(&mods);
         if m == self.cur && self.rng.chance(1, 3) {
-            format!("{}.{}", self.plans[m].name, IDENTITIES[m])
+            format!("{}::{}", self.plans[m].name, IDENTITIES[m])
         } else {
             IDENTITIES[m].to_string()
         }
@@ -584,11 +584,11 @@ impl<'r> Gen<'r> {
         if module == self.cur && self.rng.chance(1, 2) {
             name.to_string()
         } else {
-            format!("{}.{name}", self.plans[module].name)
+            format!("{}::{name}", self.plans[module].name)
         }
     }
 
-    /// Modules that can be referred to (itself, and those `import`ed).
+    /// Modules that can be referred to (itself, and those `use`d).
     pub(super) fn visible_modules(&self) -> Vec<usize> {
         let mut v = vec![self.cur];
         v.extend(self.plans[self.cur].imports.iter().copied());
@@ -924,7 +924,7 @@ pub(super) fn plan_modules(rng: &mut Rng, n: usize) -> Vec<ModPlan> {
 }
 
 /// Makes a valid script with `n` modules (`(module name, source)`). Every chain of `jump`s and `call`s always terminates
-/// thanks to each module's `fuel`. It starts at `main.start`.
+/// thanks to each module's `fuel`. It starts at `main::start`.
 pub(super) fn gen_program(rng: &mut Rng, n: usize) -> Vec<(String, String)> {
     let plans = plan_modules(rng, n);
     let mut out = Vec::new();
@@ -945,7 +945,7 @@ pub(super) fn gen_program(rng: &mut Rng, n: usize) -> Vec<(String, String)> {
             cur_label: String::new(),
         };
         for &i in &plan.imports {
-            writeln!(g.out, "import {}", plans[i].name).unwrap();
+            writeln!(g.out, "use {}", plans[i].name).unwrap();
         }
         // Each module declares identities with names of its own (names do not collide, so they can be written by name alone from
         // anywhere)
@@ -964,13 +964,13 @@ pub(super) fn gen_program(rng: &mut Rng, n: usize) -> Vec<(String, String)> {
             g.scopes[0].push((name.clone(), *kind));
             // It can also be read and written with its own module's name
             if g.rng.chance(1, 4) {
-                g.scopes[0].push((format!("{}.{name}", plan.name), *kind));
+                g.scopes[0].push((format!("{}::{name}", plan.name), *kind));
             }
         }
         for &i in &plan.imports {
             for (name, kind, _) in &plans[i].globals {
                 if g.rng.chance(1, 2) {
-                    g.scopes[0].push((format!("{}.{name}", plans[i].name), *kind));
+                    g.scopes[0].push((format!("{}::{name}", plans[i].name), *kind));
                 }
             }
         }

@@ -1,5 +1,5 @@
-import std::image
+use std::image
 
 label start {
-  @image.layer("left", 1)
+  @image::layer("left", 1)
 }

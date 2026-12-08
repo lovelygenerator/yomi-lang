@@ -38,18 +38,18 @@ pub(super) fn non_negative(
     Ok(usize::try_from(n).unwrap_or(usize::MAX))
 }
 
-/// `text.ends_with`: whether `s` ends with `suffix`.
+/// `text::ends_with`: whether `s` ends with `suffix`.
 pub(super) fn ends_with(s: &str, suffix: &str) -> bool {
     s.ends_with(suffix)
 }
 
-/// `text.replace`: replaces all occurrences of `from` in `s` with `to`. A runtime error if `from` is empty or the result
+/// `text::replace`: replaces all occurrences of `from` in `s` with `to`. A runtime error if `from` is empty or the result
 /// exceeds the limit.
 pub(super) fn replace(s: &str, from: &str, to: &str) -> Result<String, CommandError> {
     if from.is_empty() {
         return Err(CommandError::with_code(
             "text.empty_arg",
-            [("command", "text.replace".into()), ("arg", "from".into())],
+            [("command", "text::replace".into()), ("arg", "from".into())],
         ));
     }
     let count = s.matches(from).count();
@@ -57,30 +57,30 @@ pub(super) fn replace(s: &str, from: &str, to: &str) -> Result<String, CommandEr
         .len()
         .checked_sub(count * from.len())
         .and_then(|rest| rest.checked_add(count.checked_mul(to.len())?));
-    check_size("text.replace", size)?;
+    check_size("text::replace", size)?;
     Ok(s.replace(from, to))
 }
 
-/// `text.split`: the list of `s` split by `sep`. A runtime error if `sep` is empty.
+/// `text::split`: the list of `s` split by `sep`. A runtime error if `sep` is empty.
 pub(super) fn split(s: &str, sep: &str) -> Result<Vec<String>, CommandError> {
     if sep.is_empty() {
         return Err(CommandError::with_code(
             "text.empty_arg",
-            [("command", "text.split".into()), ("arg", "sep".into())],
+            [("command", "text::split".into()), ("arg", "sep".into())],
         ));
     }
     Ok(s.split(sep).map(str::to_string).collect())
 }
 
-/// `text.join`: joins `parts` with `sep`. A runtime error if the result exceeds the limit.
+/// `text::join`: joins `parts` with `sep`. A runtime error if the result exceeds the limit.
 pub(super) fn join(parts: &[String], sep: &str) -> Result<String, CommandError> {
     let body: usize = parts.iter().map(String::len).sum();
     let seps = sep.len().checked_mul(parts.len().saturating_sub(1));
-    check_size("text.join", seps.and_then(|x| x.checked_add(body)))?;
+    check_size("text::join", seps.and_then(|x| x.checked_add(body)))?;
     Ok(parts.join(sep))
 }
 
-/// `text.slice`: the part from grapheme cluster position `start` to `end` (`end` not included). A runtime error if out of
+/// `text::slice`: the part from grapheme cluster position `start` to `end` (`end` not included). A runtime error if out of
 /// range or `start > end`.
 pub(super) fn slice(s: &str, start: i64, end: i64) -> Result<String, CommandError> {
     let offsets = grapheme_offsets(s);
@@ -99,7 +99,7 @@ pub(super) fn slice(s: &str, start: i64, end: i64) -> Result<String, CommandErro
     }
 }
 
-/// `text.find`: the position where `part` first appears (counted in grapheme clusters). `None` if not found.
+/// `text::find`: the position where `part` first appears (counted in grapheme clusters). `None` if not found.
 pub(super) fn find(s: &str, part: &str) -> Option<i64> {
     let at = s.find(part)?;
     // The position of the cluster containing the start of the match (if the start is in the middle of a cluster, that
@@ -108,17 +108,17 @@ pub(super) fn find(s: &str, part: &str) -> Option<i64> {
     Some((offsets.partition_point(|&o| o <= at) - 1) as i64)
 }
 
-/// `text.repeat`: repeats `s` `n` times. A runtime error if `n` is negative or the result exceeds the limit.
+/// `text::repeat`: repeats `s` `n` times. A runtime error if `n` is negative or the result exceeds the limit.
 pub(super) fn repeat(s: &str, n: i64) -> Result<String, CommandError> {
-    let n = non_negative("text.repeat", "n", n)?;
+    let n = non_negative("text::repeat", "n", n)?;
     if s.is_empty() || n == 0 {
         return Ok(String::new());
     }
-    check_size("text.repeat", s.len().checked_mul(n))?;
+    check_size("text::repeat", s.len().checked_mul(n))?;
     Ok(s.repeat(n))
 }
 
-/// `text.pad_left` / `pad_right`: adds `fill` (one cluster) on the left if `left`, otherwise on the right, until the width
+/// `text::pad_left` / `pad_right`: adds `fill` (one cluster) on the left if `left`, otherwise on the right, until the width
 /// is `width` (in grapheme clusters).
 /// If the width is already enough, returns it as is. A runtime error if `width` is negative, `fill` is not one cluster, or
 /// the result exceeds the limit.

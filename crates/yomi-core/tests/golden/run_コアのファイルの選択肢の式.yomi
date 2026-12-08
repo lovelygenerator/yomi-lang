@@ -1,0 +1,15 @@
+// @choose: 1
+save var name: str = "宿"
+
+label start {
+  @game::pause()
+  choice {
+    "店へ行く" => end
+    "${name}へ戻る" if name != "" => jump back
+    "通らない" if false => end
+  }
+}
+
+label back {
+  @game::give(name, 1)
+}

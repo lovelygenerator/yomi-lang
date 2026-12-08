@@ -1,11 +1,11 @@
-//! Finding a saved stop point again without stable IDs, by matching fingerprints (`spec/host/04-save.md`, 4.4).
+//! Finding a saved stop point again without stable IDs, by matching fingerprints (`spec/host/04-save/`, 4.4).
 
-use yomi_core::{Input, Program, Registry, ResolvedBy, Sugar, Value, Vm, VmConfig, Yield, compile};
+use yomi_core::{Input, Program, Registry, ResolvedBy, Sugar, Value, Vm, VmConfig, Yield};
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
     r
 }
 
@@ -47,8 +47,8 @@ const D: &str = "今日は街の広場で、年に一度の祭りが開かれる
 #[test]
 fn lines_without_ids_are_found_after_an_insertion_before_them() {
     let reg = registry();
-    let old = compile(&script(&[A, B, C, D]), "main", &reg).unwrap();
-    let new = compile(&script(&[A, "新しい一行。", B, C, D]), "main", &reg).unwrap();
+    let old = compile_script(&script(&[A, B, C, D]), "main", &reg).unwrap();
+    let new = compile_script(&script(&[A, "新しい一行。", B, C, D]), "main", &reg).unwrap();
     let (by, at) = resolve(&reg, &old, 2, &new);
     assert_eq!(by, ResolvedBy::Hash);
     assert_eq!(at.as_deref(), Some(C));
@@ -57,9 +57,9 @@ fn lines_without_ids_are_found_after_an_insertion_before_them() {
 #[test]
 fn a_line_edited_slightly_is_found_by_similarity() {
     let reg = registry();
-    let old = compile(&script(&[A, B, C, D]), "main", &reg).unwrap();
+    let old = compile_script(&script(&[A, B, C, D]), "main", &reg).unwrap();
     let edited = "階段を降りると、宿屋の主人が笑顔で声をかけてきた。";
-    let new = compile(&script(&["追加の一行目。", A, B, edited, D]), "main", &reg).unwrap();
+    let new = compile_script(&script(&["追加の一行目。", A, B, edited, D]), "main", &reg).unwrap();
     let (by, at) = resolve(&reg, &old, 2, &new);
     assert_eq!(by, ResolvedBy::Similar);
     assert_eq!(at.as_deref(), Some(edited));
@@ -68,8 +68,8 @@ fn a_line_edited_slightly_is_found_by_similarity() {
 #[test]
 fn a_rewritten_line_keeps_its_rank_in_a_gap_of_the_same_size() {
     let reg = registry();
-    let old = compile(&script(&[A, B, C, D]), "main", &reg).unwrap();
-    let new = compile(&script(&[A, "全く違う書き出し。", C, D]), "main", &reg).unwrap();
+    let old = compile_script(&script(&[A, B, C, D]), "main", &reg).unwrap();
+    let new = compile_script(&script(&[A, "全く違う書き出し。", C, D]), "main", &reg).unwrap();
     let (by, at) = resolve(&reg, &old, 1, &new);
     assert_eq!(by, ResolvedBy::Gap);
     assert_eq!(at.as_deref(), Some("全く違う書き出し。"));
@@ -78,9 +78,9 @@ fn a_rewritten_line_keeps_its_rank_in_a_gap_of_the_same_size() {
 #[test]
 fn an_undecidable_rewrite_goes_back_to_the_start_of_the_label() {
     let reg = registry();
-    let old = compile(&script(&[A, B, C]), "main", &reg).unwrap();
+    let old = compile_script(&script(&[A, B, C]), "main", &reg).unwrap();
     // One saved line, two unrelated new lines in its place: they cannot be told apart
-    let new = compile(
+    let new = compile_script(
         &script(&[A, "宿の裏手の井戸", "長い廊下の先の扉", C]),
         "main",
         &reg,
@@ -94,8 +94,8 @@ fn an_undecidable_rewrite_goes_back_to_the_start_of_the_label() {
 #[test]
 fn an_explicit_id_wins_over_the_fingerprints() {
     let reg = registry();
-    let old = compile(&script(&[A, "選んだ行 #pin", C]), "main", &reg).unwrap();
-    let new = compile(
+    let old = compile_script(&script(&[A, "選んだ行 #pin", C]), "main", &reg).unwrap();
+    let new = compile_script(
         &script(&[A, C, "全く別の内容に直した行 #pin"]),
         "main",
         &reg,
@@ -109,8 +109,8 @@ fn an_explicit_id_wins_over_the_fingerprints() {
 #[test]
 fn a_moved_line_is_found_by_its_hash() {
     let reg = registry();
-    let old = compile(&script(&[A, B, C, D]), "main", &reg).unwrap();
-    let new = compile(&script(&[A, C, D, B]), "main", &reg).unwrap();
+    let old = compile_script(&script(&[A, B, C, D]), "main", &reg).unwrap();
+    let new = compile_script(&script(&[A, C, D, B]), "main", &reg).unwrap();
     let (by, at) = resolve(&reg, &old, 1, &new);
     assert_eq!(by, ResolvedBy::Hash);
     assert_eq!(at.as_deref(), Some(B));
@@ -138,13 +138,35 @@ fn load_in_callee(reg: &Registry, old: &Program, n: usize, new: &Program) -> (Re
 #[test]
 fn an_edited_call_line_keeps_the_call_stack_by_the_gap_rule() {
     let mut reg = Registry::new();
-    reg.stop::<(String,), ()>("ui.say").unwrap();
-    reg.bind(Sugar::Plain, "ui.say").unwrap();
-    let old = compile(&calls_script(&["1", "2", "3"]), "main", &reg).unwrap();
-    let new = compile(&calls_script(&["1", "20", "3"]), "main", &reg).unwrap();
+    reg.stop::<(String,), ()>("ui::say").unwrap();
+    reg.bind(Sugar::Plain, "ui::say").unwrap();
+    let old = compile_script(&calls_script(&["1", "2", "3"]), "main", &reg).unwrap();
+    let new = compile_script(&calls_script(&["1", "20", "3"]), "main", &reg).unwrap();
     assert_eq!(load_in_callee(&reg, &old, 1, &new), (ResolvedBy::Gap, 1));
     // Two edited lines and one added: the gaps differ in size, so the call stack is dropped
-    let new = compile(&calls_script(&["1", "20", "30", "3", "4"]), "main", &reg).unwrap();
+    let new = compile_script(&calls_script(&["1", "20", "30", "3", "4"]), "main", &reg).unwrap();
     let (by, depth) = load_in_callee(&reg, &old, 1, &new);
     assert_eq!((by, depth), (ResolvedBy::LabelStart, 0));
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

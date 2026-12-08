@@ -1,0 +1,33 @@
+struct Body { x: fixed, v: fixed }
+fn step(b: Body, dt: fixed) -> Body {
+    return Body { x: b.x + b.v * dt, ..b }
+}
+const SPEED: fixed = 1.5 * 2
+const HALF: fixed = -SPEED / 6
+save var pos: fixed = 1.25
+
+fn scaled(x: fixed, k: fixed = 0.5) -> fixed {
+    return x * k
+}
+
+label start {
+    pos += SPEED
+    定数 ${SPEED} ${HALF} ${pos} ${scaled(pos)} ${scaled(pos, 2)} ${pos >= 4.25} ${map { pos: 1 }}
+    let b = Body { x: 0, v: 1.5 }
+    let t: fixed = 0.25
+    b = step(b, t)
+    let y: fixed = -2
+    y += 0.5
+    y *= 3
+    let z = y / 4
+    let w = 2 * z
+    let m = map { t: "quarter" }
+    let s = [t, 1.0, -0.5]
+    let q = b.x % 0.25
+    let neg = -t
+    ${b.x} ${y} ${z} ${w} ${to_int(w)} ${to_float(t)} ${to_fixed(3)} ${to_fixed(0.1)} ${m[t]} ${b.x < y} ${s.sort()} ${q} ${neg}
+    let parts: list<fixed> = [0.5, 1.25, -0.25]
+    let ones: list<fixed> = []
+    合計 ${parts.sum()} ${ones.sum()} ${parts.map() { p => p * 2 }.sum()} ${parts.filter() { p => p > 0 }.sum()}
+    end
+}

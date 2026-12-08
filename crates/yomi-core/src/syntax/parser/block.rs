@@ -1,12 +1,14 @@
 //! Line parsing: blocks and statements (if, while, for, let, commands).
 
 use super::*;
+use crate::syntax::ast::TUPLE_LOOP_VAR;
+use crate::syntax::ast::{CondTerm, IfCond};
 
 /// The names of loop variables (the first when there are two, the name, its position).
-type LoopNames = (Option<(String, Pos)>, String, Pos);
+type LoopNames = (Option<(String, Pos)>, String, Pos, Option<Pattern>);
 
 /// The header of `for` / `each` (the names of the loop variables and the expression to iterate).
-type LoopHeader = (Option<(String, Pos)>, String, Pos, Expr);
+type LoopHeader = (Option<(String, Pos)>, String, Pos, Option<Pattern>, Expr);
 
 impl<'a> Parser<'a> {
     /// Checks that nothing follows the `}` that closed a block. If something does, an error (if it ends with `{`, that new
@@ -81,7 +83,13 @@ impl<'a> Parser<'a> {
                     }),
                 );
             }
-            let joined = match self.join_statement(raw, no, off, off) {
+            let item = is_item_line(self.block_args, t);
+            let joined = if item {
+                self.join_expr(raw, no, off)
+            } else {
+                self.join_statement(raw, no, off, off)
+            };
+            let joined = match joined {
                 Ok(j) => j,
                 Err(e) => {
                     self.push(e);
@@ -93,8 +101,16 @@ impl<'a> Parser<'a> {
                 Some(j) => Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks),
                 None => Line::new(raw, no),
             };
-            match self.parse_stmt(&line, off) {
-                Ok(Some(s)) => body.push(s),
+            let parsed = if item {
+                parse_item(&line, off).map(Some)
+            } else {
+                self.parse_stmt(&line, off)
+            };
+            match parsed {
+                Ok(Some(mut s)) => {
+                    self.read_label_blocks(&mut s);
+                    body.push(s);
+                }
                 Ok(None) => {}
                 Err(e) => {
                     if starts_block(first_word(t)) && opens_block(last) {
@@ -114,10 +130,44 @@ impl<'a> Parser<'a> {
         (body, None)
     }
 
+    /// Reads the lines of the block of a label call in the statement (`call f() {`, `let x = call f() {`, `x = call f() {`),
+    /// up to its closing `}`.
+    fn read_label_blocks(&mut self, st: &mut Stmt) {
+        let call = match st {
+            Stmt::Call(c) => c,
+            Stmt::Let {
+                init: Expr::LabelCall(c),
+                ..
+            }
+            | Stmt::Assign {
+                value: Expr::LabelCall(c),
+                ..
+            } => c,
+            _ => return,
+        };
+        let Some(b) = call.block.as_mut() else {
+            return;
+        };
+        let start = self.i;
+        let saved = std::mem::replace(&mut self.block_args, 0);
+        let (body, close) = self.parse_block(b.pos);
+        self.block_args = saved;
+        b.body = body;
+        if let Some(c) = close {
+            b.src = crate::syntax::ast::Src(Some(crate::syntax::ast::SrcLines {
+                start,
+                last: start,
+                close: c.no as usize - 1,
+                lets: 0,
+            }));
+            self.check_tail(c);
+        }
+    }
+
     /// Reads one statement. Only nesting statements (`if`, `while`, `choice`) are dispatched here; others are left to
     /// [`Parser::parse_simple_stmt`]. This keeps the frame on each round of recursion small, so that nesting up to the limit
     /// ([`MAX_BLOCK_DEPTH`]) fits in the 1 MiB stack of debug builds.
-    pub(super) fn parse_stmt(&mut self, line: &Line<'_>, off: usize) -> PResult<Option<Stmt>> {
+    pub(crate) fn parse_stmt(&mut self, line: &Line<'_>, off: usize) -> PResult<Option<Stmt>> {
         match first_word(&line.text[off..]) {
             "if" => self.parse_if(line, off).map(Some),
             "while" => self.parse_while(line, off).map(Some),
@@ -135,18 +185,18 @@ impl<'a> Parser<'a> {
     /// Reads `expr.each { name =>` (sugar for `for name in expr {`). If it is not in header form, reads it as another
     /// statement.
     pub(super) fn parse_each(&mut self, line: &Line<'_>, off: usize) -> PResult<Option<Stmt>> {
-        let Some((key, var, var_pos, iter)) = self.parse_each_header(line, off)? else {
+        let Some(((key, var, var_pos, pat, iter), inline)) = self.parse_each_header(line, off)?
+        else {
             return self.parse_simple_stmt(line, off);
         };
         let pos = line.pos(off);
-        let (body, close) = self.parse_block(pos);
-        if let Some(c) = close {
-            self.check_tail(c);
-        }
+        let (body, after) = self.read_body(line, pos, inline);
+        self.finish_body(line, after);
         Ok(Some(Stmt::For {
             key,
             var,
             var_pos,
+            pat,
             iter,
             body,
             pos,
@@ -156,33 +206,33 @@ impl<'a> Parser<'a> {
     /// Reads the header of `each` (`expr.each { name =>`). `None` if the expression is not `….each`. The frame is large, so
     /// it is kept off the recursive path.
     #[inline(never)]
-    pub(super) fn parse_each_header(
+    pub(crate) fn parse_each_header(
         &mut self,
         line: &Line<'_>,
         off: usize,
-    ) -> PResult<Option<LoopHeader>> {
+    ) -> PResult<Option<(LoopHeader, Option<usize>)>> {
         let mut ep = ExprParser::new_header(line, off);
-        // `name.each` is read in the same form as a module variable (`Qualified`)
         let base = match ep.parse_expr() {
-            Ok(Expr::Field(base, member, _)) if member == "each" => *base,
-            Ok(Expr::Qualified(name, member, pos)) if member == "each" => Expr::Name(name, pos),
+            Ok(Expr::Field(base, member, _, super::super::ast::Sep::Dot)) if member == "each" => {
+                *base
+            }
             _ => return Ok(None),
         };
         ep.expect_char('{')?;
-        let (key, var, var_pos) = loop_names(&mut ep)?;
+        let (key, var, var_pos, pat) = loop_names(&mut ep)?;
         if !ep.eat("=>")? {
             return unexpected_char(ep.peek(), ep.here());
         }
-        if let Err(e) = ep.expect_end() {
-            self.push(e);
-        }
-        Ok(Some((key, var, var_pos, base)))
+        Ok(Some((
+            (key, var, var_pos, pat, base),
+            inline_after(&mut ep),
+        )))
     }
 
     /// Reads statements that do not nest (and diagnostics for words that cannot be written as statements other than `if`,
     /// `while` and `choice`). The frame is large, so it is kept off the recursive path ([`Parser::parse_stmt`]).
     #[inline(never)]
-    pub(super) fn parse_simple_stmt(
+    pub(crate) fn parse_simple_stmt(
         &mut self,
         line: &Line<'_>,
         off: usize,
@@ -218,6 +268,16 @@ impl<'a> Parser<'a> {
                     ep.expect_end()?;
                     Ok(Some(Stmt::Call(call)))
                 }
+                "yield" => {
+                    let mut ep = ExprParser::new(line, off + "yield".len());
+                    let args = if ep.eat("(")? {
+                        ep.parse_call_args()?
+                    } else {
+                        Vec::new()
+                    };
+                    ep.expect_end()?;
+                    Ok(Some(Stmt::Yield { args, pos }))
+                }
                 "return" => {
                     let mut ep = ExprParser::new(line, off + "return".len());
                     let value = if ep.at_end()? {
@@ -247,41 +307,25 @@ impl<'a> Parser<'a> {
         {
             return Ok(Some(st));
         }
-        if let Some(q) = self.try_quote(line, off)? {
-            return Ok(Some(q));
+        if self.block_args > 0 {
+            if quote_shaped(t)
+                && let Some(q) = self.script_quote(line, off)?
+            {
+                return Ok(Some(q));
+            }
+            return parse_item(line, off).map(Some);
         }
-        let (body_text, id) = split_stable_id(t, line, off)?;
-        // A `\` at the start of a line followed by a character that is not an escape: a mark that forces a plain line (the `\`
-        // is not kept in the body).
-        let mut start = off;
-        if let Some(rest) = body_text.strip_prefix('\\')
-            && let Some(n) = rest.chars().next()
-            && !matches!(n, '「' | '」' | '$' | '\\' | '=' | '#')
-        {
-            start += 1;
-        }
-        let parts = parse_body(line, start, off + body_text.len())?;
-        // The line starts with `name「` and the name is not an identity: a plain line (warn if there is an identity with a close
-        // spelling)
-        let typo = {
-            let word = first_word(t);
-            (!word.is_empty()
-                && t[word.len()..].starts_with('「')
-                && !self.is_identity(&crate::ident::nfc(word)))
-            .then(|| (crate::ident::normalize_name(word), pos))
-        };
-        Ok(Some(Stmt::Plain {
-            parts,
-            raw: body_text.to_string(),
-            id,
-            id_at: line.pos(off + body_text.len()),
-            typo,
-            pos,
-        }))
+        let dsl = self.dsl;
+        dsl.line(self, line, off).map(Some)
     }
 
     /// When the body of an option is one statement, reads it (returned as a `Vec`).
     pub(super) fn parse_stmt_body(&mut self, jl: &Line<'_>, at: usize) -> PResult<Vec<Stmt>> {
+        // A statement with a block opens it at the end of the line; one-line blocks cannot nest here
+        let word = first_word(&jl.text[at..]);
+        if is_block_statement(word) && !opens_block(jl.text) {
+            return unexpected(word, jl.pos(at));
+        }
         let mut body = Vec::new();
         body.extend(self.parse_stmt(jl, at)?);
         Ok(body)
@@ -317,78 +361,79 @@ impl<'a> Parser<'a> {
         Ok(body)
     }
 
-    pub(super) fn parse_let(&mut self, line: &Line<'_>, off: usize) -> PResult<Stmt> {
-        let pos = line.pos(off);
-        if super::continuation::is_let_else_header(&line.text[off..]) {
-            return self.parse_let_else(line, off);
-        }
-        if let Some(ty_end) = self.let_struct_head(line, off) {
-            return self.parse_let_struct(line, off, ty_end);
-        }
-        let mut ep = ExprParser::new(line, off + 3);
-        let (name, name_pos) = ep.expect_name()?;
-        let rest = (|| {
-            ep.skip_ws()?;
-            let ty = if ep.peek() == Some(':') {
-                ep.bump();
-                Some(ep.parse_type_name()?)
-            } else {
-                None
-            };
-            ep.expect_char('=')?;
-            let init = parse_value(&mut ep)?;
-            ep.expect_end()?;
-            Ok((ty, init))
-        })();
-        match rest {
-            Ok((ty, init)) => Ok(Stmt::Let {
-                name,
-                name_pos,
-                ty,
-                init,
-                pos,
-            }),
+    /// Reads the body of a statement whose header ended with `{`: the following lines up to `}`, or, when `inline` (the
+    /// byte position after `{`) is given, a one-line block up to its `}` on the same line.
+    pub(super) fn read_body(
+        &mut self,
+        line: &Line<'_>,
+        open: Pos,
+        inline: Option<usize>,
+    ) -> (Vec<Stmt>, After<'a>) {
+        let Some(after) = inline else {
+            let (body, close) = self.parse_block(open);
+            return (body, After::Close(close));
+        };
+        let Some(close) = matching_brace(line.text, after) else {
+            // Not closed on the line: what follows `{` is an error, and the body is read from the following lines
+            let mut ep = ExprParser::new(line, after);
+            if let Err(e) = ep.expect_end() {
+                self.push(e);
+            }
+            let (body, close) = self.parse_block(open);
+            return (body, After::Close(close));
+        };
+        let body = match self.parse_inline_block(&line.truncated(close + 1), after, open) {
+            Ok(b) => b,
             Err(e) => {
-                self.out.poisoned.insert(name);
-                Err(e)
+                self.push(e);
+                Vec::new()
+            }
+        };
+        (body, After::Inline(close + 1))
+    }
+
+    /// Checks what follows the end of a body that takes nothing after it.
+    pub(super) fn finish_body(&mut self, line: &Line<'_>, after: After<'a>) {
+        match after {
+            After::Close(Some(c)) => self.check_tail(c),
+            After::Close(None) => {}
+            After::Inline(off) => {
+                let mut ep = ExprParser::new(line, off);
+                if let Err(e) = ep.expect_end() {
+                    self.push(e);
+                }
             }
         }
     }
 
-    /// Reads the header of `if` / `while` (the condition and `{`). If characters follow `{`, records an error and still reads
-    /// the body. If the header cannot be read, `Err` (the caller skips the body).
-    pub(super) fn parse_header(&mut self, line: &Line<'_>, after_kw: usize) -> PResult<Expr> {
-        let mut ep = ExprParser::new_header(line, after_kw);
-        let cond = ep.parse_expr()?;
-        ep.expect_char('{')?;
-        if let Err(e) = ep.expect_end() {
-            self.push(e);
-        }
-        Ok(cond)
-    }
-
     pub(super) fn parse_while(&mut self, line: &Line<'_>, off: usize) -> PResult<Stmt> {
         let pos = line.pos(off);
-        let cond = self.parse_header(line, off + "while".len())?;
-        let (body, close) = self.parse_block(pos);
-        if let Some(c) = close {
-            self.check_tail(c);
-        }
-        Ok(Stmt::While { cond, body, pos })
+        let (cond, inline) = self.parse_cond_header(line, off + "while".len())?;
+        let (body, after) = self.read_body(line, pos, inline);
+        self.finish_body(line, after);
+        Ok(match cond {
+            IfCond::Expr(cond) => Stmt::While { cond, body, pos },
+            IfCond::Let(p, e) => Stmt::WhileLet {
+                terms: vec![CondTerm::Let(p, e)],
+                body,
+                pos,
+            },
+            IfCond::Chain(terms) => Stmt::WhileLet { terms, body, pos },
+        })
     }
 
     /// Reads `for name in expr {` (characters after `{` are handled as for `while`).
     pub(super) fn parse_for(&mut self, line: &Line<'_>, off: usize) -> PResult<Stmt> {
         let pos = line.pos(off);
-        let (key, var, var_pos, iter) = self.parse_for_header(line, off + "for".len())?;
-        let (body, close) = self.parse_block(pos);
-        if let Some(c) = close {
-            self.check_tail(c);
-        }
+        let ((key, var, var_pos, pat, iter), inline) =
+            self.parse_for_header(line, off + "for".len())?;
+        let (body, after) = self.read_body(line, pos, inline);
+        self.finish_body(line, after);
         Ok(Stmt::For {
             key,
             var,
             var_pos,
+            pat,
             iter,
             body,
             pos,
@@ -398,13 +443,13 @@ impl<'a> Parser<'a> {
     /// Reads the header of `for` (`name in expr {`). The frame is large, so it is kept off the recursive path
     /// ([`Parser::parse_for`]).
     #[inline(never)]
-    pub(super) fn parse_for_header(
+    pub(crate) fn parse_for_header(
         &mut self,
         line: &Line<'_>,
         after_kw: usize,
-    ) -> PResult<LoopHeader> {
+    ) -> PResult<(LoopHeader, Option<usize>)> {
         let mut ep = ExprParser::new_header(line, after_kw);
-        let (key, var, var_pos) = loop_names(&mut ep)?;
+        let (key, var, var_pos, pat) = loop_names(&mut ep)?;
         match ep.ident()? {
             Some((w, _)) if w == "in" => {}
             Some((w, p)) => return unexpected(&w, p),
@@ -412,154 +457,73 @@ impl<'a> Parser<'a> {
         }
         let iter = ep.parse_expr()?;
         ep.expect_char('{')?;
-        if let Err(e) = ep.expect_end() {
-            self.push(e);
-        }
-        Ok((key, var, var_pos, iter))
-    }
-
-    /// If the line is `let { ... } = expr` or `let Type { ... } = expr`, whether a type is written (`Some(true)`).
-    fn let_struct_head(&self, line: &Line<'_>, off: usize) -> Option<bool> {
-        let mut probe = ExprParser::new(line, off + "let".len());
-        probe.skip_ws().ok()?;
-        if probe.peek() == Some('{') {
-            return Some(false);
-        }
-        probe.parse_type_name().ok()?;
-        probe.skip_ws().ok()?;
-        (probe.peek() == Some('{')).then_some(true)
-    }
-
-    /// Reads `let [Type] { field, field as name, ... } = expr`.
-    fn parse_let_struct(&mut self, line: &Line<'_>, off: usize, typed: bool) -> PResult<Stmt> {
-        let pos = line.pos(off);
-        let mut ep = ExprParser::new(line, off + "let".len());
-        ep.skip_ws()?;
-        let ty = if typed {
-            Some(ep.parse_type_name()?)
-        } else {
-            None
-        };
-        ep.expect_char('{')?;
-        let mut binds = Vec::new();
-        loop {
-            ep.skip_ws()?;
-            if ep.peek() == Some('}') && !binds.is_empty() {
-                ep.bump();
-                break;
-            }
-            let (field, field_pos) = ep.expect_name()?;
-            ep.skip_ws()?;
-            let (name, name_pos) = if ep.rest().starts_with("as")
-                && !ep.rest()[2..]
-                    .chars()
-                    .next()
-                    .is_some_and(crate::ident::is_ident_continue)
-            {
-                ep.pos += 2;
-                ep.skip_ws()?;
-                ep.expect_name()?
-            } else {
-                (field.clone(), field_pos)
-            };
-            binds.push(FieldBind {
-                field,
-                field_pos,
-                name,
-                name_pos,
-            });
-            ep.skip_ws()?;
-            match ep.peek() {
-                Some(',') => {
-                    ep.bump();
-                }
-                Some('}') => {
-                    ep.bump();
-                    break;
-                }
-                // A pattern for the field (`{ hp: 0 }`) may not match: that needs `let … else`
-                Some(':') => return err(DiagCode::RefutablePattern, vec![], ep.here()),
-                c => return unexpected_char(c, ep.here()),
-            }
-        }
-        ep.expect_char('=')?;
-        let init = parse_value(&mut ep)?;
-        ep.expect_end()?;
-        Ok(Stmt::LetStruct {
-            ty,
-            binds,
-            init,
-            pos,
-        })
-    }
-
-    /// Reads `let pattern = expr else {` and the `else` block.
-    fn parse_let_else(&mut self, line: &Line<'_>, off: usize) -> PResult<Stmt> {
-        let pos = line.pos(off);
-        let mut ep = ExprParser::new_header(line, off + "let".len());
-        let pattern = ep.parse_pattern()?;
-        if !refutable_shape(&pattern) {
-            return unexpected(&crate::syntax::canon::pattern(&pattern), pattern.pos());
-        }
-        ep.expect_char('=')?;
-        let init = parse_value(&mut ep)?;
-        match ep.ident()? {
-            Some((w, _)) if w == "else" => {}
-            Some((w, p)) => return unexpected(&w, p),
-            None => return unexpected_char(ep.peek(), ep.here()),
-        }
-        ep.expect_char('{')?;
-        if let Err(e) = ep.expect_end() {
-            self.push(e);
-        }
-        let else_body = self.parse_else_block(pos);
-        Ok(Stmt::LetElse {
-            pattern,
-            init,
-            else_body,
-            pos,
-        })
+        Ok(((key, var, var_pos, pat, iter), inline_after(&mut ep)))
     }
 
     /// Reads the head of an `if` / `else if` (after the keyword): a condition, or `let pattern = expr {`.
-    fn parse_if_head(&mut self, line: &Line<'_>, after_kw: usize) -> PResult<Head> {
-        let rest = &line.text[after_kw..];
-        let trimmed = rest.trim_start();
-        if first_word(trimmed) == "let" {
-            let at = after_kw + (rest.len() - trimmed.len()) + "let".len();
-            let mut ep = ExprParser::new_header(line, at);
-            let pattern = ep.parse_pattern()?;
-            ep.expect_char('=')?;
-            let scrutinee = ep.parse_expr()?;
-            ep.expect_char('{')?;
-            if let Err(e) = ep.expect_end() {
-                self.push(e);
-            }
-            return Ok(Head::Let(pattern, scrutinee));
-        }
-        self.parse_header(line, after_kw).map(Head::Cond)
+    fn parse_if_head(
+        &mut self,
+        line: &Line<'_>,
+        after_kw: usize,
+    ) -> PResult<(Head, Option<usize>)> {
+        let (cond, inline) = self.parse_cond_header(line, after_kw)?;
+        let head = match cond {
+            IfCond::Expr(c) => Head::Cond(c),
+            IfCond::Let(p, e) => Head::Let(p, e),
+            IfCond::Chain(terms) => Head::Chain(terms),
+        };
+        Ok((head, inline))
+    }
+
+    /// Reads the condition of an `if` / `else if` / `while` (after the keyword) up to `{`.
+    fn parse_cond_header(
+        &mut self,
+        line: &Line<'_>,
+        after_kw: usize,
+    ) -> PResult<(IfCond, Option<usize>)> {
+        let mut ep = ExprParser::new_header(line, after_kw);
+        let cond = ep.parse_condition()?;
+        ep.expect_char('{')?;
+        Ok((cond, inline_after(&mut ep)))
     }
 
     /// Reads an `if`. `kw` is the byte position of `if` in the line. Chains of `else if` are read with a loop (so the length
     /// of a chain does not deepen the recursion). `if let` is read as a `match` with the pattern arm and a `_` arm.
     pub(super) fn parse_if(&mut self, line: &Line<'_>, kw: usize) -> PResult<Stmt> {
         let pos = line.pos(kw);
-        let head = self.parse_if_head(line, kw + "if".len())?;
-        let (body, close) = self.parse_block(pos);
+        let (head, inline) = self.parse_if_head(line, kw + "if".len())?;
+        let (body, mut after) = self.read_body(line, pos, inline);
         let mut arms = vec![(head, body, pos)];
         let mut else_body = Vec::new();
-        let mut next = close;
-        while let Some(c) = next {
-            let at = Pos { line: c.no, col: 0 };
-            match self.parse_else_tail(c) {
-                Tail::End => break,
-                Tail::Else(body) => {
+        // The line holding the last `}` read from the following lines (an inline tail is on it)
+        let mut cur: Option<Line<'a>> = None;
+        loop {
+            let (kind, at) = match after {
+                After::Close(None) => break,
+                After::Close(Some(c)) => {
+                    let cl = Line::new(c.raw, c.no);
+                    let kind = self.classify_else_tail(&cl, c.off);
+                    cur = Some(cl);
+                    (kind, Pos { line: c.no, col: 0 })
+                }
+                After::Inline(off) => {
+                    let l: &Line<'_> = cur.as_ref().unwrap_or(line);
+                    (self.classify_else_tail(l, off), Pos { line: l.no, col: 0 })
+                }
+            };
+            let l: &Line<'_> = cur.as_ref().unwrap_or(line);
+            match kind {
+                TailKind::End => break,
+                TailKind::Else(wp, inline) => {
+                    let (body, a) = self.read_body(l, wp, inline);
+                    self.finish_body(l, a);
                     else_body = body;
                     break;
                 }
-                Tail::ElseIf(head, body, close) => {
-                    arms.push((*head, body, at));
-                    next = close;
+                TailKind::ElseIf(head, ipos, inline) => {
+                    let (body, a) = self.read_body(l, ipos, inline);
+                    arms.push((head, body, at));
+                    after = a;
                 }
             }
         }
@@ -568,7 +532,7 @@ impl<'a> Parser<'a> {
                 .into_iter()
                 .filter_map(|(h, b, _)| match h {
                     Head::Cond(c) => Some((c, b)),
-                    Head::Let(..) => None,
+                    Head::Let(..) | Head::Chain(_) => None,
                 })
                 .collect();
             return Ok(Stmt::If {
@@ -583,6 +547,12 @@ impl<'a> Parser<'a> {
             let st = match head {
                 Head::Cond(cond) => Stmt::If {
                     arms: vec![(cond, body)],
+                    else_body: tail,
+                    pos: apos,
+                },
+                Head::Chain(terms) => Stmt::IfChain {
+                    terms,
+                    body,
                     else_body: tail,
                     pos: apos,
                 },
@@ -610,25 +580,11 @@ impl<'a> Parser<'a> {
         Ok(tail.pop().expect("one statement"))
     }
 
-    /// Reads what follows the `}` that closed the body of an `if` (such as `else`). Errors are recorded, and it reads as far
-    /// as it can.
-    pub(super) fn parse_else_tail(&mut self, c: Close<'a>) -> Tail<'a> {
-        match self.classify_else_tail(c) {
-            TailKind::End => Tail::End,
-            TailKind::Else(wp) => Tail::Else(self.parse_else_block(wp)),
-            TailKind::ElseIf(cond, pos) => {
-                let (body, close) = self.parse_block(pos);
-                Tail::ElseIf(Box::new(cond), body, close)
-            }
-        }
-    }
-
     /// Whether what follows `}` is `else` or `else if` (the non-recursive part before reading the body). The frame is large,
     /// so it is separated from the recursive path ([`Parser::parse_else_tail`]).
     #[inline(never)]
-    pub(super) fn classify_else_tail(&mut self, c: Close<'a>) -> TailKind {
-        let cl = Line::new(c.raw, c.no);
-        let mut ep = ExprParser::new(&cl, c.off);
+    pub(super) fn classify_else_tail(&mut self, cl: &Line<'_>, off: usize) -> TailKind {
+        let mut ep = ExprParser::new(cl, off);
         match ep.at_end() {
             Ok(true) => return TailKind::End,
             Ok(false) => {}
@@ -649,14 +605,14 @@ impl<'a> Parser<'a> {
             if let Err(e) = ep.expect_end() {
                 self.push(e);
             }
-            if opens_block(c.raw) {
+            if opens_block(cl.text) {
                 self.skip_block();
             }
             return TailKind::End;
         };
         if w != "else" {
             self.push(unexpected::<()>(&w, wp).unwrap_err());
-            if opens_block(c.raw) {
+            if opens_block(cl.text) {
                 self.skip_block();
             }
             return TailKind::End;
@@ -667,19 +623,16 @@ impl<'a> Parser<'a> {
         }
         if ep.peek() == Some('{') {
             ep.bump();
-            if let Err(e) = ep.expect_end() {
-                self.push(e);
-            }
-            return TailKind::Else(wp);
+            return TailKind::Else(wp, inline_after(&mut ep));
         }
         let at = ep.pos;
-        if first_word(&c.raw[at..]) == "if" {
+        if first_word(&cl.text[at..]) == "if" {
             let pos = cl.pos(at);
-            return match self.parse_if_head(&cl, at + "if".len()) {
-                Ok(head) => TailKind::ElseIf(head, pos),
+            return match self.parse_if_head(cl, at + "if".len()) {
+                Ok((head, inline)) => TailKind::ElseIf(head, pos, inline),
                 Err(e) => {
                     self.push(e);
-                    if opens_block(c.raw) {
+                    if opens_block(cl.text) {
                         self.skip_block();
                     }
                     TailKind::End
@@ -691,8 +644,8 @@ impl<'a> Parser<'a> {
             Err(e) => self.push(e),
             Ok(()) => self.push(unexpected_eol::<()>(ep.here()).unwrap_err()),
         }
-        if opens_block(c.raw) {
-            TailKind::Else(wp)
+        if opens_block(cl.text) {
+            TailKind::Else(wp, None)
         } else {
             TailKind::End
         }
@@ -709,6 +662,9 @@ impl<'a> Parser<'a> {
 
     pub(super) fn parse_command(&mut self, line: &Line<'_>, off: usize) -> PResult<Stmt> {
         let mut ep = ExprParser::new(line, off);
+        if let Some(stmt) = parse_method_stmt(&mut ep)? {
+            return Ok(stmt);
+        }
         let mut call = ep.parse_command_call()?;
         call.id = read_stable_id(&mut ep)?;
         ep.expect_end()?;
@@ -720,25 +676,147 @@ impl<'a> Parser<'a> {
 /// checks it).
 /// Reads the names of loop variables (`name` or `name1, name2`). With two, returns the first as `key`.
 fn loop_names(ep: &mut ExprParser<'_>) -> PResult<LoopNames> {
-    let (first, first_pos) = ep.expect_name()?;
+    // The element may be a tuple pattern; it is bound from a hidden loop variable
+    let elem = |ep: &mut ExprParser<'_>| -> PResult<(String, Pos, Option<Pattern>)> {
+        ep.skip_ws()?;
+        if ep.peek() == Some('(') {
+            let p = ep.parse_bind_pattern()?;
+            ep.skip_ws()?;
+            return Ok((TUPLE_LOOP_VAR.to_string(), p.pos(), Some(p)));
+        }
+        let (n, p) = ep.expect_name()?;
+        Ok((n, p, None))
+    };
+    let (first, first_pos, first_pat) = elem(ep)?;
     if ep.eat(",")? {
-        let (var, var_pos) = ep.expect_name()?;
-        return Ok((Some((first, first_pos)), var, var_pos));
+        // The index or key cannot be a tuple pattern
+        if let Some(p) = first_pat {
+            return unexpected(&crate::syntax::canon::pattern(&p), p.pos());
+        }
+        let (var, var_pos, pat) = elem(ep)?;
+        return Ok((Some((first, first_pos)), var, var_pos, pat));
     }
-    Ok((None, first, first_pos))
+    Ok((None, first, first_pos, first_pat))
 }
 
-pub(super) fn is_each_head(t: &str) -> bool {
+/// A line of a block argument read as an expression.
+pub(crate) fn parse_item(line: &Line<'_>, off: usize) -> PResult<Stmt> {
+    let mut ep = ExprParser::new(line, off);
+    let spread = ep.eat("..")?;
+    let e = ep.parse_expr()?;
+    ep.expect_end()?;
+    Ok(Stmt::Collect(e, spread))
+}
+
+/// Whether a line is read by the core grammar even inside a block argument (a statement or the head of a block statement);
+/// other lines there are expressions.
+pub(super) fn is_core_line(t: &str) -> bool {
+    // `if` and `match` closed on the line are expressions (a block statement does not close on its line)
+    if matches!(first_word(t), "if" | "match") && !opens_block(t) {
+        return false;
+    }
+    super::continuation::is_statement_line(t)
+        || super::decl::is_const_decl(t)
+        || is_each_head(t)
+        || t.starts_with('}')
+}
+
+/// Whether a line inside a block argument is an item read as an expression (not a statement, a block head or a quote
+/// line).
+pub(crate) fn is_item_line(block_args: u32, t: &str) -> bool {
+    block_args > 0 && !is_core_line(t) && !quote_shaped(t)
+}
+
+/// Whether a line has the shape of a quote line (`「…`, `name「…` or `module.name「…`), which no expression has.
+pub(crate) fn quote_shaped(t: &str) -> bool {
+    if t.starts_with('「') {
+        return true;
+    }
+    let word = first_word(t);
+    if word.is_empty() {
+        return false;
+    }
+    let after = &t[word.len()..];
+    if after.starts_with('「') {
+        return true;
+    }
+    after
+        .strip_prefix("::")
+        .or_else(|| after.strip_prefix('.'))
+        .is_some_and(|r| {
+            let member = first_word(r);
+            !member.is_empty() && r[member.len()..].starts_with('「')
+        })
+}
+
+pub(crate) fn is_each_head(t: &str) -> bool {
     let head = t.split("//").next().unwrap_or(t).trim_end();
-    head.ends_with("=>") && head.contains(".each")
+    head.contains(".each")
+        && (head.ends_with("=>")
+            || (head.ends_with('}') && head.contains(".each {") && head.contains("=>")))
 }
 
-/// Whether a pattern can follow `let` before `else`: `Some(…)`, `Variant(…)`, a struct pattern, or alternatives of them (a
-/// name, `_` or a literal alone would read as a plain `let`).
-fn refutable_shape(p: &Pattern) -> bool {
-    match p {
-        Pattern::Some(..) | Pattern::Variant { .. } | Pattern::Struct { .. } => true,
-        Pattern::Or(alts, _) => alts.iter().all(refutable_shape),
-        _ => false,
+/// After `{`: `None` if the line ends there (the body is on the following lines), otherwise the byte position after `{`
+/// (a one-line block).
+fn inline_after(ep: &mut ExprParser<'_>) -> Option<usize> {
+    let at = ep.pos;
+    match ep.at_end() {
+        Ok(true) => None,
+        _ => Some(at),
     }
+}
+
+/// The byte position of the `}` that closes a block whose `{` is just before `after` (strings and nested brackets are
+/// skipped). `None` if it is not closed on the line.
+pub(crate) fn matching_brace(text: &str, after: usize) -> Option<usize> {
+    let mut depth = 1u32;
+    let mut in_str = false;
+    let mut esc = false;
+    for (i, c) in text[after..].char_indices() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '/' if text[after + i..].starts_with("//") => return None,
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return (c == '}').then_some(after + i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Reads `@receiver.method(args)` (from the position of `@`) when the name after `@` is followed by `.`; otherwise leaves the
+/// position where it was and returns `None`.
+fn parse_method_stmt(ep: &mut ExprParser<'_>) -> PResult<Option<Stmt>> {
+    ep.skip_ws()?;
+    let at = ep.here();
+    let start = ep.pos;
+    ep.bump();
+    let Some((mut name, _)) = ep.ident()? else {
+        ep.pos = start;
+        return Ok(None);
+    };
+    ep.path_tail(&mut name)?;
+    if !ep.at_dot_ident() && ep.peek() != Some('[') {
+        ep.pos = start;
+        return Ok(None);
+    }
+    ep.pos = start + 1;
+    let expr = ep.parse_expr()?;
+    ep.expect_end()?;
+    Ok(Some(Stmt::MethodCall(expr, at)))
 }

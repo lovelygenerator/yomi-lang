@@ -1,7 +1,0 @@
-import std::input
-
-label start {
-  前
-  @input.text("名前は？", "", 0)
-  後
-}

@@ -1,0 +1,12 @@
+infix fn one(a: int) -> int {
+    return a
+}
+
+fn plain(a: int, b: int) -> int {
+    return a + b
+}
+
+label start {
+    let x = 1 plain 2
+    let b = +true
+}

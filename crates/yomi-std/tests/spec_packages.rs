@@ -3,7 +3,7 @@
 //! - The tables of commands (names, parameter names and types; also return types for `text` and `input`) match the
 //!   registry. Both something in a table but not registered, and something registered but not in a table, fail.
 //! - The "error codes" tables (codes, arguments) match `yomi_std::error_codes()`.
-//! - The script examples in the specs (`input.md`, `text.md`) compile, and the examples in `text.md` produce the output
+//! - The script examples in the specs (`input.md`, `text.md`) compile_script, and the examples in `text.md` produce the output
 //!   written.
 //!
 //! The spec files are relative to the workspace root (`CARGO_MANIFEST_DIR/../../spec/packages/…`).
@@ -13,10 +13,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use yomi_core::{Identity, Input, Registry, Sugar, Value, Vm, VmConfig, Yield, compile};
+use yomi_core::{Identity, Input, Registry, Sugar, Value, Vm, VmConfig, Yield};
 
 const PACKAGES: &[&str] = &[
-    "audio", "event", "flow", "image", "input", "json", "math", "screen", "text",
+    "audio", "event", "flow", "geom", "grid", "image", "input", "json", "log", "math", "metrics",
+    "rand", "regex", "screen", "spatial", "text", "tween",
 ];
 
 fn spec_text(package: &str) -> Option<String> {
@@ -35,15 +36,15 @@ fn spec_text(package: &str) -> Option<String> {
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.stop::<(Option<Identity>, String), ()>("ui.say_as")
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.stop::<(Option<Identity>, String), ()>("ui::say_as")
         .unwrap();
-    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")
+    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
         .unwrap();
     yomi_std::register_all(&mut r).unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
-    r.bind(Sugar::Quote, "ui.say_as").unwrap();
-    r.bind(Sugar::Choice, "ui.choose").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
+    r.bind(Sugar::Quote, "ui::say_as").unwrap();
+    r.bind(Sugar::Choice, "ui::choose").unwrap();
     r
 }
 
@@ -85,7 +86,11 @@ fn parse(package: &str, text: &str) -> BTreeMap<String, Doc> {
     let mut out = BTreeMap::new();
     let mut in_errors = false;
     let mut in_host = false;
+    let mut in_labels = false;
     for line in text.lines() {
+        if !line.trim_start().starts_with('|') {
+            in_labels = false;
+        }
         if line.starts_with('#') {
             in_errors = line.contains("エラーコード");
             in_host = line.contains("ホスト（Rust）");
@@ -96,11 +101,19 @@ fn parse(package: &str, text: &str) -> BTreeMap<String, Doc> {
             continue;
         }
         let c = cells(line);
+        // A table of the labels of the package's source (not commands)
+        if c.first().is_some_and(|h| h == "ラベル") {
+            in_labels = true;
+        }
+        if in_labels {
+            continue;
+        }
         if c.len() < 2 || c[0].starts_with("---") || c[0] == "関数" || c[0] == "コマンド" {
             continue;
         }
         let first = backticked(&c[0]);
-        if first.is_empty() {
+        // Rows of the tables of types (`struct` / `enum`) are not commands
+        if first.is_empty() || c[1] == "`struct`" || c[1] == "`enum`" {
             continue;
         }
         if first[0].contains('(') {
@@ -114,9 +127,9 @@ fn parse(package: &str, text: &str) -> BTreeMap<String, Doc> {
                 } else {
                     None
                 };
-                out.insert(format!("{package}.{name}"), Doc { params, ret });
+                out.insert(format!("{package}::{name}"), Doc { params, ret });
             }
-        } else if first[0].starts_with(&format!("{package}.")) && first.len() == 1 {
+        } else if first[0].starts_with(&format!("{package}::")) && first.len() == 1 {
             let mut params = None;
             let mut ret = None;
             for cell in &c[1..] {
@@ -153,7 +166,7 @@ fn spec_command_tables_match_registry() {
         let decls: BTreeMap<String, _> = reg
             .commands()
             .into_iter()
-            .filter(|d| d.package.as_deref() == Some(package))
+            .filter(|d| d.package.as_deref() == Some(package) && !d.internal)
             .map(|d| (d.name.clone(), d))
             .collect();
         for name in docs.keys() {
@@ -172,9 +185,14 @@ fn spec_command_tables_match_registry() {
                 .enumerate()
                 .map(|(i, t)| {
                     let n = d.params.get(i).cloned().flatten().unwrap_or_default();
+                    let m = if d.muts.get(i) == Some(&true) {
+                        "&mut "
+                    } else {
+                        ""
+                    };
                     match d.defaults.get(i).cloned().flatten() {
-                        Some(v) => format!("{n}: {} = {}", t.name(), default_text(&v)),
-                        None => format!("{n}: {}", t.name()),
+                        Some(v) => format!("{n}: {m}{} = {}", t.name(), default_text(&v)),
+                        None => format!("{n}: {m}{}", t.name()),
                     }
                 })
                 .collect();
@@ -211,11 +229,14 @@ fn default_text(v: &Value) -> String {
         Value::Bool(b) => b.to_string(),
         Value::Str(t) => format!("{t:?}"),
         Value::Option(None) => "None".to_string(),
+        Value::Enum(e) if e.args().is_empty() => e.variant().to_string(),
+        Value::List(xs) if xs.as_slice().is_empty() => "[]".to_string(),
+        Value::Map(m) if m.is_empty() => "map {}".to_string(),
         other => format!("{other:?}"),
     }
 }
 
-/// Extracts script examples (code blocks) in the spec that start with `import`.
+/// Extracts script examples (code blocks) in the spec that start with `use`.
 fn script_blocks(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur: Option<String> = None;
@@ -224,7 +245,7 @@ fn script_blocks(text: &str) -> Vec<String> {
             (None, true) if line == "```" => cur = Some(String::new()),
             (Some(_), true) => {
                 let body = cur.take().unwrap();
-                if body.starts_with("import ") {
+                if body.starts_with("use ") {
                     out.push(body);
                 }
             }
@@ -247,7 +268,7 @@ fn spec_script_examples_compile() {
             continue;
         };
         for (i, block) in script_blocks(&text).iter().enumerate() {
-            if let Err(diags) = compile(block, "main", &reg) {
+            if let Err(diags) = compile_script(block, "main", &reg) {
                 panic!(
                     "{package}.md の {} 番目の例がコンパイルできない: {diags:?}",
                     i + 1
@@ -268,7 +289,7 @@ fn spec_text_examples_produce_written_output() {
     };
     let reg = registry();
     let block = script_blocks(&text).into_iter().next().expect("例がある");
-    let program = compile(&block, "main", &reg).expect("コンパイルできる");
+    let program = compile_script(&block, "main", &reg).expect("コンパイルできる");
     let mut vm = Vm::new(&program, &reg, VmConfig::default()).unwrap();
     let mut shown: Vec<String> = Vec::new();
     loop {
@@ -364,4 +385,26 @@ fn error_codes_are_package_error_name_and_unique() {
         );
         assert!(seen.insert(c.code), "{} が重複", c.code);
     }
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

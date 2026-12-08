@@ -21,6 +21,8 @@ pub(crate) const BLOCK_MARK: char = '\u{E000}';
 pub(crate) enum VBlock {
     Block(super::super::ast::ValueBlock),
     Arms(Vec<super::super::ast::ExprArm>, super::super::ast::SrcLines),
+    /// The items of a block argument.
+    Arg(super::super::ast::BlockArg),
 }
 
 /// A one-line string and its line number. When a quote line or option text spans multiple physical lines, it is the

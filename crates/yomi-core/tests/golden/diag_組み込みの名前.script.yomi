@@ -1,0 +1,19 @@
+struct Option { a: int }
+enum Ordering { A }
+enum E { Ok, B }
+save var Some: int = 0
+save var int: int = 1
+
+fn None() -> int {
+  return 1
+}
+
+fn str(x: int) -> int {
+  return x
+}
+
+label start {
+  let Err = 1
+  let fixed = str(int)
+  ${fixed}
+}

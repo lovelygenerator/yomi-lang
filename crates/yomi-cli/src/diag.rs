@@ -97,7 +97,37 @@ fn vm_kind_args(loc: &Localizer, kind: &VmErrorKind) -> FluentArgs<'static> {
             args.set("min", *min);
             args.set("max", *max);
         }
+        VmErrorKind::InvalidRandomStream { name } => args.set("name", name.clone()),
+        VmErrorKind::TooManyRandomStreams { limit } => args.set("limit", *limit),
+        VmErrorKind::InvalidClampRange { lo, hi } => {
+            args.set("lo", lo.clone());
+            args.set("hi", hi.clone());
+        }
+        VmErrorKind::NegativeExponent { exp } => args.set("exp", *exp),
+        VmErrorKind::NegativeSqrt { x } => args.set("x", x.clone()),
+        VmErrorKind::EmptyRemapRange { from } => args.set("from", from.clone()),
+        VmErrorKind::InvalidShift { amount } => args.set("amount", *amount),
+        VmErrorKind::InvalidCount { method, value } => {
+            args.set("method", *method);
+            args.set("value", *value);
+        }
         VmErrorKind::ValueTooDeep { limit } => args.set("limit", *limit),
+        VmErrorKind::EntryNotFound(name) => args.set("name", name.clone()),
+        VmErrorKind::EntryNotCallable { name, reason } => {
+            args.set("name", name.clone());
+            args.set("reason", *reason);
+        }
+        VmErrorKind::ArgMismatch(a) => {
+            args.set("name", a.name.clone());
+            args.set("index", a.index);
+            args.set("expected", a.expected.clone());
+            args.set("found", a.found.clone());
+        }
+        VmErrorKind::ArgCount(a) => {
+            args.set("name", a.name.clone());
+            args.set("expected", a.expected);
+            args.set("found", a.found);
+        }
         _ => {}
     }
     args
@@ -115,7 +145,7 @@ pub fn vm_error_message(loc: &Localizer, e: &VmError) -> String {
 
 /// Makes the text of a runtime error from its kind and location (module, label).
 ///
-/// If the module is known, the label is shown as `module.label` (the same as how it is written in scripts).
+/// If the module is known, the label is shown as `module::label` (the same as how it is written in scripts).
 pub fn vm_kind_message(
     loc: &Localizer,
     kind: &VmErrorKind,
@@ -135,7 +165,7 @@ pub fn vm_kind_message(
         return message;
     };
     let label = match module {
-        Some(m) => format!("{m}.{label}"),
+        Some(m) => format!("{m}::{label}"),
         None => label.to_string(),
     };
     let mut args = FluentArgs::new();

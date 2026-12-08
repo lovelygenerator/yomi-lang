@@ -1,0 +1,40 @@
+fn one(x: int) -> int {
+    return x
+}
+
+fn many(xs: list<int>) -> int {
+    return xs.len()
+}
+
+fn apply(f: fn(int) -> int) -> int {
+    return f(1)
+}
+
+fn wrap<T>(xs: list<T>) -> list<T> {
+    return xs
+}
+
+label start {
+    let a = one() { 1 }
+    let b = many() { x => 1 }
+    let c = 1 + many() {
+        choice {
+            「はい」 => 1
+        }
+    }
+    let d = apply() { x =>
+        x
+        x + 1
+    }
+    let e = many(xs: [1]) {
+        2
+    }
+    let f = wrap() {}
+    let g = many() {
+        "文字"
+    }
+    let h = apply() { x =>
+        let y = x
+    }
+    end
+}

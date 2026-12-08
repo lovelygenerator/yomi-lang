@@ -18,7 +18,7 @@ struct Live {
 impl Live {
     fn start(test: &str, extra: &[&str], source: &str) -> (Live, PathBuf) {
         let dir = scratch(test);
-        let script = dir.join("a.yomi");
+        let script = dir.join("a.script.yomi");
         std::fs::write(&script, source).unwrap();
         let stderr_path = dir.join("stderr.txt");
         let mut args = vec!["--lang", "en", "run", script.to_str().unwrap()];
@@ -150,7 +150,7 @@ fn watch_reloads_by_itself_while_waiting_for_input() {
 #[test]
 fn watch_cannot_be_combined_with_auto() {
     let p = scratch("watch_auto");
-    let script = p.join("a.yomi");
+    let script = p.join("a.script.yomi");
     std::fs::write(&script, V1).unwrap();
     let o = yomi(&["run", script.to_str().unwrap(), "--watch", "--auto"], "");
     assert_eq!(o.code, 2, "{}", o.stderr);

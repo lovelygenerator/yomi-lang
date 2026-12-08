@@ -1,26 +1,41 @@
 [package]
 name = "yomi-bevy"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.97.1"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/lovelygenerator/yomi-lang"
-description = "Bevy plugin for running yomi scripts"
+description = "Bevy plugin for running yomi scripts, and for drawing yomi sketches"
 readme = "README.md"
-keywords = ["bevy", "scripting", "dialogue", "save", "gamedev"]
-categories = ["game-development"]
+keywords = ["bevy", "scripting", "dialogue", "creative-coding", "gamedev"]
+categories = ["game-development", "graphics"]
 
 [dependencies]
-yomi-core = { path = "../yomi-core", version = "=0.3.0" }
-yomi-std = { path = "../yomi-std", version = "=0.3.0" }
+yomi-core = { path = "../yomi-core", version = "=0.4.0" }
+yomi-std = { path = "../yomi-std", version = "=0.4.0" }
+yomi-sketch = { path = "../yomi-sketch", version = "=0.4.0" }
 bevy_app = "0.20"
 bevy_ecs = "0.20"
 bevy_asset = "0.20"
 bevy_time = "0.20"
 bevy_reflect = "0.20"
+bevy_mesh = "0.20"
+bevy_color = "0.20"
+bevy_transform = "0.20"
+bevy_sprite_render = "0.20"
+bevy_input = "0.20"
+bevy_window = "0.20"
+bevy_camera = "0.20"
+bevy_math = "0.20"
+bevy_sprite = { version = "0.20", features = ["bevy_text"] }
+bevy_text = "0.20"
+lyon_tessellation = "1.0.23"
 
 # Only for the windowed example (`--features window`). Optional so that the tests do not build the whole engine.
-bevy = { version = "0.20", optional = true, default-features = false, features = ["2d", "ui", "default_font", "system_font_discovery", "x11", "wayland", "multi_threaded", "std", "file_watcher", "complex_script_segmentation"] }
+bevy = { version = "0.20", optional = true, default-features = false, features = ["2d", "ui", "default_font", "system_font_discovery", "x11", "wayland", "multi_threaded", "std", "file_watcher", "complex_script_segmentation", "png"] }
+
+[dev-dependencies]
+bevy_image = "0.20"
 
 [features]
 window = ["dep:bevy"]
@@ -31,6 +46,10 @@ required-features = ["window"]
 
 [[example]]
 name = "mini_game_ui"
+required-features = ["window"]
+
+[[example]]
+name = "bouncing"
 required-features = ["window"]
 
 # 本体のワークスペースに入れない（Bevy の依存が重く、`cargo build --workspace` に入れないため）。

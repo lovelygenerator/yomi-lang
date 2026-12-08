@@ -1,13 +1,11 @@
-//! Handing a stopped VM over to a new program (`spec/host/04-save.md`, 4.10).
+//! Handing a stopped VM over to a new program (`spec/host/04-save/`, 4.10).
 
-use yomi_core::{
-    Input, Registry, ReloadError, ResolvedBy, Sugar, Value, Vm, VmConfig, Yield, compile,
-};
+use yomi_core::{Input, Registry, ReloadError, ResolvedBy, Sugar, Value, Vm, VmConfig, Yield};
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
     r
 }
 
@@ -32,8 +30,8 @@ fn at_two<'a>(program: &'a yomi_core::Program, reg: &'a Registry) -> Vm<'a> {
 #[test]
 fn reload_keeps_the_stop_point_and_shows_the_new_text() {
     let reg = registry();
-    let p1 = compile(V1, "main", &reg).unwrap();
-    let p2 = compile(V2, "main", &reg).unwrap();
+    let p1 = compile_script(V1, "main", &reg).unwrap();
+    let p2 = compile_script(V2, "main", &reg).unwrap();
     let vm = at_two(&p1, &reg);
     let (mut next, report) = vm.reload(&p2).unwrap();
     assert_eq!(report.resolved_by, ResolvedBy::Id);
@@ -55,8 +53,8 @@ fn reload_keeps_the_stop_point_and_shows_the_new_text() {
 #[test]
 fn reload_keeps_the_history() {
     let reg = registry();
-    let p1 = compile(V1, "main", &reg).unwrap();
-    let p2 = compile(V2, "main", &reg).unwrap();
+    let p1 = compile_script(V1, "main", &reg).unwrap();
+    let p2 = compile_script(V2, "main", &reg).unwrap();
     let vm = at_two(&p1, &reg);
     let (next, _) = vm.reload(&p2).unwrap();
     assert_eq!(next.history().len(), vm.history().len());
@@ -65,8 +63,8 @@ fn reload_keeps_the_history() {
 #[test]
 fn reload_fails_when_the_label_is_gone() {
     let reg = registry();
-    let p1 = compile(V1, "main", &reg).unwrap();
-    let p2 = compile(
+    let p1 = compile_script(V1, "main", &reg).unwrap();
+    let p2 = compile_script(
         "save var n: int = 0\nlabel other {\n  別の行 #zzz\n}\n",
         "main",
         &reg,
@@ -85,8 +83,8 @@ fn reload_fails_when_the_label_is_gone() {
 #[test]
 fn reload_fails_when_a_variable_changes_type_under_strict() {
     let reg = registry();
-    let p1 = compile(V1, "main", &reg).unwrap();
-    let p2 = compile(
+    let p1 = compile_script(V1, "main", &reg).unwrap();
+    let p2 = compile_script(
         &V1.replace("n: int = 0", "n: str = \"\"")
             .replace("n = n + 1", "n = \"x\""),
         "main",
@@ -100,8 +98,13 @@ fn reload_fails_when_a_variable_changes_type_under_strict() {
 #[test]
 fn reload_needs_a_stop() {
     let reg = registry();
-    let p1 = compile(V1, "main", &reg).unwrap();
-    let vm = Vm::new(&p1, &reg, VmConfig::default()).unwrap();
+    let p1 = compile_script(V1, "main", &reg).unwrap();
+    let mut vm = Vm::new(&p1, &reg, VmConfig::default()).unwrap();
+    // Idle (before the first `run`): reloading keeps it idle
+    assert!(vm.reload(&p1).unwrap().0.is_idle());
+    vm.run().unwrap();
+    vm.resume(yomi_core::Input::Return(yomi_core::Value::Unit))
+        .unwrap();
     assert_eq!(vm.reload(&p1).err(), Some(ReloadError::NotStopped));
 }
 
@@ -109,10 +112,10 @@ fn reload_needs_a_stop() {
 fn reload_keeps_persistent_data() {
     let reg = registry();
     let src = "persistent var p: int = 0\nlabel start {\n  p = p + 5\n  行 #a\n  次 #b\n}\n";
-    let p1 = compile(src, "main", &reg).unwrap();
+    let p1 = compile_script(src, "main", &reg).unwrap();
     let mut vm = Vm::new(&p1, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
-    let p2 = compile(src, "main", &reg).unwrap();
+    let p2 = compile_script(src, "main", &reg).unwrap();
     let (next, _) = vm.reload(&p2).unwrap();
     let p = next
         .variables()
@@ -125,8 +128,8 @@ fn reload_keeps_persistent_data() {
 #[test]
 fn reload_resolves_by_rank_when_the_ids_and_texts_are_gone() {
     let reg = registry();
-    let p1 = compile(V1, "main", &reg).unwrap();
-    let p2 = compile(
+    let p1 = compile_script(V1, "main", &reg).unwrap();
+    let p2 = compile_script(
         "save var n: int = 0\nlabel start {\n  n = n + 1\n  甲 #a\n  乙 #b\n  丙 #c\n}\n",
         "main",
         &reg,
@@ -143,12 +146,34 @@ fn reload_fails_with_position_lost_when_a_local_changes_type() {
     let reg = registry();
     let a = "label start {\n  let x = 1\n  一 #a\n  二 #b\n}\n";
     let b = "label start {\n  let x = \"s\"\n  一 #a\n  二 #b\n}\n";
-    let p1 = compile(a, "main", &reg).unwrap();
-    let p2 = compile(b, "main", &reg).unwrap();
+    let p1 = compile_script(a, "main", &reg).unwrap();
+    let p2 = compile_script(b, "main", &reg).unwrap();
     let vm = at_two(&p1, &reg);
     assert!(matches!(
         vm.reload(&p2).err(),
         Some(ReloadError::PositionLost(ResolvedBy::LabelStart))
     ));
     assert!(vm.is_stopped());
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

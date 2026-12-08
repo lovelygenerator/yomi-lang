@@ -9,7 +9,8 @@
     { "include": "#stable-id" },
     { "include": "#number" },
     { "include": "#keyword" },
-    { "include": "#type" }
+    { "include": "#type" },
+    { "include": "#builtin-value" }
   ],
   "repository": {
     "comment": {
@@ -18,7 +19,7 @@
     },
     "command": {
       "name": "support.function.command.yomi",
-      "match": "@[\\p{L}_][\\p{L}\\p{N}_]*(\\.[\\p{L}_][\\p{L}\\p{N}_]*)*"
+      "match": "@[\\p{L}_][\\p{L}\\p{N}_]*(::[\\p{L}_][\\p{L}\\p{N}_]*)*"
     },
     "quote": {
       "name": "string.quoted.other.quote-line.yomi",
@@ -51,11 +52,15 @@
     },
     "keyword": {
       "name": "keyword.control.yomi",
-      "match": "\\b(identity|label|jump|call|choice|import|end|save|persistent|var|let|fn|if|else|while|for|in|match|break|continue|true|false|enum|struct|trait|impl|self|dyn|return|Some|None)\\b"
+      "match": "\\b(identity|label|jump|call|choice|use|end|save|persistent|var|let|fn|if|else|while|for|in|match|break|continue|true|false|enum|struct|trait|impl|self|dyn|mut|return|yield|script|spawn)\\b"
     },
     "type": {
       "name": "storage.type.yomi",
-      "match": "\\b(int|float|bool|str|list|map|Option|Identity|Self)\\b"
+      "match": "\\b(Self|int|float|fixed|bool|str|list|map|Option|Result|Identity|Ordering)\\b"
+    },
+    "builtin-value": {
+      "name": "constant.language.yomi",
+      "match": "\\b(Some|None|Ok|Err)\\b"
     }
   }
 }

@@ -46,7 +46,7 @@ label start {
     let k: Keyed<float> = Keyed { k: 1.5 }
     let n = need_key(1.5)
     let s: Wrap<str> = Wrap { v: 1 }
-    let e = Maybe.Nothing
+    let e = Maybe::Nothing
     let f = Wrap { v: |x: int| x }
     let z: Wrap<fn(int) -> int> = f
     let m = Keyed { k: [1] }

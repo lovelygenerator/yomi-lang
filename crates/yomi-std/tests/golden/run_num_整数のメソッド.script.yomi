@@ -1,0 +1,12 @@
+label start {
+  let a = (-5).abs()
+  let b = 3.min(-2)
+  let c = 3.max(-2)
+  let d = 15.clamp(0, 10)
+  let e = (-4).clamp(0, 10)
+  let f = 7.clamp(0, 10)
+  let g = 2.pow(10)
+  let h = (-3).pow(3)
+  let i = 5.pow(0)
+  整数 ${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i}
+}

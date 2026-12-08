@@ -57,7 +57,7 @@ fn name(t: &T) -> String {
         T::List(i) => format!("list<{}>", name(i)),
         T::Opt(i) => format!("Option<{}>", name(i)),
         T::Map(i) => format!("map<str, {}>", name(i)),
-        T::User(k) => format!("t.T{k}"),
+        T::User(k) => format!("t::T{k}"),
     }
 }
 
@@ -204,7 +204,7 @@ fn gen_decls(r: &mut Rng) -> String {
         if d.is_struct {
             write!(
                 out,
-                "{{\"name\":\"t.T{k}\",\"kind\":\"struct\",\"fields\":["
+                "{{\"name\":\"t::T{k}\",\"kind\":\"struct\",\"fields\":["
             )
             .unwrap();
             for (i, f) in d.fields.iter().enumerate() {
@@ -216,7 +216,7 @@ fn gen_decls(r: &mut Rng) -> String {
         } else {
             write!(
                 out,
-                "{{\"name\":\"t.T{k}\",\"kind\":\"enum\",\"variants\":["
+                "{{\"name\":\"t::T{k}\",\"kind\":\"enum\",\"variants\":["
             )
             .unwrap();
             for (v, args) in d.variants.iter().enumerate() {
@@ -249,13 +249,18 @@ fn gen_decls(r: &mut Rng) -> String {
         let kind = ["stop", "effect", "query"][r.below(3)];
         let pkg = format!("p{}", r.below(n_pkg));
         let cname = if kind == "stop" && r.chance(50, 100) {
-            format!("h.c{c}")
+            format!("h::c{c}")
         } else {
-            format!("{pkg}.c{c}")
+            format!("{pkg}::c{c}")
         };
         write!(out, "{{\"name\":\"{cname}\",\"kind\":\"{kind}\"").unwrap();
         if kind != "stop" || cname.starts_with('p') {
-            write!(out, ",\"package\":\"{}\"", cname.split('.').next().unwrap()).unwrap();
+            write!(
+                out,
+                ",\"package\":\"{}\"",
+                cname.split("::").next().unwrap()
+            )
+            .unwrap();
         }
         out.push_str(",\"params\":[");
         let n_params = r.below(4);
@@ -279,7 +284,7 @@ fn gen_decls(r: &mut Rng) -> String {
         };
         write!(out, ",\"returns\":{ret}").unwrap();
         if r.chance(40, 100) {
-            write!(out, ",\"aliases\":[\"old{}.c{c}\"]", r.below(2)).unwrap();
+            write!(out, ",\"aliases\":[\"old{}::c{c}\"]", r.below(2)).unwrap();
         }
         if r.chance(30, 100) {
             write!(out, ",\"doc\":\"{}\"", gen_str(r)).unwrap();
@@ -302,7 +307,7 @@ fn gen_decls(r: &mut Rng) -> String {
         };
         write!(
             out,
-            "{{\"name\":\"v.x{v}\",\"type\":\"{}\",\"kind\":\"{kind}\",\"default\":",
+            "{{\"name\":\"v::x{v}\",\"type\":\"{}\",\"kind\":\"{kind}\",\"default\":",
             name(&t)
         )
         .unwrap();

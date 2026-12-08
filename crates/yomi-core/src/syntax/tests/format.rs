@@ -1,6 +1,7 @@
 //! The formatter
 
-use crate::syntax::parser::{IdentMap, format::format_module, scan_identities};
+use crate::format::format_module;
+use crate::syntax::parser::{IdentMap, scan_identities};
 
 fn fmt(src: &str) -> String {
     let mut idents = IdentMap::new();
@@ -21,8 +22,8 @@ fn indentation_spacing_and_blank_lines_are_normalized() {
 
 #[test]
 fn every_kind_of_line_is_written_in_the_standard_form() {
-    let src = r#"import a::{b,c}
-import   x as y
+    let src = r#"use a::{b,c}
+use   x as y
 identity 案内人 = "案内人"
 struct Item { id:str,count:int }
 struct Big {
@@ -40,8 +41,8 @@ label start(n:int=1,m:str)->int{
     目です   
     ここまで」 #a2
   おはよう #a3
-  @flow.wait( 1.5 )   #pause
-  let r = @input.text("名前","",8)   #name
+  @flow::wait( 1.5 )   #pause
+  let r = @input::text("名前","",8)   #name
   items.push( "c" )
   xs[0].f = 3
   call other(1,2)
@@ -68,8 +69,8 @@ label start(n:int=1,m:str)->int{
   }
 }
 "#;
-    let want = r#"import a::{b, c}
-import x as y
+    let want = r#"use a::{b, c}
+use x as y
 identity 案内人 = "案内人"
 struct Item { id: str, count: int }
 struct Big {
@@ -87,8 +88,8 @@ label start(n: int = 1, m: str) -> int {
         目です   
         ここまで」 #a2
     おはよう #a3
-    @flow.wait(1.5) #pause
-    let r = @input.text("名前", "", 8) #name
+    @flow::wait(1.5) #pause
+    let r = @input::text("名前", "", 8) #name
     items.push("c")
     xs[0].f = 3
     call other(1, 2)
@@ -130,7 +131,7 @@ fn multi_line_expressions_are_laid_out_one_element_per_line() {
 #[test]
 fn format_source_keeps_bom_and_crlf() {
     let src = "\u{feff}label start {\r\n  end\r\n}\r\n";
-    let got = crate::format_source(&[("m", src)], "m").unwrap();
+    let got = format_source_of(&[("m", src)], "m").unwrap();
     assert_eq!(got, "\u{feff}label start {\r\n    end\r\n}\r\n");
 }
 
@@ -138,19 +139,19 @@ fn format_source_keeps_bom_and_crlf() {
 fn format_source_reports_syntax_errors() {
     let src = "label start {\n    let x = (1 +\n}\n";
     assert!(matches!(
-        crate::format_source(&[("m", src)], "m"),
+        format_source_of(&[("m", src)], "m"),
         Err(crate::FormatError::Syntax(_))
     ));
 }
 
 #[test]
 fn format_source_formats_the_migrations_module() {
-    let src = "min_save_version   2\nmigrate 2 {\n  rename   v1::main.old->main.new\n convert v1::main.a:int->main.b:float = |x|to_float(x) // c\n   drop  v1::main.z\n convert v1::main.q:int->main.r:int =\n   |n| n+1 // d\n}\n";
-    let want = "min_save_version 2\nmigrate 2 {\n    rename v1::main.old -> main.new\n    convert v1::main.a: int -> main.b: float = |x| to_float(x)  // c\n    drop v1::main.z\n    // d\n    convert v1::main.q: int -> main.r: int =\n        |n| n + 1\n}\n";
-    let got = crate::format_source(&[("migrations", src)], "migrations").unwrap();
+    let src = "min_save_version   2\nmigrate 2 {\n  rename   v1::main::old->main::new\n convert v1::main::a:int->main::b:float = |x|to_float(x) // c\n   drop  v1::main::z\n convert v1::main::q:int->main::r:int =\n   |n| n+1 // d\n}\n";
+    let want = "min_save_version 2\nmigrate 2 {\n    rename v1::main::old -> main::new\n    convert v1::main::a: int -> main::b: float = |x| to_float(x)  // c\n    drop v1::main::z\n    // d\n    convert v1::main::q: int -> main::r: int =\n        |n| n + 1\n}\n";
+    let got = format_source_of(&[("migrations", src)], "migrations").unwrap();
     assert_eq!(got, want);
     assert_eq!(
-        crate::format_source(&[("migrations", want)], "migrations").unwrap(),
+        format_source_of(&[("migrations", want)], "migrations").unwrap(),
         want
     );
 }
@@ -216,6 +217,104 @@ fn comments_in_multi_line_initial_values_are_kept() {
 
 #[test]
 fn needed_parentheses_and_nested_choices_are_kept() {
-    let src = "struct P { x: int }\nlabel start {\n    let j = (@game.roll(1))\n    if (P { x: 1 }).x != 2 {\n        end\n    }\n    choice {\n        「a」 => choice {\n            「b」 => end\n        }\n    }\n    end\n}\n";
+    let src = "struct P { x: int }\nlabel start {\n    let j = (@game::roll(1))\n    if (P { x: 1 }).x != 2 {\n        end\n    }\n    choice {\n        「a」 => choice {\n            「b」 => end\n        }\n    }\n    end\n}\n";
     assert_eq!(fmt(src), src);
+}
+
+#[test]
+fn block_arguments_are_laid_out_by_their_items() {
+    let src = r#"label start {
+    let s = shapes::group("g") {
+        rect( 1 )
+        // a comment
+        rect(2)   // tail
+        shapes::group("inner") {
+              rect(3)
+        }
+        for k in range(0,2) {
+            rect(k)
+        }
+    }
+    let xs = [1, 2].map() {x=>x*2}
+    let two = shapes::group("g") { rect(1) ; rect(2) }
+    let one = shapes::group("g") {   rect(1)   }
+    let u = [3].fold(0) {   acc,x   =>
+        let y=acc+x
+        y
+    }
+    if (shapes::group("x") {   rect(1) }).size > 0 {
+        @draw() {
+            rect(1)
+        }
+    }
+}
+"#;
+    let want = r#"label start {
+    let s = shapes::group("g") {
+        rect(1)
+        // a comment
+        rect(2)  // tail
+        shapes::group("inner") { rect(3) }
+        for k in range(0, 2) {
+            rect(k)
+        }
+    }
+    let xs = [1, 2].map() { x => x * 2 }
+    let two = shapes::group("g") {
+        rect(1)
+        rect(2)
+    }
+    let one = shapes::group("g") { rect(1) }
+    let u = [3].fold(0) { acc, x => let y = acc + x; y }
+    if (shapes::group("x") { rect(1) }).size > 0 {
+        @draw() { rect(1) }
+    }
+}
+"#;
+    assert_eq!(fmt(src), want);
+    assert_eq!(fmt(want), want);
+}
+
+/// [`crate::format_source`] with the modules as scripts (the one named `migrations` as the save migration file).
+fn format_source_of(modules: &[(&str, &str)], name: &str) -> Result<String, crate::FormatError> {
+    let sources: Vec<crate::Source<'_>> = modules
+        .iter()
+        .map(|(m, s)| match *m {
+            "migrations" => crate::Source::new(crate::SourceKind::Migrations, *m, s),
+            _ => crate::Source::script(*m, s),
+        })
+        .collect();
+    crate::format_source(&sources, name)
+}
+
+#[test]
+fn tuples_and_their_destructuring_are_written_in_the_standard_form() {
+    let src = "save var best:(int,str)=(0,\"\")\n\nlabel start {\n  let (a,(b,_))=(1,(2,3))\n  for i,(x,_) in [(1,2)] {\n    best.0=i+x\n  }\n  let f=[(1,2)].map(|(u,v)| u+v)\n  let q=match best {\n    (1,_) => 1\n    _ => 2\n  }\n  end\n}\n";
+    let want = "save var best: (int, str) = (0, \"\")\n\nlabel start {\n    let (a, (b, _)) = (1, (2, 3))\n    for i, (x, _) in [(1, 2)] {\n        best.0 = i + x\n    }\n    let f = [(1, 2)].map(|(u, v)| u + v)\n    let q = match best { (1, _) => 1, _ => 2 }\n    end\n}\n";
+    assert_eq!(fmt(src), want);
+    assert_eq!(fmt(want), want);
+}
+
+#[test]
+fn operator_trait_impls_keep_the_right_hand_side_and_output() {
+    let src = "struct V { x: float }\nimpl Mul< float >for V{\n  type Output=V\n  fn mul(self,rhs:float)->V{\n    return V { x: self.x * rhs }\n  }\n}\n";
+    let want = "struct V { x: float }\nimpl Mul<float> for V {\n    type Output = V\n    fn mul(self, rhs: float) -> V {\n        return V { x: self.x * rhs }\n    }\n}\n";
+    assert_eq!(fmt(src), want);
+    assert_eq!(fmt(want), want);
+}
+
+#[test]
+fn infix_fns_infix_calls_and_unary_plus_are_written_in_the_standard_form() {
+    let src = "private   infix fn times(a:int,b:int)->int{\n  return a*b\n}\nlabel start {\n  let x=1+2   times 3>+4\n}\n";
+    let want = "private infix fn times(a: int, b: int) -> int {\n    return a * b\n}\nlabel start {\n    let x = 1 + 2 times 3 > +4\n}\n";
+    assert_eq!(fmt(src), want);
+    assert_eq!(fmt(want), want);
+}
+
+#[test]
+fn integer_literals_keep_their_radix_and_separators() {
+    let src = "const A = 0xff_ff\n\nlabel start {\n    let a = 1_000 + 007 + A + 0_1 + 0b_1010 + 0o17\n    a <<= 2\n    end\n}\n";
+    let want = "const A = 0xFF_FF\n\nlabel start {\n    let a = 1_000 + 7 + A + 1 + 0b_1010 + 0o17\n    a <<= 2\n    end\n}\n";
+    assert_eq!(fmt(src), want);
+    assert_eq!(fmt(want), want);
 }

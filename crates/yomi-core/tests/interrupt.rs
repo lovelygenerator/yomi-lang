@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use yomi_core::{
     CommandError, Ctx, InterruptHandle, Package, PackageReg, Registry, Repl, Sugar, Vm, VmConfig,
-    VmErrorKind, Yield, compile,
+    VmErrorKind, Yield,
 };
 
 const SPIN: &str = "label start {\n  let i = 0\n  while true {\n    i += 1\n  }\n}\n";
@@ -19,15 +19,16 @@ impl Package for Watcher {
     const NAME: &'static str = "watch";
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.effect("watch.spin", |ctx: &mut Ctx<Watcher>| {
+        reg.effect("watch::spin", |ctx: &mut Ctx<Watcher>| {
             while !ctx.interrupted() {
                 std::thread::sleep(Duration::from_millis(1));
             }
             Err::<(), _>(CommandError::interrupted())
         });
-        reg.effect("watch.trip", |_: &mut Ctx<Watcher>| {
+        reg.effect("watch::trip", |_: &mut Ctx<Watcher>| {
             TRIPPED.get().unwrap().interrupt();
         });
     }
@@ -35,16 +36,16 @@ impl Package for Watcher {
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
+    r.stop::<(String,), ()>("ui::say").unwrap();
     r.package::<Watcher>().unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
     r
 }
 
 #[test]
 fn interrupt_stops_a_running_loop_from_another_thread() {
     let reg = registry();
-    let program = compile(SPIN, "main", &reg).unwrap();
+    let program = compile_script(SPIN, "main", &reg).unwrap();
     let cfg = VmConfig::default().max_cost_per_run(None);
     let mut vm = Vm::new(&program, &reg, cfg).unwrap();
     let handle = vm.interrupt_handle();
@@ -63,7 +64,7 @@ fn interrupt_stops_a_running_loop_from_another_thread() {
 #[test]
 fn interrupt_requested_before_run_stops_at_the_start() {
     let reg = registry();
-    let program = compile("label start {\n  end\n}\n", "main", &reg).unwrap();
+    let program = compile_script("label start {\n  end\n}\n", "main", &reg).unwrap();
     let mut vm = Vm::new(&program, &reg, VmConfig::default()).unwrap();
     vm.interrupt_handle().interrupt();
     assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::Interrupted);
@@ -72,7 +73,7 @@ fn interrupt_requested_before_run_stops_at_the_start() {
 #[test]
 fn interrupt_requested_while_stopped_is_seen_by_the_next_run() {
     let reg = registry();
-    let program = compile("label start {\n  一 #a\n  二 #b\n}\n", "main", &reg).unwrap();
+    let program = compile_script("label start {\n  一 #a\n  二 #b\n}\n", "main", &reg).unwrap();
     let mut vm = Vm::new(&program, &reg, VmConfig::default()).unwrap();
     assert!(matches!(vm.run().unwrap(), Yield::Stop { .. }));
     vm.interrupt_handle().interrupt();
@@ -84,7 +85,7 @@ fn interrupt_requested_while_stopped_is_seen_by_the_next_run() {
 #[test]
 fn request_stays_until_reset_and_a_shared_token_stops_all_vms() {
     let reg = registry();
-    let program = compile("label start {\n  end\n}\n", "main", &reg).unwrap();
+    let program = compile_script("label start {\n  end\n}\n", "main", &reg).unwrap();
     let token = InterruptHandle::new();
     let cfg = VmConfig::default().interrupt(token.clone());
     let mut a = Vm::new(&program, &reg, cfg.clone()).unwrap();
@@ -101,8 +102,8 @@ fn request_stays_until_reset_and_a_shared_token_stops_all_vms() {
 #[test]
 fn a_command_can_see_the_interrupt_and_return_interrupted() {
     let reg = registry();
-    let program = compile(
-        "import watch\nlabel start {\n  @watch.spin()\n}\n",
+    let program = compile_script(
+        "use watch\nlabel start {\n  @watch::spin()\n}\n",
         "main",
         &reg,
     );
@@ -125,8 +126,8 @@ fn a_command_can_see_the_interrupt_and_return_interrupted() {
 #[test]
 fn interrupt_is_seen_when_a_command_returns() {
     let reg = registry();
-    let program = compile(
-        "import watch\nlabel start {\n  @watch.trip()\n  end\n}\n",
+    let program = compile_script(
+        "use watch\nlabel start {\n  @watch::trip()\n  end\n}\n",
         "main",
         &reg,
     )
@@ -141,7 +142,7 @@ fn interrupt_is_seen_when_a_command_returns() {
 fn interrupt_is_seen_inside_fn() {
     let reg = registry();
     let src = "fn spin() -> int {\n  let i = 0\n  while true {\n    i += 1\n  }\n  return i\n}\nlabel start {\n  ${spin()}\n}\n";
-    let program = compile(src, "main", &reg).unwrap();
+    let program = compile_script(src, "main", &reg).unwrap();
     let cfg = VmConfig::default().max_cost_per_run(None);
     let mut vm = Vm::new(&program, &reg, cfg).unwrap();
     let handle = vm.interrupt_handle();
@@ -156,7 +157,7 @@ fn interrupt_is_seen_inside_fn() {
 #[test]
 fn cost_limit_still_applies_with_the_interrupt_check() {
     let reg = registry();
-    let program = compile(SPIN, "main", &reg).unwrap();
+    let program = compile_script(SPIN, "main", &reg).unwrap();
     for limit in [1_u64, 3, 1023, 1024, 1025, 5000] {
         let cfg = VmConfig::default().max_cost_per_run(Some(limit));
         let mut vm = Vm::new(&program, &reg, cfg).unwrap();
@@ -167,7 +168,7 @@ fn cost_limit_still_applies_with_the_interrupt_check() {
 #[test]
 fn repl_interrupt_discards_the_input() {
     let reg = registry();
-    let program = compile("label start {\n  end\n}\n", "main", &reg).unwrap();
+    let program = compile_script("label start {\n  end\n}\n", "main", &reg).unwrap();
     let cfg = VmConfig::default().max_cost_per_run(None);
     let mut repl = Repl::from_program(&program, &reg, cfg).unwrap();
     let handle = repl.interrupt_handle();
@@ -177,4 +178,26 @@ fn repl_interrupt_discards_the_input() {
     handle.reset();
     repl.submit("let n = 2").unwrap();
     assert!(repl.run().is_ok());
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

@@ -26,9 +26,18 @@ fn spec_section() -> Option<String> {
 }
 
 fn spec_keywords() -> Option<Vec<String>> {
+    // The reserved words, then the words kept for future syntax (the first two code blocks)
     let section = spec_section()?;
-    let block = section.split("```").nth(1)?;
-    Some(block.split_whitespace().map(str::to_string).collect())
+    let mut blocks = section.split("```");
+    let reserved = blocks.nth(1)?;
+    let future = blocks.nth(1)?;
+    Some(
+        reserved
+            .split_whitespace()
+            .chain(future.split_whitespace())
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 #[test]

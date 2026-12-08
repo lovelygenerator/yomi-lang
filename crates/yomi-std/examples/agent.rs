@@ -1,4 +1,4 @@
-//! The host of an AI agent (`examples/agent/agent.yomi`). The script decides the steps; the host answers its stop
+//! The host of an AI agent (`examples/agent/agent.script.yomi`). The script decides the steps; the host answers its stop
 //! commands: the user's request, the LLM, the tools, and the user's approval before sending.
 //!
 //! - The LLM is a stand-in that returns fixed replies, so the example runs offline. A real host calls its LLM's API at
@@ -13,22 +13,22 @@ use std::thread;
 use std::time::Duration;
 
 use yomi_core::{
-    Identity, Input, InterruptHandle, IntoValue, Program, Registry, Sugar, Value, Vm, VmConfig,
-    VmError, Yield, compile,
+    CompileOptions, Identity, Input, InterruptHandle, IntoValue, Program, Registry, Source, Sugar,
+    Value, Vm, VmConfig, VmError, Yield, compile,
 };
 use yomi_std::event::Outcome;
 
 /// The registry: the standard packages, a line said by a character, and the agent's commands.
 pub fn registry() -> Result<Registry, Box<dyn std::error::Error>> {
     let mut reg = Registry::new();
-    reg.stop::<(Option<Identity>, String), ()>("ui.say_as")?;
-    reg.stop::<(), String>("agent.request")?;
-    reg.stop::<(String,), String>("llm.ask")?;
-    reg.stop::<(String,), String>("tool.search")?;
-    reg.stop::<(String,), String>("tool.calc")?;
-    reg.stop::<(String,), String>("tool.send")?;
+    reg.stop::<(Option<Identity>, String), ()>("ui::say_as")?;
+    reg.stop::<(), String>("agent::request")?;
+    reg.stop::<(String,), String>("llm::ask")?;
+    reg.stop::<(String,), String>("tool::search")?;
+    reg.stop::<(String,), String>("tool::calc")?;
+    reg.stop::<(String,), String>("tool::send")?;
     yomi_std::register_all(&mut reg)?;
-    reg.bind(Sugar::Quote, "ui.say_as")?;
+    reg.bind(Sugar::Quote, "ui::say_as")?;
     Ok(reg)
 }
 
@@ -103,27 +103,27 @@ pub fn run(
             _ => String::new(),
         };
         let answer = match reg.command(command).name.as_str() {
-            "ui.say_as" => {
+            "ui::say_as" => {
                 t.said.push(arg(1));
                 Value::Unit
             }
-            "agent.request" => Value::Str(request.into()),
-            "llm.ask" => Value::Str(fake_llm(&arg(0)).into()),
-            name @ ("tool.search" | "tool.calc") => {
+            "agent::request" => Value::Str(request.into()),
+            "llm::ask" => Value::Str(fake_llm(&arg(0)).into()),
+            name @ ("tool::search" | "tool::calc") => {
                 t.tools.push(format!("{name}: {}", arg(0)));
                 Value::Str(
                     match name {
-                        "tool.search" => "来週の東京は、月曜から水曜まで雨の予報",
+                        "tool::search" => "来週の東京は、月曜から水曜まで雨の予報",
                         _ => "3600",
                     }
                     .into(),
                 )
             }
-            "tool.send" => {
+            "tool::send" => {
                 t.sent.push(arg(0));
                 Value::Str("送信しました".into())
             }
-            "event.wait" => {
+            "event::wait" => {
                 // The approval may take a day. Save, and resume from the save when the user answers.
                 let bytes = vm.save()?;
                 // ... the process may exit here ...
@@ -142,12 +142,19 @@ pub fn run(
 
 /// Compiles the agent's script.
 pub fn compile_agent(source: &str, reg: &Registry) -> Result<Program, Box<dyn std::error::Error>> {
-    Ok(compile(source, "agent", reg).map_err(|d| format!("{d:?}"))?)
+    // `agent.script.yomi` is a script file (quote lines)
+    let (program, _warnings) = compile(
+        &[Source::script("agent", source)],
+        reg,
+        &CompileOptions::default(),
+    )
+    .map_err(|d| format!("{d:?}"))?;
+    Ok(program)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/agent/agent.yomi");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/agent/agent.script.yomi");
     let source = std::fs::read_to_string(path)?;
     let reg = registry()?;
     let program = compile_agent(&source, &reg)?;

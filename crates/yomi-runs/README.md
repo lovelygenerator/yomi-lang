@@ -11,12 +11,13 @@ runs.deliver("approved", "{}", None)?;           // resumes the runs waiting for
 runs.tick()?;                                    // resumes the runs whose time limit passed
 ```
 
-- `event.wait` and `flow.wait` (`yomi-std`) are handled by `Runs`. Other stop commands go to your `Handler`, which answers at once, puts the run to sleep (`Runs::resume` later) or makes it fail.
+- `event::wait` and `flow::wait` (`yomi-std`) are handled by `Runs`. Other stop commands go to your `Handler`, which answers at once, puts the run to sleep (`Runs::resume` later) or makes it fail.
 - Time limits are absolute times kept in the index; saves and scripts do not change. The clock can be replaced (`ManualClock` for tests).
 - Each run has your name for it (`RunId`, any text) and a number (`RunKey`: a group and a sequence number). Stores can be moved or merged without number collisions.
 - A save that cannot be loaded after the script changed is quarantined (`retry`); a failed run can go back to its wait (`revive`). Other runs go on.
 - The persistent data of the script is shared by all runs.
 - Stores: `MemoryStore`, `DirStore`, or your own `Store` (a database).
+- An `Observer` (`Runs::with_observer`) sees each step of a run and can keep a context in the index; `yomi-otel` uses it to make one OpenTelemetry trace per run.
 
 Runs advance one at a time on one thread. Delivery is at least once: if the process stops before a run is saved, the run stays at its previous wait and the event can be delivered again. The specification is `spec/host/12-runs.md` in the [repository](https://github.com/lovelygenerator/yomi-lang) (written in Japanese).
 

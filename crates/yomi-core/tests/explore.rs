@@ -1,16 +1,16 @@
 //! Exploring the branches of a script (`spec/host/08-test.md`).
 
-use yomi_core::{ExploreConfig, ExploreReport, Registry, Sugar, Value, Yield, compile, explore};
+use yomi_core::{ExploreConfig, ExploreReport, Registry, Sugar, Value, Yield, explore};
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
         .unwrap();
-    r.stop::<(i64,), i64>("game.roll").unwrap();
-    r.stop::<(String,), String>("game.ask").unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
-    r.bind(Sugar::Choice, "ui.choose").unwrap();
+    r.stop::<(i64,), i64>("game::roll").unwrap();
+    r.stop::<(String,), String>("game::ask").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
+    r.bind(Sugar::Choice, "ui::choose").unwrap();
     r
 }
 
@@ -24,9 +24,9 @@ fn run_with(
     answers: &mut dyn FnMut(&Yield) -> Option<Vec<Value>>,
 ) -> ExploreReport {
     let reg = registry();
-    let program = match compile(src, "main", &reg) {
+    let program = match compile_script(src, "main", &reg) {
         Ok(p) => p,
-        Err(d) => panic!("compile failed: {d:?}\n{src}"),
+        Err(d) => panic!("compile_script failed: {d:?}\n{src}"),
     };
     explore(&program, &reg, config, answers).unwrap()
 }
@@ -112,22 +112,22 @@ fn a_runtime_error_is_reported_once_with_the_answers_that_lead_to_it() {
 
 #[test]
 fn a_stop_that_cannot_be_answered_is_reported_and_not_passed() {
-    let src = "label start {\n  let a = @game.ask(\"名前\") #ask\n  ${a}\n}\n";
+    let src = "label start {\n  let a = @game::ask(\"名前\") #ask\n  ${a}\n}\n";
     let r = run(src, &ExploreConfig::default());
     assert!(r.paths.is_empty());
     assert_eq!(r.unanswered.len(), 1);
-    assert_eq!(r.unanswered[0].stop, "main.start#ask");
-    assert_eq!(r.unanswered[0].command, "game.ask");
+    assert_eq!(r.unanswered[0].stop, "main::start#ask");
+    assert_eq!(r.unanswered[0].command, "game::ask");
     assert!(
         r.unreached_stops
             .iter()
-            .any(|s| s.starts_with("main.start:3"))
+            .any(|s| s.starts_with("main::start:3"))
     );
 }
 
 #[test]
 fn answers_from_the_host_are_tried_in_order_without_repeats() {
-    let src = "label start {\n  let a = @game.roll(6) #roll\n  ${a}\n}\n";
+    let src = "label start {\n  let a = @game::roll(6) #roll\n  ${a}\n}\n";
     let mut asked = 0;
     let r = run_with(src, &ExploreConfig::default(), &mut |_| {
         asked += 1;
@@ -141,7 +141,7 @@ fn answers_from_the_host_are_tried_in_order_without_repeats() {
 
 #[test]
 fn a_wrong_type_of_answer_is_an_error_path() {
-    let src = "label start {\n  let a = @game.roll(6) #roll\n  ${a}\n}\n";
+    let src = "label start {\n  let a = @game::roll(6) #roll\n  ${a}\n}\n";
     let r = run_with(src, &ExploreConfig::default(), &mut |_| {
         Some(vec![Value::Bool(true)])
     });
@@ -182,14 +182,14 @@ fn exploration_is_deterministic() {
 fn unreached_labels_and_stops_are_listed() {
     let src = "label start {\n  始まり\n}\nlabel never {\n  届かない #gone\n}\n";
     let r = run(src, &ExploreConfig::default());
-    assert_eq!(r.unreached_labels, ["main.never"]);
-    assert_eq!(r.unreached_stops, ["main.never#gone"]);
+    assert_eq!(r.unreached_labels, ["main::never"]);
+    assert_eq!(r.unreached_stops, ["main::never#gone"]);
 }
 
 #[test]
 fn a_missing_start_label_is_an_error() {
     let reg = registry();
-    let program = compile("label other {\n  x\n}\n", "main", &reg).unwrap();
+    let program = compile_script("label other {\n  x\n}\n", "main", &reg).unwrap();
     let r = explore(&program, &reg, &ExploreConfig::default(), &mut |_| None);
     assert!(r.is_err());
 }
@@ -260,4 +260,100 @@ fn seen_splits_states_when_the_script_reads_it() {
     let src = read_at_the_end("seen(\"left_room#l\")");
     let r = run(&src, &ExploreConfig::default());
     assert_eq!(r.states, 12, "states: {}", r.states);
+}
+
+const FRAMES: &str = "enum Pad { Left, Right }
+save var x: int = 0
+
+label update(p: Pad) {
+  if p == Left {
+    if x > 0 {
+      x -= 1
+    }
+  } else {
+    x += 1
+  }
+  if x > 2 {
+    let xs = [1]
+    x = xs[5]
+  }
+}
+";
+
+fn frames(n: usize, args: &[&str]) -> ExploreConfig {
+    let mut c = ExploreConfig::default();
+    c.vm = c.vm.start("update");
+    c.frames = n;
+    c.frame_args = args
+        .iter()
+        .map(|v| {
+            vec![Value::Enum(std::sync::Arc::new(yomi_core::EnumValue::new(
+                "main::Pad",
+                *v,
+                Vec::new(),
+            )))]
+        })
+        .collect();
+    c
+}
+
+#[test]
+fn frames_start_the_label_with_each_candidate_while_idle() {
+    let r = run(FRAMES, &frames(2, &["Left", "Right"]));
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    // x is 0, 1 or 2 after two frames; the states x = 0 after Left and after Left-Left are one
+    assert!(!r.paths.is_empty());
+    // The frames started are part of the state, so every path has exactly `frames` starts
+    let first = &r.paths[0];
+    assert!(r.paths.iter().all(|p| p.steps.len() == 2), "{:?}", r.paths);
+    assert_eq!(first.steps[0].stop, "main::update");
+    assert!(first.steps[0].frame_args.is_some());
+    assert!(first.name.starts_with('f'), "{}", first.name);
+    assert!(r.unreached_labels.is_empty(), "{:?}", r.unreached_labels);
+}
+
+#[test]
+fn frames_find_errors_that_need_a_sequence_of_inputs() {
+    let r = run(FRAMES, &frames(2, &["Left", "Right"]));
+    assert!(r.errors.is_empty());
+    let r = run(FRAMES, &frames(3, &["Left", "Right"]));
+    assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+    let steps = &r.errors[0].steps;
+    assert_eq!(steps.len(), 3);
+    assert!(
+        steps
+            .iter()
+            .all(|s| s.frame_args.as_ref().is_some_and(|a| a.len() == 1))
+    );
+}
+
+#[test]
+fn frames_report_arguments_that_do_not_fit_as_error_paths() {
+    let mut c = frames(1, &[]);
+    c.frame_args = vec![vec![Value::Int(1)]];
+    let r = run(FRAMES, &c);
+    assert_eq!(r.errors.len(), 1);
+    assert_eq!(r.errors[0].error.kind.code(), "arg_mismatch");
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

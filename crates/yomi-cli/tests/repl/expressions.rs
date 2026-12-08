@@ -11,7 +11,7 @@ fn expression_values_print_to_stdout_in_display_form() {
     assert_eq!(o.code, 0);
     assert_eq!(
         o.stdout,
-        "3\n[\"お面\"]\nMood.Normal\nPrize { name: \"お面\", hp: 3 }\n3\n\"a\\\"b\"\nSome(3)\nmap { \"a\": 1 }\n2.0\n"
+        "3\n[\"お面\"]\nMood::Normal\nPrize { name: \"お面\", hp: 3 }\n3\n\"a\\\"b\"\nSome(3)\nmap { \"a\": 1 }\n2.0\n"
     );
 }
 
@@ -50,7 +50,7 @@ fn cancel_discards_partial_input_without_running() {
 #[test]
 fn lines_starting_with_colon_mid_input_are_part_of_input() {
     // Inside a multi-line quote line, lines starting with `:` (other than `:cancel`) are part of the body
-    let o = repl(GAME, "案内人「一行目\n:vars\n三行目」\n\n");
+    let o = repl(GAME, ":dsl script\n案内人「一行目\n:vars\n三行目」\n\n");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "リオン「一行目:vars三行目」\n");
 }
@@ -106,7 +106,7 @@ fn incomplete_input_at_eof_is_reported_and_discarded_with_exit_0() {
 
 #[test]
 fn expressions_and_declarations_work_in_empty_environment_without_script() {
-    let o = repl_empty("1 + 2\nlet x = 10\nx * 2\nimport std::math\nmath.abs(-3)\n:vars\n");
+    let o = repl_empty("1 + 2\nlet x = 10\nx * 2\nuse std::math\nmath::pi().round()\n:vars\n");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "3\nx = 10\n20\n3\n-- REPL variables --\nx = 10\n");
     assert_eq!(o.stderr, "");

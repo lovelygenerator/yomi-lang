@@ -1,0 +1,60 @@
+struct Hero {
+    name: str,
+    hp: int,
+    items: list<str>,
+}
+
+trait Mover {
+    fn shove(&mut self, d: int)
+}
+
+impl Mover for Hero {
+    fn shove(&mut self, d: int) {
+        self.hp += d
+    }
+}
+
+save var best: Hero = Hero { name: "", hp: 0, items: [] }
+
+fn damage(h: &mut Hero, n: int) {
+    h.hp = (h.hp - n).max(0)
+}
+
+fn give(items: &mut list<str>, item: str) {
+    items.push(item)
+}
+
+fn twice(h: &mut Hero) {
+    @damage(&mut h, 1)
+    @give(&mut h.items, "盾")
+}
+
+fn swap<T>(a: &mut T, b: &mut T) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn read_best(h: &mut Hero) -> int {
+    h.hp = 99
+    return best.hp
+}
+
+label start {
+    let hero = Hero { name: "勇者", hp: 10, items: [] }
+    @damage(&mut hero, 3)
+    @hero.damage(2)
+    @give(&mut hero.items, "薬草")
+    @twice(&mut hero)
+    @hero.shove(5)
+    let a = 1
+    let b = 2
+    @swap(&mut a, &mut b)
+    let party = [hero, hero]
+    @damage(&mut party[1], 20)
+    let got = read_best(&mut best)
+    let xs = [1, 2, 3]
+    let last = xs.pop()
+    let total = xs.len() + xs.remove(0)
+    ${hero.hp} ${hero.items} ${a} ${b} ${party[1].hp} ${got} ${best.hp} ${last} ${total} ${xs}
+}

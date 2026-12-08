@@ -9,5 +9,6 @@ pub(crate) fn kind_name(k: KeywordKind) -> &'static str {
         KeywordKind::Modifier => "modifier",
         KeywordKind::Type => "type",
         KeywordKind::Value => "value",
+        KeywordKind::Reserved => "reserved",
     }
 }

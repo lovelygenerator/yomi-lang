@@ -81,9 +81,9 @@ fn fn_declaration_syntax_errors() {
         compile_codes("label start {\n  fn f() {\n  }\n}\n"),
         ["declaration_not_allowed"]
     );
-    // `import` is written before `fn`
+    // `use` is written before `fn`
     assert_eq!(
-        compile_codes("fn f() {\n}\nimport x\nlabel start {\n}\n"),
+        compile_codes("fn f() {\n}\nuse x\nlabel start {\n}\n"),
         ["import_not_first", "unknown_module"]
     );
 }
@@ -193,12 +193,12 @@ fn statements_not_allowed_in_fn_are_errors() {
         ("  call start()", "call"),
         ("  end", "end"),
         ("  choice {\n    「a」 => {\n    }\n  }", "choice"),
-        ("  @ui.pause()", "@ui.pause"),
-        ("  @ui.say(\"x\")", "@ui.say"),
+        ("  @ui::pause()", "@ui::pause"),
+        ("  @ui::say(\"x\")", "@ui::say"),
     ] {
         let src = format!("fn f() {{\n{body}\n}}\nlabel start {{\n}}\n");
         let reg = registry();
-        let d = compile(&src, "main", &reg).unwrap_err();
+        let d = crate::tests::script(&src, "main", &reg).unwrap_err();
         assert_eq!(d.len(), 1, "{body}: {d:?}");
         assert_eq!(d[0].code.as_str(), "not_allowed_in_fn", "{body}");
         assert_eq!(d[0].arg_str("what"), Some(what), "{body}");
@@ -206,7 +206,7 @@ fn statements_not_allowed_in_fn_are_errors() {
     }
     // Same in the form that receives the return value
     assert_eq!(
-        compile_codes("fn f() {\n  let a = @ui.pause()\n}\nlabel start {\n}\n"),
+        compile_codes("fn f() {\n  let a = @ui::pause()\n}\nlabel start {\n}\n"),
         ["not_allowed_in_fn"]
     );
     assert_eq!(
@@ -249,24 +249,24 @@ fn fn_can_read_but_not_write_module_variables() {
         "items[0] = 1",
         "items.push(1)",
         "items.clear()",
-        "main.score = 1",
+        "main::score = 1",
     ] {
         let src = format!("{pre}fn f() {{\n  {stmt}\n}}\nlabel start {{\n}}\n");
         let reg = registry();
-        let d = compile(&src, "main", &reg).unwrap_err();
+        let d = crate::tests::script(&src, "main", &reg).unwrap_err();
         assert_eq!(d.len(), 1, "{stmt}: {d:?}");
         assert_eq!(d[0].code.as_str(), "assign_in_fn", "{stmt}");
     }
     // The diagnostic argument is the name of the variable written
     let reg = registry();
-    let d = compile(
-        &format!("{pre}fn f() {{\n  score = 1\n  main.best = 2\n}}\nlabel start {{\n}}\n"),
+    let d = crate::tests::script(
+        &format!("{pre}fn f() {{\n  score = 1\n  main::best = 2\n}}\nlabel start {{\n}}\n"),
         "main",
         &reg,
     )
     .unwrap_err();
     assert_eq!(d[0].arg_str("name"), Some("score"));
-    assert_eq!(d[1].arg_str("name"), Some("main.best"));
+    assert_eq!(d[1].arg_str("name"), Some("main::best"));
     // Writing to captured local variables is fine
     let ok = format!(
         "{pre}fn g(x: int, xs: list<int>) -> int {{\n  let y = x\n  y += 1\n  x = 9\n  xs.push(y)\n  xs[0] = x\n  return xs[0] + xs[1]\n}}\nlabel start {{\n  ${{g(1, [0])}}\n}}\n"
@@ -327,7 +327,7 @@ fn name_collisions() {
     // The same name as a command (a stop command registered directly)
     let mut reg = registry();
     reg.stop::<(), ()>("beep").unwrap();
-    let d = compile("fn beep() {\n}\nlabel start {\n}\n", "main", &reg).unwrap_err();
+    let d = crate::tests::script("fn beep() {\n}\nlabel start {\n}\n", "main", &reg).unwrap_err();
     assert_eq!(d[0].code.as_str(), "duplicate_name");
     // Colliding parameter names
     assert_eq!(
@@ -346,7 +346,7 @@ fn fn_with_builtin_name_shadows_with_warning_and_fn_takes_precedence() {
 #[test]
 fn undeclared_functions_are_unknown_function_with_close_suggestions() {
     let reg = registry();
-    let d = compile(
+    let d = crate::tests::script(
         "fn double(x: int) -> int {\n  return x\n}\nlabel start {\n  let a = doubel(1)\n  let b = to_inx(1.5)\n  let c = nothing(1)\n  @doubl(2)\n}\n",
         "main",
         &reg,

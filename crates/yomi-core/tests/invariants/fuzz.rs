@@ -14,7 +14,7 @@ pub(super) const FRAGMENTS: &[&str] = &[
     "return f(1)",
     "return ",
     "f(f(1))",
-    "main.f(2)",
+    "main::f(2)",
     "@f(3)",
     "label ",
     "start",
@@ -30,8 +30,8 @@ pub(super) const FRAGMENTS: &[&str] = &[
     "end",
     "save var ",
     ": int = ",
-    "@game.pause()",
-    "@ui.say(",
+    "@game::pause()",
+    "@ui::say(",
     "${",
     "}",
     "\"",
@@ -40,7 +40,7 @@ pub(super) const FRAGMENTS: &[&str] = &[
     "// ",
     "「",
     "」",
-    "import ",
+    "use ",
     "while ",
     "break",
     "continue",
@@ -226,8 +226,8 @@ fn compile_does_not_panic_on_empty_short_or_special_line_starts() {
         "label start {\n  ${}".into(),
         "label start {\n  \\".into(),
         "label start {\n  @".into(),
-        "label start {\n  @game.pause(".into(),
-        "label start {\n  @game.pause() #".into(),
+        "label start {\n  @game::pause(".into(),
+        "label start {\n  @game::pause() #".into(),
         "label start {\n  if".into(),
         "label start {\n  if true {\n  } else".into(),
         "label start {\n  if true {\n  } else {".into(),
@@ -245,7 +245,7 @@ fn compile_does_not_panic_on_empty_short_or_special_line_starts() {
         "label start {\n  ${\"\\".into(),
     ];
     // All truncations
-    let sample = "save var n: int = 1\nlabel start {\n  let a = n + 1\n  if a > 1 {\n    あ${a}「\\」 #x\n  } else {\n    @game.give(\"a\", 2)\n  }\n  jump start\n}\n";
+    let sample = "save var n: int = 1\nlabel start {\n  let a = n + 1\n  if a > 1 {\n    あ${a}「\\」 #x\n  } else {\n    @game::give(\"a\", 2)\n  }\n  jump start\n}\n";
     for end in 0..=sample.len() {
         if sample.is_char_boundary(end) {
             inputs.push(sample[..end].to_string());

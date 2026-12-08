@@ -1,0 +1,12 @@
+use std::flow
+use std::text
+
+label start {
+  let name = "  ゆみ  "
+  let n = text::len(text::trim(name))
+  @flow::wait(0.5.max(0.25)) #w
+  名前の文字数は ${n}
+  let secs = (n * 10).clamp(0, 15)
+  @flow::wait(to_float(secs))
+  @flow::wait_input()
+}

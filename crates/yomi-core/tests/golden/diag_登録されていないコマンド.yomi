@@ -1,4 +1,4 @@
 label start {
-  @no.such("x")
+  @no::such("x")
   @bare()
 }

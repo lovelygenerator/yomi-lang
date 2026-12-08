@@ -94,10 +94,7 @@ fn map_method_diagnostics() {
         compile_codes(&format!("{head}  m.push(1)\n}}\n")),
         ["unknown_method"]
     );
-    assert_eq!(
-        compile_codes(&format!("{head}  ${{m.remove(\"a\")}}\n}}\n")),
-        ["statement_method_in_expression"]
-    );
+    assert!(compile_codes(&format!("{head}  ${{m.remove(\"a\")}}\n}}\n")).is_empty());
     assert_eq!(
         compile_codes(&format!("{head}  ${{m.has(1)}}\n}}\n")),
         ["type_mismatch"]

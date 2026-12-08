@@ -7,7 +7,7 @@ use crate::syntax::ast::{Src, SrcLines};
 const MAX_CONTINUATION_LINES: usize = 256;
 
 /// The physical lines of one statement, joined into one line.
-pub(super) struct Joined {
+pub(crate) struct Joined {
     pub text: String,
     pub segs: Vec<Seg>,
     /// The comments of the physical lines (dropped from `text`), in order.
@@ -17,7 +17,7 @@ pub(super) struct Joined {
 }
 
 /// A comment inside a statement over several lines.
-pub(super) struct Cmt {
+pub(crate) struct Cmt {
     pub line: u32,
     pub text: String,
     /// The line has nothing but the comment.
@@ -25,13 +25,36 @@ pub(super) struct Cmt {
 }
 
 /// Whether the first line of a block statement: its `{` at the outermost level opens the block, not a literal.
-pub(super) fn is_block_header(t: &str) -> bool {
+pub(crate) fn is_block_header(t: &str) -> bool {
     let word = first_word(t);
-    word == "else" || starts_block(word) || is_let_else_header(t)
+    word == "else" || starts_block(word) || is_let_else_header(t) || is_label_call_header(t)
+}
+
+/// Whether the line is a label call that opens its block: `call f() {`, `call f() { a =>`, `let x = call f() {`,
+/// `x = call f() {`.
+pub(crate) fn is_label_call_header(t: &str) -> bool {
+    let head = strip_comment(t).trim_end();
+    let opens = head.ends_with('{') || head.strip_suffix("=>").and_then(|h| h.rfind('{')).is_some();
+    if !opens {
+        return false;
+    }
+    if first_word(t) == "call" {
+        return true;
+    }
+    let mut rest = head;
+    while let Some(i) = rest.find("call") {
+        let before = rest[..i].trim_end();
+        let after = &rest[i + 4..];
+        if before.ends_with('=') && !before.ends_with("==") && after.starts_with([' ', '\t']) {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }
 
 /// Whether the line is `let pattern = expr else {` (the `{` at the end opens the `else` block).
-pub(super) fn is_let_else_header(t: &str) -> bool {
+pub(crate) fn is_let_else_header(t: &str) -> bool {
     if first_word(t) != "let" {
         return false;
     }
@@ -46,7 +69,7 @@ pub(super) fn is_let_else_header(t: &str) -> bool {
 }
 
 /// Whether a line is classified as a statement line (②③ of 2.1), so that its brackets are counted.
-pub(super) fn is_statement_line(t: &str) -> bool {
+pub(crate) fn is_statement_line(t: &str) -> bool {
     if t.starts_with('@') {
         return true;
     }
@@ -61,7 +84,7 @@ pub(super) fn is_statement_line(t: &str) -> bool {
     if assign_op_at(after).is_some() {
         return true;
     }
-    after.starts_with(['.', '['])
+    (after.starts_with(['.', '[']) || after.starts_with("::"))
         && (STATEMENT_METHODS
             .iter()
             .any(|m| after.contains(&format!(".{m}(")))
@@ -72,9 +95,11 @@ pub(super) fn is_statement_line(t: &str) -> bool {
 fn has_assignment(s: &str) -> bool {
     let b = s.as_bytes();
     (0..b.len()).any(|i| {
+        // `<<=` and `>>=` are assignments, `<=` and `>=` are not
+        let shift = i >= 2 && matches!(&b[i - 2..i], b"<<" | b">>");
         b[i] == b'='
             && !matches!(b.get(i + 1), Some(b'=' | b'>'))
-            && !(i > 0 && matches!(b[i - 1], b'=' | b'!' | b'<' | b'>'))
+            && (shift || !(i > 0 && matches!(b[i - 1], b'=' | b'!' | b'<' | b'>')))
     })
 }
 
@@ -180,11 +205,13 @@ fn count(
             }
             b'{' => {
                 let depth = open.len();
+                let after_call = text[..i].trim_end().ends_with(')');
                 let kind = if arrow == Some(depth) {
                     'b'
                 } else {
                     match pend {
                         Some((d, k, false)) if d == depth => k,
+                        _ if after_call => 'k',
                         _ => '{',
                     }
                 };
@@ -202,10 +229,9 @@ fn count(
                     b']' => '[',
                     _ => '{',
                 };
-                if open
-                    .last()
-                    .is_some_and(|(o, _)| *o == want || (want == '{' && matches!(o, 'b' | 'm')))
-                {
+                if open.last().is_some_and(|(o, _)| {
+                    *o == want || (want == '{' && matches!(o, 'b' | 'm' | 'k'))
+                }) {
                     open.pop();
                     if c == b'}' && interps.last() == Some(&open.len()) {
                         interps.pop();
@@ -217,6 +243,17 @@ fn count(
         }
         i += 1;
     }
+}
+
+/// Whether `rest` (after the `{` of a block argument) is only its parameters `x, y =>`.
+fn is_block_params(rest: &str) -> bool {
+    let Some(names) = rest.trim().strip_suffix("=>") else {
+        return false;
+    };
+    names.split(',').all(|n| {
+        let n = n.trim();
+        n.chars().next().is_some_and(is_ident_start) && n.chars().all(is_ident_continue)
+    })
 }
 
 /// Where the lines of a value block end: the line of its last item (`None` if it has none) and the line of its `}`.
@@ -244,7 +281,7 @@ impl<'a> Parser<'a> {
     /// If a statement line (`raw`, line number `no`) ends with an open bracket, joins the following lines until the brackets
     /// close (2.8) and moves past them. `None` if the line does not continue. `start` is the byte position where counting
     /// begins.
-    pub(super) fn join_statement(
+    pub(crate) fn join_statement(
         &mut self,
         raw: &'a str,
         no: u32,
@@ -262,7 +299,7 @@ impl<'a> Parser<'a> {
 
     /// Like [`Parser::join_statement`] for an option line of a `choice` (`「text」 #id => statement`): the brackets after the
     /// closing `」` are counted.
-    pub(super) fn join_option(
+    pub(crate) fn join_option(
         &mut self,
         raw: &'a str,
         no: u32,
@@ -310,7 +347,7 @@ impl<'a> Parser<'a> {
 
     /// Like [`Parser::join_statement`] for a line that is read as an expression (the value of a value block, an arm of a
     /// `match` expression): every bracket is counted.
-    pub(super) fn join_expr(
+    pub(crate) fn join_expr(
         &mut self,
         raw: &'a str,
         no: u32,
@@ -360,13 +397,24 @@ impl<'a> Parser<'a> {
         };
         let mut used = 0;
         loop {
-            // A value block or the arms of a `match` whose `{` ends the line are read line by line
-            while let Some(&(kind @ ('b' | 'm'), at)) = open.last()
-                && text[at + 1..].trim().is_empty()
+            // A value block, the arms of a `match` or a block argument whose `{` ends the line (for a block argument, after
+            // its parameters `x, y =>`) are read line by line
+            while let Some(&(kind @ ('b' | 'm' | 'k'), at)) = open.last()
+                && (text[at + 1..].trim().is_empty()
+                    || (kind == 'k' && is_block_params(&text[at + 1..])))
             {
-                let pos = Line::joined(&text, no, segs.clone()).pos(at);
+                let jl = Line::joined(&text, no, segs.clone());
+                let pos = jl.pos(at);
                 open.pop();
-                let (block, close) = self.read_block_lines(kind == 'm', pos)?;
+                let (block, close) = if kind == 'k' {
+                    let params = {
+                        let mut ep = ExprParser::new(&jl, at + 1);
+                        ep.block_params()?
+                    };
+                    self.read_block_arg_lines(pos, params)?
+                } else {
+                    self.read_block_lines(kind == 'm', pos)?
+                };
                 text.truncate(at);
                 text.push(BLOCK_MARK);
                 match block {
@@ -377,6 +425,15 @@ impl<'a> Parser<'a> {
                 }
                 let tail = &close.raw[close.off..];
                 let body = strip_comment(tail).trim_end();
+                // `let pattern = f() {` … `} else {`: the `else` of `let … else` cannot follow a block argument read line
+                // by line
+                if kind == 'k' && first_word(body.trim_start()) == "else" {
+                    failed.get_or_insert(PErr {
+                        code: DiagCode::BlockArgumentInHead,
+                        args: vec![("name", DiagArg::Str(callee_before(&text[..at])))],
+                        pos,
+                    });
+                }
                 let rest = &tail[strip_comment(tail).len()..];
                 if !rest.is_empty() {
                     comments.push(Cmt {
@@ -585,6 +642,37 @@ impl<'a> Parser<'a> {
         Ok((Ok(VBlock::Block(b)), c))
     }
 
+    /// Reads, line by line, the items of a block argument whose `{` (at `open`) ended the line before. Returns them and the
+    /// line of the closing `}`.
+    fn read_block_arg_lines(
+        &mut self,
+        open: Pos,
+        params: Vec<(String, Pos)>,
+    ) -> PResult<(PResult<VBlock>, Close<'a>)> {
+        let start = self.i;
+        self.block_args += 1;
+        let (body, close) = self.parse_block(open);
+        self.block_args -= 1;
+        let Some(close) = close else {
+            return err(DiagCode::UnterminatedBlock, vec![], open);
+        };
+        let lines = SrcLines {
+            start,
+            last: start,
+            close: close.no as usize - 1,
+            lets: 0,
+        };
+        let b = crate::syntax::ast::BlockArg {
+            params,
+            body,
+            callee: String::new(),
+            pos: open,
+            src: Src(Some(lines)),
+            value: false,
+        };
+        Ok((Ok(VBlock::Arg(b)), close))
+    }
+
     fn arm_lines(&mut self, open: Pos) -> PResult<(PResult<VBlock>, Close<'a>)> {
         let start = self.i;
         let mut arms = Vec::new();
@@ -640,4 +728,31 @@ impl<'a> Parser<'a> {
         self.aborted = true;
         err(DiagCode::UnterminatedBlock, vec![], open)
     }
+}
+
+/// The callee as written before the `(…)` that ends `text` (`gfx::moved` for `… = gfx::moved(1, 2)`).
+fn callee_before(text: &str) -> String {
+    let t = text.trim_end();
+    let mut depth = 0usize;
+    let mut open = None;
+    for (i, c) in t.char_indices().rev() {
+        match c {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    open = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let head = &t[..open.unwrap_or(t.len())];
+    let start = head
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| !(c.is_alphanumeric() || c == '_' || c == '.' || c == ':'))
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    head[start..].to_string()
 }

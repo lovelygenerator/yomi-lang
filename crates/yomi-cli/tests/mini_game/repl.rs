@@ -1,4 +1,4 @@
-//! REPL (spec/host/07-repl.md)
+//! REPL (spec/host/07-repl/)
 
 use super::*;
 
@@ -9,14 +9,14 @@ fn repl_loads_mini_game_and_uses_variables_types_and_call() {
     let o = yomi(
         &dir,
         &["--lang", "en", "repl", &main, "--seed", SEED],
-        "turns\nshop.money\n:type chara.mood_of(7)\nchara.mood_of(7)\nlet ok = call shop.buy(\"携帯食\")\n\nok\nshop.money\ncall greet_elder()\n\n\nchara.trust\n:vars\n",
+        "turns\nshop::money\n:type chara::mood_of(7)\nchara::mood_of(7)\nlet ok = call shop::buy(\"携帯食\")\n\nok\nshop::money\ncall greet_elder()\n\n\nchara::trust\n:vars\n",
     );
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(o.stderr, "", "警告も診断も出ない");
     let lines: Vec<&str> = o.stdout.lines().collect();
     assert_eq!(
         &lines[..4],
-        ["5", "1200", "chara.Mood", "Mood.Confident"],
+        ["5", "1200", "chara::Mood", "Mood::Confident"],
         "{}",
         o.stdout
     );
@@ -32,9 +32,9 @@ fn repl_loads_mini_game_and_uses_variables_types_and_call() {
         o.stdout
             .contains("村の長老「おお、ゆうと殿とリオンか。よい組み合わせじゃ」\n")
     );
-    // Variables changed by `call` are visible in the REPL. There are multiple modules, so they are shown as `module.name`
-    assert!(o.stdout.contains("\n1\nchara.trust = 1\n"), "{}", o.stdout);
-    assert!(o.stdout.contains("shop.money = 950\n"), "{}", o.stdout);
+    // Variables changed by `call` are visible in the REPL. There are multiple modules, so they are shown as `module::name`
+    assert!(o.stdout.contains("\n1\nchara::trust = 1\n"), "{}", o.stdout);
+    assert!(o.stdout.contains("shop::money = 950\n"), "{}", o.stdout);
     assert!(
         o.stdout.contains("-- REPL variables --\nok = true\n"),
         "{}",
@@ -53,7 +53,7 @@ fn run_repl_apply_affects_rest_of_play() {
     );
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert!(o.stdout.contains("(entering the REPL"), "{}", o.stdout);
-    assert!(o.stdout.contains("5\nmain.turns = 1\n"), "{}", o.stdout);
+    assert!(o.stdout.contains("5\nmain::turns = 1\n"), "{}", o.stdout);
     // It was applied, so the first stop point is shown again and also appears in `:vars`
     assert_eq!(
         o.stdout
@@ -64,7 +64,8 @@ fn run_repl_apply_affects_rest_of_play() {
         o.stdout
     );
     assert!(
-        o.stdout.contains("main.turns = 1\nmain.promised = false\n"),
+        o.stdout
+            .contains("main::turns = 1\nmain::promised = false\n"),
         "{}",
         o.stdout
     );

@@ -52,10 +52,10 @@ fn copy_without_once_ids_gets_them_from_assign_ids_and_japanese_play_is_same() {
     }
     assert_eq!(stripped, 4);
     let root = copy.to_str().unwrap();
-    // Removing them makes it fail to compile (`once` options need IDs)
+    // Removing them makes it fail to compile_script (`once` options need IDs)
     let o = yomi(
         &dir,
-        &["--lang", "ja", "check", &format!("{root}/main.yomi")],
+        &["--lang", "ja", "check", &format!("{root}/main.script.yomi")],
         "",
     );
     assert_eq!(o.code, 1, "{}", o.stderr);
@@ -72,7 +72,7 @@ fn copy_without_once_ids_gets_them_from_assign_ids_and_japanese_play_is_same() {
     );
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(o.stdout, "安定 ID を 4 件付けました（2 ファイル）\n");
-    let main = format!("{root}/main.yomi");
+    let main = format!("{root}/main.script.yomi");
     let o = yomi(&dir, &["--lang", "ja", "check", &main], "");
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(o.stdout, "問題は見つかりませんでした\n");

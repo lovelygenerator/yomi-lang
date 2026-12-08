@@ -6,7 +6,7 @@
 12:9 unexpected_token found="jump"
 17:14 unexpected_token found="if"
 18:8 unexpected_eol
-19:5 unexpected_token found="普通の行"
+19:9 unexpected_eol
 23:12 unknown_label name="nowhere"
 24:19 type_mismatch expected="int" found="str"
 30:5 unterminated_quote

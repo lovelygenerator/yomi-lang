@@ -7,10 +7,11 @@ fn plain_line_is_stop_point_and_resume_ends_input() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     repl.submit("信頼度は${favor}").unwrap();
     match repl.run().unwrap() {
         ReplYield::Stop { command, args, id } => {
-            assert_eq!(reg.command(command).name, "ui.say");
+            assert_eq!(reg.command(command).name, "ui::say");
             assert_eq!(text_of(&args), "信頼度は3");
             assert_eq!(id, None);
         }
@@ -43,11 +44,12 @@ fn choice_is_stop_point_and_runs_chosen_arm() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     repl.submit("choice {\n  「買う」 => favor += 1\n  「帰る」 => favor -= 1\n}")
         .unwrap();
     match repl.run().unwrap() {
         ReplYield::Stop { command, args, .. } => {
-            assert_eq!(reg.command(command).name, "ui.choose");
+            assert_eq!(reg.command(command).name, "ui::choose");
             let Value::List(opts) = &args[0] else {
                 panic!("{args:?}")
             };
@@ -70,10 +72,11 @@ fn stop_commands_with_return_values_can_be_received_by_let() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
-    repl.submit("let n = @game.roll(6)").unwrap();
+    repl.set_source_kind(SourceKind::Script);
+    repl.submit("let n = @game::roll(6)").unwrap();
     match repl.run().unwrap() {
         ReplYield::Stop { command, args, .. } => {
-            assert_eq!(reg.command(command).name, "game.roll");
+            assert_eq!(reg.command(command).name, "game::roll");
             assert_eq!(args, [Value::Int(6)]);
         }
         other => panic!("{other:?}"),
@@ -102,6 +105,7 @@ fn call_calls_script_label_whose_stop_points_have_ids() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     repl.submit("call greet(7)").unwrap();
     match repl.run().unwrap() {
         ReplYield::Stop { args, id, .. } => {
@@ -126,6 +130,7 @@ fn end_inside_called_label_ends_with_ended_and_repl_continues() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "let before = 1");
     repl.submit("call bye()").unwrap();
     assert!(matches!(repl.run().unwrap(), ReplYield::Stop { .. }));
@@ -146,6 +151,7 @@ fn call_changes_script_variables_visible_in_repl() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     // `shop` is a label without parameters. It can be `call`ed (choose, and change `favor`)
     repl.submit("call shop()").unwrap();
     assert!(matches!(repl.run().unwrap(), ReplYield::Stop { .. }));
@@ -162,6 +168,7 @@ fn effect_and_query_commands_change_package_state_in_copy() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
-    exec(&mut repl, "@counter.inc(5)");
-    assert_eq!(eval(&mut repl, "counter.get()"), "5");
+    repl.set_source_kind(SourceKind::Script);
+    exec(&mut repl, "@counter::inc(5)");
+    assert_eq!(eval(&mut repl, "counter::get()"), "5");
 }

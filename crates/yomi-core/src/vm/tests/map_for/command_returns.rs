@@ -4,14 +4,14 @@ use super::*;
 
 #[test]
 fn map_and_identity_can_be_received_by_let_and_assignment() {
-    let src = "save var best: map<str, int> = map {}\nlabel start {\n  let s = @game.scores()\n  ${s} ${s.len()}\n  best = @game.scores()\n  let w = @game.who()\n  ${w.id} ${w.name}\n  @game.show(s)\n}\n";
+    let src = "save var best: map<str, int> = map {}\nlabel start {\n  let s = @game::scores()\n  ${s} ${s.len()}\n  best = @game::scores()\n  let w = @game::who()\n  ${w.id} ${w.name}\n  @game::show(s)\n}\n";
     let reg = registry();
     let prog = compile_ok(src);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     // game.scores
     assert!(matches!(vm.run().unwrap(), Yield::Stop { .. }));
     let scores = YomiMap(vec![("b".to_string(), 2i64), ("a".to_string(), 1)]);
-    vm.resume(Input::Return(crate::registry::IntoValue::into_value(
+    vm.resume(Input::Return(crate::host::registry::IntoValue::into_value(
         scores,
     )))
     .unwrap();
@@ -58,7 +58,7 @@ fn map_and_identity_can_be_received_by_let_and_assignment() {
 
 #[test]
 fn resume_rejects_map_return_value_of_wrong_type() {
-    let src = "label start {\n  let s = @game.scores()\n}\n";
+    let src = "label start {\n  let s = @game::scores()\n}\n";
     let reg = registry();
     let prog = compile_ok(src);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -70,7 +70,7 @@ fn resume_rejects_map_return_value_of_wrong_type() {
 
 #[test]
 fn yomimap_keeps_insertion_order_and_updates_duplicate_keys() {
-    use crate::registry::{FromValue, IntoValue};
+    use crate::host::registry::{FromValue, IntoValue};
     let m = YomiMap(vec![
         ("b".to_string(), 1i64),
         ("a".to_string(), 2),
@@ -81,7 +81,7 @@ fn yomimap_keeps_insertion_order_and_updates_duplicate_keys() {
     let back = <YomiMap<String, i64>>::from_value(&v).unwrap();
     assert_eq!(back.0, vec![("b".to_string(), 3), ("a".to_string(), 2)]);
     assert_eq!(
-        <YomiMap<String, i64> as crate::registry::YomiType>::ty().name(),
+        <YomiMap<String, i64> as crate::host::registry::YomiType>::ty().name(),
         "map<str, int>"
     );
 }
@@ -90,7 +90,7 @@ fn yomimap_keeps_insertion_order_and_updates_duplicate_keys() {
 fn host_declared_variables_can_be_map() {
     let mut r = registry();
     assert!(
-        r.var::<YomiMap<String, i64>>("host.m", Kind::Save, YomiMap(vec![]))
+        r.var::<YomiMap<String, i64>>("host::m", Kind::Save, YomiMap(vec![]))
             .is_ok()
     );
 }

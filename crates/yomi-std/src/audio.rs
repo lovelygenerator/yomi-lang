@@ -79,8 +79,6 @@ pub enum AudioCue {
 pub struct AudioState {
     /// Channels kept playing (in the order they started).
     pub channels: Vec<Channel>,
-    /// Cues (those added after the last `resume`).
-    pub cues: Vec<AudioCue>,
 }
 
 /// Types for reading the state of older versions (1 and 2). Cues become empty right after a load, so they are read and
@@ -166,6 +164,14 @@ mod old {
         pub(super) cues: Vec<Cue>,
         pub(super) loops: Vec<Loop>,
     }
+
+    /// The state of version 3 (channels, cues).
+    #[expect(dead_code, reason = "旧い版のバイト列を読むために、並びと形だけが要る")]
+    #[derive(Deserialize)]
+    pub(super) struct V3 {
+        pub(super) channels: Vec<super::Channel>,
+        pub(super) cues: Vec<super::AudioCue>,
+    }
 }
 
 /// Turns the BGM of an older version into the `"bgm"` channel and puts it before the loops.
@@ -188,10 +194,7 @@ fn upgrade(bgm: Option<old::Bgm>, bgm_volume: f64, loops: Vec<old::Loop>) -> Aud
             });
         }
     }
-    AudioState {
-        channels,
-        cues: Vec::new(),
-    }
+    AudioState { channels }
 }
 
 /// The error when a channel is empty.
@@ -205,10 +208,12 @@ fn channel_empty(command: &'static str, channel: String) -> CommandError {
 impl Package for Audio {
     const NAME: &'static str = "audio";
     const STD: bool = true;
-    /// Version 2 added loops. Version 3 unified BGM and loops into the channel mechanism.
-    const VERSION: u32 = 3;
+    /// Version 2 added loops. Version 3 unified BGM and loops into the channel mechanism. Version 4 moved the cues out of
+    /// the state.
+    const VERSION: u32 = 4;
     type State = AudioState;
     type Persistent = ();
+    type Cues = Vec<AudioCue>;
 
     fn migrate(old_version: u32, raw: &[u8]) -> Result<AudioState, MigrateError> {
         match old_version {
@@ -220,25 +225,23 @@ impl Package for Audio {
                 let s: old::V2 = decode_slice(raw)?;
                 Ok(upgrade(s.bgm, s.bgm_volume, s.loops))
             }
+            3 => {
+                let s: old::V3 = decode_slice(raw)?;
+                Ok(AudioState {
+                    channels: s.channels,
+                })
+            }
             v => Err(MigrateError::unsupported_version(v)),
         }
     }
 
-    fn clear_cues(state: &mut AudioState) {
-        state.cues.clear();
-    }
-
-    fn cue_len(state: &AudioState) -> usize {
-        state.cues.len()
-    }
-
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.effect(
-            "audio.play",
+            "audio::play",
             |ctx: &mut Ctx<Audio>, channel: String, name: String, volume: f64, fade: f64| {
-                unit_range("audio.play", "volume", volume)?;
-                non_negative("audio.play", "fade", fade)?;
-                let s = ctx.state_mut();
+                unit_range("audio::play", "volume", volume)?;
+                non_negative("audio::play", "fade", fade)?;
+                let (s, cues) = ctx.state_and_cues_mut();
                 // If the channel is already playing, replace the asset and volume (the order does not change)
                 match s.channels.iter_mut().find(|c| c.channel == channel) {
                     Some(c) => {
@@ -251,7 +254,7 @@ impl Package for Audio {
                         volume,
                     }),
                 }
-                s.cues.push(AudioCue::Play {
+                cues.push(AudioCue::Play {
                     channel,
                     name,
                     volume,
@@ -264,14 +267,14 @@ impl Package for Audio {
         .param_names(&["channel", "name", "volume", "fade"])
         .defaults(&[("volume", Value::Float(1.0)), ("fade", Value::Float(0.0))]);
         reg.effect(
-            "audio.stop",
+            "audio::stop",
             |ctx: &mut Ctx<Audio>, channel: String, fade: f64| {
-                non_negative("audio.stop", "fade", fade)?;
-                let s = ctx.state_mut();
+                non_negative("audio::stop", "fade", fade)?;
+                let (s, cues) = ctx.state_and_cues_mut();
                 // If nothing is playing, do nothing
                 if let Some(i) = s.channels.iter().position(|c| c.channel == channel) {
                     s.channels.remove(i);
-                    s.cues.push(AudioCue::Stop { channel, fade });
+                    cues.push(AudioCue::Stop { channel, fade });
                 }
                 Ok::<(), CommandError>(())
             },
@@ -280,16 +283,16 @@ impl Package for Audio {
         .param_names(&["channel", "fade"])
         .defaults(&[("fade", Value::Float(0.0))]);
         reg.effect(
-            "audio.volume",
+            "audio::volume",
             |ctx: &mut Ctx<Audio>, channel: String, volume: f64, fade: f64| {
-                unit_range("audio.volume", "volume", volume)?;
-                non_negative("audio.volume", "fade", fade)?;
-                let s = ctx.state_mut();
+                unit_range("audio::volume", "volume", volume)?;
+                non_negative("audio::volume", "fade", fade)?;
+                let (s, cues) = ctx.state_and_cues_mut();
                 let Some(c) = s.channels.iter_mut().find(|c| c.channel == channel) else {
-                    return Err(channel_empty("audio.volume", channel));
+                    return Err(channel_empty("audio::volume", channel));
                 };
                 c.volume = volume;
-                s.cues.push(AudioCue::Volume {
+                cues.push(AudioCue::Volume {
                     channel,
                     volume,
                     fade,
@@ -301,7 +304,7 @@ impl Package for Audio {
         .param_names(&["channel", "volume", "fade"])
         .defaults(&[("fade", Value::Float(0.0))]);
         reg.query(
-            "audio.playing",
+            "audio::playing",
             |ctx: &Ctx<Audio>, channel: String| -> Option<String> {
                 ctx.state()
                     .channels
@@ -312,23 +315,23 @@ impl Package for Audio {
         )
         .doc("チャンネルで鳴らしている音の名前（鳴っていなければ None）")
         .param_names(&["channel"]);
-        reg.effect("audio.se", |ctx: &mut Ctx<Audio>, name: String| {
-            ctx.state_mut().cues.push(AudioCue::Se { name });
+        reg.effect("audio::se", |ctx: &mut Ctx<Audio>, name: String| {
+            ctx.cues_mut().push(AudioCue::Se { name });
         })
         .doc("効果音を 1 回鳴らす")
         .param_names(&["name"]);
-        reg.effect("audio.voice", |ctx: &mut Ctx<Audio>, name: String| {
-            ctx.state_mut().cues.push(AudioCue::Voice { name });
+        reg.effect("audio::voice", |ctx: &mut Ctx<Audio>, name: String| {
+            ctx.cues_mut().push(AudioCue::Voice { name });
         })
         .doc("ボイスを 1 回鳴らす")
         .param_names(&["name"]);
-        reg.effect("audio.se_stop", |ctx: &mut Ctx<Audio>| {
-            ctx.state_mut().cues.push(AudioCue::SeStop);
+        reg.effect("audio::se_stop", |ctx: &mut Ctx<Audio>| {
+            ctx.cues_mut().push(AudioCue::SeStop);
         })
         .doc("鳴っている効果音を、すべて止める（合図だけ）")
         .param_names(&[]);
-        reg.effect("audio.voice_stop", |ctx: &mut Ctx<Audio>| {
-            ctx.state_mut().cues.push(AudioCue::VoiceStop);
+        reg.effect("audio::voice_stop", |ctx: &mut Ctx<Audio>| {
+            ctx.cues_mut().push(AudioCue::VoiceStop);
         })
         .doc("鳴っているボイスを止める（合図だけ）")
         .param_names(&[]);
@@ -417,8 +420,7 @@ mod tests {
         let raw = encode_slice(&old).unwrap();
         let state = Audio::migrate(1, &raw).unwrap();
         assert_eq!(state.channels, vec![ch("bgm", "town", 0.5)]);
-        assert!(state.cues.is_empty());
-        assert!(Audio::migrate(4, &raw).is_err());
+        assert!(Audio::migrate(5, &raw).is_err());
     }
 
     #[test]

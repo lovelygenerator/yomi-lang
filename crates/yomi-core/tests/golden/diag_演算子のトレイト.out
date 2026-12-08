@@ -1,0 +1,5 @@
+3:1 missing_impl_method trait="Mul" name="Output" type="V"
+9:10 arg_count name="Neg" expected=0 found=1
+16:8 duplicate_name name="Add"
+18:9 operator_trait_constraint trait="Add"
+24:15 invalid_operation op="/" type="main::V"

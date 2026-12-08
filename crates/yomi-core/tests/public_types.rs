@@ -57,6 +57,11 @@ fn failures_like_core_ones_use_english_code_names_without_args() {
             CommandErrorKind::DivisionByZero,
             "division_by_zero",
         ),
+        (
+            CommandError::fixed_overflow(),
+            CommandErrorKind::FixedOverflow,
+            "fixed_overflow",
+        ),
     ];
     for (e, kind, code) in cases {
         assert_eq!(e.kind(), &kind);
@@ -73,16 +78,16 @@ fn registration_errors_display_as_sentences_with_names_per_kind() {
     let s = |x: &str| x.to_string();
     let cases = [
         (
-            RegistryError::DuplicateCommand(s("a.b")),
-            "duplicate command: a.b",
+            RegistryError::DuplicateCommand(s("a::b")),
+            "duplicate command: a::b",
         ),
         (
-            RegistryError::UnknownCommand(s("a.b")),
-            "unknown command: a.b",
+            RegistryError::UnknownCommand(s("a::b")),
+            "unknown command: a::b",
         ),
         (
-            RegistryError::SugarMismatch(s("a.say")),
-            "type mismatch for sugar binding: a.say",
+            RegistryError::SugarMismatch(s("a::say")),
+            "type mismatch for sugar binding: a::say",
         ),
         (
             RegistryError::AlreadyBound(Sugar::Quote),
@@ -105,48 +110,48 @@ fn registration_errors_display_as_sentences_with_names_per_kind() {
             "package a depends on itself",
         ),
         (
-            RegistryError::QueryWithoutValue(s("a.q")),
-            "query returns no value: a.q",
+            RegistryError::QueryWithoutValue(s("a::q")),
+            "query returns no value: a::q",
         ),
         (
-            RegistryError::UnsupportedVarType(s("a.v")),
-            "unsupported variable type: a.v",
+            RegistryError::UnsupportedVarType(s("a::v")),
+            "unsupported variable type: a::v",
         ),
         (
-            RegistryError::InvalidVarValue(s("a.v")),
-            "invalid initial value: a.v",
+            RegistryError::InvalidVarValue(s("a::v")),
+            "invalid initial value: a::v",
         ),
         (
-            RegistryError::DuplicateType(s("a.T")),
-            "duplicate type: a.T",
+            RegistryError::DuplicateType(s("a::T")),
+            "duplicate type: a::T",
         ),
         (
             RegistryError::UnknownType {
-                name: s("a.T"),
-                used_by: s("a.f"),
+                name: s("a::T"),
+                used_by: s("a::f"),
             },
-            "type a.T (used by a.f) is not registered",
+            "type a::T (used by a::f) is not registered",
         ),
         (
-            RegistryError::RecursiveType(s("a.T")),
-            "type a.T needs itself for its default value",
+            RegistryError::RecursiveType(s("a::T")),
+            "type a::T needs itself for its default value",
         ),
         (
-            RegistryError::InvalidMapKey(s("a.T")),
-            "invalid map key type in a.T",
+            RegistryError::InvalidMapKey(s("a::T")),
+            "invalid map key type in a::T",
         ),
         (
-            RegistryError::TypeTooDeep(s("a.T")),
-            "type nesting too deep in a.T",
+            RegistryError::TypeTooDeep(s("a::T")),
+            "type nesting too deep in a::T",
         ),
         (
-            RegistryError::InvalidTypeDecl(s("a.T")),
-            "invalid type declaration: a.T",
+            RegistryError::InvalidTypeDecl(s("a::T")),
+            "invalid type declaration: a::T",
         ),
         (RegistryError::NoCommand, "no command to attach the item to"),
         (
-            RegistryError::InvalidParams(s("a.f")),
-            "invalid parameter names or defaults: a.f",
+            RegistryError::InvalidParams(s("a::f")),
+            "invalid parameter names or defaults: a::f",
         ),
     ];
     for (e, text) in cases {

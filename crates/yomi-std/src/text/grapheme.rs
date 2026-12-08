@@ -3,7 +3,7 @@
 /// The version of the counting of grapheme clusters. Increase it by 1 each time the counting (the rules described in the
 /// parent module) is fixed.
 ///
-/// [`grapheme_count`], [`grapheme_offsets`], [`graphemes`], and the results of `text.len`, `text.slice`, `text.find` and
+/// [`grapheme_count`], [`grapheme_offsets`], [`graphemes`], and the results of `text::len`, `text::slice`, `text::find` and
 /// others in scripts do not change while this value stays the same. It is unrelated to the save format version.
 /// Fixing the counting also changes the results of `text`, so increase `text`'s `Package::RULES_VERSION` together.
 pub const GRAPHEME_RULES_VERSION: u32 = 1;
@@ -92,7 +92,7 @@ impl<'a> Iterator for Clusters<'a> {
 
 /// Returns grapheme clusters as `&str` from the start, in order (an approximation; see the module description above).
 ///
-/// The same boundaries as `text.len`, `text.slice` and the like. Concatenating the pieces gives back the original `s`.
+/// The same boundaries as `text::len`, `text::slice` and the like. Concatenating the pieces gives back the original `s`.
 ///
 /// ```
 /// let v: Vec<&str> = yomi_std::text::graphemes("が👍🏽🇯🇵").collect();
@@ -102,7 +102,7 @@ pub fn graphemes(s: &str) -> impl Iterator<Item = &str> {
     Clusters { rest: s }
 }
 
-/// The number of grapheme clusters (an approximation; see the module description above). The same value as `text.len`.
+/// The number of grapheme clusters (an approximation; see the module description above). The same value as `text::len`.
 ///
 /// ```
 /// assert_eq!(yomi_std::text::grapheme_count("か\u{3099}な"), 2);
@@ -115,7 +115,7 @@ pub fn grapheme_count(s: &str) -> usize {
 /// The byte positions of the starts of grapheme clusters, followed by `s.len()` (the length is "number of clusters + 1").
 ///
 /// `offsets[i]` is the start of the `i`-th cluster, and `offsets[n]` (`n` is the number) is the end (`s.len()`).
-/// Position `i` of `text.find` and `text.slice` corresponds to the byte position of `s[offsets[i]..]`.
+/// Position `i` of `text::find` and `text::slice` corresponds to the byte position of `s[offsets[i]..]`.
 /// For an empty string, `[0]`.
 ///
 /// ```

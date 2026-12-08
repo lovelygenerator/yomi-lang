@@ -1,0 +1,18 @@
+use std::math
+
+label start {
+  let a: fixed = -1.5
+  let b: fixed = 1
+  let c: fixed = 3.25
+  ${a.abs()} ${b.min(2.5)} ${b.max(2.5)} ${c.clamp(0, 2)}
+  let d: fixed = -2.5
+  let e: fixed = 2.25
+  ${d.floor()} ${d.ceil()} ${d.round()} ${e.round()}
+  let two: fixed = 2
+  let q: fixed = 0.25
+  let z: fixed = 0
+  ${two.sqrt()} ${q.sqrt()} ${z.sqrt()} ${math::pi_fx()}
+  ${z.sin()} ${z.cos()} ${(math::pi_fx() / 2).sin()} ${b.atan2(-1)}
+  let ten: fixed = 10
+  ${ten.lerp(20, 0.25)}
+}

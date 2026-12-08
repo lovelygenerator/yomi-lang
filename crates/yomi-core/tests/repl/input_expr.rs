@@ -7,9 +7,10 @@ fn expressions_return_value_and_type_in_display_form() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     assert_eq!(eval(&mut repl, "favor"), "3");
     assert_eq!(eval(&mut repl, "items"), "[\"お面\"]");
-    assert_eq!(eval(&mut repl, "mood_of(favor)"), "Mood.Normal");
+    assert_eq!(eval(&mut repl, "mood_of(favor)"), "Mood::Normal");
     assert_eq!(eval(&mut repl, "true"), "true");
     assert_eq!(eval(&mut repl, "Some(3)"), "Some(3)");
     assert_eq!(eval(&mut repl, "map { \"a\": 1 }"), "map { \"a\": 1 }");
@@ -24,7 +25,7 @@ fn expressions_return_value_and_type_in_display_form() {
     let s = repl.submit("mood_of(1)").unwrap();
     assert_eq!(
         s.kind,
-        InputKind::Expression(Ty::Enum("main.Mood".into(), Vec::new()))
+        InputKind::Expression(Ty::Enum("main::Mood".into(), Vec::new()))
     );
 }
 
@@ -33,6 +34,7 @@ fn expression_detection_uses_only_input_characters_and_undeclared_names_are_not_
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     let d = submit_err(&mut repl, "gld");
     assert_eq!(codes(&d), ["unknown_name"]);
     assert_eq!(
@@ -63,6 +65,7 @@ fn expressions_starting_with_keywords_are_read_as_expressions() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     for (input, shown) in [
         ("true", "true"),
         ("false", "false"),
@@ -80,6 +83,7 @@ fn valueless_expressions_cannot_be_written_as_expressions() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "fn nothing() {\n  let x = 1\n}");
     let r = repl.submit("nothing()");
     match r {
@@ -93,6 +97,7 @@ fn empty_lines_and_comments_do_nothing() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     for input in ["", "   ", "// メモ", "  // メモ", "\n\n"] {
         let s = repl.submit(input).unwrap();
         assert_eq!(s.kind, InputKind::Statement);

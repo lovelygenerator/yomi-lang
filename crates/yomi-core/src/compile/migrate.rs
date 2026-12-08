@@ -1,18 +1,35 @@
 //! Structural checks of the inputs of save migration (`migrations` and frozen schema files; `spec/language/07-migrate.md`).
 
+mod block;
+mod structure;
+
+pub(super) use structure::check_structure;
+pub(crate) use structure::schema_module;
+use structure::{error, version_arg};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::program::{FrozenSchema, MigrateBlock, MigrateCode, MigrateOp};
 use crate::syntax::ast::{Expr, Module, TyName, TypeDeclAst, TypeDeclKind};
 use crate::syntax::parser::schema::{
-    MigrateAst, MigrateStmt, MigrationsAst, SchemaFileAst, VarRef, parse_migrations,
-    parse_schema_file,
+    FileDsl, MigrateAst, MigrateStmt, MigrationsAst, MigrationsDsl, SchemaDsl, SchemaFileAst,
+    VarRef,
 };
-use crate::type_expand::Expander;
+
+/// Checks the blocks one by one and collects their operations and the labels of their `convert`s.
+struct BlockPlanner<'c, 'r, 'f> {
+    c: &'c mut Compiler<'r>,
+    migrate_idx: usize,
+    base_label: usize,
+    /// The number of the next `convert` label (counted across the blocks).
+    label_no: usize,
+    out: Planned,
+    found: &'f mut Vec<Diagnostic>,
+}
 
 /// The module name shown in diagnostics for the `migrations` module.
-pub(super) const MIGRATIONS_MODULE: &str = "migrations";
+pub(crate) const MIGRATIONS_MODULE: &str = "migrations";
 
 /// The result of the structural checks.
 #[derive(Default)]
@@ -35,208 +52,17 @@ impl MigrateInfo {
     }
 }
 
-fn error(
-    module: &str,
-    line: u32,
-    col: u32,
-    code: DiagCode,
-    args: Vec<(&'static str, DiagArg)>,
-) -> Diagnostic {
-    Diagnostic {
-        module: module.to_string(),
-        line,
-        col,
-        severity: Severity::Error,
-        code,
-        args,
-    }
-}
-
-fn version_arg(v: i64) -> Vec<(&'static str, DiagArg)> {
-    vec![("version", DiagArg::Int(v))]
-}
-
-/// Reads the version `N` of a path of the form `schema/vN.yomi` (no leading zeros, at least 1).
-fn path_version(path: &str) -> Option<u32> {
-    let digits = path.strip_prefix("schema/v")?.strip_suffix(".yomi")?;
-    if digits.is_empty() || digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
-}
-
-/// Checks `migrations` and the frozen schema files, and decides the schema version and the lowest supported version.
-pub(super) fn check_structure(options: &CompileOptions, out: &mut Vec<Diagnostic>) -> MigrateInfo {
-    let mut diags: Vec<Diagnostic> = Vec::new();
-    let info = check_into(options, &mut diags);
-    // Frozen schema files in path order, then `migrations`; by position within each
-    diags.sort_by(|a, b| {
-        let key = |d: &Diagnostic| {
-            (
-                d.module == MIGRATIONS_MODULE,
-                d.module.clone(),
-                d.line,
-                d.col,
-            )
-        };
-        key(a).cmp(&key(b))
-    });
-    out.append(&mut diags);
-    info
-}
-
-fn check_into(options: &CompileOptions, diags: &mut Vec<Diagnostic>) -> MigrateInfo {
-    let mut info = MigrateInfo {
-        schema_version: 1,
-        min_save_version: 1,
-        ..MigrateInfo::default()
-    };
-    let (migrations, mut parse_diags) = match &options.migrations {
-        Some(src) => parse_migrations(src, MIGRATIONS_MODULE),
-        None => Default::default(),
-    };
-    diags.append(&mut parse_diags);
-
-    let mut seen: HashSet<i64> = HashSet::new();
-    for b in &migrations.blocks {
-        if b.version < 2 {
-            diags.push(error(
-                MIGRATIONS_MODULE,
-                b.pos.line,
-                b.pos.col,
-                DiagCode::InvalidMigrateVersion,
-                version_arg(b.version),
-            ));
-        } else if !seen.insert(b.version) {
-            diags.push(error(
-                MIGRATIONS_MODULE,
-                b.pos.line,
-                b.pos.col,
-                DiagCode::DuplicateMigrate,
-                version_arg(b.version),
-            ));
-        }
-    }
-    let current = seen.iter().copied().max().unwrap_or(1);
-    let current_u32 = u32::try_from(current).unwrap_or(u32::MAX);
-    info.schema_version = current_u32;
-
-    let mut min = 1_i64;
-    for (i, (v, pos)) in migrations.min_save_version.iter().enumerate() {
-        let valid = i == 0 && !migrations.min_not_first && (1..=current).contains(v);
-        if valid {
-            min = *v;
-        } else {
-            diags.push(error(
-                MIGRATIONS_MODULE,
-                pos.line,
-                pos.col,
-                DiagCode::InvalidMinSaveVersion,
-                version_arg(*v),
-            ));
-        }
-    }
-    info.min_save_version = u32::try_from(min).unwrap_or(1);
-
-    let mut frozen: BTreeMap<u32, SchemaFileAst> = BTreeMap::new();
-    let mut paths: HashSet<&str> = HashSet::new();
-    for (path, src) in &options.frozen_schemas {
-        let module = path.strip_suffix(".yomi").unwrap_or(path);
-        let path_ver = path_version(path);
-        let invalid = |line: u32| {
-            error(
-                module,
-                line,
-                1,
-                DiagCode::InvalidSchemaFile,
-                vec![("path", DiagArg::Str(path.clone()))],
-            )
-        };
-        let Some(path_ver) = path_ver else {
-            diags.push(invalid(1));
-            continue;
-        };
-        if !paths.insert(path) {
-            diags.push(invalid(1));
-            continue;
-        }
-        let (ast, mut d) = parse_schema_file(src, module, path);
-        let header_failed = d.iter().any(|x| x.code == DiagCode::InvalidSchemaFile);
-        diags.append(&mut d);
-        if header_failed {
-            continue;
-        }
-        if ast.version != Some(path_ver) {
-            diags.push(invalid(1));
-            continue;
-        }
-        let hash_ok = ast.declared_hash.as_deref() == Some(ast.computed_hash.as_str());
-        frozen.insert(path_ver, ast);
-        if !hash_ok {
-            diags.push(error(
-                module,
-                1,
-                1,
-                DiagCode::SchemaHashMismatch,
-                version_arg(i64::from(path_ver)),
-            ));
-        }
-    }
-
-    // The latest version's frozen schema is made at release time, so it may be missing
-    for k in min..current {
-        if !frozen.contains_key(&(k as u32)) {
-            diags.push(error(
-                MIGRATIONS_MODULE,
-                1,
-                1,
-                DiagCode::MissingFrozenSchema,
-                version_arg(k),
-            ));
-        }
-    }
-    for k in (min + 1)..=current {
-        if !seen.contains(&k) {
-            diags.push(error(
-                MIGRATIONS_MODULE,
-                1,
-                1,
-                DiagCode::MissingMigrate,
-                version_arg(k),
-            ));
-        }
-    }
-    let newer: Vec<u32> = frozen
-        .keys()
-        .copied()
-        .filter(|k| i64::from(*k) > current)
-        .collect();
-    for k in newer {
-        diags.push(error(
-            MIGRATIONS_MODULE,
-            1,
-            1,
-            DiagCode::MissingMigrate,
-            version_arg(i64::from(k)),
-        ));
-    }
-    info.migrations = migrations;
-    info.frozen = frozen;
-    info
-}
-
-/// The variables and type declarations of one version of the schema.
+/// The variables of one version of the schema, with their types as the compiler resolved them (a frozen schema is lowered
+/// to the modules `vN::path`).
 struct Model {
     /// `module.variable` to the variable.
     vars: BTreeMap<String, SchemaVar>,
-    /// `(name, signature)` of the `struct`s and `enum`s, as in `TypeDecl::signature`.
-    decls: Vec<(String, String)>,
 }
 
 struct SchemaVar {
     persistent: bool,
-    /// The type as written (declared type names are not expanded).
-    ty: String,
+    /// `None` when the type could not be resolved.
+    ty: Option<Ty>,
 }
 
 fn ty_string(t: &TyName) -> String {
@@ -291,38 +117,218 @@ fn shape(kind: &TypeDeclKind) -> String {
     }
 }
 
+/// The `(name, signature)` of the declarations of a frozen schema, as in `TypeDecl::signature` (kept in the program for
+/// loading).
+fn frozen_decls(ast: &SchemaFileAst) -> Vec<(String, String)> {
+    ast.modules
+        .iter()
+        .flat_map(|m| {
+            m.types
+                .iter()
+                .map(|t| (format!("{}::{}", m.path, t.name), signature(t)))
+        })
+        .collect()
+}
+
 impl Model {
-    fn from_frozen(ast: &SchemaFileAst) -> Model {
-        let mut model = Model {
-            vars: BTreeMap::new(),
-            decls: Vec::new(),
-        };
+    /// The variables of a frozen schema whose types were registered as `vN::path` (their types resolved in those modules).
+    fn from_frozen(c: &mut Compiler<'_>, version: u32, ast: &SchemaFileAst) -> Model {
+        let keep = c.diags.len();
+        let mut vars = BTreeMap::new();
         for m in &ast.modules {
-            for t in &m.types {
-                model
-                    .decls
-                    .push((format!("{}.{}", m.path, t.name), signature(t)));
-            }
+            let idx = c
+                .module_index
+                .get(&format!("v{version}::{}", m.path))
+                .copied();
             for v in &m.vars {
-                model.vars.insert(
-                    format!("{}.{}", m.path, v.name),
+                let ty = idx.and_then(|i| {
+                    c.cur_mod = i;
+                    c.unit = None;
+                    c.ty_from_name(&v.ty)
+                });
+                vars.insert(
+                    format!("{}::{}", m.path, v.name),
                     SchemaVar {
                         persistent: v.persistent,
-                        ty: ty_string(&v.ty),
+                        ty,
                     },
                 );
             }
         }
-        model
-    }
-
-    /// The type string with the declared types expanded, so that types are compared by what they contain.
-    fn expand(&self, ty: &str) -> String {
-        Expander::new(&self.decls).expand(ty)
+        // A frozen schema that does not resolve is reported by its hash, not here
+        c.diags.truncate(keep);
+        Model { vars }
     }
 }
 
-/// The name as written in a `migrate` block (`v2::game.hp`).
+/// Compares types by what they contain: declarations with different names (`v2::game::Item` and `game::Item`) are the same
+/// when their fields or variants are.
+struct Shapes<'a> {
+    types: &'a [TypeDecl],
+}
+
+impl Shapes<'_> {
+    fn same(&self, a: Option<&Ty>, b: Option<&Ty>) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) => self.same_in(a, b, None, &mut HashSet::new()),
+            _ => false,
+        }
+    }
+
+    fn same_in(
+        &self,
+        a: &Ty,
+        b: &Ty,
+        params: Option<(&[TypeParam], &[TypeParam])>,
+        seen: &mut HashSet<(String, String)>,
+    ) -> bool {
+        match (a, b) {
+            (Ty::List(x), Ty::List(y)) | (Ty::Option(x), Ty::Option(y)) => {
+                self.same_in(x, y, params, seen)
+            }
+            (Ty::Map(k1, v1), Ty::Map(k2, v2)) | (Ty::Result(k1, v1), Ty::Result(k2, v2)) => {
+                self.same_in(k1, k2, params, seen) && self.same_in(v1, v2, params, seen)
+            }
+            (Ty::Tuple(a1), Ty::Tuple(a2)) => {
+                a1.len() == a2.len()
+                    && a1
+                        .iter()
+                        .zip(a2)
+                        .all(|(x, y)| self.same_in(x, y, params, seen))
+            }
+            (Ty::Struct(n1, a1), Ty::Struct(n2, a2)) | (Ty::Enum(n1, a1), Ty::Enum(n2, a2)) => {
+                a1.len() == a2.len()
+                    && a1
+                        .iter()
+                        .zip(a2)
+                        .all(|(x, y)| self.same_in(x, y, params, seen))
+                    && (n1 == n2
+                        || !seen.insert((n1.clone(), n2.clone()))
+                        || self.same_decl(n1, n2, seen))
+            }
+            (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => {
+                p1.len() == p2.len()
+                    && p1
+                        .iter()
+                        .zip(p2)
+                        .all(|(x, y)| self.same_in(x, y, params, seen))
+                    && self.same_in(r1, r2, params, seen)
+            }
+            (Ty::Param(p), Ty::Param(q)) => match params {
+                Some((pa, pb)) => {
+                    pa.iter().position(|t| t.name == *p) == pb.iter().position(|t| t.name == *q)
+                }
+                None => p == q,
+            },
+            _ => a == b,
+        }
+    }
+
+    fn same_decl(&self, n1: &str, n2: &str, seen: &mut HashSet<(String, String)>) -> bool {
+        let find = |n: &str| self.types.iter().find(|t| t.name == n);
+        let (Some(d1), Some(d2)) = (find(n1), find(n2)) else {
+            return false;
+        };
+        if d1.params.len() != d2.params.len() {
+            return false;
+        }
+        let params = Some((&d1.params[..], &d2.params[..]));
+        match (&d1.kind, &d2.kind) {
+            (TypeKind::Struct { fields: f1 }, TypeKind::Struct { fields: f2 }) => {
+                f1.len() == f2.len()
+                    && f1
+                        .iter()
+                        .zip(f2)
+                        .all(|((a, x), (b, y))| a == b && self.same_in(x, y, params, seen))
+            }
+            (TypeKind::Enum { variants: v1 }, TypeKind::Enum { variants: v2 }) => {
+                v1.len() == v2.len()
+                    && v1.iter().zip(v2).all(|(a, b)| {
+                        a.name == b.name
+                            && a.args.len() == b.args.len()
+                            && a.args
+                                .iter()
+                                .zip(&b.args)
+                                .all(|(x, y)| self.same_in(x, y, params, seen))
+                    })
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Shapes<'_> {
+    /// The type with its declarations expanded (what it contains), for diagnostics about types with different names.
+    fn text(&self, t: Option<&Ty>) -> String {
+        match t {
+            Some(t) => self.render(t, &mut HashSet::new()),
+            None => ty_text(None),
+        }
+    }
+
+    /// Each declaration is expanded the first time it appears.
+    fn render(&self, t: &Ty, seen: &mut HashSet<String>) -> String {
+        let list = |items: &[Ty], seen: &mut HashSet<String>| {
+            items
+                .iter()
+                .map(|x| self.render(x, seen))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        match t {
+            Ty::List(x) => format!("list<{}>", self.render(x, seen)),
+            Ty::Option(x) => format!("Option<{}>", self.render(x, seen)),
+            Ty::Map(k, v) => format!("map<{}, {}>", self.render(k, seen), self.render(v, seen)),
+            Ty::Result(k, v) => {
+                format!("Result<{}, {}>", self.render(k, seen), self.render(v, seen))
+            }
+            Ty::Tuple(ts) => format!("({})", list(ts, seen)),
+            Ty::Struct(n, args) | Ty::Enum(n, args) => {
+                let mut out = n.clone();
+                if !args.is_empty() {
+                    out.push_str(&format!("<{}>", list(args, seen)));
+                }
+                let decl = self.types.iter().find(|d| d.name == *n);
+                if let Some(d) = decl
+                    && seen.insert(n.clone())
+                {
+                    let body = match &d.kind {
+                        TypeKind::Struct { fields } => {
+                            let fs: Vec<String> = fields
+                                .iter()
+                                .map(|(f, ft)| format!("{f}: {}", self.render(ft, seen)))
+                                .collect();
+                            format!("struct {{ {} }}", fs.join(", "))
+                        }
+                        TypeKind::Enum { variants } => {
+                            let vs: Vec<String> = variants
+                                .iter()
+                                .map(|v| {
+                                    if v.args.is_empty() {
+                                        v.name.clone()
+                                    } else {
+                                        format!("{}({})", v.name, list(&v.args, seen))
+                                    }
+                                })
+                                .collect();
+                            format!("enum {{ {} }}", vs.join(", "))
+                        }
+                    };
+                    out.push(' ');
+                    out.push_str(&body);
+                }
+                out
+            }
+            other => other.name(),
+        }
+    }
+}
+
+fn ty_text(t: Option<&Ty>) -> String {
+    t.map_or_else(|| "?".to_string(), Ty::name)
+}
+
+/// The name as written in a `migrate` block (`v2::game::hp`).
 fn written(r: &VarRef) -> String {
     let mut out = String::new();
     if let Some(v) = r.version {
@@ -330,7 +336,7 @@ fn written(r: &VarRef) -> String {
     }
     if !r.module.is_empty() {
         out.push_str(&r.module);
-        out.push('.');
+        out.push_str("::");
     }
     out.push_str(&r.name);
     out
@@ -349,7 +355,7 @@ impl<'a> Side<'a> {
         if r.version != self.prefix || r.module.is_empty() {
             return None;
         }
-        let key = format!("{}.{}", r.module, r.name);
+        let key = format!("{}::{}", r.module, r.name);
         self.model.vars.get(&key).map(|v| (key, v))
     }
 
@@ -369,7 +375,7 @@ impl<'a> Side<'a> {
         match (versioned, self.prefix) {
             (Some((v, rest)), Some(p)) if v[1..].parse::<u32>().ok() == Some(p) => name = rest,
             (Some(_), _) => *ok = false,
-            (None, Some(_)) if name.contains('.') => *ok = false,
+            (None, Some(_)) if name.contains("::") => *ok = false,
             _ => {}
         }
         if t.args.is_empty() {
@@ -386,8 +392,8 @@ fn unknown_name(module: &str, r: &VarRef, side: &Side<'_>, version: u32, pos: Po
         ("name", DiagArg::Str(written(r))),
         ("version", DiagArg::Int(i64::from(version))),
     ];
-    let key = format!("{}.{}", r.module, r.name);
-    let found = crate::suggest::suggest(&key, side.model.vars.keys().map(String::as_str));
+    let key = format!("{}::{}", r.module, r.name);
+    let found = crate::diag::suggest::suggest(&key, side.model.vars.keys().map(String::as_str));
     if !found.is_empty() {
         args.push(("suggestions", DiagArg::List(found)));
     }
@@ -429,25 +435,20 @@ impl Model {
                 .iter()
                 .map(|g| {
                     (
-                        format!("{}.{}", c.modules[g.module as usize].name, g.name),
+                        format!("{}::{}", c.modules[g.module as usize].name, g.name),
                         SchemaVar {
                             persistent: g.persistent,
-                            ty: g.ty.name(),
+                            ty: Some(g.ty.clone()),
                         },
                     )
                 })
-                .collect(),
-            decls: c
-                .types
-                .iter()
-                .map(|t| (t.name.clone(), t.signature()))
                 .collect(),
         }
     }
 }
 
-/// Registers the types of a frozen schema as versioned copies (`v2::game.Item`) so that the expressions of `migrate` blocks
-/// can name them. Returns the names (`game.Item`) of the types that got a copy. Modules of registered packages are not copied
+/// Registers the types of a frozen schema as versioned copies (`v2::game::Item`) so that the expressions of `migrate` blocks
+/// can name them. Returns the names (`game::Item`) of the types that got a copy. Modules of registered packages are not copied
 /// (their types are shared with the current scripts).
 fn register_old_types(c: &mut Compiler<'_>, version: u32, ast: &SchemaFileAst) -> Vec<String> {
     let mut made: Vec<(usize, &crate::syntax::parser::schema::SchemaModuleAst)> = Vec::new();
@@ -491,7 +492,7 @@ fn register_old_types(c: &mut Compiler<'_>, version: u32, ast: &SchemaFileAst) -
         c.resolve_type_decls(ast, slot);
     }
     made.iter()
-        .flat_map(|(_, m)| m.types.iter().map(|t| format!("{}.{}", m.path, t.name)))
+        .flat_map(|(_, m)| m.types.iter().map(|t| format!("{}::{}", m.path, t.name)))
         .collect()
 }
 
@@ -506,28 +507,28 @@ pub(super) fn plan(
 ) -> Planned {
     let current = info.schema_version;
     let script = Model::from_compiler(c);
-    let frozen: BTreeMap<u32, Model> = info
-        .frozen
-        .iter()
-        .map(|(v, ast)| (*v, Model::from_frozen(ast)))
-        .collect();
     let mut out = Planned::default();
-    for (v, m) in &frozen {
+    for (v, ast) in &info.frozen {
         out.code.schemas.insert(
             *v,
             FrozenSchema {
-                decls: m.decls.clone(),
+                decls: frozen_decls(ast),
                 versioned: Vec::new(),
             },
         );
     }
-    let usable = usable_blocks(&info.migrations, &frozen);
+    let usable = usable_blocks(&info.migrations, &info.frozen);
     let prev_mod = c.cur_mod;
     let migrate_idx = c.modules.len();
-    let needed = needed_versions(&usable, &frozen);
-    if !needed.is_empty() {
+    let needed = needed_versions(&usable, &info.frozen);
+    if !info.frozen.is_empty() {
         set_up_migrations_module(c, info, &needed, &mut out);
     }
+    let frozen: BTreeMap<u32, Model> = info
+        .frozen
+        .iter()
+        .map(|(v, ast)| (*v, Model::from_frozen(c, *v, ast)))
+        .collect();
     let mut planner = BlockPlanner {
         c,
         migrate_idx,
@@ -554,7 +555,7 @@ pub(super) fn plan(
     // The latest frozen schema differs from the current scripts, with no newer `migrate`
     if let Some((&latest, model)) = frozen.iter().next_back()
         && latest == current
-        && schema_differs(model, &script)
+        && schema_differs(&Shapes { types: &c.types }, model, &script)
     {
         let mut d = error(
             &format!("schema/v{latest}"),
@@ -572,7 +573,7 @@ pub(super) fn plan(
 /// The blocks to check: one per version from 2 (the first of duplicates), whose old schema `v{n-1}` is frozen.
 fn usable_blocks<'m>(
     migrations: &'m MigrationsAst,
-    frozen: &BTreeMap<u32, Model>,
+    frozen: &BTreeMap<u32, SchemaFileAst>,
 ) -> Vec<&'m MigrateAst> {
     let mut seen: BTreeSet<i64> = BTreeSet::new();
     migrations
@@ -584,7 +585,7 @@ fn usable_blocks<'m>(
 }
 
 /// The frozen versions whose types need versioned copies: both sides of the blocks that have a `convert`.
-fn needed_versions(usable: &[&MigrateAst], frozen: &BTreeMap<u32, Model>) -> BTreeSet<u32> {
+fn needed_versions(usable: &[&MigrateAst], frozen: &BTreeMap<u32, SchemaFileAst>) -> BTreeSet<u32> {
     let mut needed = BTreeSet::new();
     for b in usable {
         let n = b.version as u32;
@@ -601,8 +602,9 @@ fn needed_versions(usable: &[&MigrateAst], frozen: &BTreeMap<u32, Model>) -> BTr
     needed
 }
 
-/// Adds the hidden `migrations` module with the versioned copies of the old types, importing every module and package, so
-/// that `convert` expressions can be compiled in it.
+/// Adds the hidden `migrations` module and lowers every frozen schema to versioned modules (`v2::game` with the type
+/// `v2::game::Item`), importing every module and package, so that types are resolved and `convert` expressions compiled in
+/// it. The programs keep the names of the copies only for the versions in `needed` (used when running `convert`).
 fn set_up_migrations_module(
     c: &mut Compiler<'_>,
     info: &MigrateInfo,
@@ -617,9 +619,11 @@ fn set_up_migrations_module(
         .filter(|(_, i)| **i < migrate_idx)
         .map(|(p, i)| (p.clone(), *i))
         .collect();
-    for k in needed {
-        let versioned = register_old_types(c, *k, &info.frozen[k]);
-        if let Some(f) = out.code.schemas.get_mut(k) {
+    for (k, ast) in &info.frozen {
+        let versioned = register_old_types(c, *k, ast);
+        if needed.contains(k)
+            && let Some(f) = out.code.schemas.get_mut(k)
+        {
             f.versioned = versioned;
         }
     }
@@ -628,319 +632,18 @@ fn set_up_migrations_module(
     }
     let packages: HashSet<String> = c.types[..c.registry_types]
         .iter()
-        .filter_map(|t| t.name.rsplit_once('.').map(|(ns, _)| ns.to_string()))
+        .filter_map(|t| t.name.rsplit_once("::").map(|(ns, _)| ns.to_string()))
         .collect();
     c.modules[migrate_idx].imports = imports;
     c.modules[migrate_idx].pkg_imports = packages;
 }
 
-/// Checks the blocks one by one and collects their operations and the labels of their `convert`s.
-struct BlockPlanner<'c, 'r, 'f> {
-    c: &'c mut Compiler<'r>,
-    migrate_idx: usize,
-    base_label: usize,
-    /// The number of the next `convert` label (counted across the blocks).
-    label_no: usize,
-    out: Planned,
-    found: &'f mut Vec<Diagnostic>,
-}
-
-/// The variables a statement of a `migrate` block names, as found on each side (key and variable).
-type Targets<'s> = (
-    Option<(String, &'s SchemaVar)>,
-    Option<(String, &'s SchemaVar)>,
-);
-
-impl BlockPlanner<'_, '_, '_> {
-    /// Checks one `migrate N` block: its statements become operations, and type changes it does not handle are warned.
-    fn block(&mut self, block: &MigrateAst, (old, new): (&Side<'_>, &Side<'_>), new_frozen: bool) {
-        let n = block.version as u32;
-        let mut ops: Vec<MigrateOp> = Vec::new();
-        let mut handled_old: BTreeSet<String> = BTreeSet::new();
-        let mut created: BTreeSet<String> = BTreeSet::new();
-        for (pos, stmt) in &block.stmts {
-            let first = self.found.len();
-            let (found_old, found_new) =
-                self.check_stmt(stmt, *pos, (old, new), n, (&mut handled_old, &mut created));
-            if self.found[first..]
-                .iter()
-                .any(|d| d.severity == Severity::Error)
-            {
-                continue;
-            }
-            let Some((old_key, old_var)) = found_old else {
-                continue;
-            };
-            let persistent = old_var.persistent;
-            let new_key = found_new.map(|(k, _)| k);
-            match (stmt, new_key) {
-                (MigrateStmt::Drop { .. }, _) => ops.push(MigrateOp::Drop {
-                    old: old_key,
-                    persistent,
-                }),
-                (MigrateStmt::Rename { .. }, Some(new_key)) => ops.push(MigrateOp::Rename {
-                    old: old_key,
-                    new: new_key,
-                    persistent,
-                }),
-                (
-                    MigrateStmt::Convert {
-                        old_ty,
-                        new_ty,
-                        lambda,
-                        ..
-                    },
-                    Some(new_key),
-                ) => {
-                    let Some(label) = compile_convert(
-                        self.c,
-                        self.migrate_idx,
-                        &format!("$migrate.{n}.{}", self.label_no),
-                        (old_ty, new_ty),
-                        lambda,
-                        *pos,
-                    ) else {
-                        continue;
-                    };
-                    self.label_no += 1;
-                    ops.push(MigrateOp::Convert {
-                        old: old_key,
-                        new: new_key,
-                        persistent,
-                        old_ty: old.ty(old_ty).0,
-                        new_ty: new.ty(new_ty).0,
-                        label: self.base_label + self.out.labels.len(),
-                        new_frozen,
-                    });
-                    self.out.labels.push(label);
-                }
-                _ => {}
-            }
-        }
-        self.out.code.blocks.push(MigrateBlock { version: n, ops });
-        self.warn_unhandled(block, (old, new), &handled_old);
-    }
-
-    /// Finds the variables a statement names on each side and reports what is wrong with them (unknown names, a name
-    /// handled twice, written types that do not match, a `rename` between kinds or types that differ).
-    fn check_stmt<'s>(
-        &mut self,
-        stmt: &MigrateStmt,
-        pos: Pos,
-        (old, new): (&Side<'s>, &Side<'s>),
-        n: u32,
-        (handled_old, created): (&mut BTreeSet<String>, &mut BTreeSet<String>),
-    ) -> Targets<'s> {
-        let m = MIGRATIONS_MODULE;
-        let found = &mut *self.found;
-        let (old_ref, new_ref, old_ty, new_ty) = match stmt {
-            MigrateStmt::Rename { old, new } => (old, Some(new), None, None),
-            MigrateStmt::Convert {
-                old,
-                old_ty,
-                new,
-                new_ty,
-                ..
-            } => (old, new.as_ref(), Some(old_ty), Some(new_ty)),
-            MigrateStmt::Drop { old } => (old, None, None, None),
-        };
-        let found_old = old.find(old_ref);
-        if found_old.is_none() {
-            found.push(unknown_name(m, old_ref, old, n - 1, old_ref.pos));
-        }
-        // `convert` without a new name keeps the name
-        let same_name;
-        let new_ref = match (new_ref, stmt) {
-            (Some(r), _) => Some(r),
-            (None, MigrateStmt::Convert { old, .. }) => {
-                same_name = VarRef {
-                    version: new.prefix,
-                    ..old.clone()
-                };
-                Some(&same_name)
-            }
-            (None, _) => None,
-        };
-        let found_new = new_ref.and_then(|r| {
-            let f = new.find(r);
-            if f.is_none() {
-                found.push(unknown_name(m, r, new, n, r.pos));
-            }
-            f
-        });
-        let duplicate = |r: &VarRef| {
-            error(
-                m,
-                r.pos.line,
-                r.pos.col,
-                DiagCode::DuplicateMigrateTarget,
-                vec![("name", DiagArg::Str(written(r)))],
-            )
-        };
-        if let Some((key, _)) = &found_old
-            && !handled_old.insert(key.clone())
-        {
-            found.push(duplicate(old_ref));
-        }
-        if let (Some((key, _)), Some(r)) = (&found_new, new_ref)
-            && !created.insert(key.clone())
-        {
-            found.push(duplicate(r));
-        }
-        if let (Some((_, v)), Some(t)) = (&found_old, old_ty) {
-            type_check(m, pos, old_ref, old, v, t, found);
-        }
-        if let (Some((_, v)), Some(t), Some(r)) = (&found_new, new_ty, new_ref) {
-            type_check(m, pos, r, new, v, t, found);
-        }
-        if let (Some((_, old_var)), Some((_, new_var))) = (&found_old, &found_new) {
-            if old_var.persistent != new_var.persistent {
-                found.push(error(
-                    m,
-                    pos.line,
-                    pos.col,
-                    DiagCode::MigrateKindMismatch,
-                    vec![("name", DiagArg::Str(written(old_ref)))],
-                ));
-            }
-            if let MigrateStmt::Rename { new: new_r, .. } = stmt {
-                let (a, b) = (old.model.expand(&old_var.ty), new.model.expand(&new_var.ty));
-                if a != b {
-                    found.push(error(
-                        m,
-                        pos.line,
-                        pos.col,
-                        DiagCode::MigrateTypeMismatch,
-                        vec![
-                            ("name", DiagArg::Str(written(new_r))),
-                            ("expected", DiagArg::Str(a)),
-                            ("found", DiagArg::Str(b)),
-                        ],
-                    ));
-                }
-            }
-        }
-        (found_old, found_new)
-    }
-
-    /// Warns about variables whose type changed between the sides and that the block does not handle.
-    fn warn_unhandled(
-        &mut self,
-        block: &MigrateAst,
-        (old, new): (&Side<'_>, &Side<'_>),
-        handled_old: &BTreeSet<String>,
-    ) {
-        for (key, old_var) in &old.model.vars {
-            let Some(new_var) = new.model.vars.get(key) else {
-                continue;
-            };
-            if !handled_old.contains(key)
-                && old.model.expand(&old_var.ty) != new.model.expand(&new_var.ty)
-            {
-                let mut d = error(
-                    MIGRATIONS_MODULE,
-                    block.pos.line,
-                    block.pos.col,
-                    DiagCode::UnhandledTypeChange,
-                    vec![
-                        ("name", DiagArg::Str(key.clone())),
-                        ("version", DiagArg::Int(i64::from(block.version as u32))),
-                    ],
-                );
-                d.severity = Severity::Warning;
-                self.found.push(d);
-            }
-        }
-    }
-}
-
-/// Compiles the lambda of a `convert` into a hidden label. The label's parameter 0 is the old value; running it leaves the new
-/// value on the stack. `None` if the types or the expression have errors (diagnostics were emitted).
-fn compile_convert(
-    c: &mut Compiler<'_>,
-    module: usize,
-    name: &str,
-    (old_ast, new_ast): (&TyName, &TyName),
-    lambda: &Expr,
-    pos: Pos,
-) -> Option<LabelCode> {
-    c.cur_mod = module;
-    c.unit = None;
-    let (old_ty, new_ty) = (c.ty_from_name(old_ast), c.ty_from_name(new_ast));
-    let (old_ty, new_ty) = (old_ty?, new_ty?);
-    let Expr::Lambda(l) = lambda else {
-        return None;
-    };
-    let errors_before = c
-        .diags
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .count();
-    c.cur = Some(LabelCtx::new(name.to_string(), RetTy::None, false));
-    let ctx = c.ctx();
-    ctx.locals.push(LocalInfo {
-        name: "$arg".to_string(),
-        ty: old_ty.clone(),
-    });
-    ctx.scopes[0].insert("$arg".to_string(), (0, Some(old_ty.clone())));
-    c.migrate_expr = true;
-    let (got, callee) = c.lambda_expr(l, Some(std::slice::from_ref(&old_ty)), Some(&new_ty));
-    c.migrate_expr = false;
-    let line = l.pos.line;
-    let arg = c.node(ExprKind::Var(PlaceRef::Local(0)), line);
-    let call = c.node(
-        ExprKind::CallValue {
-            callee,
-            args: vec![arg],
-        },
-        line,
-    );
-    let ctx = c.cur.take().expect("ラベルの途中");
-    let errors_after = c
-        .diags
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .count();
-    if got.is_none() || errors_after > errors_before {
-        return None;
-    }
-    Some(c.expr_label(ctx, call, name.to_string(), pos, 1))
-}
-
-/// Compares a type written in a `convert` with the schema's type of the variable.
-fn type_check(
-    module: &str,
-    pos: Pos,
-    r: &VarRef,
-    side: &Side<'_>,
-    var: &SchemaVar,
-    written_ty: &TyName,
-    out: &mut Vec<Diagnostic>,
-) {
-    let (text, ok) = side.ty(written_ty);
-    let expected = side.model.expand(&var.ty);
-    let found = side.model.expand(&text);
-    if !ok || found != expected {
-        out.push(error(
-            module,
-            pos.line,
-            pos.col,
-            DiagCode::MigrateTypeMismatch,
-            vec![
-                ("name", DiagArg::Str(written(r))),
-                ("expected", DiagArg::Str(expected)),
-                ("found", DiagArg::Str(found)),
-            ],
-        ));
-    }
-}
-
-/// Whether the variables (names, kinds and expanded types) of two schemas differ.
-fn schema_differs(a: &Model, b: &Model) -> bool {
+/// Whether the variables (names, kinds and types by what they contain) of two schemas differ.
+fn schema_differs(shapes: &Shapes<'_>, a: &Model, b: &Model) -> bool {
     a.vars.len() != b.vars.len()
         || a.vars.iter().any(|(k, va)| {
             b.vars.get(k).is_none_or(|vb| {
-                va.persistent != vb.persistent || a.expand(&va.ty) != b.expand(&vb.ty)
+                va.persistent != vb.persistent || !shapes.same(va.ty.as_ref(), vb.ty.as_ref())
             })
         })
 }

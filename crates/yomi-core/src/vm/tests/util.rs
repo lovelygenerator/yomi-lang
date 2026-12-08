@@ -2,61 +2,60 @@
 //!
 //! Each test file has a `registry()` that fits the commands it uses, and passes it to the functions here.
 
-use crate::compile::{compile, compile_with_warnings};
+use crate::host::registry::Sugar;
+use crate::host::texts::TextTable;
 use crate::program::Program;
-use crate::registry::Sugar;
-use crate::texts::TextTable;
 use crate::vm::*;
 
 /// Makes a registry with sugar for bodies.
 ///
-/// `ui.say` (plain lines) is always registered. The sugars listed in `sugars` (`Quote` → `ui.say_as`, `Choice` →
-/// `ui.choose`) are registered in the order listed, then `extra` adds the commands for each test, and finally the sugars
+/// `ui::say` (plain lines) is always registered. The sugars listed in `sugars` (`Quote` → `ui::say_as`, `Choice` →
+/// `ui::choose`) are registered in the order listed, then `extra` adds the commands for each test, and finally the sugars
 /// are bound.
 pub(super) fn ui_registry(sugars: &[Sugar], extra: impl FnOnce(&mut Registry)) -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
+    r.stop::<(String,), ()>("ui::say").unwrap();
     for sugar in sugars {
         match sugar {
             Sugar::Quote => r
-                .stop::<(Option<crate::Identity>, String), ()>("ui.say_as")
+                .stop::<(Option<crate::Identity>, String), ()>("ui::say_as")
                 .unwrap(),
             Sugar::Choice => r
-                .stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")
+                .stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
                 .unwrap(),
             other => panic!("登録しない糖衣: {other:?}"),
         };
     }
     extra(&mut r);
-    r.bind(Sugar::Plain, "ui.say").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
     if sugars.contains(&Sugar::Quote) {
-        r.bind(Sugar::Quote, "ui.say_as").unwrap();
+        r.bind(Sugar::Quote, "ui::say_as").unwrap();
     }
     if sugars.contains(&Sugar::Choice) {
-        r.bind(Sugar::Choice, "ui.choose").unwrap();
+        r.bind(Sugar::Choice, "ui::choose").unwrap();
     }
     r
 }
 
 /// Compiles. If it cannot, fails showing the diagnostics and the script.
 pub(super) fn compile_ok(src: &str, reg: &Registry) -> Program {
-    match compile(src, "main", reg) {
+    match crate::tests::script(src, "main", reg) {
         Ok(p) => p,
         Err(d) => panic!("コンパイルできない: {d:?}\n{src}"),
     }
 }
 
-/// The codes of compile errors (empty on success; warnings are not included).
+/// The codes of compile_script errors (empty on success; warnings are not included).
 pub(super) fn error_codes(src: &str, reg: &Registry) -> Vec<&'static str> {
-    match compile(src, "main", reg) {
+    match crate::tests::script(src, "main", reg) {
         Ok(_) => Vec::new(),
         Err(d) => d.iter().map(|d| d.code.as_str()).collect(),
     }
 }
 
-/// The codes of compile diagnostics (warnings on success; errors and warnings on failure).
+/// The codes of compile_script diagnostics (warnings on success; errors and warnings on failure).
 pub(super) fn diag_codes(src: &str, reg: &Registry) -> Vec<&'static str> {
-    match compile_with_warnings(src, "main", reg) {
+    match crate::tests::script_with_warnings(src, "main", reg) {
         Ok((_, w)) => w.iter().map(|d| d.code.as_str()).collect(),
         Err(d) => d.iter().map(|d| d.code.as_str()).collect(),
     }
@@ -66,7 +65,7 @@ pub(super) fn diag_codes(src: &str, reg: &Registry) -> Vec<&'static str> {
 pub(super) fn text_of(y: &Yield) -> String {
     match y {
         Yield::Stop { args, .. } => args.last().map(Value::to_text).unwrap_or_default(),
-        Yield::End => "<end>".to_string(),
+        Yield::End | Yield::Returned(_) => "<end>".to_string(),
     }
 }
 
@@ -74,7 +73,7 @@ pub(super) fn text_of(y: &Yield) -> String {
 pub(super) fn args_of(y: &Yield) -> Vec<Value> {
     match y {
         Yield::Stop { args, .. } => args.clone(),
-        Yield::End => Vec::new(),
+        Yield::End | Yield::Returned(_) => Vec::new(),
     }
 }
 

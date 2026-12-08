@@ -1,0 +1,8 @@
+18:19 block_argument_type name="one" type="int"
+19:20 block_params_not_allowed name="many"
+21:9 stop_in_block_argument what="choice"
+26:9 unused_block_value
+29:18 duplicate_argument name="many" arg="xs"
+32:20 cannot_infer_type
+34:9 type_mismatch expected="int" found="str"
+37:9 value_block_without_value

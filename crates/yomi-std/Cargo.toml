@@ -1,6 +1,6 @@
 [package]
 name = "yomi-std"
-description = "Standard packages for the yomi scripting language: flow, math, text, json, audio, image, screen, input, event"
+description = "Standard packages for the yomi scripting language: flow, math, text, json, audio, image, screen, input, event, tween, spatial, rand, grid, log, regex, geom"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,5 +17,6 @@ workspace = true
 [dependencies]
 yomi-core.workspace = true
 libm = "0.2.16"
+regex = "1.12"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "unbounded_depth"] }

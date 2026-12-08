@@ -1,7 +1,7 @@
 //! Tests of identifiers (UAX #31 and NFC) from the public API: naming rules of the registry, declaration files, scripts.
 
 use yomi_core::{
-    DeclErrorKind, Input, Kind, Registry, RegistryError, Sugar, Value, Vm, VmConfig, Yield, compile,
+    DeclErrorKind, Input, Kind, Registry, RegistryError, Sugar, Value, Vm, VmConfig, Yield,
 };
 
 /// The decomposed form (か + dakuten) and composed form of "が".
@@ -13,27 +13,28 @@ fn registry_names_are_checked_by_uax31_and_nfc_rules() {
     let mut r = Registry::new();
     // Japanese, accented Latin letters, digits (second character onward) and `_` pass
     for name in [
-        "ui.say",
-        "ゲーム.台本",
-        "ゲーム.案内人2",
-        "café._x",
-        &format!("{GA_C}.{GA_C}"),
+        "ui::say",
+        "ゲーム::台本",
+        "ゲーム::案内人2",
+        "café::_x",
+        &format!("{GA_C}::{GA_C}"),
     ] {
         assert!(r.stop::<(), ()>(name).is_ok(), "{name}");
     }
-    // Emoji, symbols, starting with a digit, whitespace, and a misplaced `.` are rejected
+    // Emoji, symbols, starting with a digit, whitespace, a misplaced `::` and the old separator `.` are rejected
     for name in [
-        "a.🐱",
-        "🐱.a",
-        "a.b-c",
-        "a.1b",
-        "a.b c",
-        "a.b\u{3000}c",
-        "a.",
-        ".a",
-        "a.b.c",
+        "a::🐱",
+        "🐱::a",
+        "a::b-c",
+        "a::1b",
+        "a::b c",
+        "a::b\u{3000}c",
+        "a::",
+        "::a",
+        "a.b",
+        "a::b::c",
         "",
-        "a.①",
+        "a::①",
     ] {
         assert!(
             matches!(r.stop::<(), ()>(name), Err(RegistryError::InvalidName(_))),
@@ -41,12 +42,12 @@ fn registry_names_are_checked_by_uax31_and_nfc_rules() {
         );
     }
     // A name that is not NFC is a registration error
-    let decomposed = format!("{GA_D}.x");
+    let decomposed = format!("{GA_D}::x");
     assert!(matches!(
         r.stop::<(), ()>(&decomposed),
         Err(RegistryError::InvalidName(_))
     ));
-    let decomposed = format!("x.{GA_D}");
+    let decomposed = format!("x::{GA_D}");
     assert!(matches!(
         r.stop::<(), ()>(&decomposed),
         Err(RegistryError::InvalidName(_))
@@ -54,7 +55,7 @@ fn registry_names_are_checked_by_uax31_and_nfc_rules() {
     // The composed form passes, and the decomposed form that looks the same is not treated as a duplicate (it cannot be
     // registered in the first place)
     assert!(matches!(
-        r.stop::<(), ()>(&format!("{GA_C}.{GA_C}")),
+        r.stop::<(), ()>(&format!("{GA_C}::{GA_C}")),
         Err(RegistryError::DuplicateCommand(_))
     ));
 }
@@ -62,13 +63,13 @@ fn registry_names_are_checked_by_uax31_and_nfc_rules() {
 #[test]
 fn host_variable_names_follow_same_rules() {
     let mut r = Registry::new();
-    assert!(r.var::<i64>("ゲーム.所持金", Kind::Save, 0).is_ok());
+    assert!(r.var::<i64>("ゲーム::所持金", Kind::Save, 0).is_ok());
     assert!(matches!(
-        r.var::<i64>("ゲーム.所持金🐱", Kind::Save, 0),
+        r.var::<i64>("ゲーム::所持金🐱", Kind::Save, 0),
         Err(RegistryError::InvalidName(_))
     ));
     assert!(matches!(
-        r.var::<i64>(&format!("g.{GA_D}"), Kind::Save, 0),
+        r.var::<i64>(&format!("g::{GA_D}"), Kind::Save, 0),
         Err(RegistryError::InvalidName(_))
     ));
 }
@@ -81,13 +82,13 @@ fn decls(name: &str, var: &str) -> String {
 
 #[test]
 fn declaration_file_names_are_checked_with_same_rules() {
-    assert!(Registry::from_decls(&decls("ui.say", "game.gold")).is_ok());
-    assert!(Registry::from_decls(&decls(&format!("{GA_C}.x"), &format!("g.{GA_C}"))).is_ok());
+    assert!(Registry::from_decls(&decls("ui::say", "game::gold")).is_ok());
+    assert!(Registry::from_decls(&decls(&format!("{GA_C}::x"), &format!("g::{GA_C}"))).is_ok());
     for (cmd, var) in [
-        ("ui.🐱", "game.gold"),
-        ("ui.say", "game.go ld"),
-        (&format!("{GA_D}.x") as &str, "game.gold"),
-        ("ui.say", &format!("game.{GA_D}") as &str),
+        ("ui::🐱", "game::gold"),
+        ("ui::say", "game::go ld"),
+        (&format!("{GA_D}::x") as &str, "game::gold"),
+        ("ui::say", &format!("game::{GA_D}") as &str),
     ] {
         let e = Registry::from_decls(&decls(cmd, var)).expect_err(cmd);
         assert!(
@@ -102,14 +103,14 @@ fn declaration_file_names_are_checked_with_same_rules() {
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
     r
 }
 
 fn run_texts(src: &str) -> Vec<String> {
     let reg = registry();
-    let prog = compile(src, "main", &reg).unwrap_or_else(|d| panic!("{d:?}"));
+    let prog = compile_script(src, "main", &reg).unwrap_or_else(|d| panic!("{d:?}"));
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     let mut out = Vec::new();
     loop {
@@ -140,6 +141,28 @@ fn script_identifiers_work_same_in_decomposed_and_composed_forms() {
 fn invalid_identifier_chars_are_compile_errors() {
     for bad in ["let 🐱 = 1", "let a-b = 1", "let 1a = 1"] {
         let src = format!("label start {{\n  {bad}\n}}\n");
-        assert!(compile(&src, "main", &registry()).is_err(), "{bad}");
+        assert!(compile_script(&src, "main", &registry()).is_err(), "{bad}");
     }
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

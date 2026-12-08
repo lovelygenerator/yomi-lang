@@ -7,7 +7,7 @@
 //! Japanese and English (`en.texts`).
 //! Text input and confirmations are answered with their defaults (there is no text field here).
 //! The pictures and sounds are drawn from the state of the `image` and `audio` packages, not from the cues.
-//! The panel on the right reads the script's variables and evaluates `quest.lines()` at each stop point.
+//! The panel on the right reads the script's variables and evaluates `quest::lines()` at each stop point.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -76,7 +76,7 @@ fn setup(mut commands: Commands, server: Res<AssetServer>) {
         on: false,
     });
     commands.spawn(Camera2d);
-    commands.spawn(YomiRunner::new().start("main.start").seed(7));
+    commands.spawn(YomiRunner::new().start("main::start").seed(7));
     commands.spawn((
         ScreenText,
         Text::new(""),
@@ -140,7 +140,7 @@ fn save_slot(runner: &YomiRunner, slot: usize) -> Result<usize, String> {
     Ok(bytes.len())
 }
 
-/// The script's state for the panel: module variables, and `quest.lines()` evaluated in the outermost frame (the `main`
+/// The script's state for the panel: module variables, and `quest::lines()` evaluated in the outermost frame (the `main`
 /// module, which imports `quest`), so it works while a label of another module is running.
 fn status_lines(vm: &Vm<'static>) -> Vec<String> {
     let mut out = Vec::new();
@@ -156,7 +156,7 @@ fn status_lines(vm: &Vm<'static>) -> Vec<String> {
         }
     }
     let outermost = vm.call_stack().map_or(0, |s| s.len().saturating_sub(1));
-    if let Ok(e) = vm.evaluate(outermost, "quest.lines()")
+    if let Ok(e) = vm.evaluate(outermost, "quest::lines()")
         && let Value::List(lines) = &e.value
         && !lines.is_empty()
     {
@@ -194,28 +194,28 @@ fn on_commands(
     for c in commands.read() {
         screen.stops += 1;
         match (c.command.as_str(), c.args.as_slice()) {
-            ("ui.say", [Value::Str(text)]) => {
+            ("ui::say", [Value::Str(text)]) => {
                 show_line(&mut screen, c.runner, text.to_string());
             }
-            ("ui.say_as", [who, Value::Str(text)]) => {
+            ("ui::say_as", [who, Value::Str(text)]) => {
                 // The body already holds its own quotation marks
                 show_line(&mut screen, c.runner, format!("{}{}", speaker(who), text));
             }
-            ("ui.choose", [Value::List(texts), _ids]) => {
+            ("ui::choose", [Value::List(texts), _ids]) => {
                 let options = texts.iter().map(Value::to_text).collect();
                 screen.waiting = Waiting::Choice(c.runner, options);
             }
-            ("input.text", [prompt, Value::Str(default), _]) => {
+            ("input::text", [prompt, Value::Str(default), _]) => {
                 screen
                     .lines
                     .push(format!("({} → {})", prompt.to_text(), default));
                 resume.write(YomiResume::with(c.runner, Value::Str(default.clone())));
             }
-            ("input.confirm", [prompt]) => {
+            ("input::confirm", [prompt]) => {
                 screen.lines.push(format!("({} → はい)", prompt.to_text()));
                 resume.write(YomiResume::with(c.runner, Value::Bool(true)));
             }
-            ("input.integer", [prompt, Value::Int(default), ..]) => {
+            ("input::integer", [prompt, Value::Int(default), ..]) => {
                 screen
                     .lines
                     .push(format!("({} → {})", prompt.to_text(), default));
@@ -417,19 +417,19 @@ fn main() {
         }))
         .add_plugins(
             YomiPlugin::new(|reg| {
-                reg.stop::<(String,), ()>("ui.say")?;
-                reg.stop::<(Option<Identity>, String), ()>("ui.say_as")?;
-                reg.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")?;
-                reg.bind(Sugar::Plain, "ui.say")?;
-                reg.bind(Sugar::Quote, "ui.say_as")?;
-                reg.bind(Sugar::Choice, "ui.choose")?;
+                reg.stop::<(String,), ()>("ui::say")?;
+                reg.stop::<(Option<Identity>, String), ()>("ui::say_as")?;
+                reg.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")?;
+                reg.bind(Sugar::Plain, "ui::say")?;
+                reg.bind(Sugar::Quote, "ui::say_as")?;
+                reg.bind(Sugar::Choice, "ui::choose")?;
                 Ok(())
             })
             .script("chara.yomi")
-            .script("shop.yomi")
-            .script("game.yomi")
-            .script("ending.yomi")
-            .script("quest.yomi")
+            .script("shop.script.yomi")
+            .script("game.script.yomi")
+            .script("ending.script.yomi")
+            .script("quest.script.yomi")
             .script("main.yomi"),
         )
         .init_resource::<Screen>()

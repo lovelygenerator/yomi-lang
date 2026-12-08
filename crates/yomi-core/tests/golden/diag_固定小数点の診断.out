@@ -1,0 +1,5 @@
+4:17 type_mismatch expected="fixed" found="float"
+5:20 fixed_literal_out_of_range value="200000000000000"
+9:17 type_mismatch expected="fixed" found="int"
+11:22 type_mismatch expected="int" found="str"
+12:15 invalid_operation op="%" type="float"

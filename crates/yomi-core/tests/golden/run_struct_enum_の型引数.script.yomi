@@ -1,0 +1,85 @@
+struct Pair<A, B> {
+    a: A,
+    b: B,
+}
+
+enum Tree<T> {
+    Leaf,
+    Node(T, list<Tree<T>>),
+}
+
+struct Tagged<K: Key> {
+    key: K,
+    count: int,
+}
+
+fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
+    return Pair { a: p.b, b: p.a }
+}
+
+fn twin<T>(x: T) -> Pair<T, T> {
+    return swap(Pair { a: x, b: x })
+}
+
+fn total(t: Tree<int>) -> int {
+    return match t {
+        Leaf => 0,
+        Node(v, kids) => {
+            let sum = kids.fold(0, |acc, k| acc + total(k))
+            v + sum
+        }
+    }
+}
+
+fn has<T: Eq>(xs: list<T>, x: T) -> bool {
+    for y in xs {
+        if y == x {
+            return true
+        }
+    }
+    return false
+}
+
+fn smallest<T: Ord>(xs: list<T>) -> Option<T> {
+    if xs.is_empty() {
+        return None
+    }
+    return Some(xs.sort()[0])
+}
+
+fn count<K: Key>(xs: list<K>) -> map<K, int> {
+    let m: map<K, int> = map {}
+    for x in xs {
+        m[x] = m.get(x).unwrap_or(0) + 1
+    }
+    return m
+}
+
+fn tag<K: Key>(k: K) -> Tagged<K> {
+    return Tagged { key: k, count: 1 }
+}
+
+const ORIGIN: Pair<int, int> = Pair { a: 0, b: 0 }
+
+save var best: Pair<str, int> = Pair { a: "なし", b: 0 }
+
+label start {
+    let p = Pair { a: 1, b: "x" }
+    let q = swap(p)
+    let o = ORIGIN
+    ${q.a} ${q.b} ${p == Pair { a: 1, b: "x" }} ${o.a}
+    let t = Tree::Node(1, [Tree::Node(2, []), Tree::Leaf])
+    ${total(t)}
+    let e: Tree<str> = Tree::Leaf
+    let named = match e {
+        Leaf => "葉",
+        Node(s, _) => s,
+    }
+    ${named} ${p.swap().a}
+    ${has(["a", "b"], "b")} ${smallest([3, 1, 2])} ${count(["a", "b", "a"])} ${tag("剣").key}
+    best = Pair { a: "剣", b: 3 }
+    best.b += 1
+    let { a, b } = best
+    ${a}:${b} ${twin(7).b}
+    end
+}

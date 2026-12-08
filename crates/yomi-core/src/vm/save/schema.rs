@@ -2,8 +2,8 @@
 //! saved variables with the current scripts.
 
 use super::{LoadError, LoadErrorKind, SavedValue, fail, global_name};
+use crate::host::type_expand::Expander;
 use crate::program::Program;
-use crate::type_expand::Expander;
 
 /// One variable whose saved type differs from the type in the scripts. Both types are expanded.
 #[derive(Debug, Clone, PartialEq, Eq)]

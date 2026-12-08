@@ -13,7 +13,7 @@ use yomi_std::screen::ScreenCue;
 pub struct YomiCommand {
     /// The runner that called the command.
     pub runner: Entity,
-    /// The command name, such as `ui.say`.
+    /// The command name, such as `ui::say`.
     pub command: String,
     /// The evaluated arguments.
     pub args: Vec<Value>,
@@ -48,7 +48,7 @@ impl YomiResume {
     }
 }
 
-/// An external event for `event.wait` (game → script).
+/// An external event for `event::wait` (game → script).
 #[derive(Message, Debug, Clone, PartialEq, Eq)]
 pub struct YomiEvent {
     /// The runner to deliver to. `None` delivers to every runner that waits for `name`.
@@ -64,6 +64,15 @@ pub struct YomiEvent {
 pub struct YomiEnded {
     /// The runner that ended.
     pub runner: Entity,
+}
+
+/// A label started with [`crate::YomiRunner::start_label`] reached its end; the runner is idle again.
+#[derive(Message, Debug, Clone, PartialEq)]
+pub struct YomiReturned {
+    /// The runner whose label returned.
+    pub runner: Entity,
+    /// The return value (`Value::Unit` for a label without one).
+    pub value: Value,
 }
 
 /// The script stopped with an error.

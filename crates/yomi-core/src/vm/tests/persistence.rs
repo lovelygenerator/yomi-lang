@@ -2,13 +2,13 @@
 //! history.
 
 use super::util::{self, *};
+use crate::host::registry::Sugar;
 use crate::program::Program;
-use crate::registry::Sugar;
 use crate::vm::*;
 
 fn registry() -> Registry {
     ui_registry(&[Sugar::Quote, Sugar::Choice], |r| {
-        r.stop::<(String, i64), ()>("game.give").unwrap();
+        r.stop::<(String, i64), ()>("game::give").unwrap();
     })
 }
 
@@ -74,14 +74,15 @@ fn persistent_var_can_be_read_and_written_and_is_marked_persistent_in_variables(
 #[test]
 fn persistent_var_can_be_read_and_written_with_module_qualified_name() {
     let reg = registry();
-    let a = "import b\nlabel start {\n  b.vol = b.vol + 1\n  ${b.vol} #x\n}\n";
+    let a = "use b\nlabel start {\n  b::vol = b::vol + 1\n  ${b::vol} #x\n}\n";
     let b = "persistent var vol: int = 40\nlabel unused {\n  end\n}\n";
-    let prog = crate::compile_modules(&[("a", a), ("b", b)], &reg).expect("コンパイルできる");
-    let mut vm = Vm::new(&prog, &reg, VmConfig::default().start("a.start")).unwrap();
+    let prog =
+        crate::compile_script_modules(&[("a", a), ("b", b)], &reg).expect("コンパイルできる");
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default().start("a::start")).unwrap();
     assert_eq!(advance(&mut vm).as_deref(), Some("41"));
     // Keys of persistent data include module names
     let bytes = vm.save_persistent();
-    let mut vm2 = Vm::new(&prog, &reg, VmConfig::default().start("a.start")).unwrap();
+    let mut vm2 = Vm::new(&prog, &reg, VmConfig::default().start("a::start")).unwrap();
     vm2.load_persistent(&bytes).unwrap();
     assert_eq!(var(&vm2, "vol"), Value::Int(41));
 }
@@ -155,12 +156,12 @@ fn persistent_data_saves_and_restores_passed_stop_points() {
     advance(&mut vm);
     resume(&mut vm);
     advance(&mut vm);
-    assert_eq!(vm.seen_points(), vec!["main.start#a", "main.start#b"]);
+    assert_eq!(vm.seen_points(), vec!["main::start#a", "main::start#b"]);
     let bytes = vm.save_persistent();
     let mut fresh = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     assert!(fresh.seen_points().is_empty());
     fresh.load_persistent(&bytes).unwrap();
-    assert_eq!(fresh.seen_points(), vec!["main.start#a", "main.start#b"]);
+    assert_eq!(fresh.seen_points(), vec!["main::start#a", "main::start#b"]);
     assert_eq!(var(&fresh, "vol"), Value::Int(8));
     // Saving again gives the same bytes
     assert_eq!(fresh.save_persistent(), bytes);
@@ -176,7 +177,7 @@ fn persistent_data_given_at_vm_creation_sets_persistent_var_and_seen_from_start(
     let cfg = VmConfig::default().persistent_data(bytes);
     let mut next = Vm::new(&prog, &reg, cfg).unwrap();
     assert_eq!(var(&next, "vol"), Value::Int(4));
-    assert_eq!(next.seen_points(), vec!["main.start#a"]);
+    assert_eq!(next.seen_points(), vec!["main::start#a"]);
     // Second playthrough: carry over the persistent data and start from the beginning
     assert_eq!(advance(&mut next).as_deref(), Some("音量5 金15"));
     // A VM cannot be created with broken persistent data
@@ -192,11 +193,11 @@ fn persistent_data_replaces_seen_points_setting() {
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     advance(&mut vm);
     let bytes = vm.save_persistent();
-    let cfg = VmConfig::default().seen_points(["main.other#z"]);
+    let cfg = VmConfig::default().seen_points(["main::other#z"]);
     let mut other = Vm::new(&prog, &reg, cfg).unwrap();
-    assert_eq!(other.seen_points(), vec!["main.other#z"]);
+    assert_eq!(other.seen_points(), vec!["main::other#z"]);
     other.load_persistent(&bytes).unwrap();
-    assert_eq!(other.seen_points(), vec!["main.start#a"]);
+    assert_eq!(other.seen_points(), vec!["main::start#a"]);
 }
 
 #[test]
@@ -218,9 +219,9 @@ fn persistent_data_compatibility_defaults_added_drops_removed_and_resets_type_ch
     )
     .unwrap();
     let report = vm2.load_persistent(&bytes).unwrap();
-    assert_eq!(report.added_vars, vec!["main.added"]);
-    assert_eq!(report.removed_vars, vec!["main.gone"]);
-    assert_eq!(report.type_changed_vars, vec!["main.typed"]);
+    assert_eq!(report.added_vars, vec!["main::added"]);
+    assert_eq!(report.removed_vars, vec!["main::gone"]);
+    assert_eq!(report.type_changed_vars, vec!["main::typed"]);
     assert_eq!(var(&vm2, "keep"), Value::Int(11));
     assert_eq!(var(&vm2, "typed"), Value::Str("既定".into()));
     assert_eq!(var(&vm2, "added"), Value::Bool(true));
@@ -241,11 +242,11 @@ fn broken_persistent_data_cannot_be_loaded_and_vm_is_unchanged() {
     let mut bad_magic = good.clone();
     bad_magic[0] = b'X';
     let mut bad_version = good.clone();
-    bad_version[4..8].copy_from_slice(&9u32.to_le_bytes());
+    bad_version[4..8].copy_from_slice(&10u32.to_le_bytes());
     let cases: Vec<(Vec<u8>, LoadErrorKind)> = vec![
         (bad_crc, LoadErrorKind::ChecksumMismatch),
         (bad_magic, LoadErrorKind::BadMagic),
-        (bad_version, LoadErrorKind::UnsupportedVersion(9)),
+        (bad_version, LoadErrorKind::UnsupportedVersion(10)),
         (Vec::new(), LoadErrorKind::BadMagic),
         (good[..5].to_vec(), LoadErrorKind::BadMagic),
         // The bytes of a save are not persistent data
@@ -357,8 +358,8 @@ fn load_report_returns_removed_variables_and_type_changed_locals() {
     let new =
         compile_ok("save var keep: int = 1\nlabel start {\n  let x = \"五\"\n  あ ${x} #a\n}\n");
     let (vm2, report) = Vm::load(&new, &reg, VmConfig::default(), &bytes).unwrap();
-    assert_eq!(report.removed_vars, vec!["main.gone"]);
-    assert_eq!(report.type_changed_locals, vec!["main.start.x"]);
+    assert_eq!(report.removed_vars, vec!["main::gone"]);
+    assert_eq!(report.type_changed_locals, vec!["main::start::x"]);
     assert_eq!(report.resolved_by, ResolvedBy::LabelStart);
     assert!(!vm2.is_stopped());
     assert!(report.type_changed_vars.is_empty() && report.added_vars.is_empty());
@@ -375,7 +376,7 @@ fn load_report_includes_type_changed_locals_of_call_stack_frames() {
     let new = "label start {\n  let a = true\n  call f()\n}\nlabel f {\n  あ #p\n}\n";
     let prog2 = compile_ok(new);
     let (_, report) = Vm::load(&prog2, &reg, VmConfig::default(), &bytes).unwrap();
-    assert_eq!(report.type_changed_locals, vec!["main.start.a"]);
+    assert_eq!(report.type_changed_locals, vec!["main::start::a"]);
     assert_eq!(report.resolved_by, ResolvedBy::LabelStart);
 }
 
@@ -388,7 +389,7 @@ fn save_with_save_var_turned_persistent_drops_it_and_reads_from_persistent_data(
     let bytes = vm.save().unwrap();
     let new = compile_ok("persistent var v: int = 1\nlabel start {\n  v = 7\n  あ${v} #a\n}\n");
     let (vm2, report) = Vm::load(&new, &reg, VmConfig::default(), &bytes).unwrap();
-    assert_eq!(report.removed_vars, vec!["main.v"]);
+    assert_eq!(report.removed_vars, vec!["main::v"]);
     assert_eq!(var(&vm2, "v"), Value::Int(1));
 }
 
@@ -403,7 +404,8 @@ fn cannot_snapshot_when_not_stopped() {
     let reg = registry();
     let prog = compile_ok(ROLLBACK_SRC);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    assert_eq!(vm.snapshot().unwrap_err().kind, VmErrorKind::NotStopped);
+    // Before the first `run` the VM is idle, which can be snapshotted
+    assert!(vm.snapshot().is_ok());
     advance(&mut vm);
     assert!(vm.snapshot().is_ok());
     resume(&mut vm);
@@ -434,7 +436,12 @@ fn rollback_restores_save_state_but_not_persistent_var_or_seen() {
     assert_eq!(var(&vm, "best"), Value::Int(20));
     assert_eq!(
         vm.seen_points(),
-        vec!["main.other#d", "main.start#a", "main.start#c", "main.sub#b"]
+        vec![
+            "main::other#d",
+            "main::start#a",
+            "main::start#c",
+            "main::sub#b"
+        ]
     );
     vm.restore(&snap).unwrap();
     // The save state is as of the snapshot
@@ -448,7 +455,12 @@ fn rollback_restores_save_state_but_not_persistent_var_or_seen() {
     assert_eq!(var(&vm, "best"), Value::Int(20));
     assert_eq!(
         vm.seen_points(),
-        vec!["main.other#d", "main.start#a", "main.start#c", "main.sub#b"]
+        vec![
+            "main::other#d",
+            "main::start#a",
+            "main::start#c",
+            "main::sub#b"
+        ]
     );
 }
 
@@ -502,7 +514,7 @@ fn rollback_restores_chosen_once() {
     let snap = vm.snapshot().unwrap();
     vm.resume(Input::Return(Value::Int(0))).unwrap(); // a
     vm.run().unwrap();
-    assert_eq!(vm.chosen_once(), vec!["main.start#a".to_string()]);
+    assert_eq!(vm.chosen_once(), vec!["main::start#a".to_string()]);
     vm.restore(&snap).unwrap();
     assert!(vm.chosen_once().is_empty());
     // The list of the choice is also restored, and it can resume
@@ -680,7 +692,7 @@ fn save_with_broken_all_zero_rng_state_is_broken() {
     advance(&mut vm);
     let mut bytes = vm.save().unwrap();
     // Make a body whose random state (two u64s, variable-length integers) is zero
-    let rng = vm.args_rng.state();
+    let rng = vm.args_rng.main.state();
     let mut body = postcard::to_stdvec(&rng).unwrap();
     let at = bytes
         .windows(body.len())
@@ -702,7 +714,7 @@ fn save_with_broken_all_zero_rng_state_is_broken() {
 // History
 // ---------------------------------------------------------------------------
 
-const HISTORY_SRC: &str = "identity 案内人 = \"あんないにん\"\nsave var n: int = 7\nlabel start {\n  素 ${n} と ${n + 1} #p1\n  案内人「やあ ${n * 2}」 #p2\n  @game.give(\"薬${n}\", n)\n  choice {\n    「はい ${n}」 #yes => {\n      終 #e\n    }\n    「いいえ」 #no => {\n      終 #e2\n    }\n  }\n}\n";
+const HISTORY_SRC: &str = "identity 案内人 = \"あんないにん\"\nsave var n: int = 7\nlabel start {\n  素 ${n} と ${n + 1} #p1\n  案内人「やあ ${n * 2}」 #p2\n  @game::give(\"薬${n}\", n)\n  choice {\n    「はい ${n}」 #yes => {\n      終 #e\n    }\n    「いいえ」 #no => {\n      終 #e2\n    }\n  }\n}\n";
 
 #[test]
 fn each_stop_point_records_key_command_args_and_interpolated_values_in_history() {
@@ -720,21 +732,21 @@ fn each_stop_point_records_key_command_args_and_interpolated_values_in_history()
     advance(&mut vm); // choice
     let h = vm.history();
     assert_eq!(h.len(), 4);
-    assert_eq!(h[0].key.as_deref(), Some("main.start#p1"));
-    assert_eq!(h[0].command, "ui.say");
+    assert_eq!(h[0].key.as_deref(), Some("main::start#p1"));
+    assert_eq!(h[0].command, "ui::say");
     assert_eq!(h[0].args, vec![Value::Str("素 7 と 8".into())]);
     assert_eq!(h[0].values, vec![vec!["7".to_string(), "8".to_string()]]);
-    assert_eq!(h[1].key.as_deref(), Some("main.start#p2"));
-    assert_eq!(h[1].command, "ui.say_as");
+    assert_eq!(h[1].key.as_deref(), Some("main::start#p2"));
+    assert_eq!(h[1].command, "ui::say_as");
     assert_eq!(h[1].values, vec![vec!["14".to_string()]]);
     // Stop commands: one per string literal argument
     assert_eq!(h[2].key, None);
-    assert_eq!(h[2].command, "game.give");
+    assert_eq!(h[2].command, "game::give");
     assert_eq!(h[2].args, vec![Value::Str("薬7".into()), Value::Int(7)]);
     assert_eq!(h[2].values, vec![vec!["7".to_string()]]);
     // Choices: one per option included in the list. No key
     assert_eq!(h[3].key, None);
-    assert_eq!(h[3].command, "ui.choose");
+    assert_eq!(h[3].command, "ui::choose");
     assert_eq!(
         h[3].values,
         vec![vec!["7".to_string()], Vec::<String>::new()]
@@ -873,15 +885,15 @@ fn history_args_with_option_lists_and_identity_survive_save_and_restore() {
 }
 
 #[test]
-fn save_format_version_is_15_and_magic_is_yoms() {
+fn save_format_version_is_19_and_magic_is_yoms() {
     let reg = registry();
     let prog = compile_ok("label start {\n  あ #a\n}\n");
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     advance(&mut vm);
     let bytes = vm.save().unwrap();
     assert_eq!(&bytes[..4], b"YOMS");
-    assert_eq!(&bytes[4..8], &15u32.to_le_bytes());
+    assert_eq!(&bytes[4..8], &19u32.to_le_bytes());
     let p = vm.save_persistent();
     assert_eq!(&p[..4], b"YOMP");
-    assert_eq!(&p[4..8], &7u32.to_le_bytes());
+    assert_eq!(&p[4..8], &9u32.to_le_bytes());
 }

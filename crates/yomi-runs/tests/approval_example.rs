@@ -9,7 +9,7 @@ mod approval_runs;
 #[test]
 fn requests_end_by_approval_or_time_limit() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/approval/approval.yomi");
+        .join("../../examples/approval/approval.script.yomi");
     let Ok(source) = std::fs::read_to_string(path) else {
         return;
     };

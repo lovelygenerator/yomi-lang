@@ -37,7 +37,7 @@ fn completeness_marks_finished_input_complete() {
         "struct S { a: int }",
         "struct S {\n  a: int\n}",
         "enum E {\n  A,\n  B(int),\n}",
-        "import math",
+        "use math",
         "identity 案内人 = \"リオン\"",
         "案内人「こんにちは」",
         "案内人「こんにちは\n続き」",
@@ -85,7 +85,7 @@ fn completeness_marks_unclosed_blocks_and_quotes_incomplete() {
         "choice {\n  「a」 => {",
         "x = [1, 2",
         "let x = (1 +",
-        "@flow.wait(",
+        "@flow::wait(",
         "let v = if a {",
         "let v = if a {\n  1\n} else {",
         "let m = match x {\n  1 => \"a\"",
@@ -166,6 +166,7 @@ fn completeness_is_environment_independent_and_deterministic() {
     let before: Vec<_> = inputs.iter().map(|i| completeness(i)).collect();
     // Changing the environment (declarations) does not change it
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "identity 村長 = \"x\"");
     exec(&mut repl, "let gld = 1");
     let after: Vec<_> = inputs.iter().map(|i| completeness(i)).collect();
@@ -177,6 +178,7 @@ fn submit_returns_unterminated_diagnostics_for_incomplete_input() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     assert_eq!(
         codes(&submit_err(&mut repl, "if true {")),
         ["unterminated_block"]
@@ -203,6 +205,7 @@ fn value_blocks_and_brackets_can_span_lines() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(
         &mut repl,
         "let v = if true {\n  let n = 2\n  n * 3\n} else {\n  0\n}",

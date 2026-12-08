@@ -28,7 +28,7 @@ fn compound_args_and_return_values() {
         ),
         "Some(x) None"
     );
-    assert_eq!(one(f, "  ${step(Dir.N)} ${step(Dir.Go(5))}"), "0 5");
+    assert_eq!(one(f, "  ${step(Dir::N)} ${step(Dir::Go(5))}"), "0 5");
     assert_eq!(one(f, "  ${evens([1, 2, 3, 4])}"), "[2, 4]");
 }
 

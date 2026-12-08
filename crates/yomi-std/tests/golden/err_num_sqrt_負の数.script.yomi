@@ -1,0 +1,5 @@
+label start {
+  前
+  let _x = (-1.0).sqrt()
+  後
+}

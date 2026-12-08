@@ -1,4 +1,4 @@
-//! Script lines and the flow of stops (section 7.4 of `spec/host/07-repl.md`)
+//! Script lines and the flow of stops (section 7.4 of `spec/host/07-repl/`)
 
 use super::*;
 
@@ -7,7 +7,7 @@ fn script_lines_and_choice_are_stop_points_shown_like_yomi_run() {
     // The example of 7.4
     let o = repl(
         GAME,
-        "案内人「信頼度は${favor}」\n\nchoice {\n  「買う」 => favor += 1\n  「帰る」 => favor -= 1\n}\n1\nfavor\n",
+        ":dsl script\n案内人「信頼度は${favor}」\n\nchoice {\n  「買う」 => favor += 1\n  「帰る」 => favor -= 1\n}\n1\nfavor\n",
     );
     assert_eq!(o.code, 0);
     assert_eq!(
@@ -21,7 +21,7 @@ fn script_lines_and_choice_are_stop_points_shown_like_yomi_run() {
 fn choice_errors_reprompt_at_same_stop_point() {
     let o = repl(
         GAME,
-        "choice {\n  「買う」 => favor += 1\n  「帰る」 => favor -= 1\n}\n9\nx\n#no\n\n2\nfavor\n",
+        ":dsl script\nchoice {\n  「買う」 => favor += 1\n  「帰る」 => favor -= 1\n}\n9\nx\n#no\n\n2\nfavor\n",
     );
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "1: 「買う」\n2: 「帰る」\n2\n");
@@ -35,7 +35,7 @@ fn stop_point_answer_at_eof_has_same_default_as_yomi_run() {
     // The choice is number 1, bodies proceed
     let o = repl(
         GAME,
-        "choice {\n  「買う」 => favor += 1\n  「帰る」 => favor -= 1\n}\n",
+        ":dsl script\nchoice {\n  「買う」 => favor += 1\n  「帰る」 => favor -= 1\n}\n",
     );
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "1: 「買う」\n2: 「帰る」\n");

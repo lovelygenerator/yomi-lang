@@ -14,17 +14,17 @@ cargo build -p yomi-cli
 
 台本は、`label` の中に、文を書きます。何も飾らない行（素の行）は、本文です。
 
-```yomi
+```yomi script
 label start {
     こんにちは、yomi。
 }
 ```
 
-これを `hello.yomi` に保存して、検査と実行をします。
+これを `hello.script.yomi` に保存して、検査と実行をします。
 
 ```sh
-yomi check hello.yomi
-yomi run hello.yomi
+yomi check hello.script.yomi
+yomi run hello.script.yomi
 ```
 
 `yomi check` は、実行せずに、型の誤りや未定義の名前を見つけます。`yomi run` は、停止点（ここでは本文の 1 行ごと）で止まり、Enter で進みます。起動の既定のラベルは `start` です。
@@ -33,12 +33,12 @@ yomi run hello.yomi
 
 このガイドの通しの例です。全体を先に見ておきます。わからない書き方は、あとの章で順に説明します。
 
-```yomi
+```yomi script
 // 購入申請の承認フロー。
 // 申請（JSON）が届くと、金額で承認者を決めて、承認を待ち、結果を知らせる。
-// 実行: yomi run examples/approval/approval.yomi
-import std::event
-import std::json
+// 実行: yomi run examples/approval/approval.script.yomi
+use std::event
+use std::json
 
 // この金額（円）以下の申請は、承認を待たずに通す
 save var auto_limit: int = 10000
@@ -59,7 +59,7 @@ fn approver_for(price: int) -> str {
 
 label start {
     申請を待っています。 #idle
-    let r = @event.wait(["submitted"]) #wait_submit
+    let r = @event::wait(["submitted"]) #wait_submit
     match r {
         Arrived(name, data) => {
             request = data
@@ -72,7 +72,7 @@ label start {
 }
 
 label review {
-    match json.get_int(request, "amount") {
+    match json::get_int(request, "amount") {
         Some(a) => {
             amount = a
         }
@@ -89,13 +89,13 @@ label review {
 
 label wait_approval {
     ${approver_for(amount)}の承認を待っています（${amount} 円）。 #waiting
-    let r = @event.wait(["approved", "rejected"], Some(deadline)) #wait_decision
+    let r = @event::wait(["approved", "rejected"], Some(deadline)) #wait_decision
     match r {
         Arrived(name, data) => {
             if name == "approved" {
                 jump approved
             }
-            match json.get_str(data, "reason") {
+            match json::get_str(data, "reason") {
                 Some(reason) => {
                     却下されました。理由：${reason} #rejected
                 }
@@ -118,10 +118,10 @@ label approved {
 }
 ```
 
-`yomi run` は、`@event.wait` で止まると、届いたイベントを `名前 データ` の 1 行で受け付けます。申請が届き、課長が承認する流れを、入力をまとめて流して動かします。
+`yomi run` は、`@event::wait` で止まると、届いたイベントを `名前 データ` の 1 行で受け付けます。申請が届き、課長が承認する流れを、入力をまとめて流して動かします。
 
 ```sh
-printf 'submitted {"amount":120000}\napproved\n' | yomi run examples/approval/approval.yomi --auto
+printf 'submitted {"amount":120000}\napproved\n' | yomi run examples/approval/approval.script.yomi --auto
 ```
 
 ```text

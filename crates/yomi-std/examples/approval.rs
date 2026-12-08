@@ -1,19 +1,20 @@
-//! The host of the approval flow (`examples/approval/approval.yomi`): runs the script, saves it while it waits for an
+//! The host of the approval flow (`examples/approval/approval.script.yomi`): runs the script, saves it while it waits for an
 //! event, and resumes it from the save when the event arrives.
 //!
 //! `cargo run -p yomi-std --example approval`
 
 use yomi_core::{
-    Input, IntoValue, Registry, Sugar, Value, Vm, VmConfig, Yield, compile, pending_stop,
+    CompileOptions, Input, IntoValue, Registry, Source, Sugar, Value, Vm, VmConfig, Yield, compile,
+    pending_stop,
 };
 use yomi_std::event::Outcome;
 
 /// The registry: the standard packages, and one command that shows a line of text.
 fn registry() -> Result<Registry, Box<dyn std::error::Error>> {
     let mut reg = Registry::new();
-    reg.stop::<(String,), ()>("ui.say")?;
+    reg.stop::<(String,), ()>("ui::say")?;
     yomi_std::register_all(&mut reg)?;
-    reg.bind(Sugar::Plain, "ui.say")?;
+    reg.bind(Sugar::Plain, "ui::say")?;
     Ok(reg)
 }
 
@@ -24,7 +25,13 @@ pub fn run(
     events: &[(&str, &str)],
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn std::error::Error>> {
     let reg = registry()?;
-    let program = compile(source, "approval", &reg).map_err(|d| format!("{d:?}"))?;
+    // `approval.script.yomi` is a script file (plain lines)
+    let (program, _warnings) = compile(
+        &[Source::script("approval", source)],
+        &reg,
+        &CompileOptions::default(),
+    )
+    .map_err(|d| format!("{d:?}"))?;
     let config = VmConfig::default().max_cost_per_run(Some(100_000));
     let mut vm = Vm::new(&program, &reg, config.clone())?;
     let mut events = events.iter();
@@ -33,13 +40,13 @@ pub fn run(
         match vm.run()? {
             Yield::End => break,
             Yield::Stop { command, args, .. } => match reg.command(command).name.as_str() {
-                "ui.say" => {
+                "ui::say" => {
                     if let Some(Value::Str(text)) = args.first() {
                         shown.push(text.to_string());
                     }
                     vm.resume(Input::Return(Value::Unit))?;
                 }
-                "event.wait" => {
+                "event::wait" => {
                     // The script is waiting. Save it and read the wait condition from the save, as a host does
                     // for a script that sleeps for a long time.
                     let bytes = vm.save()?;
@@ -64,7 +71,7 @@ pub fn run(
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/approval/approval.yomi");
+        .join("../../examples/approval/approval.script.yomi");
     let source = std::fs::read_to_string(path)?;
     let events = [
         ("submitted", r#"{"title":"モニター","amount":120000}"#),

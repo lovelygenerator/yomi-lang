@@ -244,18 +244,21 @@ fn persistent_var_with_builtin_name_also_warns() {
 #[test]
 fn persistent_var_can_be_read_and_written_from_other_modules_with_name() {
     let reg = registry();
-    let a = "import b\nlabel start {\n  b.vol = b.vol + 1\n}\n";
+    let a = "use b\nlabel start {\n  b::vol = b::vol + 1\n}\n";
     let b = "persistent var vol: int = 40\nlabel unused {\n  end\n}\n";
-    assert!(crate::compile_modules(&[("a", a), ("b", b)], &reg).is_ok());
+    assert!(crate::compile_script_modules(&[("a", a), ("b", b)], &reg).is_ok());
     // Assignment of a different type is an error, the same as save var
-    let bad = "import b\nlabel start {\n  b.vol = \"x\"\n}\n";
-    assert!(crate::compile_modules(&[("a", bad), ("b", b)], &reg).is_err());
+    let bad = "use b\nlabel start {\n  b::vol = \"x\"\n}\n";
+    assert!(crate::compile_script_modules(&[("a", bad), ("b", b)], &reg).is_err());
 }
 
 #[test]
 fn local_variable_types_available_without_annotations() {
-    let src = "enum Mode { Idle, Run(int) }\n\nlabel start {\n  let a = 1\n  let b: float = 2.0\n  let xs = [\"a\"]\n  for x in xs {\n    jump start\n  }\n  match Mode.Run(2) {\n    Idle => end\n    Run(n) => end\n  }\n}\n";
-    let types = crate::infer_local_types(&[("main", src)], &crate::Registry::new());
+    let src = "enum Mode { Idle, Run(int) }\n\nlabel start {\n  let a = 1\n  let b: float = 2.0\n  let xs = [\"a\"]\n  for x in xs {\n    jump start\n  }\n  match Mode::Run(2) {\n    Idle => end\n    Run(n) => end\n  }\n}\n";
+    let types = crate::infer_local_types(
+        &[crate::Source::script("main", src)],
+        &crate::Registry::new(),
+    );
     let at = |line: u32, col: u32| {
         types
             .iter()

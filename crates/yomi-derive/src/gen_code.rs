@@ -21,25 +21,24 @@ pub fn generate(item: &Item) -> String {
         ItemKind::Struct(fields) => {
             let decl_fields: Vec<String> = fields
                 .iter()
-                .map(|(f, t)| {
+                .map(|f| {
                     format!(
-                        "(::std::string::ToString::to_string({f:?}), <{t} as {Y}::YomiType>::ty())"
+                        "(::std::string::ToString::to_string({:?}), <{} as {Y}::YomiType>::ty())",
+                        f.name, f.ty
                     )
                 })
                 .collect();
             let into_fields: Vec<String> = fields
                 .iter()
-                .map(|(f, _)| {
-                    format!(
-                        "(::std::string::ToString::to_string({f:?}), {Y}::IntoValue::into_value(self.{f}))"
-                    )
-                })
+                .map(|f| format!("{Y}::IntoValue::into_value(self.{})", f.rust))
                 .collect();
+            let field_names: Vec<String> = fields.iter().map(|f| format!("{:?}", f.name)).collect();
             let from_fields: Vec<String> = fields
                 .iter()
-                .map(|(f, _)| {
+                .map(|f| {
                     format!(
-                        "{f}: {Y}::FromValue::from_value(&fields.iter().find(|(n, _)| n == {f:?})?.1)?"
+                        "{}: {Y}::FromValue::from_value(st.get({:?})?)?",
+                        f.rust, f.name
                     )
                 })
                 .collect();
@@ -49,11 +48,15 @@ pub fn generate(item: &Item) -> String {
                     decl_fields.join(", ")
                 ),
                 format!(
-                    "{Y}::Value::Struct(::std::sync::Arc::new({Y}::StructValue {{ ty: ::std::convert::From::from({full_lit}), fields: ::std::vec![{}] }}))",
+                    "static SHAPE: ::std::sync::OnceLock<::std::sync::Arc<{Y}::StructShape>> = ::std::sync::OnceLock::new(); \
+                     let shape = ::std::sync::Arc::clone(SHAPE.get_or_init(|| {Y}::StructShape::new({full_lit}, <[&str; {}]>::from([{}])))); \
+                     {Y}::Value::Struct(::std::sync::Arc::new({Y}::StructValue::new(shape, ::std::vec![{}])))",
+                    field_names.len(),
+                    field_names.join(", "),
                     into_fields.join(", ")
                 ),
                 format!(
-                    "match v {{ {Y}::Value::Struct(st) if &*st.ty == {full_lit} => {{ let fields = &st.fields; ::core::option::Option::Some(Self {{ {} }}) }}, _ => ::core::option::Option::None }}",
+                    "match v {{ {Y}::Value::Struct(st) if st.ty() == {full_lit} => ::core::option::Option::Some(Self {{ {} }}), _ => ::core::option::Option::None }}",
                     from_fields.join(", ")
                 ),
             )
@@ -61,7 +64,8 @@ pub fn generate(item: &Item) -> String {
         ItemKind::Enum(variants) => {
             let decl_variants: Vec<String> = variants
                 .iter()
-                .map(|(v, args)| {
+                .map(|var| {
+                    let (v, args) = (&var.name, &var.args);
                     let tys: Vec<String> = args
                         .iter()
                         .map(|t| format!("<{t} as {Y}::YomiType>::ty()"))
@@ -74,36 +78,39 @@ pub fn generate(item: &Item) -> String {
                 .collect();
             let into_arms: Vec<String> = variants
                 .iter()
-                .map(|(v, args)| {
+                .enumerate()
+                .map(|(vi, var)| {
+                    let (r, args) = (&var.rust, &var.args);
                     let binds: Vec<String> = (0..args.len()).map(|i| format!("a{i}")).collect();
                     let pat = if args.is_empty() {
-                        format!("Self::{v}")
+                        format!("Self::{r}")
                     } else {
-                        format!("Self::{v}({})", binds.join(", "))
+                        format!("Self::{r}({})", binds.join(", "))
                     };
                     let vals: Vec<String> = binds
                         .iter()
                         .map(|b| format!("{Y}::IntoValue::into_value({b})"))
                         .collect();
                     format!(
-                        "{pat} => {Y}::Value::Enum(::std::sync::Arc::new({Y}::EnumValue {{ ty: ::std::convert::From::from({full_lit}), variant: ::std::convert::From::from({v:?}), args: ::std::vec![{}] }}))",
+                        "{pat} => {Y}::Value::Enum(::std::sync::Arc::new({Y}::EnumValue::new(::std::sync::Arc::clone(&names.0), ::std::sync::Arc::clone(&names.1[{vi}]), ::std::vec![{}])))",
                         vals.join(", ")
                     )
                 })
                 .collect();
             let from_arms: Vec<String> = variants
                 .iter()
-                .map(|(v, args)| {
+                .map(|var| {
+                    let (r, v, args) = (&var.rust, &var.name, &var.args);
                     if args.is_empty() {
                         format!(
-                            "{v:?} if args.is_empty() => ::core::option::Option::Some(Self::{v})"
+                            "{v:?} if args.is_empty() => ::core::option::Option::Some(Self::{r})"
                         )
                     } else {
                         let vals: Vec<String> = (0..args.len())
                             .map(|i| format!("{Y}::FromValue::from_value(&args[{i}])?"))
                             .collect();
                         format!(
-                            "{v:?} if args.len() == {} => ::core::option::Option::Some(Self::{v}({}))",
+                            "{v:?} if args.len() == {} => ::core::option::Option::Some(Self::{r}({}))",
                             args.len(),
                             vals.join(", ")
                         )
@@ -115,9 +122,24 @@ pub fn generate(item: &Item) -> String {
                     "{Y}::TypeKind::Enum {{ variants: ::std::vec![{}] }}",
                     decl_variants.join(", ")
                 ),
-                format!("match self {{ {} }}", into_arms.join(", ")),
+                if variants.is_empty() {
+                    "match self {}".to_string()
+                } else {
+                    format!(
+                        "static NAMES: ::std::sync::OnceLock<(::std::sync::Arc<str>, [::std::sync::Arc<str>; {n}])> = ::std::sync::OnceLock::new(); \
+                     let names = NAMES.get_or_init(|| (::std::sync::Arc::from({full_lit}), [{}])); \
+                     match self {{ {} }}",
+                        variants
+                            .iter()
+                            .map(|v| format!("::std::sync::Arc::from({:?})", v.name))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        into_arms.join(", "),
+                        n = variants.len()
+                    )
+                },
                 format!(
-                    "match v {{ {Y}::Value::Enum(e) if &*e.ty == {full_lit} => {{ let args = &e.args; match &*e.variant {{ {}, _ => ::core::option::Option::None }} }}, _ => ::core::option::Option::None }}",
+                    "match v {{ {Y}::Value::Enum(e) if e.ty() == {full_lit} => {{ let args = e.args(); match e.variant() {{ {}, _ => ::core::option::Option::None }} }}, _ => ::core::option::Option::None }}",
                     from_arms.join(", ")
                 ),
             )

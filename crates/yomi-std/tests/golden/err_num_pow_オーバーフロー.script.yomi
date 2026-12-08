@@ -1,0 +1,5 @@
+label start {
+  前
+  let _x = 2.pow(63)
+  後
+}

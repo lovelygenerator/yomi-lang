@@ -1,11 +1,14 @@
 //! Collects the modules (`.yomi` files) that `yomi run` reads.
 //!
 //! The name of a module is its path relative to the search directory, without the extension and with separators replaced
-//! by `::` (`story/ch1.yomi` is `story::ch1`; section 4.1 of `spec/language/04-labels-modules.md`).
+//! by `::` (`story/ch1.yomi` and `story/ch1.script.yomi` are `story::ch1`; section 4.1 of
+//! `spec/language/04-labels-modules.md`). The file name also gives the file kind (4.1a).
 //! The core does not read files, so collecting them is done here.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use yomi_core::SourceKind;
 
 /// The source of a collected module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,65 +19,81 @@ pub struct SourceFile {
     pub path: String,
     /// The source.
     pub source: String,
+    /// The file kind (from the file name).
+    pub kind: SourceKind,
 }
 
-/// The name `migrations.yomi` gets as a collected file.
+/// The module name of the save migration file in diagnostics, and the name the old file name `migrations.yomi` gets as a
+/// collected file.
 pub(crate) const MIGRATIONS: &str = "migrations";
 
 impl SourceFile {
-    /// Whether this is `migrations.yomi` (an input of save migration, not a module).
+    /// Whether this is the save migration file (`name.migrations.yomi`, or the old name `migrations.yomi`; an input of
+    /// save migration, not a module).
     pub(crate) fn is_migrations(&self) -> bool {
-        self.module == MIGRATIONS
+        self.kind == SourceKind::Migrations
+            || (self.kind == SourceKind::Core && self.module == MIGRATIONS)
     }
 
-    /// Whether this is a frozen schema (`schema/vN.yomi`; also not a module).
+    /// Whether this is a frozen schema (`schema/vN.schema.yomi`, or the old name `schema/vN.yomi`; also not a module).
     pub(crate) fn is_frozen_schema(&self) -> bool {
-        self.module.starts_with("schema::")
+        self.kind == SourceKind::Schema
+            || (self.kind == SourceKind::Core && self.module.starts_with("schema::"))
     }
 
-    fn is_module(&self) -> bool {
-        !self.is_migrations() && !self.is_frozen_schema()
-    }
-}
-
-/// The list of `(module name, source)` passed to the compiler (without `migrations.yomi` and the frozen schemas).
-pub(crate) fn sources(files: &[SourceFile]) -> Vec<(&str, &str)> {
-    files
-        .iter()
-        .filter(|f| f.is_module())
-        .map(|f| (f.module.as_str(), f.source.as_str()))
-        .collect()
-}
-
-/// Every collected file as `(name, source)` (what the formatter needs to classify lines).
-pub(crate) fn all_sources(files: &[SourceFile]) -> Vec<(&str, &str)> {
-    files
-        .iter()
-        .map(|f| (f.module.as_str(), f.source.as_str()))
-        .collect()
-}
-
-/// Adds `migrations.yomi` and the frozen schemas among `files` to the compile options.
-pub(crate) fn options(
-    files: &[SourceFile],
-    mut options: yomi_core::CompileOptions,
-) -> yomi_core::CompileOptions {
-    for f in files {
-        if f.is_migrations() {
-            options = options.migrations(&f.source);
-        } else if f.is_frozen_schema() {
-            let rest = f.module.trim_start_matches("schema::").replace("::", "/");
-            options = options.frozen_schema_file(&format!("schema/{rest}.yomi"), &f.source);
+    /// The module name that the compiler's diagnostics give for this file (`migrations`, `schema/v2`, or the module).
+    pub(crate) fn diag_module(&self) -> String {
+        if self.is_migrations() {
+            MIGRATIONS.to_string()
+        } else if self.is_frozen_schema() {
+            self.module.replace("::", "/")
+        } else {
+            self.module.clone()
         }
     }
-    options
+
+    /// The path relative to the search directory, rebuilt from the module name and the kind (`schema/v2.schema.yomi`).
+    pub(crate) fn relative_path(&self) -> String {
+        let base = self.module.replace("::", "/");
+        match self.kind.dsl_name() {
+            Some(dsl) => format!("{base}.{dsl}.yomi"),
+            None => format!("{base}.yomi"),
+        }
+    }
+}
+
+impl SourceFile {
+    /// The file as an input of the compiler: a module by its name, the save migration file and frozen schemas by their
+    /// paths (the old names `migrations.yomi` and `schema/vN.yomi` are kept so that the compiler reports them).
+    pub(crate) fn source(&self) -> yomi_core::Source<'_> {
+        if self.is_migrations() {
+            yomi_core::Source::new(SourceKind::Migrations, self.relative_path(), &self.source)
+        } else if self.is_frozen_schema() {
+            yomi_core::Source::new(SourceKind::Schema, self.relative_path(), &self.source)
+        } else {
+            yomi_core::Source::new(self.kind, self.module.as_str(), &self.source)
+        }
+    }
+}
+
+/// Every collected file as an input of the compiler.
+pub(crate) fn sources(files: &[SourceFile]) -> Vec<yomi_core::Source<'_>> {
+    files.iter().map(SourceFile::source).collect()
+}
+
+/// Formats the file `f` among `files`.
+pub(crate) fn format_file(
+    files: &[SourceFile],
+    f: &SourceFile,
+) -> Result<String, yomi_core::FormatError> {
+    yomi_core::format_source(&sources(files), &f.source().name)
 }
 
 /// The path of a module's file, used to display diagnostics. If the module is not found, the path of the first file.
 pub(crate) fn path_of(files: &[SourceFile], module: &str) -> String {
     files
         .iter()
-        .find(|f| f.module == module)
+        .find(|f| f.diag_module() == module)
         .or_else(|| files.first())
         .map(|f| f.path.clone())
         .unwrap_or_default()
@@ -87,6 +106,8 @@ pub enum CollectError {
     Read { path: String, reason: String },
     /// The entry file is not under the search directory.
     EntryOutsideRoot { path: String, root: String },
+    /// The file name names a DSL that does not exist (`name.dsl.yomi`).
+    UnknownDsl { path: String, name: String },
 }
 
 /// The start label as `module.label`: a name with a `.` is used as it is, a plain label name refers to the module of the entry
@@ -94,9 +115,9 @@ pub enum CollectError {
 pub(crate) fn start_label(files: &[SourceFile], entry: usize, start: Option<String>) -> String {
     let entry_module = &files[entry].module;
     match start {
-        Some(s) if s.contains('.') => s,
-        Some(s) => format!("{entry_module}.{s}"),
-        None => format!("{entry_module}.start"),
+        Some(s) if s.contains("::") => s,
+        Some(s) => format!("{entry_module}::{s}"),
+        None => format!("{entry_module}::start"),
     }
 }
 
@@ -110,7 +131,7 @@ pub fn collect(
 ) -> Result<(Vec<SourceFile>, usize), Vec<CollectError>> {
     let read = |path: &Path| {
         fs::read_to_string(path).map_err(|e| CollectError::Read {
-            path: path.display().to_string(),
+            path: shown(path),
             reason: e.to_string(),
         })
     };
@@ -134,11 +155,18 @@ pub fn collect(
         let is_entry = entry_canonical.is_some() && fs::canonicalize(&path).ok() == entry_canonical;
         // The entry file is displayed with the path exactly as given
         let shown = if is_entry {
-            entry.display().to_string()
+            shown(entry)
         } else {
-            path.display().to_string()
+            shown_under(&root, &path)
         };
         let module = module_name(&path, &root);
+        let kind = match file_kind(&path) {
+            Ok(k) => k,
+            Err(name) => {
+                errors.push(CollectError::UnknownDsl { path: shown, name });
+                continue;
+            }
+        };
         let source = if is_entry {
             entry_source.clone()
         } else {
@@ -157,6 +185,7 @@ pub fn collect(
             module,
             path: shown,
             source,
+            kind,
         });
     }
     if !errors.is_empty() {
@@ -165,8 +194,8 @@ pub fn collect(
     match entry_index {
         Some(i) => Ok((files, i)),
         None => Err(vec![CollectError::EntryOutsideRoot {
-            path: entry.display().to_string(),
-            root: root.display().to_string(),
+            path: shown(entry),
+            root: shown(&root),
         }]),
     }
 }
@@ -177,14 +206,25 @@ pub fn collect_dir(root: &Path) -> Result<Vec<SourceFile>, Vec<CollectError>> {
     let mut files = Vec::new();
     let mut errors = Vec::new();
     for path in paths {
+        let kind = match file_kind(&path) {
+            Ok(k) => k,
+            Err(name) => {
+                errors.push(CollectError::UnknownDsl {
+                    path: shown_under(root, &path),
+                    name,
+                });
+                continue;
+            }
+        };
         match fs::read_to_string(&path) {
             Ok(source) => files.push(SourceFile {
                 module: module_name(&path, root),
-                path: path.display().to_string(),
+                path: shown_under(root, &path),
                 source,
+                kind,
             }),
             Err(e) => errors.push(CollectError::Read {
-                path: path.display().to_string(),
+                path: shown_under(root, &path),
                 reason: e.to_string(),
             }),
         }
@@ -196,8 +236,22 @@ pub fn collect_dir(root: &Path) -> Result<Vec<SourceFile>, Vec<CollectError>> {
     }
 }
 
+/// The file kind of a `.yomi` from its file name (`name.yomi` is the core language, `name.script.yomi` a script). `Err`
+/// with the DSL name if the name is not a DSL.
+pub(crate) fn file_kind(path: &Path) -> Result<SourceKind, String> {
+    let file = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let stem = file.strip_suffix(".yomi").unwrap_or(&file);
+    match stem.split_once('.') {
+        None => Ok(SourceKind::Core),
+        Some((_, dsl)) => SourceKind::from_dsl_name(dsl).ok_or_else(|| dsl.to_string()),
+    }
+}
+
 /// Makes a module name from the path of a `.yomi`. Joins with `::` each component of the path relative to `root`,
-/// without the extension (only the file name if it is not under `root`).
+/// without the part of the file name from its first `.` (only the file name if it is not under `root`).
 pub(crate) fn module_name(path: &Path, root: &Path) -> String {
     let rel = path.strip_prefix(root).unwrap_or(path);
     let mut parts: Vec<String> = rel
@@ -208,11 +262,42 @@ pub(crate) fn module_name(path: &Path, root: &Path) -> String {
         })
         .collect();
     if let Some(last) = parts.last_mut()
-        && let Some(stem) = Path::new(last.as_str()).file_stem()
+        && let Some((base, _)) = last.split_once('.')
     {
-        *last = stem.to_string_lossy().into_owned();
+        *last = base.to_string();
     }
     parts.join("::")
+}
+
+/// A path as shown in diagnostics, errors and reports: `/` is the separator on every OS (6.1).
+pub(crate) fn shown(path: &Path) -> String {
+    with_slashes(&path.display().to_string(), std::path::MAIN_SEPARATOR)
+}
+
+/// A file found under the directory `root`, as shown: `root` as given and the relative path joined with `/`, with
+/// nothing in front when `root` is `.` (6.1).
+pub(crate) fn shown_under(root: &Path, path: &Path) -> String {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return shown(path);
+    };
+    let rel = rel
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/");
+    if root.as_os_str().is_empty() || root == Path::new(".") {
+        rel
+    } else {
+        format!("{}/{rel}", shown(root).trim_end_matches('/'))
+    }
+}
+
+fn with_slashes(text: &str, separator: char) -> String {
+    if separator == '/' {
+        text.to_string()
+    } else {
+        text.replace(separator, "/")
+    }
 }
 
 /// The paths of the `.yomi` under a directory (in path order).
@@ -230,7 +315,7 @@ pub fn scripts_under(dir: &Path) -> Result<Vec<PathBuf>, CollectError> {
 /// `keep` (the normalized path of the entry file) is collected even if it is a hidden file or under a hidden directory.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>, keep: Option<&Path>) -> Result<(), CollectError> {
     let fail = |path: &Path, e: std::io::Error| CollectError::Read {
-        path: path.display().to_string(),
+        path: shown(path),
         reason: e.to_string(),
     };
     for e in fs::read_dir(dir).map_err(|e| fail(dir, e))? {

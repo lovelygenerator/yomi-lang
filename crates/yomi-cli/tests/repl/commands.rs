@@ -1,4 +1,4 @@
-//! Interactive commands (section 7.6 of `spec/host/07-repl.md`)
+//! Interactive commands (section 7.6 of `spec/host/07-repl/`)
 
 use super::*;
 
@@ -16,12 +16,12 @@ fn vars_prints_script_variables_separator_and_repl_variables_in_order() {
 fn defs_lists_repl_declarations_in_order() {
     let o = repl(
         GAME,
-        "import std::math\nstruct P {\n  a: int\n}\nenum E { A, B }\nfn f(n: int) -> int {\n  return n\n}\nidentity 村長 = \"たろう\"\n:defs\n",
+        "use std::math\nstruct P {\n  a: int\n}\nenum E { A, B }\nfn f(n: int) -> int {\n  return n\n}\nidentity 村長 = \"たろう\"\n:defs\n",
     );
     assert_eq!(o.code, 0);
     assert_eq!(
         o.stdout,
-        "import std::math\nstruct P\nenum E\nfn f(n: int) -> int\nidentity 村長\n"
+        "use std::math\nstruct P\nenum E\nfn f(n: int) -> int\nidentity 村長\n"
     );
     assert_eq!(o.stderr, "");
 }
@@ -56,10 +56,10 @@ fn help_lists_one_command_per_line() {
     let o = repl(GAME, ":help\n");
     assert_eq!(o.code, 0);
     let lines: Vec<&str> = o.stdout.lines().collect();
-    assert_eq!(lines.len(), 10);
+    assert_eq!(lines.len(), 11);
     for name in [
-        ":help", ":vars", ":defs", ":type", ":apply", ":reset", ":exit", ":quit", ":cancel",
-        ":abort",
+        ":help", ":vars", ":defs", ":type", ":apply", ":reset", ":dsl", ":exit", ":quit",
+        ":cancel", ":abort",
     ] {
         assert!(lines.iter().any(|l| l.starts_with(name)), "{name}");
     }

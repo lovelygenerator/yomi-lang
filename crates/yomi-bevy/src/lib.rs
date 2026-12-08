@@ -9,22 +9,29 @@
 //!     .add_plugins(DefaultPlugins)
 //!     .add_plugins(
 //!         YomiPlugin::new(|reg: &mut Registry| {
-//!             reg.stop::<(String,), ()>("ui.say")?;
-//!             reg.bind(Sugar::Plain, "ui.say")?;
+//!             reg.stop::<(String,), ()>("ui::say")?;
+//!             reg.bind(Sugar::Plain, "ui::say")?;
 //!             Ok(())
 //!         })
 //!         .script("scripts/main.yomi")
-//!         .immediate(["ui.say"]),
+//!         .immediate(["ui::say"]),
 //!     );
 //! ```
 //!
 //! Saves and loads go through [`YomiRunner::save`] and [`YomiRunner::load`]. The persistent data (`persistent var`, passed
 //! stop points) is written with [`YomiRunner::save_persistent`] and given back to a new runner after the app starts again
 //! with [`YomiRunner::persistent`]. The limits of a run are set with [`YomiPlugin::config`] or [`YomiRunner::config`].
+//!
+//! A runner made with `start("")` is idle: the game starts labels with arguments with [`YomiRunner::start_label`] (their
+//! end gives [`YomiReturned`]) and calls `fn`s for their values with [`YomiRunner::call_fn`]. With
+//! [`YomiRunner::every_frame`], the plugin starts a label in every frame with the arguments in [`YomiArgs`].
+//!
+//! The [`sketch`] module draws sketches (the `gfx` and `frame` packages of `yomi-sketch`) with [`sketch::SketchPlugin`].
 
 mod asset;
 mod messages;
 mod runner;
+pub mod sketch;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -33,16 +40,19 @@ use bevy_app::{App, Plugin, Startup, Update};
 use bevy_asset::{AssetApp, AssetEvent, AssetServer, Assets, Handle};
 use bevy_ecs::prelude::*;
 use bevy_time::{Time, Virtual};
-use yomi_core::{LoadPolicy, Registry, RegistryError, Ty, VmConfig, compile_modules};
+use yomi_core::{
+    CompileOptions, Diagnostic, LoadPolicy, Registry, RegistryError, Source, SourceKind, Ty,
+    VmConfig, compile, module_from_path,
+};
 
 pub use asset::{YomiScript, YomiScriptLoader, YomiTexts, YomiTextsLoader};
 pub use messages::{
     YomiAddProgram, YomiAudioCue, YomiCommand, YomiDiagnostics, YomiEnded, YomiEvent, YomiFailed,
-    YomiImageCue, YomiLoaded, YomiProgramAdded, YomiReloaded, YomiResume, YomiScreenCue,
-    YomiSetTexts, YomiTextsApplied,
+    YomiImageCue, YomiLoaded, YomiProgramAdded, YomiReloaded, YomiResume, YomiReturned,
+    YomiScreenCue, YomiSetTexts, YomiTextsApplied,
 };
-pub use runner::YomiRunner;
 use runner::{Inbox, Out, Shared, Slot};
+pub use runner::{SaveError, YomiArgs, YomiRunner};
 
 /// The system set that runs the scripts. Order the game's systems after it to receive the messages in the same frame.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -196,8 +206,8 @@ impl Plugin for YomiPlugin {
             }
             immediate.insert(id);
         }
-        let flow_wait = registry.command_id("flow.wait");
-        let event_wait = registry.command_id("event.wait");
+        let flow_wait = registry.command_id("flow::wait");
+        let event_wait = registry.command_id("event::wait");
         app.insert_resource(YomiShared(Shared {
             registry: Arc::new(registry),
             programs: self
@@ -235,6 +245,7 @@ impl Plugin for YomiPlugin {
         .add_message::<YomiResume>()
         .add_message::<YomiEvent>()
         .add_message::<YomiEnded>()
+        .add_message::<YomiReturned>()
         .add_message::<YomiFailed>()
         .add_message::<YomiDiagnostics>()
         .add_message::<YomiAddProgram>()
@@ -260,12 +271,34 @@ impl Plugin for YomiPlugin {
     }
 }
 
-/// The module name of a script path: the file name without the extension.
+/// The module name of a script path: the file name up to its first `.` (`intro.script.yomi` is `intro`).
 fn module_name(path: &str) -> String {
     let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    file.rsplit_once('.')
+    file.split_once('.')
         .map_or(file, |(stem, _)| stem)
         .to_string()
+}
+
+/// The kinds of the modules of a program, from the file names of its paths (`name.yomi` is the core language,
+/// `name.script.yomi` a script). A file name with an unknown DSL gives a diagnostic.
+fn module_kinds(paths: &[String]) -> Result<HashMap<String, SourceKind>, Vec<Diagnostic>> {
+    let mut kinds = HashMap::new();
+    let mut errors = Vec::new();
+    for p in paths {
+        let file = p.rsplit(['/', '\\']).next().unwrap_or(p);
+        match module_from_path(file) {
+            Some(Ok((_, kind))) => {
+                kinds.insert(module_name(p), kind);
+            }
+            Some(Err(d)) => errors.push(d),
+            None => {}
+        }
+    }
+    if errors.is_empty() {
+        Ok(kinds)
+    } else {
+        Err(errors)
+    }
 }
 
 fn load_scripts(mut project: ResMut<YomiProject>, server: Res<AssetServer>) {
@@ -356,12 +389,18 @@ fn compile_project(
             continue;
         }
         program.dirty = false;
-        let modules: Vec<(&str, &str)> = program
-            .modules
-            .iter()
-            .map(|(n, s)| (n.as_str(), s.as_str()))
-            .collect();
-        let result = match compile_modules(&modules, &shared.0.registry) {
+        let compiled = module_kinds(&program.paths).and_then(|kinds| {
+            let sources: Vec<Source<'_>> = program
+                .modules
+                .iter()
+                .map(|(n, s)| {
+                    let kind = kinds.get(n).copied().unwrap_or_default();
+                    Source::new(kind, n.as_str(), s.as_str())
+                })
+                .collect();
+            compile(&sources, &shared.0.registry, &CompileOptions::default()).map(|(p, _)| p)
+        });
+        let result = match compiled {
             Ok(compiled) => {
                 if let Some(slot) = shared.0.programs.get_mut(&program.name) {
                     slot.program = Some(Arc::new(compiled));
@@ -422,11 +461,12 @@ fn update_texts(
 fn run_runners(
     shared: Res<YomiShared>,
     time: Res<Time<Virtual>>,
-    mut runners: Query<(Entity, &mut YomiRunner)>,
+    mut runners: Query<(Entity, &mut YomiRunner, Option<&YomiArgs>)>,
     mut resumes: MessageReader<YomiResume>,
     mut events: MessageReader<YomiEvent>,
     mut commands: MessageWriter<YomiCommand>,
     mut ended: MessageWriter<YomiEnded>,
+    mut returned: MessageWriter<YomiReturned>,
     mut failed: MessageWriter<YomiFailed>,
     mut reloaded: MessageWriter<YomiReloaded>,
     mut loaded: MessageWriter<YomiLoaded>,
@@ -439,8 +479,9 @@ fn run_runners(
     let events: Vec<YomiEvent> = events.read().cloned().collect();
     let dt = time.delta_secs_f64();
     let mut out = Vec::new();
-    for (entity, mut runner) in &mut runners {
+    for (entity, mut runner, args) in &mut runners {
         let inbox = Inbox {
+            args: args.map(|a| a.0.clone()),
             resumes: resumes
                 .iter()
                 .filter(|r| r.runner == entity)
@@ -461,6 +502,9 @@ fn run_runners(
             }
             Out::Ended(m) => {
                 ended.write(m);
+            }
+            Out::Returned(m) => {
+                returned.write(m);
             }
             Out::Failed(m) => {
                 failed.write(m);

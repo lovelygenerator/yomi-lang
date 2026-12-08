@@ -4,7 +4,7 @@
       "aliases": [],
       "doc": "チャンネルで音を鳴らし続ける（鳴っていれば入れ替える。fade 秒でフェードする）",
       "kind": "effect",
-      "name": "audio.play",
+      "name": "audio::play",
       "package": "audio",
       "params": [
         {
@@ -32,7 +32,7 @@
       "aliases": [],
       "doc": "チャンネルで鳴らしている音の名前（鳴っていなければ None）",
       "kind": "query",
-      "name": "audio.playing",
+      "name": "audio::playing",
       "package": "audio",
       "params": [
         {
@@ -46,7 +46,7 @@
       "aliases": [],
       "doc": "効果音を 1 回鳴らす",
       "kind": "effect",
-      "name": "audio.se",
+      "name": "audio::se",
       "package": "audio",
       "params": [
         {
@@ -60,7 +60,7 @@
       "aliases": [],
       "doc": "鳴っている効果音を、すべて止める（合図だけ）",
       "kind": "effect",
-      "name": "audio.se_stop",
+      "name": "audio::se_stop",
       "package": "audio",
       "params": [],
       "returns": null
@@ -69,7 +69,7 @@
       "aliases": [],
       "doc": "チャンネルの音を止める（鳴っていなければ何もしない）",
       "kind": "effect",
-      "name": "audio.stop",
+      "name": "audio::stop",
       "package": "audio",
       "params": [
         {
@@ -88,7 +88,7 @@
       "aliases": [],
       "doc": "ボイスを 1 回鳴らす",
       "kind": "effect",
-      "name": "audio.voice",
+      "name": "audio::voice",
       "package": "audio",
       "params": [
         {
@@ -102,7 +102,7 @@
       "aliases": [],
       "doc": "鳴っているボイスを止める（合図だけ）",
       "kind": "effect",
-      "name": "audio.voice_stop",
+      "name": "audio::voice_stop",
       "package": "audio",
       "params": [],
       "returns": null
@@ -111,7 +111,7 @@
       "aliases": [],
       "doc": "チャンネルの音量（0.0〜1.0）を fade 秒かけて変える（鳴っていなければ実行時エラー）",
       "kind": "effect",
-      "name": "audio.volume",
+      "name": "audio::volume",
       "package": "audio",
       "params": [
         {
@@ -134,7 +134,7 @@
       "aliases": [],
       "doc": "名前のどれかのイベントが届くまで待つ（timeout 秒で期限切れ）",
       "kind": "stop",
-      "name": "event.wait",
+      "name": "event::wait",
       "package": "event",
       "params": [
         {
@@ -147,13 +147,13 @@
           "type": "Option<float>"
         }
       ],
-      "returns": "event.Outcome"
+      "returns": "event::Outcome"
     },
     {
       "aliases": [],
       "doc": "seconds 秒、止まる（負の秒数は実行時エラー）",
       "kind": "stop",
-      "name": "flow.wait",
+      "name": "flow::wait",
       "package": "flow",
       "params": [
         {
@@ -167,7 +167,7 @@
       "aliases": [],
       "doc": "何かの入力があるまで止まる",
       "kind": "stop",
-      "name": "flow.wait_input",
+      "name": "flow::wait_input",
       "package": "flow",
       "params": [],
       "returns": null
@@ -176,21 +176,21 @@
       "aliases": [],
       "doc": "shapes を描き、次のフレームまで止まる。戻り値は経過時間（秒）とそのフレームの入力",
       "kind": "stop",
-      "name": "frame.next",
+      "name": "frame::next",
       "package": "frame",
       "params": [
         {
           "name": "shapes",
-          "type": "list<gfx.Shape>"
+          "type": "list<gfx::Shape>"
         }
       ],
-      "returns": "frame.Tick"
+      "returns": "frame::Tick"
     },
     {
       "aliases": [],
       "doc": "描く範囲の大きさ（論理ピクセル。1 以上）をホストに伝える",
       "kind": "stop",
-      "name": "frame.size",
+      "name": "frame::size",
       "package": "frame",
       "params": [
         {
@@ -206,14 +206,236 @@
     },
     {
       "aliases": [],
+      "doc": "atan2(a.y, a.x)",
+      "kind": "query",
+      "name": "geom::angle",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Vec2"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "中心",
+      "kind": "query",
+      "name": "geom::center",
+      "package": "geom",
+      "params": [
+        {
+          "name": "r",
+          "type": "geom::Rect"
+        }
+      ],
+      "returns": "geom::Vec2"
+    },
+    {
+      "aliases": [],
+      "doc": "r が点 p を含むか",
+      "kind": "query",
+      "name": "geom::contains",
+      "package": "geom",
+      "params": [
+        {
+          "name": "r",
+          "type": "geom::Rect"
+        },
+        {
+          "name": "p",
+          "type": "geom::Vec2"
+        }
+      ],
+      "returns": "bool"
+    },
+    {
+      "aliases": [],
+      "doc": "外積の z 成分",
+      "kind": "query",
+      "name": "geom::cross",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Vec2"
+        },
+        {
+          "name": "b",
+          "type": "geom::Vec2"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "2 点の距離",
+      "kind": "query",
+      "name": "geom::dist",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Vec2"
+        },
+        {
+          "name": "b",
+          "type": "geom::Vec2"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "内積",
+      "kind": "query",
+      "name": "geom::dot",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Vec2"
+        },
+        {
+          "name": "b",
+          "type": "geom::Vec2"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "重なる部分（重ならなければ None）",
+      "kind": "query",
+      "name": "geom::intersection",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Rect"
+        },
+        {
+          "name": "b",
+          "type": "geom::Rect"
+        }
+      ],
+      "returns": "Option<geom::Rect>"
+    },
+    {
+      "aliases": [],
+      "doc": "重なるか",
+      "kind": "query",
+      "name": "geom::intersects",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Rect"
+        },
+        {
+          "name": "b",
+          "type": "geom::Rect"
+        }
+      ],
+      "returns": "bool"
+    },
+    {
+      "aliases": [],
+      "doc": "長さ",
+      "kind": "query",
+      "name": "geom::len",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Vec2"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "a + (b - a) * t",
+      "kind": "query",
+      "name": "geom::lerp",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Vec2"
+        },
+        {
+          "name": "b",
+          "type": "geom::Vec2"
+        },
+        {
+          "name": "t",
+          "type": "float"
+        }
+      ],
+      "returns": "geom::Vec2"
+    },
+    {
+      "aliases": [],
+      "doc": "長さ 1 にしたもの（長さが 0 なら (0, 0)）",
+      "kind": "query",
+      "name": "geom::normalize",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Vec2"
+        }
+      ],
+      "returns": "geom::Vec2"
+    },
+    {
+      "aliases": [],
+      "doc": "angle（ラジアン）だけ回したもの",
+      "kind": "query",
+      "name": "geom::rotate",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Vec2"
+        },
+        {
+          "name": "angle",
+          "type": "float"
+        }
+      ],
+      "returns": "geom::Vec2"
+    },
+    {
+      "aliases": [],
+      "doc": "両方を囲む最小の矩形",
+      "kind": "query",
+      "name": "geom::union",
+      "package": "geom",
+      "params": [
+        {
+          "name": "a",
+          "type": "geom::Rect"
+        },
+        {
+          "name": "b",
+          "type": "geom::Rect"
+        }
+      ],
+      "returns": "geom::Rect"
+    },
+    {
+      "aliases": [],
       "doc": "円弧（中心・半径・始めと終わりの角度（ラジアン、右から画面で時計回り））",
       "kind": "query",
-      "name": "gfx.arc",
+      "name": "gfx::arc",
       "package": "gfx",
       "params": [
         {
           "name": "center",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         },
         {
           "name": "r",
@@ -228,22 +450,39 @@
           "type": "float"
         },
         {
+          "default": {
+            "cap": {
+              "args": [],
+              "variant": "Butt"
+            },
+            "color": {
+              "a": 0.0,
+              "b": 0.0,
+              "g": 0.0,
+              "r": 0.0
+            },
+            "join": {
+              "args": [],
+              "variant": "Round"
+            },
+            "width": 0.0
+          },
           "name": "pen",
-          "type": "gfx.Stroke"
+          "type": "gfx::Stroke"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "パスの区切り：円弧（中心・半径・始めと終わりの角度。いまの点から弧の始めまでは直線）",
       "kind": "query",
-      "name": "gfx.arc_to",
+      "name": "gfx::arc_to",
       "package": "gfx",
       "params": [
         {
           "name": "center",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         },
         {
           "name": "r",
@@ -258,43 +497,60 @@
           "type": "float"
         }
       ],
-      "returns": "gfx.Seg"
+      "returns": "gfx::Seg"
     },
     {
       "aliases": [],
       "doc": "3 次のベジェ曲線（始点・制御点 2 つ・終点）",
       "kind": "query",
-      "name": "gfx.bezier",
+      "name": "gfx::bezier",
       "package": "gfx",
       "params": [
         {
           "name": "p0",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         },
         {
           "name": "c1",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         },
         {
           "name": "c2",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         },
         {
           "name": "p1",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         },
         {
+          "default": {
+            "cap": {
+              "args": [],
+              "variant": "Butt"
+            },
+            "color": {
+              "a": 0.0,
+              "b": 0.0,
+              "g": 0.0,
+              "r": 0.0
+            },
+            "join": {
+              "args": [],
+              "variant": "Round"
+            },
+            "width": 0.0
+          },
           "name": "pen",
-          "type": "gfx.Stroke"
+          "type": "gfx::Stroke"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "円（中心の x, y と半径）",
       "kind": "query",
-      "name": "gfx.circle",
+      "name": "gfx::circle",
       "package": "gfx",
       "params": [
         {
@@ -310,62 +566,66 @@
           "type": "float"
         },
         {
+          "default": {
+            "fill": null,
+            "stroke": null
+          },
           "name": "paint",
-          "type": "gfx.Paint"
+          "type": "gfx::Paint"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "描く範囲の全体を、その色で塗る",
       "kind": "query",
-      "name": "gfx.clear",
+      "name": "gfx::clear",
       "package": "gfx",
       "params": [
         {
           "name": "color",
-          "type": "gfx.Color"
+          "type": "gfx::Color"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "パスの区切り：輪郭を始めの点へ閉じる",
       "kind": "query",
-      "name": "gfx.close",
+      "name": "gfx::close",
       "package": "gfx",
       "params": [],
-      "returns": "gfx.Seg"
+      "returns": "gfx::Seg"
     },
     {
       "aliases": [],
       "doc": "パスの区切り：3 次のベジェ曲線（制御点 2 つ・終点）",
       "kind": "query",
-      "name": "gfx.cubic_to",
+      "name": "gfx::cubic_to",
       "package": "gfx",
       "params": [
         {
           "name": "c1",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         },
         {
           "name": "c2",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         },
         {
           "name": "p",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         }
       ],
-      "returns": "gfx.Seg"
+      "returns": "gfx::Seg"
     },
     {
       "aliases": [],
       "doc": "楕円（中心と、横・縦の半径）",
       "kind": "query",
-      "name": "gfx.ellipse",
+      "name": "gfx::ellipse",
       "package": "gfx",
       "params": [
         {
@@ -385,49 +645,53 @@
           "type": "float"
         },
         {
+          "default": {
+            "fill": null,
+            "stroke": null
+          },
           "name": "paint",
-          "type": "gfx.Paint"
+          "type": "gfx::Paint"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "塗るだけの Paint（輪郭なし）",
       "kind": "query",
-      "name": "gfx.fill",
+      "name": "gfx::fill",
       "package": "gfx",
       "params": [
         {
           "name": "color",
-          "type": "gfx.Color"
+          "type": "gfx::Color"
         }
       ],
-      "returns": "gfx.Paint"
+      "returns": "gfx::Paint"
     },
     {
       "aliases": [],
       "doc": "塗りと輪郭の Paint",
       "kind": "query",
-      "name": "gfx.fill_stroke",
+      "name": "gfx::fill_stroke",
       "package": "gfx",
       "params": [
         {
           "name": "fill",
-          "type": "gfx.Color"
+          "type": "gfx::Color"
         },
         {
           "name": "pen",
-          "type": "gfx.Stroke"
+          "type": "gfx::Stroke"
         }
       ],
-      "returns": "gfx.Paint"
+      "returns": "gfx::Paint"
     },
     {
       "aliases": [],
       "doc": "灰色（rgb(v, v, v)）",
       "kind": "query",
-      "name": "gfx.gray",
+      "name": "gfx::gray",
       "package": "gfx",
       "params": [
         {
@@ -435,31 +699,32 @@
           "type": "float"
         }
       ],
-      "returns": "gfx.Color"
+      "returns": "gfx::Color"
     },
     {
       "aliases": [],
       "doc": "図形をまとめ、変換をかける",
       "kind": "query",
-      "name": "gfx.group",
+      "name": "gfx::group",
       "package": "gfx",
       "params": [
         {
-          "name": "shapes",
-          "type": "list<gfx.Shape>"
+          "name": "t",
+          "type": "gfx::Transform"
         },
         {
-          "name": "t",
-          "type": "gfx.Transform"
+          "default": [],
+          "name": "shapes",
+          "type": "list<gfx::Shape>"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "#RRGGBB または #RRGGBBAA から、色",
       "kind": "query",
-      "name": "gfx.hex",
+      "name": "gfx::hex",
       "package": "gfx",
       "params": [
         {
@@ -467,13 +732,13 @@
           "type": "str"
         }
       ],
-      "returns": "gfx.Color"
+      "returns": "gfx::Color"
     },
     {
       "aliases": [],
       "doc": "色相（度）・彩度・明度から、色（不透明度 1.0）",
       "kind": "query",
-      "name": "gfx.hsv",
+      "name": "gfx::hsv",
       "package": "gfx",
       "params": [
         {
@@ -489,13 +754,13 @@
           "type": "float"
         }
       ],
-      "returns": "gfx.Color"
+      "returns": "gfx::Color"
     },
     {
       "aliases": [],
       "doc": "画像（左上を (x, y) に置く。元の大きさ）",
       "kind": "query",
-      "name": "gfx.image",
+      "name": "gfx::image",
       "package": "gfx",
       "params": [
         {
@@ -511,13 +776,13 @@
           "type": "float"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "画像（左上を (x, y) に置き、幅と高さを指定する）",
       "kind": "query",
-      "name": "gfx.image_sized",
+      "name": "gfx::image_sized",
       "package": "gfx",
       "params": [
         {
@@ -541,35 +806,35 @@
           "type": "float"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "2 つの色の、成分ごとの線形補間（t は 0.0〜1.0）",
       "kind": "query",
-      "name": "gfx.lerp_color",
+      "name": "gfx::lerp_color",
       "package": "gfx",
       "params": [
         {
           "name": "from",
-          "type": "gfx.Color"
+          "type": "gfx::Color"
         },
         {
           "name": "to",
-          "type": "gfx.Color"
+          "type": "gfx::Color"
         },
         {
           "name": "t",
           "type": "float"
         }
       ],
-      "returns": "gfx.Color"
+      "returns": "gfx::Color"
     },
     {
       "aliases": [],
       "doc": "線（始点・終点）",
       "kind": "query",
-      "name": "gfx.line",
+      "name": "gfx::line",
       "package": "gfx",
       "params": [
         {
@@ -589,139 +854,205 @@
           "type": "float"
         },
         {
+          "default": {
+            "cap": {
+              "args": [],
+              "variant": "Butt"
+            },
+            "color": {
+              "a": 0.0,
+              "b": 0.0,
+              "g": 0.0,
+              "r": 0.0
+            },
+            "join": {
+              "args": [],
+              "variant": "Round"
+            },
+            "width": 0.0
+          },
           "name": "pen",
-          "type": "gfx.Stroke"
+          "type": "gfx::Stroke"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "パスの区切り：直線",
       "kind": "query",
-      "name": "gfx.line_to",
+      "name": "gfx::line_to",
       "package": "gfx",
       "params": [
         {
           "name": "p",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         }
       ],
-      "returns": "gfx.Seg"
+      "returns": "gfx::Seg"
     },
     {
       "aliases": [],
       "doc": "パスの区切り：新しい輪郭を始める",
       "kind": "query",
-      "name": "gfx.move_to",
+      "name": "gfx::move_to",
       "package": "gfx",
       "params": [
         {
           "name": "p",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         }
       ],
-      "returns": "gfx.Seg"
+      "returns": "gfx::Seg"
     },
     {
       "aliases": [],
-      "doc": "パス（塗りの規則は非ゼロ）",
+      "doc": "パス（区切りの列。塗りの規則の既定は非ゼロ）",
       "kind": "query",
-      "name": "gfx.path",
+      "name": "gfx::path",
       "package": "gfx",
       "params": [
         {
-          "name": "segs",
-          "type": "list<gfx.Seg>"
-        },
-        {
+          "default": {
+            "fill": null,
+            "stroke": null
+          },
           "name": "paint",
-          "type": "gfx.Paint"
-        }
-      ],
-      "returns": "gfx.Shape"
-    },
-    {
-      "aliases": [],
-      "doc": "塗りの規則を選んだパス",
-      "kind": "query",
-      "name": "gfx.path_with",
-      "package": "gfx",
-      "params": [
-        {
-          "name": "segs",
-          "type": "list<gfx.Seg>"
+          "type": "gfx::Paint"
         },
         {
-          "name": "paint",
-          "type": "gfx.Paint"
-        },
-        {
+          "default": {
+            "args": [],
+            "variant": "NonZero"
+          },
           "name": "rule",
-          "type": "gfx.FillRule"
+          "type": "gfx::FillRule"
+        },
+        {
+          "default": [],
+          "name": "segs",
+          "type": "list<gfx::Seg>"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "線の描き方（端は切りっぱなし、角は丸）",
       "kind": "query",
-      "name": "gfx.pen",
+      "name": "gfx::pen",
       "package": "gfx",
       "params": [
         {
           "name": "color",
-          "type": "gfx.Color"
+          "type": "gfx::Color"
         },
         {
           "name": "width",
           "type": "float"
         }
       ],
-      "returns": "gfx.Stroke"
+      "returns": "gfx::Stroke"
+    },
+    {
+      "aliases": [],
+      "doc": "図形をまとめて、拡大・縮小（縦横とも scale）・回転・移動をかける",
+      "kind": "query",
+      "name": "gfx::place",
+      "package": "gfx",
+      "params": [
+        {
+          "default": 0.0,
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "default": 0.0,
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "default": 0.0,
+          "name": "angle",
+          "type": "float"
+        },
+        {
+          "default": 1.0,
+          "name": "scale",
+          "type": "float"
+        },
+        {
+          "default": [],
+          "name": "shapes",
+          "type": "list<gfx::Shape>"
+        }
+      ],
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "多角形（3 点以上。閉じた形）",
       "kind": "query",
-      "name": "gfx.polygon",
+      "name": "gfx::polygon",
       "package": "gfx",
       "params": [
         {
-          "name": "points",
-          "type": "list<gfx.Point>"
+          "default": {
+            "fill": null,
+            "stroke": null
+          },
+          "name": "paint",
+          "type": "gfx::Paint"
         },
         {
-          "name": "paint",
-          "type": "gfx.Paint"
+          "default": [],
+          "name": "points",
+          "type": "list<gfx::Point>"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "折れ線（2 点以上）",
       "kind": "query",
-      "name": "gfx.polyline",
+      "name": "gfx::polyline",
       "package": "gfx",
       "params": [
         {
-          "name": "points",
-          "type": "list<gfx.Point>"
+          "default": {
+            "cap": {
+              "args": [],
+              "variant": "Butt"
+            },
+            "color": {
+              "a": 0.0,
+              "b": 0.0,
+              "g": 0.0,
+              "r": 0.0
+            },
+            "join": {
+              "args": [],
+              "variant": "Round"
+            },
+            "width": 0.0
+          },
+          "name": "pen",
+          "type": "gfx::Stroke"
         },
         {
-          "name": "pen",
-          "type": "gfx.Stroke"
+          "default": [],
+          "name": "points",
+          "type": "list<gfx::Point>"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "点",
       "kind": "query",
-      "name": "gfx.pt",
+      "name": "gfx::pt",
       "package": "gfx",
       "params": [
         {
@@ -733,31 +1064,31 @@
           "type": "float"
         }
       ],
-      "returns": "gfx.Point"
+      "returns": "gfx::Point"
     },
     {
       "aliases": [],
       "doc": "パスの区切り：2 次のベジェ曲線（制御点・終点）",
       "kind": "query",
-      "name": "gfx.quad_to",
+      "name": "gfx::quad_to",
       "package": "gfx",
       "params": [
         {
           "name": "c",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         },
         {
           "name": "p",
-          "type": "gfx.Point"
+          "type": "gfx::Point"
         }
       ],
-      "returns": "gfx.Seg"
+      "returns": "gfx::Seg"
     },
     {
       "aliases": [],
       "doc": "長方形（左上の x, y と幅・高さ）",
       "kind": "query",
-      "name": "gfx.rect",
+      "name": "gfx::rect",
       "package": "gfx",
       "params": [
         {
@@ -777,17 +1108,21 @@
           "type": "float"
         },
         {
+          "default": {
+            "fill": null,
+            "stroke": null
+          },
           "name": "paint",
-          "type": "gfx.Paint"
+          "type": "gfx::Paint"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "色（不透明度 1.0。各成分は 0.0〜1.0）",
       "kind": "query",
-      "name": "gfx.rgb",
+      "name": "gfx::rgb",
       "package": "gfx",
       "params": [
         {
@@ -803,13 +1138,13 @@
           "type": "float"
         }
       ],
-      "returns": "gfx.Color"
+      "returns": "gfx::Color"
     },
     {
       "aliases": [],
       "doc": "0〜255 の整数から、色（不透明度 1.0）",
       "kind": "query",
-      "name": "gfx.rgb255",
+      "name": "gfx::rgb255",
       "package": "gfx",
       "params": [
         {
@@ -825,13 +1160,13 @@
           "type": "int"
         }
       ],
-      "returns": "gfx.Color"
+      "returns": "gfx::Color"
     },
     {
       "aliases": [],
       "doc": "色（各成分は 0.0〜1.0）",
       "kind": "query",
-      "name": "gfx.rgba",
+      "name": "gfx::rgba",
       "package": "gfx",
       "params": [
         {
@@ -851,13 +1186,13 @@
           "type": "float"
         }
       ],
-      "returns": "gfx.Color"
+      "returns": "gfx::Color"
     },
     {
       "aliases": [],
       "doc": "0〜255 の整数から、色",
       "kind": "query",
-      "name": "gfx.rgba255",
+      "name": "gfx::rgba255",
       "package": "gfx",
       "params": [
         {
@@ -877,37 +1212,34 @@
           "type": "int"
         }
       ],
-      "returns": "gfx.Color"
+      "returns": "gfx::Color"
     },
     {
       "aliases": [],
       "doc": "図形をまとめて原点のまわりに回す（ラジアン、画面で時計回り）",
       "kind": "query",
-      "name": "gfx.rotate",
+      "name": "gfx::rotate",
       "package": "gfx",
       "params": [
         {
-          "name": "shapes",
-          "type": "list<gfx.Shape>"
-        },
-        {
           "name": "angle",
           "type": "float"
+        },
+        {
+          "default": [],
+          "name": "shapes",
+          "type": "list<gfx::Shape>"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "図形をまとめて原点を中心に拡大・縮小する",
       "kind": "query",
-      "name": "gfx.scale",
+      "name": "gfx::scale",
       "package": "gfx",
       "params": [
-        {
-          "name": "shapes",
-          "type": "list<gfx.Shape>"
-        },
         {
           "name": "sx",
           "type": "float"
@@ -915,29 +1247,103 @@
         {
           "name": "sy",
           "type": "float"
+        },
+        {
+          "default": [],
+          "name": "shapes",
+          "type": "list<gfx::Shape>"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "図形の列をそのまま返す（描く関数を gfx::scene() { … } と書くため）",
+      "kind": "query",
+      "name": "gfx::scene",
+      "package": "gfx",
+      "params": [
+        {
+          "default": [],
+          "name": "shapes",
+          "type": "list<gfx::Shape>"
+        }
+      ],
+      "returns": "list<gfx::Shape>"
     },
     {
       "aliases": [],
       "doc": "輪郭だけの Paint（塗らない）",
       "kind": "query",
-      "name": "gfx.stroke",
+      "name": "gfx::stroke",
       "package": "gfx",
       "params": [
         {
           "name": "pen",
-          "type": "gfx.Stroke"
+          "type": "gfx::Stroke"
         }
       ],
-      "returns": "gfx.Paint"
+      "returns": "gfx::Paint"
     },
     {
       "aliases": [],
-      "doc": "文字（左上を (x, y) に合わせる。size は文字の大きさ）",
+      "doc": "図形をまとめ、塗り・線・文字の色を指定していない図形（中のまとまりの中も）に、paint・pen・color を使う",
       "kind": "query",
-      "name": "gfx.text",
+      "name": "gfx::style",
+      "package": "gfx",
+      "params": [
+        {
+          "default": {
+            "fill": null,
+            "stroke": null
+          },
+          "name": "paint",
+          "type": "gfx::Paint"
+        },
+        {
+          "default": {
+            "cap": {
+              "args": [],
+              "variant": "Butt"
+            },
+            "color": {
+              "a": 0.0,
+              "b": 0.0,
+              "g": 0.0,
+              "r": 0.0
+            },
+            "join": {
+              "args": [],
+              "variant": "Round"
+            },
+            "width": 0.0
+          },
+          "name": "pen",
+          "type": "gfx::Stroke"
+        },
+        {
+          "default": {
+            "a": 0.0,
+            "b": 0.0,
+            "g": 0.0,
+            "r": 0.0
+          },
+          "name": "color",
+          "type": "gfx::Color"
+        },
+        {
+          "default": [],
+          "name": "shapes",
+          "type": "list<gfx::Shape>"
+        }
+      ],
+      "returns": "gfx::Shape"
+    },
+    {
+      "aliases": [],
+      "doc": "文字（anchor の位置を (x, y) に合わせる。size は文字の大きさ）",
+      "kind": "query",
+      "name": "gfx::text",
       "package": "gfx",
       "params": [
         {
@@ -957,56 +1363,36 @@
           "type": "float"
         },
         {
+          "default": {
+            "a": 0.0,
+            "b": 0.0,
+            "g": 0.0,
+            "r": 0.0
+          },
           "name": "color",
-          "type": "gfx.Color"
-        }
-      ],
-      "returns": "gfx.Shape"
-    },
-    {
-      "aliases": [],
-      "doc": "文字（anchor の位置を (x, y) に合わせる）",
-      "kind": "query",
-      "name": "gfx.text_at",
-      "package": "gfx",
-      "params": [
-        {
-          "name": "s",
-          "type": "str"
+          "type": "gfx::Color"
         },
         {
-          "name": "x",
-          "type": "float"
-        },
-        {
-          "name": "y",
-          "type": "float"
-        },
-        {
-          "name": "size",
-          "type": "float"
-        },
-        {
-          "name": "color",
-          "type": "gfx.Color"
-        },
-        {
+          "default": {
+            "args": [],
+            "variant": "TopLeft"
+          },
           "name": "anchor",
-          "type": "gfx.Anchor"
+          "type": "gfx::Anchor"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "色を、#rrggbbaa（小文字）にする",
       "kind": "query",
-      "name": "gfx.to_hex",
+      "name": "gfx::to_hex",
       "package": "gfx",
       "params": [
         {
           "name": "color",
-          "type": "gfx.Color"
+          "type": "gfx::Color"
         }
       ],
       "returns": "str"
@@ -1015,12 +1401,12 @@
       "aliases": [],
       "doc": "色を、0〜255 の整数 4 つ（赤・緑・青・不透明度）にする",
       "kind": "query",
-      "name": "gfx.to_rgba255",
+      "name": "gfx::to_rgba255",
       "package": "gfx",
       "params": [
         {
           "name": "color",
-          "type": "gfx.Color"
+          "type": "gfx::Color"
         }
       ],
       "returns": "list<int>"
@@ -1029,7 +1415,7 @@
       "aliases": [],
       "doc": "変換（拡大・縮小、回転（ラジアン、画面で時計回り）、移動の順）",
       "kind": "query",
-      "name": "gfx.transform",
+      "name": "gfx::transform",
       "package": "gfx",
       "params": [
         {
@@ -1053,19 +1439,15 @@
           "type": "float"
         }
       ],
-      "returns": "gfx.Transform"
+      "returns": "gfx::Transform"
     },
     {
       "aliases": [],
       "doc": "図形をまとめて動かす",
       "kind": "query",
-      "name": "gfx.translate",
+      "name": "gfx::translate",
       "package": "gfx",
       "params": [
-        {
-          "name": "shapes",
-          "type": "list<gfx.Shape>"
-        },
         {
           "name": "x",
           "type": "float"
@@ -1073,87 +1455,269 @@
         {
           "name": "y",
           "type": "float"
+        },
+        {
+          "default": [],
+          "name": "shapes",
+          "type": "list<gfx::Shape>"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "不透明度だけを替えた色",
       "kind": "query",
-      "name": "gfx.with_alpha",
+      "name": "gfx::with_alpha",
       "package": "gfx",
       "params": [
         {
           "name": "color",
-          "type": "gfx.Color"
+          "type": "gfx::Color"
         },
         {
           "name": "a",
           "type": "float"
         }
       ],
-      "returns": "gfx.Color"
+      "returns": "gfx::Color"
     },
     {
       "aliases": [],
       "doc": "線の端の形を替える",
       "kind": "query",
-      "name": "gfx.with_cap",
+      "name": "gfx::with_cap",
       "package": "gfx",
       "params": [
         {
           "name": "pen",
-          "type": "gfx.Stroke"
+          "type": "gfx::Stroke"
         },
         {
           "name": "cap",
-          "type": "gfx.Cap"
+          "type": "gfx::Cap"
         }
       ],
-      "returns": "gfx.Stroke"
+      "returns": "gfx::Stroke"
     },
     {
       "aliases": [],
       "doc": "画像の不透明度を替える（画像でなければ実行時エラー）",
       "kind": "query",
-      "name": "gfx.with_image_alpha",
+      "name": "gfx::with_image_alpha",
       "package": "gfx",
       "params": [
         {
           "name": "shape",
-          "type": "gfx.Shape"
+          "type": "gfx::Shape"
         },
         {
           "name": "a",
           "type": "float"
         }
       ],
-      "returns": "gfx.Shape"
+      "returns": "gfx::Shape"
     },
     {
       "aliases": [],
       "doc": "線の角の形を替える",
       "kind": "query",
-      "name": "gfx.with_join",
+      "name": "gfx::with_join",
       "package": "gfx",
       "params": [
         {
           "name": "pen",
-          "type": "gfx.Stroke"
+          "type": "gfx::Stroke"
         },
         {
           "name": "join",
-          "type": "gfx.Join"
+          "type": "gfx::Join"
         }
       ],
-      "returns": "gfx.Stroke"
+      "returns": "gfx::Stroke"
+    },
+    {
+      "aliases": [],
+      "doc": "各マスへの、froms のどれかからの費用の最小（行けなければ -1）",
+      "kind": "query",
+      "name": "grid::distances",
+      "package": "grid",
+      "params": [
+        {
+          "name": "g",
+          "type": "grid::Grid"
+        },
+        {
+          "name": "froms",
+          "type": "list<grid::Point>"
+        },
+        {
+          "default": false,
+          "name": "diagonal",
+          "type": "bool"
+        }
+      ],
+      "returns": "list<int>"
+    },
+    {
+      "aliases": [],
+      "doc": "マス p の値",
+      "kind": "query",
+      "name": "grid::get",
+      "package": "grid",
+      "params": [
+        {
+          "name": "g",
+          "type": "grid::Grid"
+        },
+        {
+          "name": "p",
+          "type": "grid::Point"
+        }
+      ],
+      "returns": "int"
+    },
+    {
+      "aliases": [],
+      "doc": "a から b までの直線上のマス（両端を含む）",
+      "kind": "query",
+      "name": "grid::line",
+      "package": "grid",
+      "params": [
+        {
+          "name": "a",
+          "type": "grid::Point"
+        },
+        {
+          "name": "b",
+          "type": "grid::Point"
+        }
+      ],
+      "returns": "list<grid::Point>"
+    },
+    {
+      "aliases": [],
+      "doc": "すべてのマスが fill の盤面",
+      "kind": "query",
+      "name": "grid::new",
+      "package": "grid",
+      "params": [
+        {
+          "name": "width",
+          "type": "int"
+        },
+        {
+          "name": "height",
+          "type": "int"
+        },
+        {
+          "default": 1,
+          "name": "fill",
+          "type": "int"
+        }
+      ],
+      "returns": "grid::Grid"
+    },
+    {
+      "aliases": [],
+      "doc": "from から to までの費用が最小の経路（行けなければ None）",
+      "kind": "query",
+      "name": "grid::path",
+      "package": "grid",
+      "params": [
+        {
+          "name": "g",
+          "type": "grid::Grid"
+        },
+        {
+          "name": "from",
+          "type": "grid::Point"
+        },
+        {
+          "name": "to",
+          "type": "grid::Point"
+        },
+        {
+          "default": false,
+          "name": "diagonal",
+          "type": "bool"
+        }
+      ],
+      "returns": "Option<list<grid::Point>>"
+    },
+    {
+      "aliases": [],
+      "doc": "start と同じ値でつながったマス（添字の昇順）",
+      "kind": "query",
+      "name": "grid::region",
+      "package": "grid",
+      "params": [
+        {
+          "name": "g",
+          "type": "grid::Grid"
+        },
+        {
+          "name": "start",
+          "type": "grid::Point"
+        },
+        {
+          "default": false,
+          "name": "diagonal",
+          "type": "bool"
+        }
+      ],
+      "returns": "list<grid::Point>"
+    },
+    {
+      "aliases": [],
+      "doc": "盤面 g のマス p を value にする",
+      "kind": "query",
+      "name": "grid::set",
+      "package": "grid",
+      "params": [
+        {
+          "mut": true,
+          "name": "g",
+          "type": "grid::Grid"
+        },
+        {
+          "name": "p",
+          "type": "grid::Point"
+        },
+        {
+          "name": "value",
+          "type": "int"
+        }
+      ],
+      "returns": null
+    },
+    {
+      "aliases": [],
+      "doc": "a と b の間のマスがすべて通れるか",
+      "kind": "query",
+      "name": "grid::visible",
+      "package": "grid",
+      "params": [
+        {
+          "name": "g",
+          "type": "grid::Grid"
+        },
+        {
+          "name": "a",
+          "type": "grid::Point"
+        },
+        {
+          "name": "b",
+          "type": "grid::Point"
+        }
+      ],
+      "returns": "bool"
     },
     {
       "aliases": [],
       "doc": "枠の画像の不透明度（0.0〜1.0）を、seconds 秒かけて変える（枠が空なら実行時エラー）",
       "kind": "effect",
-      "name": "image.alpha",
+      "name": "image::alpha",
       "package": "image",
       "params": [
         {
@@ -1176,7 +1740,7 @@
       "aliases": [],
       "doc": "すべての枠を空にする（すでに空なら何もしない）",
       "kind": "effect",
-      "name": "image.clear",
+      "name": "image::clear",
       "package": "image",
       "params": [
         {
@@ -1191,7 +1755,7 @@
       "aliases": [],
       "doc": "枠の画像を、左右に反転するかを変える（枠が空なら実行時エラー）",
       "kind": "effect",
-      "name": "image.flip",
+      "name": "image::flip",
       "package": "image",
       "params": [
         {
@@ -1209,7 +1773,7 @@
       "aliases": [],
       "doc": "枠の画像を消す（枠が空なら何もしない）",
       "kind": "effect",
-      "name": "image.hide",
+      "name": "image::hide",
       "package": "image",
       "params": [
         {
@@ -1228,7 +1792,7 @@
       "aliases": [],
       "doc": "枠の重なりの値を変える（小さいほど奥。同じ値なら足した順。枠が空なら実行時エラー）",
       "kind": "effect",
-      "name": "image.layer",
+      "name": "image::layer",
       "package": "image",
       "params": [
         {
@@ -1246,7 +1810,7 @@
       "aliases": [],
       "doc": "枠の画像を、seconds 秒かけて (x, y) へ動かす（枠が空なら実行時エラー）",
       "kind": "effect",
-      "name": "image.move",
+      "name": "image::move",
       "package": "image",
       "params": [
         {
@@ -1273,7 +1837,7 @@
       "aliases": [],
       "doc": "枠の画像の名前（枠が空なら None）",
       "kind": "query",
-      "name": "image.name",
+      "name": "image::name",
       "package": "image",
       "params": [
         {
@@ -1287,7 +1851,7 @@
       "aliases": [],
       "doc": "枠の画像の拡大率を、seconds 秒かけて変える（1.0 が元の大きさ。枠が空なら実行時エラー）",
       "kind": "effect",
-      "name": "image.scale",
+      "name": "image::scale",
       "package": "image",
       "params": [
         {
@@ -1310,7 +1874,7 @@
       "aliases": [],
       "doc": "枠に画像を置く（枠にすでにあれば入れ替える）。fade 秒でフェードする",
       "kind": "effect",
-      "name": "image.show",
+      "name": "image::show",
       "package": "image",
       "params": [
         {
@@ -1343,7 +1907,7 @@
       "aliases": [],
       "doc": "枠に画像があるか",
       "kind": "query",
-      "name": "image.shown",
+      "name": "image::shown",
       "package": "image",
       "params": [
         {
@@ -1357,7 +1921,7 @@
       "aliases": [],
       "doc": "はい・いいえを尋ねる",
       "kind": "stop",
-      "name": "input.confirm",
+      "name": "input::confirm",
       "package": "input",
       "params": [
         {
@@ -1371,7 +1935,7 @@
       "aliases": [],
       "doc": "整数を入力させる（min 以上 max 以下。default は範囲の中）",
       "kind": "stop",
-      "name": "input.integer",
+      "name": "input::integer",
       "package": "input",
       "params": [
         {
@@ -1397,7 +1961,7 @@
       "aliases": [],
       "doc": "文字列を入力させる（max_len は書記素の上限）",
       "kind": "stop",
-      "name": "input.text",
+      "name": "input::text",
       "package": "input",
       "params": [
         {
@@ -1419,7 +1983,7 @@
       "aliases": [],
       "doc": "真偽の値を取り出す",
       "kind": "query",
-      "name": "json.get_bool",
+      "name": "json::get_bool",
       "package": "json",
       "params": [
         {
@@ -1437,7 +2001,7 @@
       "aliases": [],
       "doc": "数の値を取り出す（整数も含む）",
       "kind": "query",
-      "name": "json.get_float",
+      "name": "json::get_float",
       "package": "json",
       "params": [
         {
@@ -1455,7 +2019,7 @@
       "aliases": [],
       "doc": "整数の値を取り出す（小数点・指数のある書き方と範囲の外は None）",
       "kind": "query",
-      "name": "json.get_int",
+      "name": "json::get_int",
       "package": "json",
       "params": [
         {
@@ -1473,7 +2037,7 @@
       "aliases": [],
       "doc": "値を、コンパクトな JSON の文字列として取り出す",
       "kind": "query",
-      "name": "json.get_raw",
+      "name": "json::get_raw",
       "package": "json",
       "params": [
         {
@@ -1491,7 +2055,7 @@
       "aliases": [],
       "doc": "文字列の値を取り出す",
       "kind": "query",
-      "name": "json.get_str",
+      "name": "json::get_str",
       "package": "json",
       "params": [
         {
@@ -1509,7 +2073,7 @@
       "aliases": [],
       "doc": "パスに値があるか（null も値）",
       "kind": "query",
-      "name": "json.has",
+      "name": "json::has",
       "package": "json",
       "params": [
         {
@@ -1527,7 +2091,7 @@
       "aliases": [],
       "doc": "オブジェクトのキー（コードポイント順）",
       "kind": "query",
-      "name": "json.keys",
+      "name": "json::keys",
       "package": "json",
       "params": [
         {
@@ -1545,7 +2109,7 @@
       "aliases": [],
       "doc": "値の種類（null・bool・number・string・array・object）",
       "kind": "query",
-      "name": "json.kind",
+      "name": "json::kind",
       "package": "json",
       "params": [
         {
@@ -1563,7 +2127,7 @@
       "aliases": [],
       "doc": "配列の要素数、またはオブジェクトのキーの数",
       "kind": "query",
-      "name": "json.len",
+      "name": "json::len",
       "package": "json",
       "params": [
         {
@@ -1581,7 +2145,7 @@
       "aliases": [],
       "doc": "文字列を JSON の文字列のリテラルにする",
       "kind": "query",
-      "name": "json.quote",
+      "name": "json::quote",
       "package": "json",
       "params": [
         {
@@ -1595,7 +2159,7 @@
       "aliases": [],
       "doc": "パスの値を消した文書を返す",
       "kind": "query",
-      "name": "json.remove",
+      "name": "json::remove",
       "package": "json",
       "params": [
         {
@@ -1613,7 +2177,7 @@
       "aliases": [],
       "doc": "パスの値を、JSON の文字列 value で置き換えた文書を返す",
       "kind": "query",
-      "name": "json.set",
+      "name": "json::set",
       "package": "json",
       "params": [
         {
@@ -1635,7 +2199,7 @@
       "aliases": [],
       "doc": "文字列が、ちょうど 1 つの正しい JSON の値か",
       "kind": "query",
-      "name": "json.valid",
+      "name": "json::valid",
       "package": "json",
       "params": [
         {
@@ -1647,545 +2211,541 @@
     },
     {
       "aliases": [],
-      "doc": "整数の絶対値",
-      "kind": "query",
-      "name": "math.abs",
-      "package": "math",
+      "doc": "重大度 DEBUG の記録を足す",
+      "kind": "effect",
+      "name": "log::debug",
+      "package": "log",
       "params": [
         {
-          "name": "x",
-          "type": "int"
-        }
-      ],
-      "returns": "int"
-    },
-    {
-      "aliases": [],
-      "doc": "小数の絶対値",
-      "kind": "query",
-      "name": "math.abs_f",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "逆余弦（-1 以上 1 以下の外は実行時エラー）",
-      "kind": "query",
-      "name": "math.acos",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "逆正弦（-1 以上 1 以下の外は実行時エラー）",
-      "kind": "query",
-      "name": "math.asin",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "逆正接",
-      "kind": "query",
-      "name": "math.atan",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "点 (x, y) の角度（ラジアン、-π 以上 π 以下）",
-      "kind": "query",
-      "name": "math.atan2",
-      "package": "math",
-      "params": [
-        {
-          "name": "y",
-          "type": "float"
+          "name": "body",
+          "type": "str"
         },
         {
-          "name": "x",
-          "type": "float"
+          "default": [],
+          "name": "attrs",
+          "type": "map<str, log::Attr>"
         }
       ],
-      "returns": "float"
+      "returns": null
     },
     {
       "aliases": [],
-      "doc": "小数を切り上げて整数にする",
-      "kind": "query",
-      "name": "math.ceil",
-      "package": "math",
+      "doc": "重大度 ERROR の記録を足す",
+      "kind": "effect",
+      "name": "log::error",
+      "package": "log",
       "params": [
         {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "int"
-    },
-    {
-      "aliases": [],
-      "doc": "整数を lo 以上 hi 以下に収める（lo が hi より大きいと実行時エラー）",
-      "kind": "query",
-      "name": "math.clamp",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "int"
+          "name": "body",
+          "type": "str"
         },
         {
-          "name": "lo",
-          "type": "int"
+          "default": [],
+          "name": "attrs",
+          "type": "map<str, log::Attr>"
+        }
+      ],
+      "returns": null
+    },
+    {
+      "aliases": [],
+      "doc": "いまの区間（区間の外では 1 歩）を失敗にする",
+      "kind": "effect",
+      "name": "log::fail",
+      "package": "log",
+      "params": [
+        {
+          "name": "reason",
+          "type": "str"
+        }
+      ],
+      "returns": null
+    },
+    {
+      "aliases": [],
+      "doc": "重大度 FATAL の記録を足す（実行は止めない）",
+      "kind": "effect",
+      "name": "log::fatal",
+      "package": "log",
+      "params": [
+        {
+          "name": "body",
+          "type": "str"
         },
         {
-          "name": "hi",
-          "type": "int"
+          "default": [],
+          "name": "attrs",
+          "type": "map<str, log::Attr>"
         }
       ],
-      "returns": "int"
+      "returns": null
     },
     {
       "aliases": [],
-      "doc": "小数を lo 以上 hi 以下に収める（lo が hi より大きいと実行時エラー）",
-      "kind": "query",
-      "name": "math.clamp_f",
-      "package": "math",
+      "doc": "重大度 INFO の記録を足す",
+      "kind": "effect",
+      "name": "log::info",
+      "package": "log",
       "params": [
         {
-          "name": "x",
-          "type": "float"
+          "name": "body",
+          "type": "str"
         },
         {
-          "name": "lo",
-          "type": "float"
+          "default": [],
+          "name": "attrs",
+          "type": "map<str, log::Attr>"
+        }
+      ],
+      "returns": null
+    },
+    {
+      "aliases": [],
+      "internal": true,
+      "kind": "effect",
+      "name": "log::span_enter",
+      "package": "log",
+      "params": [
+        {
+          "type": "str"
         },
         {
-          "name": "hi",
-          "type": "float"
+          "type": "map<str, log::Attr>"
         }
       ],
-      "returns": "float"
+      "returns": null
     },
     {
       "aliases": [],
-      "doc": "余弦（ラジアン）",
-      "kind": "query",
-      "name": "math.cos",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
+      "internal": true,
+      "kind": "effect",
+      "name": "log::span_exit",
+      "package": "log",
+      "params": [],
+      "returns": null
     },
     {
       "aliases": [],
-      "doc": "ラジアンを度にする",
-      "kind": "query",
-      "name": "math.degrees",
-      "package": "math",
+      "doc": "重大度 TRACE の記録を足す",
+      "kind": "effect",
+      "name": "log::trace",
+      "package": "log",
       "params": [
         {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "e の x 乗（結果が有限でなければ実行時エラー）",
-      "kind": "query",
-      "name": "math.exp",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "小数を切り下げて整数にする",
-      "kind": "query",
-      "name": "math.floor",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "int"
-    },
-    {
-      "aliases": [],
-      "doc": "原点から点 (x, y) までの距離",
-      "kind": "query",
-      "name": "math.hypot",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
+          "name": "body",
+          "type": "str"
         },
         {
-          "name": "y",
-          "type": "float"
+          "default": [],
+          "name": "attrs",
+          "type": "map<str, log::Attr>"
         }
       ],
-      "returns": "float"
+      "returns": null
     },
     {
       "aliases": [],
-      "doc": "a から b への線形補間（t が 0 なら a、1 なら b）",
-      "kind": "query",
-      "name": "math.lerp_f",
-      "package": "math",
+      "doc": "重大度 WARN の記録を足す",
+      "kind": "effect",
+      "name": "log::warn",
+      "package": "log",
       "params": [
         {
-          "name": "a",
-          "type": "float"
+          "name": "body",
+          "type": "str"
         },
         {
-          "name": "b",
-          "type": "float"
-        },
-        {
-          "name": "t",
-          "type": "float"
+          "default": [],
+          "name": "attrs",
+          "type": "map<str, log::Attr>"
         }
       ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "自然対数（0 以下は実行時エラー）",
-      "kind": "query",
-      "name": "math.ln",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "整数の大きい方",
-      "kind": "query",
-      "name": "math.max",
-      "package": "math",
-      "params": [
-        {
-          "name": "a",
-          "type": "int"
-        },
-        {
-          "name": "b",
-          "type": "int"
-        }
-      ],
-      "returns": "int"
-    },
-    {
-      "aliases": [],
-      "doc": "小数の大きい方",
-      "kind": "query",
-      "name": "math.max_f",
-      "package": "math",
-      "params": [
-        {
-          "name": "a",
-          "type": "float"
-        },
-        {
-          "name": "b",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "整数の小さい方",
-      "kind": "query",
-      "name": "math.min",
-      "package": "math",
-      "params": [
-        {
-          "name": "a",
-          "type": "int"
-        },
-        {
-          "name": "b",
-          "type": "int"
-        }
-      ],
-      "returns": "int"
-    },
-    {
-      "aliases": [],
-      "doc": "小数の小さい方",
-      "kind": "query",
-      "name": "math.min_f",
-      "package": "math",
-      "params": [
-        {
-          "name": "a",
-          "type": "float"
-        },
-        {
-          "name": "b",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
+      "returns": null
     },
     {
       "aliases": [],
       "doc": "円周率",
       "kind": "query",
-      "name": "math.pi",
+      "name": "math::pi",
       "package": "math",
       "params": [],
       "returns": "float"
     },
     {
       "aliases": [],
-      "doc": "整数のべき乗（exp は 0 以上。あふれたら実行時エラー）",
+      "doc": "円周率（最も近い固定小数点）",
       "kind": "query",
-      "name": "math.pow",
+      "name": "math::pi_fx",
       "package": "math",
-      "params": [
-        {
-          "name": "base",
-          "type": "int"
-        },
-        {
-          "name": "exp",
-          "type": "int"
-        }
-      ],
-      "returns": "int"
-    },
-    {
-      "aliases": [],
-      "doc": "小数のべき乗（結果が有限でなければ実行時エラー）",
-      "kind": "query",
-      "name": "math.pow_f",
-      "package": "math",
-      "params": [
-        {
-          "name": "base",
-          "type": "float"
-        },
-        {
-          "name": "exp",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "度をラジアンにする",
-      "kind": "query",
-      "name": "math.radians",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "x を、from_lo〜from_hi の範囲から to_lo〜to_hi の範囲へ写す",
-      "kind": "query",
-      "name": "math.remap_f",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        },
-        {
-          "name": "from_lo",
-          "type": "float"
-        },
-        {
-          "name": "from_hi",
-          "type": "float"
-        },
-        {
-          "name": "to_lo",
-          "type": "float"
-        },
-        {
-          "name": "to_hi",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "小数を四捨五入して整数にする（半分は 0 から遠い方へ）",
-      "kind": "query",
-      "name": "math.round",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "int"
-    },
-    {
-      "aliases": [],
-      "doc": "正弦（ラジアン）",
-      "kind": "query",
-      "name": "math.sin",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "平方根（負の数は実行時エラー）",
-      "kind": "query",
-      "name": "math.sqrt",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
-    },
-    {
-      "aliases": [],
-      "doc": "正接（ラジアン）",
-      "kind": "query",
-      "name": "math.tan",
-      "package": "math",
-      "params": [
-        {
-          "name": "x",
-          "type": "float"
-        }
-      ],
-      "returns": "float"
+      "params": [],
+      "returns": "fixed"
     },
     {
       "aliases": [],
       "doc": "円周率の 2 倍",
       "kind": "query",
-      "name": "math.tau",
+      "name": "math::tau",
       "package": "math",
       "params": [],
       "returns": "float"
     },
     {
       "aliases": [],
-      "doc": "整数の足し算（範囲を超えたら、64 ビットの 2 の補数で折り返す）",
-      "kind": "query",
-      "name": "math.wrapping_add",
-      "package": "math",
+      "doc": "カウンタに値を足す（0 以上）",
+      "kind": "effect",
+      "name": "metrics::counter",
+      "package": "metrics",
       "params": [
         {
-          "name": "a",
+          "allowed": [],
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "default": 1,
+          "name": "value",
           "type": "int"
         },
         {
-          "name": "b",
+          "allowed_keys": {
+            "by": "name",
+            "keys": {}
+          },
+          "default": [],
+          "name": "attrs",
+          "type": "map<str, metrics::Attr>"
+        }
+      ],
+      "returns": null
+    },
+    {
+      "aliases": [],
+      "doc": "ゲージの今の値を置く",
+      "kind": "effect",
+      "name": "metrics::gauge",
+      "package": "metrics",
+      "params": [
+        {
+          "allowed": [],
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "value",
+          "type": "float"
+        },
+        {
+          "allowed_keys": {
+            "by": "name",
+            "keys": {}
+          },
+          "default": [],
+          "name": "attrs",
+          "type": "map<str, metrics::Attr>"
+        }
+      ],
+      "returns": null
+    },
+    {
+      "aliases": [],
+      "doc": "ヒストグラムに値を 1 つ記録する",
+      "kind": "effect",
+      "name": "metrics::histogram",
+      "package": "metrics",
+      "params": [
+        {
+          "allowed": [],
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "value",
+          "type": "float"
+        },
+        {
+          "allowed_keys": {
+            "by": "name",
+            "keys": {}
+          },
+          "default": [],
+          "name": "attrs",
+          "type": "map<str, metrics::Attr>"
+        }
+      ],
+      "returns": null
+    },
+    {
+      "aliases": [],
+      "doc": "min 以上 max 以下の整数（両端を含む）",
+      "kind": "query",
+      "name": "rand::between",
+      "package": "rand",
+      "params": [
+        {
+          "name": "min",
           "type": "int"
+        },
+        {
+          "name": "max",
+          "type": "int"
+        },
+        {
+          "default": "",
+          "name": "stream",
+          "type": "str"
         }
       ],
       "returns": "int"
     },
     {
       "aliases": [],
-      "doc": "整数の掛け算（範囲を超えたら、64 ビットの 2 の補数で折り返す）",
+      "doc": "確率 n / d で true",
       "kind": "query",
-      "name": "math.wrapping_mul",
-      "package": "math",
+      "name": "rand::ratio",
+      "package": "rand",
       "params": [
         {
-          "name": "a",
+          "name": "n",
           "type": "int"
         },
         {
-          "name": "b",
+          "name": "d",
           "type": "int"
+        },
+        {
+          "default": "",
+          "name": "stream",
+          "type": "str"
+        }
+      ],
+      "returns": "bool"
+    },
+    {
+      "aliases": [],
+      "doc": "0 以上 n 未満から重ならない k 個を、引いた順に返す",
+      "kind": "query",
+      "name": "rand::sample",
+      "package": "rand",
+      "params": [
+        {
+          "name": "n",
+          "type": "int"
+        },
+        {
+          "name": "k",
+          "type": "int"
+        },
+        {
+          "default": "",
+          "name": "stream",
+          "type": "str"
+        }
+      ],
+      "returns": "list<int>"
+    },
+    {
+      "aliases": [],
+      "doc": "0.0 以上 1.0 未満の小数",
+      "kind": "query",
+      "name": "rand::unit",
+      "package": "rand",
+      "params": [
+        {
+          "default": "",
+          "name": "stream",
+          "type": "str"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "0 以上 1 未満の固定小数点",
+      "kind": "query",
+      "name": "rand::unit_fx",
+      "package": "rand",
+      "params": [
+        {
+          "default": "",
+          "name": "stream",
+          "type": "str"
+        }
+      ],
+      "returns": "fixed"
+    },
+    {
+      "aliases": [],
+      "doc": "重みに比例して添字を 1 つ選ぶ",
+      "kind": "query",
+      "name": "rand::weighted",
+      "package": "rand",
+      "params": [
+        {
+          "name": "weights",
+          "type": "list<int>"
+        },
+        {
+          "default": "",
+          "name": "stream",
+          "type": "str"
         }
       ],
       "returns": "int"
     },
     {
       "aliases": [],
-      "doc": "整数の引き算（範囲を超えたら、64 ビットの 2 の補数で折り返す）",
+      "doc": "最初の一致の、グループごとの文字列（0 番目は全体）",
       "kind": "query",
-      "name": "math.wrapping_sub",
-      "package": "math",
+      "name": "regex::captures",
+      "package": "regex",
       "params": [
         {
-          "name": "a",
-          "type": "int"
+          "name": "s",
+          "type": "str"
         },
         {
-          "name": "b",
+          "name": "pattern",
+          "type": "str"
+        }
+      ],
+      "returns": "Option<list<Option<str>>>"
+    },
+    {
+      "aliases": [],
+      "doc": "s にそのまま一致するパターン",
+      "kind": "query",
+      "name": "regex::escape",
+      "package": "regex",
+      "params": [
+        {
+          "name": "s",
+          "type": "str"
+        }
+      ],
+      "returns": "str"
+    },
+    {
+      "aliases": [],
+      "doc": "最初の一致の文字列",
+      "kind": "query",
+      "name": "regex::find",
+      "package": "regex",
+      "params": [
+        {
+          "name": "s",
+          "type": "str"
+        },
+        {
+          "name": "pattern",
+          "type": "str"
+        }
+      ],
+      "returns": "Option<str>"
+    },
+    {
+      "aliases": [],
+      "doc": "すべての一致の文字列（前から順）",
+      "kind": "query",
+      "name": "regex::find_all",
+      "package": "regex",
+      "params": [
+        {
+          "name": "s",
+          "type": "str"
+        },
+        {
+          "name": "pattern",
+          "type": "str"
+        }
+      ],
+      "returns": "list<str>"
+    },
+    {
+      "aliases": [],
+      "doc": "どこかで一致するか",
+      "kind": "query",
+      "name": "regex::is_match",
+      "package": "regex",
+      "params": [
+        {
+          "name": "s",
+          "type": "str"
+        },
+        {
+          "name": "pattern",
+          "type": "str"
+        }
+      ],
+      "returns": "bool"
+    },
+    {
+      "aliases": [],
+      "doc": "最初の一致の、名前つきグループの文字列",
+      "kind": "query",
+      "name": "regex::named",
+      "package": "regex",
+      "params": [
+        {
+          "name": "s",
+          "type": "str"
+        },
+        {
+          "name": "pattern",
+          "type": "str"
+        }
+      ],
+      "returns": "Option<map<str, str>>"
+    },
+    {
+      "aliases": [],
+      "doc": "一致を前から limit 個（0 ならすべて）置き換える",
+      "kind": "query",
+      "name": "regex::replace",
+      "package": "regex",
+      "params": [
+        {
+          "name": "s",
+          "type": "str"
+        },
+        {
+          "name": "pattern",
+          "type": "str"
+        },
+        {
+          "name": "to",
+          "type": "str"
+        },
+        {
+          "default": 0,
+          "name": "limit",
           "type": "int"
         }
       ],
-      "returns": "int"
+      "returns": "str"
+    },
+    {
+      "aliases": [],
+      "doc": "一致で区切る",
+      "kind": "query",
+      "name": "regex::split",
+      "package": "regex",
+      "params": [
+        {
+          "name": "s",
+          "type": "str"
+        },
+        {
+          "name": "pattern",
+          "type": "str"
+        }
+      ],
+      "returns": "list<str>"
     },
     {
       "aliases": [],
       "doc": "画面を覆っている色（覆っていなければ None）",
       "kind": "query",
-      "name": "screen.cover_color",
+      "name": "screen::cover_color",
       "package": "screen",
       "params": [],
       "returns": "Option<str>"
@@ -2194,7 +2754,7 @@
       "aliases": [],
       "doc": "画面の覆いを、seconds 秒かけて外す（覆っていなければ何もしない）",
       "kind": "effect",
-      "name": "screen.fade_in",
+      "name": "screen::fade_in",
       "package": "screen",
       "params": [
         {
@@ -2209,7 +2769,7 @@
       "aliases": [],
       "doc": "画面を、seconds 秒かけて色で覆う（暗転など。覆っていれば色を入れ替える）",
       "kind": "effect",
-      "name": "screen.fade_out",
+      "name": "screen::fade_out",
       "package": "screen",
       "params": [
         {
@@ -2228,7 +2788,7 @@
       "aliases": [],
       "doc": "画面を、色で一瞬光らせる（合図だけ。seconds 秒で消える）",
       "kind": "effect",
-      "name": "screen.flash",
+      "name": "screen::flash",
       "package": "screen",
       "params": [
         {
@@ -2246,7 +2806,7 @@
       "aliases": [],
       "doc": "画面を、seconds 秒、揺らす（合図だけ。strength はホストが解釈する）",
       "kind": "effect",
-      "name": "screen.shake",
+      "name": "screen::shake",
       "package": "screen",
       "params": [
         {
@@ -2262,9 +2822,173 @@
     },
     {
       "aliases": [],
+      "doc": "矩形 (x, y, w, h) が含む点の添字（昇順）",
+      "kind": "query",
+      "name": "spatial::in_rect",
+      "package": "spatial",
+      "params": [
+        {
+          "name": "xs",
+          "type": "list<int>"
+        },
+        {
+          "name": "ys",
+          "type": "list<int>"
+        },
+        {
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "name": "y",
+          "type": "int"
+        },
+        {
+          "name": "w",
+          "type": "int"
+        },
+        {
+          "name": "h",
+          "type": "int"
+        }
+      ],
+      "returns": "list<int>"
+    },
+    {
+      "aliases": [],
+      "doc": "点 (x, y) からの距離が r 以下で最も近い点の添字（同じ距離なら添字の小さいほう）",
+      "kind": "query",
+      "name": "spatial::nearest",
+      "package": "spatial",
+      "params": [
+        {
+          "name": "xs",
+          "type": "list<int>"
+        },
+        {
+          "name": "ys",
+          "type": "list<int>"
+        },
+        {
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "name": "y",
+          "type": "int"
+        },
+        {
+          "name": "r",
+          "type": "int"
+        }
+      ],
+      "returns": "Option<int>"
+    },
+    {
+      "aliases": [],
+      "doc": "半径 rs[i] の円が重なる組すべて（距離が半径の和より小さい。(a, b) の昇順）",
+      "kind": "query",
+      "name": "spatial::overlaps",
+      "package": "spatial",
+      "params": [
+        {
+          "name": "xs",
+          "type": "list<int>"
+        },
+        {
+          "name": "ys",
+          "type": "list<int>"
+        },
+        {
+          "name": "rs",
+          "type": "list<int>"
+        }
+      ],
+      "returns": "list<spatial::Pair>"
+    },
+    {
+      "aliases": [],
+      "doc": "距離が r 以下の点の組すべて（(a, b) の昇順）",
+      "kind": "query",
+      "name": "spatial::pairs_within",
+      "package": "spatial",
+      "params": [
+        {
+          "name": "xs",
+          "type": "list<int>"
+        },
+        {
+          "name": "ys",
+          "type": "list<int>"
+        },
+        {
+          "name": "r",
+          "type": "int"
+        }
+      ],
+      "returns": "list<spatial::Pair>"
+    },
+    {
+      "aliases": [],
+      "doc": "重なる矩形の組すべて（辺が接するだけの組は含まない。(a, b) の昇順）",
+      "kind": "query",
+      "name": "spatial::rect_overlaps",
+      "package": "spatial",
+      "params": [
+        {
+          "name": "xs",
+          "type": "list<int>"
+        },
+        {
+          "name": "ys",
+          "type": "list<int>"
+        },
+        {
+          "name": "ws",
+          "type": "list<int>"
+        },
+        {
+          "name": "hs",
+          "type": "list<int>"
+        }
+      ],
+      "returns": "list<spatial::Pair>"
+    },
+    {
+      "aliases": [],
+      "doc": "点 (x, y) からの距離が r 以下の点の添字（昇順）",
+      "kind": "query",
+      "name": "spatial::within",
+      "package": "spatial",
+      "params": [
+        {
+          "name": "xs",
+          "type": "list<int>"
+        },
+        {
+          "name": "ys",
+          "type": "list<int>"
+        },
+        {
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "name": "y",
+          "type": "int"
+        },
+        {
+          "name": "r",
+          "type": "int"
+        }
+      ],
+      "returns": "list<int>"
+    },
+    {
+      "aliases": [],
       "doc": "文字列に part が含まれるか",
       "kind": "query",
-      "name": "text.contains",
+      "name": "text::contains",
       "package": "text",
       "params": [
         {
@@ -2282,7 +3006,7 @@
       "aliases": [],
       "doc": "文字列が suffix で終わるか",
       "kind": "query",
-      "name": "text.ends_with",
+      "name": "text::ends_with",
       "package": "text",
       "params": [
         {
@@ -2300,7 +3024,7 @@
       "aliases": [],
       "doc": "part が最初に現れる書記素の位置（なければ None）",
       "kind": "query",
-      "name": "text.find",
+      "name": "text::find",
       "package": "text",
       "params": [
         {
@@ -2316,9 +3040,79 @@
     },
     {
       "aliases": [],
+      "doc": "fixed を、小数点以下 digits 桁に四捨五入して書く",
+      "kind": "query",
+      "name": "text::format_fixed",
+      "package": "text",
+      "params": [
+        {
+          "name": "x",
+          "type": "fixed"
+        },
+        {
+          "name": "digits",
+          "type": "int"
+        },
+        {
+          "default": "",
+          "name": "sep",
+          "type": "str"
+        }
+      ],
+      "returns": "str"
+    },
+    {
+      "aliases": [],
+      "doc": "小数を、小数点以下 digits 桁に四捨五入して書く",
+      "kind": "query",
+      "name": "text::format_float",
+      "package": "text",
+      "params": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "digits",
+          "type": "int"
+        },
+        {
+          "default": "",
+          "name": "sep",
+          "type": "str"
+        }
+      ],
+      "returns": "str"
+    },
+    {
+      "aliases": [],
+      "doc": "整数を、右から group 桁ごとに sep で区切って書く",
+      "kind": "query",
+      "name": "text::format_int",
+      "package": "text",
+      "params": [
+        {
+          "name": "n",
+          "type": "int"
+        },
+        {
+          "default": ",",
+          "name": "sep",
+          "type": "str"
+        },
+        {
+          "default": 3,
+          "name": "group",
+          "type": "int"
+        }
+      ],
+      "returns": "str"
+    },
+    {
+      "aliases": [],
       "doc": "parts を sep でつなぐ",
       "kind": "query",
-      "name": "text.join",
+      "name": "text::join",
       "package": "text",
       "params": [
         {
@@ -2337,7 +3131,7 @@
       "aliases": [],
       "doc": "文字列の長さ（書記素クラスタの数）",
       "kind": "query",
-      "name": "text.len",
+      "name": "text::len",
       "package": "text",
       "params": [
         {
@@ -2351,7 +3145,7 @@
       "aliases": [],
       "doc": "ASCII の英字だけを小文字にする",
       "kind": "query",
-      "name": "text.lower",
+      "name": "text::lower",
       "package": "text",
       "params": [
         {
@@ -2365,7 +3159,7 @@
       "aliases": [],
       "doc": "書記素 width 個になるまで、左に fill をくり返して埋める",
       "kind": "query",
-      "name": "text.pad_left",
+      "name": "text::pad_left",
       "package": "text",
       "params": [
         {
@@ -2388,7 +3182,7 @@
       "aliases": [],
       "doc": "書記素 width 個になるまで、右に fill をくり返して埋める",
       "kind": "query",
-      "name": "text.pad_right",
+      "name": "text::pad_right",
       "package": "text",
       "params": [
         {
@@ -2411,7 +3205,7 @@
       "aliases": [],
       "doc": "s を n 回くり返す（n が負、または結果が大きすぎるなら実行時エラー）",
       "kind": "query",
-      "name": "text.repeat",
+      "name": "text::repeat",
       "package": "text",
       "params": [
         {
@@ -2429,7 +3223,7 @@
       "aliases": [],
       "doc": "from の一致をすべて to に置き換える（from が空なら実行時エラー）",
       "kind": "query",
-      "name": "text.replace",
+      "name": "text::replace",
       "package": "text",
       "params": [
         {
@@ -2451,7 +3245,7 @@
       "aliases": [],
       "doc": "書記素の位置 start から end の手前までを取り出す（範囲外は実行時エラー）",
       "kind": "query",
-      "name": "text.slice",
+      "name": "text::slice",
       "package": "text",
       "params": [
         {
@@ -2473,7 +3267,7 @@
       "aliases": [],
       "doc": "sep で区切って list にする（sep が空なら実行時エラー）",
       "kind": "query",
-      "name": "text.split",
+      "name": "text::split",
       "package": "text",
       "params": [
         {
@@ -2491,7 +3285,7 @@
       "aliases": [],
       "doc": "文字列が prefix で始まるか",
       "kind": "query",
-      "name": "text.starts_with",
+      "name": "text::starts_with",
       "package": "text",
       "params": [
         {
@@ -2509,7 +3303,7 @@
       "aliases": [],
       "doc": "文字列を小数として読む（10 進の小数・指数の形。有限でなければ None）",
       "kind": "query",
-      "name": "text.to_float",
+      "name": "text::to_float",
       "package": "text",
       "params": [
         {
@@ -2523,7 +3317,7 @@
       "aliases": [],
       "doc": "文字列を整数として読む（符号と ASCII の数字だけ。読めなければ None）",
       "kind": "query",
-      "name": "text.to_int",
+      "name": "text::to_int",
       "package": "text",
       "params": [
         {
@@ -2537,7 +3331,7 @@
       "aliases": [],
       "doc": "文字列の前後の空白を取り除く",
       "kind": "query",
-      "name": "text.trim",
+      "name": "text::trim",
       "package": "text",
       "params": [
         {
@@ -2551,7 +3345,7 @@
       "aliases": [],
       "doc": "ASCII の英字だけを大文字にする",
       "kind": "query",
-      "name": "text.upper",
+      "name": "text::upper",
       "package": "text",
       "params": [
         {
@@ -2563,8 +3357,467 @@
     },
     {
       "aliases": [],
+      "doc": "時刻 t の値",
+      "kind": "query",
+      "name": "tween::at",
+      "package": "tween",
+      "params": [
+        {
+          "name": "track",
+          "type": "tween::Track"
+        },
+        {
+          "name": "t",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "区間を足す：secs 秒かけて、いまの終わりの値から delta だけ動く",
+      "kind": "query",
+      "name": "tween::by",
+      "package": "tween",
+      "params": [
+        {
+          "name": "track",
+          "type": "tween::Track"
+        },
+        {
+          "name": "delta",
+          "type": "float"
+        },
+        {
+          "name": "secs",
+          "type": "float"
+        },
+        {
+          "default": {
+            "args": [],
+            "variant": "Linear"
+          },
+          "name": "ease",
+          "type": "tween::Ease"
+        }
+      ],
+      "returns": "tween::Track"
+    },
+    {
+      "aliases": [],
+      "doc": "全体を n 回繰り返す",
+      "kind": "query",
+      "name": "tween::cycle",
+      "package": "tween",
+      "params": [
+        {
+          "name": "tl",
+          "type": "tween::Timeline"
+        },
+        {
+          "name": "n",
+          "type": "int"
+        }
+      ],
+      "returns": "tween::Timeline"
+    },
+    {
+      "aliases": [],
+      "doc": "全体を、終わりなく繰り返す",
+      "kind": "query",
+      "name": "tween::cycle_forever",
+      "package": "tween",
+      "params": [
+        {
+          "name": "tl",
+          "type": "tween::Timeline"
+        }
+      ],
+      "returns": "tween::Timeline"
+    },
+    {
+      "aliases": [],
+      "doc": "t が全体の長さ以上か",
+      "kind": "query",
+      "name": "tween::done",
+      "package": "tween",
+      "params": [
+        {
+          "name": "track",
+          "type": "tween::Track"
+        },
+        {
+          "name": "t",
+          "type": "float"
+        }
+      ],
+      "returns": "bool"
+    },
+    {
+      "aliases": [],
+      "doc": "イージングの関数の値（x は 0〜1 に収める）",
+      "kind": "query",
+      "name": "tween::ease",
+      "package": "tween",
+      "params": [
+        {
+          "name": "e",
+          "type": "tween::Ease"
+        },
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "t が全体の長さ以上か",
+      "kind": "query",
+      "name": "tween::finished",
+      "package": "tween",
+      "params": [
+        {
+          "name": "tl",
+          "type": "tween::Timeline"
+        },
+        {
+          "name": "t",
+          "type": "float"
+        }
+      ],
+      "returns": "bool"
+    },
+    {
+      "aliases": [],
+      "doc": "全体を、終わりなく繰り返す",
+      "kind": "query",
+      "name": "tween::forever",
+      "package": "tween",
+      "params": [
+        {
+          "name": "track",
+          "type": "tween::Track"
+        }
+      ],
+      "returns": "tween::Track"
+    },
+    {
+      "aliases": [],
+      "doc": "value から始まり、区間のないトゥイーン",
+      "kind": "query",
+      "name": "tween::from",
+      "package": "tween",
+      "params": [
+        {
+          "name": "value",
+          "type": "float"
+        }
+      ],
+      "returns": "tween::Track"
+    },
+    {
+      "aliases": [],
+      "doc": "時刻 t の、名前 name の値",
+      "kind": "query",
+      "name": "tween::get",
+      "package": "tween",
+      "params": [
+        {
+          "name": "tl",
+          "type": "tween::Timeline"
+        },
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "t",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "区間を足す：secs 秒、いまの終わりの値のまま止まる",
+      "kind": "query",
+      "name": "tween::hold",
+      "package": "tween",
+      "params": [
+        {
+          "name": "track",
+          "type": "tween::Track"
+        },
+        {
+          "name": "secs",
+          "type": "float"
+        }
+      ],
+      "returns": "tween::Track"
+    },
+    {
+      "aliases": [],
+      "doc": "全体の長さ（終わらないトゥイーンは実行時エラー）",
+      "kind": "query",
+      "name": "tween::length",
+      "package": "tween",
+      "params": [
+        {
+          "name": "track",
+          "type": "tween::Track"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "a + (b − a) × x（x は収めない）",
+      "kind": "query",
+      "name": "tween::lerp",
+      "package": "tween",
+      "params": [
+        {
+          "name": "a",
+          "type": "float"
+        },
+        {
+          "name": "b",
+          "type": "float"
+        },
+        {
+          "name": "x",
+          "type": "float"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "往復：再生したあと、終わりから逆に再生する（長さは 2 倍）",
+      "kind": "query",
+      "name": "tween::mirror",
+      "package": "tween",
+      "params": [
+        {
+          "name": "tl",
+          "type": "tween::Timeline"
+        }
+      ],
+      "returns": "tween::Timeline"
+    },
+    {
+      "aliases": [],
+      "doc": "使っている名前の一覧（重複なし。最初に足した順）",
+      "kind": "query",
+      "name": "tween::names",
+      "package": "tween",
+      "params": [
+        {
+          "name": "tl",
+          "type": "tween::Timeline"
+        }
+      ],
+      "returns": "list<str>"
+    },
+    {
+      "aliases": [],
+      "doc": "同時に始める（長さは、いちばん長い要素の長さ）",
+      "kind": "query",
+      "name": "tween::par",
+      "package": "tween",
+      "params": [
+        {
+          "default": [],
+          "name": "items",
+          "type": "list<tween::Timeline>"
+        }
+      ],
+      "returns": "tween::Timeline"
+    },
+    {
+      "aliases": [],
+      "doc": "全体を n 回繰り返す",
+      "kind": "query",
+      "name": "tween::repeat",
+      "package": "tween",
+      "params": [
+        {
+          "name": "track",
+          "type": "tween::Track"
+        },
+        {
+          "name": "n",
+          "type": "int"
+        }
+      ],
+      "returns": "tween::Track"
+    },
+    {
+      "aliases": [],
+      "doc": "順に並べる（次の要素は、前の要素が終わった時刻に始まる）",
+      "kind": "query",
+      "name": "tween::seq",
+      "package": "tween",
+      "params": [
+        {
+          "default": [],
+          "name": "items",
+          "type": "list<tween::Timeline>"
+        }
+      ],
+      "returns": "tween::Timeline"
+    },
+    {
+      "aliases": [],
+      "doc": "全体の長さ（終わらないタイムラインは実行時エラー）",
+      "kind": "query",
+      "name": "tween::span",
+      "package": "tween",
+      "params": [
+        {
+          "name": "tl",
+          "type": "tween::Timeline"
+        }
+      ],
+      "returns": "float"
+    },
+    {
+      "aliases": [],
+      "doc": "i 番目の要素を、時刻 i × step に始める",
+      "kind": "query",
+      "name": "tween::stagger",
+      "package": "tween",
+      "params": [
+        {
+          "name": "step",
+          "type": "float"
+        },
+        {
+          "default": [],
+          "name": "items",
+          "type": "list<tween::Timeline>"
+        }
+      ],
+      "returns": "tween::Timeline"
+    },
+    {
+      "aliases": [],
+      "doc": "seq([a, b]) と同じ",
+      "kind": "query",
+      "name": "tween::then",
+      "package": "tween",
+      "params": [
+        {
+          "name": "a",
+          "type": "tween::Timeline"
+        },
+        {
+          "name": "b",
+          "type": "tween::Timeline"
+        }
+      ],
+      "returns": "tween::Timeline"
+    },
+    {
+      "aliases": [],
+      "doc": "区間を足す：secs 秒かけて value へ",
+      "kind": "query",
+      "name": "tween::to",
+      "package": "tween",
+      "params": [
+        {
+          "name": "track",
+          "type": "tween::Track"
+        },
+        {
+          "name": "value",
+          "type": "float"
+        },
+        {
+          "name": "secs",
+          "type": "float"
+        },
+        {
+          "default": {
+            "args": [],
+            "variant": "Linear"
+          },
+          "name": "ease",
+          "type": "tween::Ease"
+        }
+      ],
+      "returns": "tween::Track"
+    },
+    {
+      "aliases": [],
+      "doc": "名前をつけたトゥイーン 1 本のタイムライン",
+      "kind": "query",
+      "name": "tween::track",
+      "package": "tween",
+      "params": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "track",
+          "type": "tween::Track"
+        }
+      ],
+      "returns": "tween::Timeline"
+    },
+    {
+      "aliases": [],
+      "doc": "何も動かない、長さ secs のタイムライン",
+      "kind": "query",
+      "name": "tween::wait",
+      "package": "tween",
+      "params": [
+        {
+          "name": "secs",
+          "type": "float"
+        }
+      ],
+      "returns": "tween::Timeline"
+    },
+    {
+      "aliases": [],
+      "doc": "par([a, b]) と同じ",
+      "kind": "query",
+      "name": "tween::with",
+      "package": "tween",
+      "params": [
+        {
+          "name": "a",
+          "type": "tween::Timeline"
+        },
+        {
+          "name": "b",
+          "type": "tween::Timeline"
+        }
+      ],
+      "returns": "tween::Timeline"
+    },
+    {
+      "aliases": [],
+      "doc": "1 回を「進んでから、同じ道を戻る」にする",
+      "kind": "query",
+      "name": "tween::yoyo",
+      "package": "tween",
+      "params": [
+        {
+          "name": "track",
+          "type": "tween::Track"
+        }
+      ],
+      "returns": "tween::Track"
+    },
+    {
+      "aliases": [],
       "kind": "stop",
-      "name": "ui.choose",
+      "name": "ui::choose",
       "params": [
         {
           "type": "list<str>"
@@ -2578,7 +3831,7 @@
     {
       "aliases": [],
       "kind": "stop",
-      "name": "ui.say",
+      "name": "ui::say",
       "params": [
         {
           "type": "str"
@@ -2589,7 +3842,7 @@
     {
       "aliases": [],
       "kind": "stop",
-      "name": "ui.say_as",
+      "name": "ui::say_as",
       "params": [
         {
           "type": "Option<Identity>"
@@ -2602,12 +3855,62 @@
     }
   ],
   "format": "yomi-decls",
+  "operators": [
+    {
+      "doc": "足し算",
+      "lhs": "geom::Vec2",
+      "op": "add",
+      "package": "geom",
+      "returns": "geom::Vec2",
+      "rhs": "geom::Vec2"
+    },
+    {
+      "doc": "1 / k 倍（k が 0.0 なら実行時エラー）",
+      "lhs": "geom::Vec2",
+      "op": "div",
+      "package": "geom",
+      "returns": "geom::Vec2",
+      "rhs": "float"
+    },
+    {
+      "doc": "k 倍",
+      "lhs": "float",
+      "op": "mul",
+      "package": "geom",
+      "returns": "geom::Vec2",
+      "rhs": "geom::Vec2"
+    },
+    {
+      "doc": "k 倍",
+      "lhs": "geom::Vec2",
+      "op": "mul",
+      "package": "geom",
+      "returns": "geom::Vec2",
+      "rhs": "float"
+    },
+    {
+      "doc": "向きを逆にしたもの",
+      "lhs": "geom::Vec2",
+      "op": "neg",
+      "package": "geom",
+      "returns": "geom::Vec2",
+      "rhs": null
+    },
+    {
+      "doc": "引き算",
+      "lhs": "geom::Vec2",
+      "op": "sub",
+      "package": "geom",
+      "returns": "geom::Vec2",
+      "rhs": "geom::Vec2"
+    }
+  ],
   "packages": [
     {
       "depends": [],
       "name": "audio",
       "std": true,
-      "version": 3
+      "version": 4
     },
     {
       "depends": [],
@@ -2629,15 +3932,27 @@
     },
     {
       "depends": [],
+      "name": "geom",
+      "std": true,
+      "version": 1
+    },
+    {
+      "depends": [],
       "name": "gfx",
       "namespace": "sketch",
       "version": 1
     },
     {
       "depends": [],
+      "name": "grid",
+      "std": true,
+      "version": 1
+    },
+    {
+      "depends": [],
       "name": "image",
       "std": true,
-      "version": 3
+      "version": 4
     },
     {
       "depends": [],
@@ -2653,13 +3968,44 @@
     },
     {
       "depends": [],
+      "name": "log",
+      "source": "use std::log\n\nlabel span(name: str, attrs: map<str, log::Attr> = map {}) yields {\n    @log::span_enter(name, attrs)\n    yield\n    @log::span_exit()\n}\n",
+      "std": true,
+      "version": 3
+    },
+    {
+      "depends": [],
       "name": "math",
       "std": true,
       "version": 1
     },
     {
       "depends": [],
+      "name": "metrics",
+      "std": true,
+      "version": 1
+    },
+    {
+      "depends": [],
+      "name": "rand",
+      "std": true,
+      "version": 1
+    },
+    {
+      "depends": [],
+      "name": "regex",
+      "std": true,
+      "version": 1
+    },
+    {
+      "depends": [],
       "name": "screen",
+      "std": true,
+      "version": 2
+    },
+    {
+      "depends": [],
+      "name": "spatial",
       "std": true,
       "version": 1
     },
@@ -2668,18 +4014,24 @@
       "name": "text",
       "std": true,
       "version": 1
+    },
+    {
+      "depends": [],
+      "name": "tween",
+      "std": true,
+      "version": 1
     }
   ],
   "sugar": {
-    "choice": "ui.choose",
-    "plain": "ui.say",
-    "quote": "ui.say_as"
+    "choice": "ui::choose",
+    "plain": "ui::say",
+    "quote": "ui::say_as"
   },
   "types": [
     {
-      "doc": "event.wait の結果（届いたイベントの名前とデータ、または期限切れ）",
+      "doc": "event::wait の結果（届いたイベントの名前とデータ、または期限切れ）",
       "kind": "enum",
-      "name": "event.Outcome",
+      "name": "event::Outcome",
       "variants": [
         {
           "fields": [
@@ -2702,7 +4054,7 @@
       "fields": [
         {
           "name": "mouse",
-          "type": "Option<gfx.Point>"
+          "type": "Option<gfx::Point>"
         },
         {
           "name": "mouse_down",
@@ -2738,7 +4090,7 @@
         }
       ],
       "kind": "struct",
-      "name": "frame.Input"
+      "name": "frame::Input"
     },
     {
       "fields": [
@@ -2748,15 +4100,51 @@
         },
         {
           "name": "input",
-          "type": "frame.Input"
+          "type": "frame::Input"
         }
       ],
       "kind": "struct",
-      "name": "frame.Tick"
+      "name": "frame::Tick"
+    },
+    {
+      "fields": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        },
+        {
+          "name": "w",
+          "type": "float"
+        },
+        {
+          "name": "h",
+          "type": "float"
+        }
+      ],
+      "kind": "struct",
+      "name": "geom::Rect"
+    },
+    {
+      "fields": [
+        {
+          "name": "x",
+          "type": "float"
+        },
+        {
+          "name": "y",
+          "type": "float"
+        }
+      ],
+      "kind": "struct",
+      "name": "geom::Vec2"
     },
     {
       "kind": "enum",
-      "name": "gfx.Anchor",
+      "name": "gfx::Anchor",
       "variants": [
         {
           "fields": [],
@@ -2798,7 +4186,7 @@
     },
     {
       "kind": "enum",
-      "name": "gfx.Cap",
+      "name": "gfx::Cap",
       "variants": [
         {
           "fields": [],
@@ -2834,11 +4222,11 @@
         }
       ],
       "kind": "struct",
-      "name": "gfx.Color"
+      "name": "gfx::Color"
     },
     {
       "kind": "enum",
-      "name": "gfx.FillRule",
+      "name": "gfx::FillRule",
       "variants": [
         {
           "fields": [],
@@ -2852,7 +4240,7 @@
     },
     {
       "kind": "enum",
-      "name": "gfx.Join",
+      "name": "gfx::Join",
       "variants": [
         {
           "fields": [],
@@ -2872,15 +4260,15 @@
       "fields": [
         {
           "name": "fill",
-          "type": "Option<gfx.Color>"
+          "type": "Option<gfx::Color>"
         },
         {
           "name": "stroke",
-          "type": "Option<gfx.Stroke>"
+          "type": "Option<gfx::Stroke>"
         }
       ],
       "kind": "struct",
-      "name": "gfx.Paint"
+      "name": "gfx::Paint"
     },
     {
       "fields": [
@@ -2894,16 +4282,16 @@
         }
       ],
       "kind": "struct",
-      "name": "gfx.Point"
+      "name": "gfx::Point"
     },
     {
       "kind": "enum",
-      "name": "gfx.Seg",
+      "name": "gfx::Seg",
       "variants": [
         {
           "fields": [
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             }
           ],
           "name": "MoveTo"
@@ -2911,7 +4299,7 @@
         {
           "fields": [
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             }
           ],
           "name": "LineTo"
@@ -2919,10 +4307,10 @@
         {
           "fields": [
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             },
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             }
           ],
           "name": "QuadTo"
@@ -2930,13 +4318,13 @@
         {
           "fields": [
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             },
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             },
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             }
           ],
           "name": "CubicTo"
@@ -2944,7 +4332,7 @@
         {
           "fields": [
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             },
             {
               "type": "float"
@@ -2966,12 +4354,12 @@
     },
     {
       "kind": "enum",
-      "name": "gfx.Shape",
+      "name": "gfx::Shape",
       "variants": [
         {
           "fields": [
             {
-              "type": "gfx.Color"
+              "type": "gfx::Color"
             }
           ],
           "name": "Clear"
@@ -2988,7 +4376,7 @@
               "type": "float"
             },
             {
-              "type": "gfx.Paint"
+              "type": "gfx::Paint"
             }
           ],
           "name": "Circle"
@@ -3008,7 +4396,7 @@
               "type": "float"
             },
             {
-              "type": "gfx.Paint"
+              "type": "gfx::Paint"
             }
           ],
           "name": "Rect"
@@ -3028,7 +4416,7 @@
               "type": "float"
             },
             {
-              "type": "gfx.Stroke"
+              "type": "gfx::Stroke"
             }
           ],
           "name": "Line"
@@ -3048,10 +4436,10 @@
               "type": "float"
             },
             {
-              "type": "gfx.Color"
+              "type": "gfx::Color"
             },
             {
-              "type": "gfx.Anchor"
+              "type": "gfx::Anchor"
             }
           ],
           "name": "Text"
@@ -3082,10 +4470,10 @@
         {
           "fields": [
             {
-              "type": "list<gfx.Shape>"
+              "type": "list<gfx::Shape>"
             },
             {
-              "type": "gfx.Transform"
+              "type": "gfx::Transform"
             }
           ],
           "name": "Group"
@@ -3093,10 +4481,10 @@
         {
           "fields": [
             {
-              "type": "list<gfx.Point>"
+              "type": "list<gfx::Point>"
             },
             {
-              "type": "gfx.Paint"
+              "type": "gfx::Paint"
             }
           ],
           "name": "Polygon"
@@ -3104,10 +4492,10 @@
         {
           "fields": [
             {
-              "type": "list<gfx.Point>"
+              "type": "list<gfx::Point>"
             },
             {
-              "type": "gfx.Stroke"
+              "type": "gfx::Stroke"
             }
           ],
           "name": "Polyline"
@@ -3115,19 +4503,19 @@
         {
           "fields": [
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             },
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             },
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             },
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             },
             {
-              "type": "gfx.Stroke"
+              "type": "gfx::Stroke"
             }
           ],
           "name": "Bezier"
@@ -3147,7 +4535,7 @@
               "type": "float"
             },
             {
-              "type": "gfx.Paint"
+              "type": "gfx::Paint"
             }
           ],
           "name": "Ellipse"
@@ -3155,7 +4543,7 @@
         {
           "fields": [
             {
-              "type": "gfx.Point"
+              "type": "gfx::Point"
             },
             {
               "type": "float"
@@ -3167,7 +4555,7 @@
               "type": "float"
             },
             {
-              "type": "gfx.Stroke"
+              "type": "gfx::Stroke"
             }
           ],
           "name": "Arc"
@@ -3175,13 +4563,13 @@
         {
           "fields": [
             {
-              "type": "list<gfx.Seg>"
+              "type": "list<gfx::Seg>"
             },
             {
-              "type": "gfx.Paint"
+              "type": "gfx::Paint"
             },
             {
-              "type": "gfx.FillRule"
+              "type": "gfx::FillRule"
             }
           ],
           "name": "Path"
@@ -3192,7 +4580,7 @@
       "fields": [
         {
           "name": "color",
-          "type": "gfx.Color"
+          "type": "gfx::Color"
         },
         {
           "name": "width",
@@ -3200,15 +4588,15 @@
         },
         {
           "name": "cap",
-          "type": "gfx.Cap"
+          "type": "gfx::Cap"
         },
         {
           "name": "join",
-          "type": "gfx.Join"
+          "type": "gfx::Join"
         }
       ],
       "kind": "struct",
-      "name": "gfx.Stroke"
+      "name": "gfx::Stroke"
     },
     {
       "fields": [
@@ -3234,9 +4622,281 @@
         }
       ],
       "kind": "struct",
-      "name": "gfx.Transform"
+      "name": "gfx::Transform"
+    },
+    {
+      "fields": [
+        {
+          "name": "width",
+          "type": "int"
+        },
+        {
+          "name": "height",
+          "type": "int"
+        },
+        {
+          "name": "cells",
+          "type": "list<int>"
+        }
+      ],
+      "kind": "struct",
+      "name": "grid::Grid"
+    },
+    {
+      "fields": [
+        {
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "name": "y",
+          "type": "int"
+        }
+      ],
+      "kind": "struct",
+      "name": "grid::Point"
+    },
+    {
+      "kind": "enum",
+      "name": "log::Attr",
+      "variants": [
+        {
+          "fields": [
+            {
+              "type": "str"
+            }
+          ],
+          "name": "Str"
+        },
+        {
+          "fields": [
+            {
+              "type": "int"
+            }
+          ],
+          "name": "Int"
+        },
+        {
+          "fields": [
+            {
+              "type": "float"
+            }
+          ],
+          "name": "Float"
+        },
+        {
+          "fields": [
+            {
+              "type": "bool"
+            }
+          ],
+          "name": "Bool"
+        }
+      ]
+    },
+    {
+      "kind": "enum",
+      "name": "metrics::Attr",
+      "variants": [
+        {
+          "fields": [
+            {
+              "type": "str"
+            }
+          ],
+          "name": "Str"
+        },
+        {
+          "fields": [
+            {
+              "type": "int"
+            }
+          ],
+          "name": "Int"
+        },
+        {
+          "fields": [
+            {
+              "type": "float"
+            }
+          ],
+          "name": "Float"
+        },
+        {
+          "fields": [
+            {
+              "type": "bool"
+            }
+          ],
+          "name": "Bool"
+        }
+      ]
+    },
+    {
+      "fields": [
+        {
+          "name": "a",
+          "type": "int"
+        },
+        {
+          "name": "b",
+          "type": "int"
+        }
+      ],
+      "kind": "struct",
+      "name": "spatial::Pair"
+    },
+    {
+      "kind": "enum",
+      "name": "tween::Ease",
+      "variants": [
+        {
+          "fields": [],
+          "name": "Linear"
+        },
+        {
+          "fields": [],
+          "name": "InQuad"
+        },
+        {
+          "fields": [],
+          "name": "OutQuad"
+        },
+        {
+          "fields": [],
+          "name": "InOutQuad"
+        },
+        {
+          "fields": [],
+          "name": "InCubic"
+        },
+        {
+          "fields": [],
+          "name": "OutCubic"
+        },
+        {
+          "fields": [],
+          "name": "InOutCubic"
+        },
+        {
+          "fields": [],
+          "name": "InSine"
+        },
+        {
+          "fields": [],
+          "name": "OutSine"
+        },
+        {
+          "fields": [],
+          "name": "InOutSine"
+        },
+        {
+          "fields": [],
+          "name": "InBack"
+        },
+        {
+          "fields": [],
+          "name": "OutBack"
+        },
+        {
+          "fields": [],
+          "name": "InOutBack"
+        },
+        {
+          "fields": [],
+          "name": "OutElastic"
+        },
+        {
+          "fields": [],
+          "name": "OutBounce"
+        }
+      ]
+    },
+    {
+      "fields": [
+        {
+          "name": "name",
+          "type": "str"
+        },
+        {
+          "name": "at",
+          "type": "float"
+        },
+        {
+          "name": "track",
+          "type": "tween::Track"
+        }
+      ],
+      "kind": "struct",
+      "name": "tween::Entry"
+    },
+    {
+      "fields": [
+        {
+          "name": "to",
+          "type": "float"
+        },
+        {
+          "name": "secs",
+          "type": "float"
+        },
+        {
+          "name": "ease",
+          "type": "tween::Ease"
+        }
+      ],
+      "kind": "struct",
+      "name": "tween::Step"
+    },
+    {
+      "fields": [
+        {
+          "name": "entries",
+          "type": "list<tween::Entry>"
+        },
+        {
+          "name": "span",
+          "type": "float"
+        },
+        {
+          "name": "endless",
+          "type": "bool"
+        },
+        {
+          "name": "looped",
+          "type": "bool"
+        }
+      ],
+      "kind": "struct",
+      "name": "tween::Timeline"
+    },
+    {
+      "fields": [
+        {
+          "name": "start",
+          "type": "float"
+        },
+        {
+          "name": "steps",
+          "type": "list<tween::Step>"
+        },
+        {
+          "name": "plays",
+          "type": "int"
+        },
+        {
+          "name": "yoyo",
+          "type": "bool"
+        },
+        {
+          "name": "reverse",
+          "type": "bool"
+        }
+      ],
+      "kind": "struct",
+      "name": "tween::Track"
     }
   ],
   "variables": [],
-  "version": 2
+  "version": 3
 }

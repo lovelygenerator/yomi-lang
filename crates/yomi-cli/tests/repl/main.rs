@@ -1,4 +1,4 @@
-//! Integration tests that run `yomi repl` and `:repl` of `yomi run` as actual commands (spec/host/07-repl.md).
+//! Integration tests that run `yomi repl` and `:repl` of `yomi run` as actual commands (spec/host/07-repl/).
 //!
 //! Standard input is fed through a pipe (it is not a terminal, so no prompts are shown).
 
@@ -64,7 +64,7 @@ fn run(script: &str, extra: &[&str], stdin: &str) -> Output {
     yomi(&args, stdin)
 }
 
-const GAME: &str = "repl_game.yomi";
+const GAME: &str = "repl_game.script.yomi";
 
 mod commands;
 mod errors;

@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/yomi-derive", "crates/yomi-core", "crates/yomi-std", "crates/yomi-sketch", "crates/yomi-runs", "crates/yomi-cli"]
+members = ["crates/yomi-derive", "crates/yomi-core", "crates/yomi-std", "crates/yomi-sketch", "crates/yomi-runs", "crates/yomi-otel", "crates/yomi-cli"]
 # Bevy の依存が重いので、別のワークスペースにする（`cargo build --workspace` に入れない）。
 exclude = ["crates/yomi-bevy"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT OR Apache-2.0"
@@ -14,10 +14,11 @@ publish = true
 
 # ワークスペースの中のクレートどうしの依存。版は、ワークスペースの版と同じにそろえる（一緒に公開する）。
 [workspace.dependencies]
-yomi-core = { path = "crates/yomi-core", version = "=0.3.0" }
-yomi-derive = { path = "crates/yomi-derive", version = "=0.3.0" }
-yomi-std = { path = "crates/yomi-std", version = "=0.3.0" }
-yomi-sketch = { path = "crates/yomi-sketch", version = "=0.3.0" }
+yomi-core = { path = "crates/yomi-core", version = "=0.4.0" }
+yomi-derive = { path = "crates/yomi-derive", version = "=0.4.0" }
+yomi-std = { path = "crates/yomi-std", version = "=0.4.0" }
+yomi-sketch = { path = "crates/yomi-sketch", version = "=0.4.0" }
+yomi-runs = { path = "crates/yomi-runs", version = "=0.4.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

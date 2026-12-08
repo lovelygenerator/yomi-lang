@@ -1,14 +1,14 @@
-//! yomi run with the event package (`event.wait`)
+//! yomi run with the event package (`event::wait`)
 
 use super::*;
 
-const TIMED: &str = "import std::event\n\nlabel start {\n    let r = @event.wait([\"approved\", \"rejected\"], Some(60.0)) #w\n    match r {\n        Arrived(name, data) => {\n            あり ${name}:${data}\n        }\n        TimedOut => {\n            期限切れ\n        }\n    }\n    end\n}\n";
+const TIMED: &str = "use std::event\n\nlabel start {\n    let r = @event::wait([\"approved\", \"rejected\"], Some(60.0)) #w\n    match r {\n        Arrived(name, data) => {\n            あり ${name}:${data}\n        }\n        TimedOut => {\n            期限切れ\n        }\n    }\n    end\n}\n";
 
-const UNTIMED: &str = "import std::event\n\nlabel start {\n    let r = @event.wait([\"approved\"], None) #w\n    match r {\n        Arrived(name, data) => {\n            あり ${name}\n        }\n        TimedOut => {\n            期限切れ\n        }\n    }\n    end\n}\n";
+const UNTIMED: &str = "use std::event\n\nlabel start {\n    let r = @event::wait([\"approved\"], None) #w\n    match r {\n        Arrived(name, data) => {\n            あり ${name}\n        }\n        TimedOut => {\n            期限切れ\n        }\n    }\n    end\n}\n";
 
 fn script(test: &str, text: &str) -> String {
     let dir = scratch(test);
-    write_file(&dir, "a.yomi", text)
+    write_file(&dir, "a.script.yomi", text)
         .to_str()
         .unwrap()
         .to_string()

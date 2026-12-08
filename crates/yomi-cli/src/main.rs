@@ -2,29 +2,16 @@
 
 #![forbid(unsafe_code)]
 
-mod assign_ids;
-mod codes;
-mod dap;
-mod debugcmd;
-mod decls;
+mod commands;
 mod diag;
-mod fmt;
 #[cfg(any(feature = "lsp", feature = "mcp"))]
 mod keyword;
-#[cfg(feature = "lsp")]
-mod lsp;
-#[cfg(feature = "mcp")]
-mod mcp;
 mod modules;
 mod motion;
-mod release;
-mod repl;
-mod schema;
+mod servers;
 mod session;
+mod start_args;
 mod std_errors;
-mod testcmd;
-mod texts;
-mod watch;
 
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
@@ -56,6 +43,9 @@ enum Command {
         /// The label to start from.
         #[arg(long)]
         start: Option<String>,
+        /// An argument of the start label, as JSON (repeatable; in order). With arguments, the label is started with them and its end is the end of the run.
+        #[arg(long = "arg", value_name = "JSON", allow_hyphen_values = true, value_parser = start_args::parse_json_arg)]
+        args: Vec<String>,
         /// The file for persistent data (persistent vars and passed stop points).
         #[arg(long)]
         persistent: Option<std::path::PathBuf>,
@@ -90,6 +80,9 @@ enum Command {
         /// The label to start from.
         #[arg(long)]
         start: Option<String>,
+        /// An argument of the start label, as JSON (repeatable; in order). With arguments, the label is started with them and its end is the end of the run.
+        #[arg(long = "arg", value_name = "JSON", allow_hyphen_values = true, value_parser = start_args::parse_json_arg)]
+        args: Vec<String>,
         /// The random seed.
         #[arg(long)]
         seed: Option<u64>,
@@ -107,6 +100,9 @@ enum Command {
         /// The label to start from.
         #[arg(long)]
         start: Option<String>,
+        /// An argument of the start label, as JSON (repeatable; in order). With arguments, the label is started with them and its end is the end of the run.
+        #[arg(long = "arg", value_name = "JSON", allow_hyphen_values = true, value_parser = start_args::parse_json_arg)]
+        args: Vec<String>,
         /// Explores with the random seeds 0 to this number minus 1.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
         seeds: u64,
@@ -116,7 +112,7 @@ enum Command {
         /// The maximum cost (amount of work) of one run.
         #[arg(long)]
         max_cost: Option<u64>,
-        /// The data of an event to try at `event.wait` (`NAME=DATA`; repeatable).
+        /// The data of an event to try at `event::wait` (`NAME=DATA`; repeatable).
         #[arg(long = "event", value_name = "NAME=DATA", value_parser = parse_event)]
         events: Vec<(String, String)>,
         /// The directory of golden files.
@@ -137,6 +133,12 @@ enum Command {
         /// An answer to try at a host's stop command (`COMMAND=JSON`; repeatable).
         #[arg(long = "answer", value_name = "COMMAND=JSON", value_parser = parse_answer_arg, conflicts_with_all = ["golden", "update"])]
         answers: Vec<(String, String)>,
+        /// Explores the start label as a label started in every frame, up to this number of frames.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..), conflicts_with_all = ["args", "golden", "update"])]
+        frames: Option<u64>,
+        /// The arguments of one start of the frame label, as a JSON array (repeatable; each is a candidate).
+        #[arg(long = "frame-arg", value_name = "JSON", requires = "frames", value_parser = start_args::parse_json_array)]
+        frame_args: Vec<String>,
     },
     /// An interactive environment (REPL). Tries expressions, statements, declarations and script lines on the spot.
     Repl {
@@ -154,9 +156,23 @@ enum Command {
         /// Resets variables whose type changed to their initial values when loading, instead of failing.
         #[arg(long)]
         lenient: bool,
+        /// The DSL to read input as (`script`); without it, the core language.
+        #[arg(long, value_parser = ["script"])]
+        dsl: Option<String>,
     },
     /// Writes the declaration file (JSON) of the built-in registry (the standard packages and the sketch packages) to standard output.
     Decls,
+    /// Lists the allowed values of the registry (such as the metrics a host declared).
+    Allowed {
+        /// Only the allowed values of this command (such as `metrics::counter`).
+        command: Option<String>,
+        /// The declaration file (the JSON written by `yomi decls`). If absent, uses the built-in registry.
+        #[arg(long)]
+        decls: Option<std::path::PathBuf>,
+        /// Prints in machine-readable form (JSON).
+        #[arg(long)]
+        json: bool,
+    },
     /// Checks scripts without the host's Rust code (does not run them).
     Check {
         /// The script file to check (the entry file).
@@ -277,7 +293,7 @@ enum Command {
         /// The declaration file.
         #[arg(long)]
         decls: Option<std::path::PathBuf>,
-        /// Appends the template to `migrations.yomi` instead of printing it.
+        /// Appends the template to the save migration file (`save.migrations.yomi` if there is none) instead of printing it.
         #[arg(long)]
         write: bool,
     },
@@ -286,7 +302,7 @@ enum Command {
 /// Subcommands of `yomi schema`.
 #[derive(Debug, Subcommand)]
 enum SchemaCommand {
-    /// Writes the schema of the current scripts to `schema/v<version>.yomi`.
+    /// Writes the schema of the current scripts to `schema/v<version>.schema.yomi`.
     Freeze {
         /// The directory to search for modules.
         #[arg(long)]
@@ -360,6 +376,7 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             file,
             root,
             start,
+            args,
             persistent,
             seed,
             texts,
@@ -383,13 +400,15 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
                 interactive: io::stdin().is_terminal(),
                 entry: Some(file.clone()),
                 root: root.clone(),
+                args,
             },
         ),
-        Command::Dap => finish(dap::run(loc, io::stdin(), io::stdout())),
+        Command::Dap => finish(servers::dap::run(loc, io::stdin(), io::stdout())),
         Command::Debug {
             file,
             root,
             start,
+            args,
             seed,
             texts,
         } => debug_command(
@@ -397,9 +416,10 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             &file,
             root.as_deref(),
             start,
-            &debugcmd::Options {
+            &commands::debugcmd::Options {
                 seed,
                 texts,
+                args,
                 interactive: io::stdin().is_terminal(),
             },
         ),
@@ -407,6 +427,7 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             file,
             root,
             start,
+            args,
             seeds,
             max_states,
             max_cost,
@@ -417,12 +438,15 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             json,
             decls,
             answers,
-        } => finish(testcmd::run(
+            frames,
+            frame_args,
+        } => finish(commands::testcmd::run(
             loc,
-            &testcmd::Options {
+            &commands::testcmd::Options {
                 file,
                 root,
                 start,
+                args,
                 seeds,
                 max_states,
                 max_cost,
@@ -433,6 +457,8 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
                 json,
                 decls,
                 answers,
+                frames: frames.map(|n| n as usize),
+                frame_args,
             },
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
@@ -443,6 +469,7 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             seed,
             persistent,
             lenient,
+            dsl,
         } => repl_command(
             loc,
             file.as_deref(),
@@ -450,6 +477,10 @@ fn run(cli: Cli, loc: &lingokit::Localizer) -> ExitCode {
             seed,
             persistent,
             lenient,
+            dsl.as_deref()
+                .and_then(yomi_core::SourceKind::from_dsl_name)
+                .filter(|k| k.is_module())
+                .unwrap_or(yomi_core::SourceKind::Core),
         ),
         Command::Texts { action } => texts_command(loc, action),
         #[cfg(feature = "lsp")]
@@ -466,7 +497,7 @@ fn server_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
     match command {
         #[cfg(feature = "lsp")]
         Command::Lsp { decls } => {
-            let registry = match decls::registry_for(loc, decls.as_deref()) {
+            let registry = match commands::decls::registry_for(loc, decls.as_deref()) {
                 Ok(r) => r,
                 Err(line) => {
                     eprintln!("{line}");
@@ -474,7 +505,7 @@ fn server_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
                 }
             };
             // The display language is decided from the environment (editors do not necessarily pass `--lang`)
-            finish(lsp::run(
+            finish(servers::lsp::run(
                 lingokit::Localizer::from_env(&LOCALES, None),
                 registry,
             ))
@@ -482,13 +513,15 @@ fn server_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
         #[cfg(feature = "mcp")]
         Command::Mcp => {
             // MCP has no way to send a language, so the display language is decided from the environment (`--lang` has no effect)
-            finish(mcp::run(lingokit::Localizer::from_env(&LOCALES, None)))
+            finish(servers::mcp::run(lingokit::Localizer::from_env(
+                &LOCALES, None,
+            )))
         }
         #[cfg(feature = "mcp")]
         Command::McpPlay { file, root, decls } => {
             let mut input = String::new();
             let _ = io::Read::read_to_string(&mut io::stdin().lock(), &mut input);
-            finish(mcp::run_play_child(
+            finish(servers::mcp::run_play_child(
                 loc,
                 &file,
                 root.as_deref(),
@@ -505,9 +538,9 @@ fn server_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
 fn project_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
     match command {
         Command::Schema { action } => match action {
-            SchemaCommand::Freeze { root, decls } => finish(schema::freeze(
+            SchemaCommand::Freeze { root, decls } => finish(commands::schema::freeze(
                 loc,
-                &schema::ProjectOptions {
+                &commands::schema::ProjectOptions {
                     root,
                     decls,
                     write: false,
@@ -519,7 +552,7 @@ fn project_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
                 save,
                 persistent,
                 out,
-            } => finish(schema::extract(
+            } => finish(commands::schema::extract(
                 loc,
                 &save,
                 persistent.as_deref(),
@@ -534,9 +567,9 @@ fn project_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
             saves,
             require_ids,
             dry_run,
-        } => finish(release::run(
+        } => finish(commands::release::run(
             loc,
-            &release::Options {
+            &commands::release::Options {
                 root,
                 decls,
                 saves,
@@ -546,9 +579,9 @@ fn project_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
         )),
-        Command::MigrateInit { root, decls, write } => finish(schema::migrate_init(
+        Command::MigrateInit { root, decls, write } => finish(commands::schema::migrate_init(
             loc,
-            &schema::ProjectOptions { root, decls, write },
+            &commands::schema::ProjectOptions { root, decls, write },
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
         )),
@@ -559,9 +592,9 @@ fn project_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
             seed,
             check,
             dry_run,
-        } => finish(assign_ids::run(
+        } => finish(commands::assign_ids::run(
             loc,
-            &assign_ids::Options {
+            &commands::assign_ids::Options {
                 paths,
                 root,
                 decls,
@@ -578,9 +611,9 @@ fn project_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
             check,
             stdout,
             stdin_path,
-        } => finish(fmt::run(
+        } => finish(commands::fmt::run(
             loc,
-            &fmt::Options {
+            &commands::fmt::Options {
                 paths,
                 root,
                 check,
@@ -591,11 +624,26 @@ fn project_command(loc: &lingokit::Localizer, command: Command) -> ExitCode {
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
         )),
-        Command::Codes { json, packages } => {
-            finish(codes::run(loc, json, packages, &mut io::stdout().lock()))
-        }
-        Command::Decls => finish(decls::export(&mut io::stdout().lock())),
-        Command::Check { file, root, decls } => finish(decls::check(
+        Command::Codes { json, packages } => finish(commands::codes::run(
+            loc,
+            json,
+            packages,
+            &mut io::stdout().lock(),
+        )),
+        Command::Decls => finish(commands::decls::export(&mut io::stdout().lock())),
+        Command::Allowed {
+            command,
+            decls,
+            json,
+        } => finish(commands::allowed::run(
+            loc,
+            command.as_deref(),
+            decls.as_deref(),
+            json,
+            &mut io::stdout().lock(),
+            &mut io::stderr().lock(),
+        )),
+        Command::Check { file, root, decls } => finish(commands::decls::check(
             loc,
             &file,
             root.as_deref(),
@@ -624,7 +672,7 @@ fn texts_command(loc: &lingokit::Localizer, action: TextsCommand) -> ExitCode {
             script,
             table,
             root,
-        } => texts::check(
+        } => commands::texts::check(
             loc,
             &script,
             &table,
@@ -637,7 +685,7 @@ fn texts_command(loc: &lingokit::Localizer, action: TextsCommand) -> ExitCode {
             table,
             root,
             dry_run,
-        } => texts::update(
+        } => commands::texts::update(
             loc,
             &script,
             &table,
@@ -651,7 +699,7 @@ fn texts_command(loc: &lingokit::Localizer, action: TextsCommand) -> ExitCode {
             root,
             text_language,
             keys_only,
-        } => texts::template(
+        } => commands::texts::template(
             loc,
             &script,
             root.as_deref(),
@@ -678,27 +726,28 @@ fn run_command(
     watch: bool,
     options: session::RunOptions,
 ) -> ExitCode {
-    let name = file.display().to_string();
+    let name = crate::modules::shown(file);
     let (files, entry) = match modules::collect(file, root) {
         Ok(found) => found,
         Err(errors) => {
             for e in &errors {
-                eprintln!("{}", texts::collect_error_line(loc, &name, e));
+                eprintln!("{}", commands::texts::collect_error_line(loc, &name, e));
             }
             return ExitCode::FAILURE;
         }
     };
-    // The start is `module.label`. A plain label name refers to the entry file's module
+    // The start is `module::label`. A plain label name refers to the entry file's module
     let start = modules::start_label(&files, entry, start);
     let mut stdout = io::stdout().lock();
     let code = if watch {
-        let mut input = match watch::WatchInput::start(file, root, options.texts.as_deref()) {
-            Ok(input) => input,
-            Err(reason) => {
-                eprintln!("{}", diag::error_line(loc, &name, &reason));
-                return ExitCode::FAILURE;
-            }
-        };
+        let mut input =
+            match commands::watch::WatchInput::start(file, root, options.texts.as_deref()) {
+                Ok(input) => input,
+                Err(reason) => {
+                    eprintln!("{}", diag::error_line(loc, &name, &reason));
+                    return ExitCode::FAILURE;
+                }
+            };
         session::run_script(
             loc,
             &files,
@@ -734,21 +783,21 @@ fn debug_command(
     file: &std::path::Path,
     root: Option<&std::path::Path>,
     start: Option<String>,
-    options: &debugcmd::Options,
+    options: &commands::debugcmd::Options,
 ) -> ExitCode {
-    let name = file.display().to_string();
+    let name = crate::modules::shown(file);
     let (files, entry) = match modules::collect(file, root) {
         Ok(found) => found,
         Err(errors) => {
             for e in &errors {
-                eprintln!("{}", texts::collect_error_line(loc, &name, e));
+                eprintln!("{}", commands::texts::collect_error_line(loc, &name, e));
             }
             return ExitCode::FAILURE;
         }
     };
     let start = modules::start_label(&files, entry, start);
     let mut stdout = io::stdout().lock();
-    let code = debugcmd::run_script(
+    let code = commands::debugcmd::run_script(
         loc,
         &files,
         &start,
@@ -769,24 +818,26 @@ fn repl_command(
     seed: Option<u64>,
     persistent: Option<std::path::PathBuf>,
     lenient: bool,
+    kind: yomi_core::SourceKind,
 ) -> ExitCode {
     let collected = match file {
         Some(file) => match modules::collect(file, root) {
-            Ok(found) => Some((found, file.display().to_string())),
+            Ok(found) => Some((found, crate::modules::shown(file))),
             Err(errors) => {
-                let name = file.display().to_string();
+                let name = crate::modules::shown(file);
                 for e in &errors {
-                    eprintln!("{}", texts::collect_error_line(loc, &name, e));
+                    eprintln!("{}", commands::texts::collect_error_line(loc, &name, e));
                 }
                 return ExitCode::FAILURE;
             }
         },
         None => None,
     };
-    let options = repl::ReplOptions {
+    let options = commands::repl::ReplOptions {
         persistent,
         seed,
         lenient,
+        kind,
         interactive: io::stdin().is_terminal(),
     };
     let stdin = io::stdin();
@@ -794,7 +845,7 @@ fn repl_command(
     let script = collected
         .as_ref()
         .map(|((files, entry), _)| (files.as_slice(), files[*entry].module.as_str()));
-    let code = repl::run_repl(
+    let code = commands::repl::run_repl(
         loc,
         script,
         &options,

@@ -99,7 +99,7 @@ fn stable_ids_of_generated_stop_points_take_priority_on_restore() {
 #[test]
 fn generated_scripts_contain_stop_return_syntax_and_save_restore_follows_received_values() {
     // Soundness of the generator: `let name = @command(...)` and `name = @command(...)` appear.
-    // Saving and loading again at a receiving stop point (`= @game.`) gives the same continuation.
+    // Saving and loading again at a receiving stop point (`= @game::`) gives the same continuation.
     let reg = registry();
     let n = case_count().max(100);
     let (mut lets, mut assigns, mut checked) = (0, 0, 0);
@@ -107,7 +107,7 @@ fn generated_scripts_contain_stop_return_syntax_and_save_restore_follows_receive
         let seed = base_seed() + case as u64;
         let src = gen_script(&mut Rng::new(seed));
         for l in src.lines().map(str::trim_start) {
-            if l.contains("= @game.") {
+            if l.contains("= @game::") {
                 if l.starts_with("let ") {
                     lets += 1;
                 } else {
@@ -115,7 +115,7 @@ fn generated_scripts_contain_stop_return_syntax_and_save_restore_follows_receive
                 }
             }
         }
-        if !src.contains("= @game.") {
+        if !src.contains("= @game::") {
             continue;
         }
         let prog = compile_ok(&src, &reg);
@@ -134,9 +134,9 @@ fn generated_scripts_contain_stop_return_syntax_and_save_restore_follows_receive
                     let binds = matches!(
                         y,
                         Yield::Stop { command, .. }
-                            if reg.command(*command).name.starts_with("game.")
-                                && reg.command(*command).name != "game.give"
-                                && reg.command(*command).name != "game.pause"
+                            if reg.command(*command).name.starts_with("game::")
+                                && reg.command(*command).name != "game::give"
+                                && reg.command(*command).name != "game::pause"
                     );
                     if binds && let Ok(bytes) = vm.save() {
                         let cfg = config().persistent_data(vm.save_persistent());

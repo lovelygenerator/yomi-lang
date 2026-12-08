@@ -1,0 +1,15 @@
+fn f(a: Option<int>, b: bool) -> int {
+  if let Some(x) = a || b {
+    return 1
+  }
+  if (let Some(y) = a) {
+    return 2
+  }
+  while b || let Some(z) = a {
+    return 3
+  }
+  if let Some(v) = a && let Some(v) = a {
+    return v
+  }
+  return 0
+}

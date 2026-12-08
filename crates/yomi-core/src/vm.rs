@@ -5,52 +5,45 @@
     reason = "`VmErrorKind` は解放の処理を持つので、`ok_or` で先に作ると、成功するたびに作って捨てる（整数の演算ごとに解放の関数を呼ぶ）。失敗したときだけ作るよう、`ok_or_else` を使う"
 )]
 
-mod build;
-mod config;
+mod api;
 mod debug;
-mod error;
-mod exec;
-mod inspect;
-mod mutate;
-pub(crate) mod persistent;
-mod regexec;
+pub use api::entry::{FnEntry, LabelEntry};
 pub(crate) mod repl;
+mod run;
 pub(crate) mod save;
-mod slices;
-mod snapshot;
-mod texts;
-mod types;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::diag::DiagArg;
-use crate::package::{Env, Package, SliceBox};
+use crate::host::package::{Env, Package, SliceBox};
+use crate::host::registry::{CommandId, Kind, RegRef, Registry};
+use crate::host::texts::TextTable;
 use crate::program::{
     Action, ArithOp, LabelCode, PathStep, PlaceRef, ProgRef, Program, RegOp, StopInfo, StopKind,
 };
-use crate::registry::{CommandId, Kind, RegRef, Registry};
-use crate::source_map::{SourcePos, StopPosition};
-use crate::texts::TextTable;
-use crate::value::{ListData, MapData, Ty, TypeKind, Value, finite_float};
+use crate::tools::source_map::{SourcePos, StopPosition};
+use crate::value::{ListData, MapData, Ty, Value, finite_float};
 
-pub use crate::interrupt::InterruptHandle;
-pub use config::*;
+pub use crate::base::clock::Clock;
+pub use crate::base::interrupt::InterruptHandle;
+pub use api::config::*;
+pub use api::error::*;
+pub use api::inspect::CueRef;
 pub use debug::{
     DebugHook, DebugYield, Debugger, FrameInfo, HookAction, LineEvent, PauseHandle, StepMode,
     UnitKind,
 };
-pub use error::*;
-pub use inspect::CueRef;
-pub use persistent::PersistentReport;
+
+pub use save::persistent::PersistentReport;
+pub use save::snapshot::{Snapshot, SnapshotLog};
 pub(crate) use save::{KeyParts, StateKey};
 pub use save::{
     LoadError, LoadErrorKind, LoadReport, PendingStop, ReloadError, ResolvedBy, pending_stop,
 };
-pub use snapshot::{Snapshot, SnapshotLog};
 
-pub use crate::rng::Rng;
-pub use types::*;
+pub use crate::base::rng::Rng;
+pub use api::types::*;
 
 /// The original (before replacement) arguments of the current stop point, and the evaluated values of `${expr}` for each
 /// body ([`Vm::refresh_current`]).
@@ -92,8 +85,11 @@ pub(crate) struct Frame {
     pub label: usize,
     /// The return point (the instruction after `Call`).
     pub ret_pc: usize,
-    /// The caller's local variables.
+    /// The caller's local variables. Empty while the caller is running the block of a label call made from this frame
+    /// (the block uses them).
     pub locals: Vec<Value>,
+    /// Whether the caller was running the block of a label call (its locals belong to the frame two below).
+    pub in_block: bool,
 }
 
 /// A frame of a `fn` call (the caller's return point and state). `fn`s do not stop, so these are not in saves or
@@ -106,6 +102,8 @@ struct FnFrame {
     ret_pc: usize,
     /// The caller's local variables.
     locals: Vec<Value>,
+    /// The places the caller's `&mut` parameters refer to.
+    refs: Vec<run::refs::RefTarget>,
 }
 
 /// The list of a choice (built from `ChoiceBegin` to `ChoiceStop`).
@@ -125,6 +123,10 @@ pub struct Vm<'a> {
     program: ProgRef<'a>,
     registry: RegRef<'a>,
     cfg: VmConfig,
+    /// Whether the code running was started by the host (`start_label`): its end gives `Yield::Returned`.
+    host_entry: bool,
+    /// Whether `run` and `start_label` have not been called yet (the VM is idle before the first `run`).
+    fresh: bool,
     /// The token that `run` watches. The same as `cfg.interrupt` if given; forks share it.
     interrupt: InterruptHandle,
     cmd_ids: Vec<CommandId>,
@@ -137,6 +139,8 @@ pub struct Vm<'a> {
     host_vars: Vec<Value>,
     /// The state slices of packages (in the registry's package order). Included in saves and undone by rollback.
     states: Vec<SliceBox>,
+    /// The cues of packages (in the registry's package order). Never saved or kept in snapshots.
+    cues: Vec<crate::host::package::CueBox>,
     /// A table of cues in the order they were added (`(package number, position of the cue in that package)`). Emptied by
     /// `clear_cues`.
     cue_order: Vec<(u32, usize)>,
@@ -146,6 +150,11 @@ pub struct Vm<'a> {
     label: usize,
     pc: usize,
     locals: Vec<Value>,
+    /// Whether what runs now is the block of a label call (`yield`): `label` is the caller's, `locals` are the caller's
+    /// (taken from the frame of the call, which is below the frame of the label that ran `yield`).
+    in_block: bool,
+    /// The values of the last `yield`, until the block takes them. Not part of the state at stop points.
+    yielded: Vec<Value>,
     /// The call stack (the bottom is the first caller).
     frames: Vec<Frame>,
     /// The stack of `fn` calls (only inside `run`; empty at stop points). The running `fn` is `cur_fn`.
@@ -156,6 +165,17 @@ pub struct Vm<'a> {
     /// A working array to line up the indices and keys of `Mutate` (to avoid allocating per instruction). Not part of the
     /// state.
     scratch_idxs: Vec<Value>,
+    /// The value removed by the last `pop` or `remove` (read by the `Taken` instruction right after it).
+    taken: Value,
+    /// The places the `&mut` parameters of the running `fn` refer to (empty outside `fn`s).
+    refs: Vec<run::refs::RefTarget>,
+    /// The places recorded by `PushRef` for the next call (the call takes them).
+    pending_refs: Vec<run::refs::RefTarget>,
+    /// Places of returned calls, kept to reuse their arrays. Not part of the state.
+    spare_refs: Vec<run::refs::RefTarget>,
+    /// Working arrays for the whole path of an update through a `&mut` parameter. Not part of the state.
+    ref_path: Vec<crate::base::ops::PathStep>,
+    ref_idxs: Vec<Value>,
     /// If what is running is a `fn`, its index. Then `label` and `frames` stay those of the caller (a label).
     cur_fn: Option<usize>,
     /// Makes `exec` run one instruction and return (the debug run).
@@ -181,15 +201,15 @@ pub struct Vm<'a> {
     /// Passed stop points (`module.label#id`; `seen`). Not included in saves.
     seen: BTreeSet<String>,
     /// Passed stop points without a stable ID, as `(label, hash, nth)` (see `read_key`). Not included in saves.
-    read: persistent::ReadSet,
+    read: save::persistent::ReadSet,
     /// The stop point entered last (label, ordinal) and whether it had been passed before this entry (`Vm::is_read`).
     entry: Option<(usize, u32, bool)>,
     choice: ChoiceBuild,
-    /// The random generator. Included in saves and undone by rollback.
-    rng: Rng,
+    /// The random generators (main and named streams). Included in saves and undone by rollback.
+    rng: crate::base::rng::RngSet,
     /// The state of the random generator when computing the arguments of the current stop point began (`ArgsBegin`). This is
     /// what goes into saves (rebuilding the arguments on load brings it back to the current state).
-    args_rng: Rng,
+    args_rng: crate::base::rng::RngSet,
     /// The values of `${expr}` for each body of the stop point being computed (`TextBegin`, `Capture`).
     cap: Vec<Vec<String>>,
     /// The text table that replaces bodies ([`Vm::set_texts`]). Not included in saves.
@@ -221,7 +241,9 @@ fn step_into<'a>(
     idxs: &mut std::slice::Iter<'_, Value>,
 ) -> Result<&'a mut Value, VmErrorKind> {
     Ok(match (step, cur) {
-        (PathStep::Field(i), Value::Struct(st)) => &mut Arc::make_mut(st).fields[*i as usize].1,
+        (PathStep::Field(i), Value::Struct(st) | Value::Tuple(st)) => {
+            Arc::make_mut(st).value_mut(*i as usize)
+        }
         (PathStep::Index, Value::List(items)) => {
             let Some(Value::Int(k)) = idxs.next() else {
                 unreachable!("添字は整数のはず")
@@ -288,7 +310,7 @@ fn normalize_result(v: Value, budget: &mut usize) -> Result<Value, VmErrorKind> 
 /// Makes the local variables of a label with the default values of their types, followed by temporaries (`()`).
 fn default_locals(program: &Program, code: &LabelCode) -> Vec<Value> {
     let mut locals = Vec::with_capacity(frame_len(code));
-    locals.extend(code.locals.iter().map(|l| l.ty.default_in(&program.types)));
+    locals.extend(code.locals.iter().map(|l| program.default_value(&l.ty)));
     locals.resize(frame_len(code), Value::Unit);
     locals
 }
@@ -347,15 +369,28 @@ fn arith(op: ArithOp, a: Value, b: Value) -> Result<Value, VmErrorKind> {
                 .map(Value::Float)
                 .ok_or_else(|| VmErrorKind::NonFiniteFloat)
         }
+        (Value::Fixed(a), Value::Fixed(b)) => {
+            let r = match op {
+                ArithOp::Add => a.checked_add(b),
+                ArithOp::Sub => a.checked_sub(b),
+                ArithOp::Mul => a.checked_mul(b),
+                ArithOp::Div | ArithOp::Rem if b == crate::value::Fixed::ZERO => {
+                    return Err(VmErrorKind::DivisionByZero);
+                }
+                ArithOp::Div => a.checked_div(b),
+                ArithOp::Rem => a.checked_rem(b),
+            };
+            r.map(Value::Fixed).ok_or(VmErrorKind::FixedOverflow)
+        }
         other => unreachable!("同じ型の数のはず: {other:?}"),
     }
 }
 
-/// Finds a label by `module.label` (if there is one module, just the label name also works).
-fn find_label(program: &Program, start: &str) -> Option<usize> {
+/// Finds a label by `module::label` (if there is one module, just the label name also works).
+pub(crate) fn find_label(program: &Program, start: &str) -> Option<usize> {
     // Names passed by the host are also normalized to NFC before looking up
-    let start = &*crate::ident::nfc(start);
-    match start.split_once('.') {
+    let start = &*crate::base::ident::nfc(start);
+    match crate::base::ident::split_last(start) {
         Some((module, label)) => {
             let m = program.modules.iter().position(|x| x == module)?;
             program
@@ -363,21 +398,24 @@ fn find_label(program: &Program, start: &str) -> Option<usize> {
                 .iter()
                 .position(|l| l.module as usize == m && l.name == label)
         }
-        None if program.modules.len() == 1 => program.labels.iter().position(|l| l.name == start),
+        None if program.script_module_count() == 1 => program
+            .labels
+            .iter()
+            .position(|l| l.name == start && !program.is_package_module(l.module)),
         None => None,
     }
 }
 
-/// The `module.label` of a label.
+/// The `module::label` of a label.
 fn label_path(program: &Program, label: usize) -> String {
     let code = &program.labels[label];
-    format!("{}.{}", program.modules[code.module as usize], code.name)
+    crate::base::ident::join(&program.modules[code.module as usize], &code.name)
 }
 
 /// The key of a position written only with a label name, in the module of the running code (a label or `fn`).
 fn seen_key_in(program: &Program, module: u32, label: &str, id: &str) -> String {
     let module = &program.modules[module as usize];
-    format!("{module}.{label}#{id}")
+    format!("{module}::{label}#{id}")
 }
 
 /// The key of a passed stop point without a stable ID: the index of the label, the `hash` of the stop point, and how many
@@ -468,7 +506,7 @@ impl<'a> Vm<'a> {
     }
 
     /// The body of `new`. If `require_start` is false, the start label may be missing (the REPL; section 7.1 of
-    /// `spec/host/07-repl.md`).
+    /// `spec/host/07-repl/`).
     pub(crate) fn new_inner(
         program: ProgRef<'a>,
         registry: RegRef<'a>,
@@ -476,7 +514,7 @@ impl<'a> Vm<'a> {
         require_start: bool,
     ) -> Result<Self, VmError> {
         let persistent = match &cfg.persistent {
-            Some(bytes) => Some(persistent::parse(bytes).map_err(|e| VmError {
+            Some(bytes) => Some(save::persistent::parse(bytes).map_err(|e| VmError {
                 kind: VmErrorKind::PersistentData(e.kind),
                 module: None,
                 label: None,
@@ -495,6 +533,11 @@ impl<'a> Vm<'a> {
         }
         let start = vm.cfg.start.clone();
         let program = vm.program.clone();
+        // Without a start label, the VM starts idle (the host starts labels with `start_label`)
+        if start.is_empty() {
+            vm.state = State::Ended;
+            return Ok(vm);
+        }
         let Some(idx) = find_label(&program, &start) else {
             if require_start {
                 return Err(VmError {
@@ -508,6 +551,17 @@ impl<'a> Vm<'a> {
         };
         vm.label = idx;
         vm.locals = default_locals(&program, &program.labels[idx]);
+        // The start label gets its parameters as `start_label` with no arguments would: the defaults, or an error
+        let sig = program.label_entries.get(idx).cloned().unwrap_or_default();
+        match vm.entry_args(&start, &sig, Vec::new()) {
+            Ok(args) => {
+                for (slot, v) in vm.locals.iter_mut().zip(args) {
+                    *slot = v;
+                }
+            }
+            Err(e) if require_start => return Err(e),
+            Err(_) => {}
+        }
         vm.visited.insert(idx as u32);
         Ok(vm)
     }
@@ -535,11 +589,14 @@ impl<'a> Vm<'a> {
         let host_vars = registry.vars().iter().map(|v| v.init.clone()).collect();
         let entries = registry.package_entries();
         let states = entries.iter().map(|e| (e.new_state)()).collect();
+        let cues = entries.iter().map(|e| (e.new_cues)()).collect();
         let persist = entries.iter().map(|e| (e.new_persistent)()).collect();
         Ok(Self {
             program,
             registry,
             cfg,
+            host_entry: false,
+            fresh: true,
             interrupt,
             cmd_ids,
             native_ids,
@@ -547,15 +604,24 @@ impl<'a> Vm<'a> {
             host_vars,
             cue_order: Vec::new(),
             states,
+            cues,
             persist,
             globals,
             label: 0,
             pc: 0,
             locals: Vec::new(),
+            in_block: false,
+            yielded: Vec::new(),
             frames: Vec::new(),
             fn_frames: Vec::new(),
             spare_locals: Vec::new(),
             scratch_idxs: Vec::new(),
+            taken: Value::Unit,
+            refs: Vec::new(),
+            pending_refs: Vec::new(),
+            spare_refs: Vec::new(),
+            ref_path: Vec::new(),
+            ref_idxs: Vec::new(),
             cur_fn: None,
             dbg_single: false,
             sync_marks: Vec::new(),
@@ -569,11 +635,11 @@ impl<'a> Vm<'a> {
             visited: BTreeSet::new(),
             once_done: BTreeSet::new(),
             seen,
-            read: persistent::ReadSet::new(),
+            read: save::persistent::ReadSet::new(),
             entry: None,
             choice: ChoiceBuild::default(),
-            rng: Rng::from_seed(cfg_seed),
-            args_rng: Rng::from_seed(cfg_seed),
+            rng: crate::base::rng::RngSet::from_seed(cfg_seed),
+            args_rng: crate::base::rng::RngSet::from_seed(cfg_seed),
             cap: Vec::new(),
             texts: None,
             cur_src: None,
@@ -601,9 +667,19 @@ impl<'a> Vm<'a> {
     /// Returns a runtime error with the current position (module, label, line).
     fn err(&mut self, kind: VmErrorKind) -> VmError {
         let (module, label, line) = {
-            let (module, name, lines) = self.cur_code();
+            let (mut module, mut name, lines) = self.cur_code();
             // After a jump back to the first instruction, `pc` is 0: the line of that instruction is the closest
-            let line = lines.get(self.pc.saturating_sub(1)).copied();
+            let code = match self.cur_fn {
+                Some(f) => &self.program.fns[f].reg,
+                None => &self.program.labels[self.label].reg,
+            };
+            let at = code.last_run(self.pc);
+            let line = lines.get(at).copied();
+            // In the body of an expanded `fn`, the position is in that `fn` (as for a call)
+            if let Some(site) = code.inline_at(at) {
+                let f = &self.program.fns[site.f as usize];
+                (module, name) = (f.module, f.name.as_str());
+            }
             (
                 self.program.modules[module as usize].clone(),
                 name.to_string(),
@@ -682,6 +758,7 @@ impl<'a> Vm<'a> {
             State::Ready | State::Paused => {}
         }
         self.dbg_last = None;
+        self.fresh = false;
         if self.total_valid {
             debug_assert_eq!(
                 self.total,
@@ -819,12 +896,13 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Clears the cues of all packages (`Package::clear_cues`). Called at the start of `run` and `resume`, and right after
-    /// loading or restoring.
+    /// Empties the cues of all packages. Called at the start of `run` and `resume`, and right after loading or restoring.
     pub(crate) fn clear_cues(&mut self) {
         self.cue_order.clear();
-        for (e, slice) in self.registry.package_entries().iter().zip(&mut self.states) {
-            (e.clear_cues)(slice);
+        for (e, cues) in self.registry.package_entries().iter().zip(&mut self.cues) {
+            if cues.len() > 0 {
+                *cues = (e.new_cues)();
+            }
         }
     }
 
@@ -850,12 +928,12 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// `seen("label#id")` / `seen("module.label#id")`.
+    /// `seen("label#id")` / `seen("module::label#id")`.
     fn has_seen(&self, text: &str) -> bool {
         let Some((target, id)) = text.split_once('#') else {
             return false;
         };
-        let key = if target.contains('.') {
+        let key = if target.contains(crate::base::ident::PATH_SEP) {
             text.to_string()
         } else {
             seen_key_in(&self.program, self.name_module(), target, id)
@@ -863,9 +941,9 @@ impl<'a> Vm<'a> {
         self.seen.contains(&key)
     }
 
-    /// `visited("label")` / `visited("module.label")`.
+    /// `visited("label")` / `visited("module::label")`.
     fn has_visited(&self, text: &str) -> bool {
-        let (module, label) = match text.split_once('.') {
+        let (module, label) = match crate::base::ident::split_last(text) {
             Some((m, l)) => (m.to_string(), l),
             None => (
                 self.program.modules[self.name_module() as usize].clone(),

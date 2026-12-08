@@ -2,10 +2,9 @@
 //! identifier normalization (NFC) and UAX #31.
 
 use super::util::{self, *};
-use crate::compile::compile;
 use crate::diag::DiagArg;
+use crate::host::registry::Sugar;
 use crate::program::Program;
-use crate::registry::Sugar;
 use crate::vm::*;
 
 fn registry() -> Registry {
@@ -84,10 +83,10 @@ fn insert_type_checking() {
         compile_codes("label start {\n  let m: map<int, int> = map {}\n  m.insert(0, 1)\n}\n"),
         ["unknown_method"]
     );
-    // Cannot be called inside an expression
+    // Gives no value to receive
     assert_eq!(
         compile_codes("label start {\n  let xs = [1]\n  let n = xs.insert(0, 1)\n}\n"),
-        ["statement_method_in_expression"]
+        ["call_without_value"]
     );
     // The correct form
     assert!(compile_codes("label start {\n  let xs = [1]\n  xs.insert(0, 1)\n}\n").is_empty());
@@ -206,7 +205,7 @@ fn map_equality_ignores_insertion_order() {
 
 #[test]
 fn struct_and_enum_keys_can_be_looked_up_by_index() {
-    let src = "struct K { a: int, b: str }\nenum E { X, Y(int) }\nlabel start {\n  let m: map<K, int> = map {}\n  m[K { a: 1, b: \"x\" }] = 1\n  m[K { a: 1, b: \"y\" }] = 2\n  m[K { a: 1, b: \"x\" }] = 3\n  ${m.len()} ${m[K { a: 1, b: \"x\" }]}\n  let e: map<E, str> = map {}\n  e[E.Y(1)] = \"a\"\n  e[E.X] = \"b\"\n  e[E.Y(2)] = \"c\"\n  ${e.has(E.Y(1))} ${e.has(E.Y(3))} ${e[E.X]}\n}\n";
+    let src = "struct K { a: int, b: str }\nenum E { X, Y(int) }\nlabel start {\n  let m: map<K, int> = map {}\n  m[K { a: 1, b: \"x\" }] = 1\n  m[K { a: 1, b: \"y\" }] = 2\n  m[K { a: 1, b: \"x\" }] = 3\n  ${m.len()} ${m[K { a: 1, b: \"x\" }]}\n  let e: map<E, str> = map {}\n  e[E::Y(1)] = \"a\"\n  e[E::X] = \"b\"\n  e[E::Y(2)] = \"c\"\n  ${e.has(E::Y(1))} ${e.has(E::Y(3))} ${e[E::X]}\n}\n";
     assert_eq!(texts(src), ["2 3", "true false b", "<end>"]);
 }
 
@@ -297,7 +296,7 @@ const GA_C: &str = "\u{304C}";
 #[test]
 fn decomposed_and_composed_identifiers_are_same_name() {
     // Variables, labels, fn, struct, enum, fields, variants, parameter names, identity
-    let src = "identity {D}x = \"がx\"\nstruct S{D} {\n  f{D}: int\n}\nenum E{D} {\n  V{D}(int)\n}\nfn fn{D}(a{D}: int) -> int {\n  return a{C} + 1\n}\nsave var v{D}: int = 1\nlabel start {\n  let x{D} = fn{C}(v{C})\n  let s = S{C} { f{C}: x{C} }\n  let e = E{C}.V{C}(s.f{D})\n  match e {\n    V{C}(n) => {\n      ${n}\n    }\n  }\n  {C}x「こんにちは」\n  jump l2{D}\n}\nlabel l2{C} {\n  終わり\n}\n";
+    let src = "identity {D}x = \"がx\"\nstruct S{D} {\n  f{D}: int\n}\nenum E{D} {\n  V{D}(int)\n}\nfn fn{D}(a{D}: int) -> int {\n  return a{C} + 1\n}\nsave var v{D}: int = 1\nlabel start {\n  let x{D} = fn{C}(v{C})\n  let s = S{C} { f{C}: x{C} }\n  let e = E{C}::V{C}(s.f{D})\n  match e {\n    V{C}(n) => {\n      ${n}\n    }\n  }\n  {C}x「こんにちは」\n  jump l2{D}\n}\nlabel l2{C} {\n  終わり\n}\n";
     // The version written only in composed forms and the one written only in decomposed forms give the same output
     let composed = src.replace("{D}", GA_C).replace("{C}", GA_C);
     let decomposed = src.replace("{D}", GA_D).replace("{C}", GA_D);
@@ -313,11 +312,11 @@ fn decomposed_and_composed_identifiers_are_same_name() {
 fn decomposed_identifier_scripts_give_same_save_bytes_and_position_hashes() {
     // The position hash is made from the original text of command arguments. Only identifiers are normalized to NFC;
     // string literals and bodies stay as written
-    let src = "save var m{D}: str = \"x\"\nlabel start {\n  let t{D} = \"{D}\"\n  @ui.say(\"${m{D}}${t{D}}\")\n  {D}x「{D}」\n  本文{D} ${m{D}}\n}\nidentity {D}x = \"が\"\n";
+    let src = "save var m{D}: str = \"x\"\nlabel start {\n  let t{D} = \"{D}\"\n  @ui::say(\"${m{D}}${t{D}}\")\n  {D}x「{D}」\n  本文{D} ${m{D}}\n}\nidentity {D}x = \"が\"\n";
     let comp = src.replace("{D}", GA_C);
     let decomp = src.replace("{D}", GA_D);
     // Only identifiers are decomposed (strings and bodies stay composed)
-    let src2 = "save var m{D}: str = \"x\"\nlabel start {\n  let t{D} = \"{C}\"\n  @ui.say(\"${m{D}}${t{D}}\")\n  {D}x「{C}」\n  本文{C} ${m{D}}\n}\nidentity {D}x = \"が\"\n"
+    let src2 = "save var m{D}: str = \"x\"\nlabel start {\n  let t{D} = \"{C}\"\n  @ui::say(\"${m{D}}${t{D}}\")\n  {D}x「{C}」\n  本文{C} ${m{D}}\n}\nidentity {D}x = \"が\"\n"
         .replace("{D}", GA_D)
         .replace("{C}", GA_C);
     let reg = registry();
@@ -362,27 +361,27 @@ fn stop_hashes(src: &str) -> Vec<u64> {
 
 #[test]
 fn position_hashes_ignore_spacing_redundant_parentheses_and_line_breaks_of_quotes() {
-    let a = "identity 案内人 = \"案内人\"\nlabel start {\n  @ui.say(\"a ${1 + 1 * 2}\")\n  朝です\n  案内人「あいう」\n  call other(1_000, 2)\n}\nlabel other(a: int, b: int) {\n  終わり\n}\n";
-    let b = "identity 案内人 = \"案内人\"\nlabel start {\n  @ui.say( (\"a ${ (1 + (1*2)) }\") )   // comment\n  朝です   \n  案内人「あ\n      い\n\tう」\n  call other( 1000 , 2 )\n}\nlabel other(a: int, b: int) {\n  終わり\n}\n";
+    let a = "identity 案内人 = \"案内人\"\nlabel start {\n  @ui::say(\"a ${1 + 1 * 2}\")\n  朝です\n  案内人「あいう」\n  call other(1_000, 2)\n}\nlabel other(a: int, b: int) {\n  終わり\n}\n";
+    let b = "identity 案内人 = \"案内人\"\nlabel start {\n  @ui::say( (\"a ${ (1 + (1*2)) }\") )   // comment\n  朝です   \n  案内人「あ\n      い\n\tう」\n  call other( 1000 , 2 )\n}\nlabel other(a: int, b: int) {\n  終わり\n}\n";
     assert_eq!(stop_hashes(a), stop_hashes(b));
     assert_eq!(stop_hashes(a).len(), 4);
 }
 
 #[test]
 fn position_hashes_change_with_body_text_and_string_literals() {
-    let base = stop_hashes("label start {\n  @ui.say(\"a\")\n  朝です\n}\n");
+    let base = stop_hashes("label start {\n  @ui::say(\"a\")\n  朝です\n}\n");
     assert_ne!(
         base,
-        stop_hashes("label start {\n  @ui.say(\"b\")\n  朝です\n}\n")
+        stop_hashes("label start {\n  @ui::say(\"b\")\n  朝です\n}\n")
     );
     assert_ne!(
         base,
-        stop_hashes("label start {\n  @ui.say(\"a\")\n  朝です。\n}\n")
+        stop_hashes("label start {\n  @ui::say(\"a\")\n  朝です。\n}\n")
     );
     // A different spelling of the same character in a string literal is a different literal
     assert_ne!(
-        stop_hashes("label start {\n  @ui.say(\"a$\")\n}\n"),
-        stop_hashes("label start {\n  @ui.say(\"a\\$\")\n}\n")
+        stop_hashes("label start {\n  @ui::say(\"a$\")\n}\n"),
+        stop_hashes("label start {\n  @ui::say(\"a\\$\")\n}\n")
     );
 }
 
@@ -458,7 +457,7 @@ fn diagnostic_names_and_suggestions_for_decomposed_identifiers_are_nfc() {
     // Candidates with close spellings are compared in NFC and returned in NFC
     let src = format!("label start {{\n  let {GA_D}ame = 1\n  ${{{GA_D}amx}}\n}}\n");
     let reg = registry();
-    let Err(d) = compile(&src, "main", &reg) else {
+    let Err(d) = crate::tests::script(&src, "main", &reg) else {
         panic!("エラーのはず")
     };
     assert_eq!(d[0].code.as_str(), "unknown_name");
@@ -478,15 +477,15 @@ fn diagnostic_names_and_suggestions_for_decomposed_identifiers_are_nfc() {
 fn module_names_are_normalized_to_nfc() {
     let reg = registry();
     let b = "label go {\n  届いた\n}\n";
-    let main = format!("import {GA_C}\nlabel start {{\n  jump {GA_D}.go\n}}\n");
-    let prog = crate::compile::compile_modules(&[("main", &main), (GA_D, b)], &reg)
+    let main = format!("use {GA_C}\nlabel start {{\n  jump {GA_D}::go\n}}\n");
+    let prog = crate::compile::compile_script_modules(&[("main", &main), (GA_D, b)], &reg)
         .unwrap_or_else(|d| panic!("{d:?}"));
     assert_eq!(prog.modules, ["main".to_string(), GA_C.to_string()]);
-    let cfg = VmConfig::default().start("main.start");
+    let cfg = VmConfig::default().start("main::start");
     let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
     assert_eq!(run_all(&mut vm), ["届いた", "<end>"]);
     // Same even if the host passes the start position in decomposed form
-    let cfg = VmConfig::default().start(&format!("{GA_D}.go"));
+    let cfg = VmConfig::default().start(&format!("{GA_D}::go"));
     let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
     assert_eq!(run_all(&mut vm), ["届いた", "<end>"]);
 }

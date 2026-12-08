@@ -1,0 +1,53 @@
+// @choose: 1 0 1
+struct Step {
+    text: str,
+}
+
+fn plan(steps: list<Step>) -> int {
+    return steps.len()
+}
+
+struct Summary {
+    count: int,
+    first: str,
+}
+
+fn summary(steps: list<Step>) -> Summary {
+    return Summary { count: steps.len(), first: steps[0].text }
+}
+
+label start {
+    let base = 2
+    let n = plan() {
+        Step { text: "始め" }
+        choice {
+            「急ぐ」 => {
+                Step { text: "近道" }
+            }
+            「回り道」 => {
+                Step { text: "回り道1" }
+                Step { text: "回り道2" }
+            }
+        }
+        for k in range(0, base) {
+            Step { text: "見回り${k}" }
+        }
+    }
+    手順は ${n} 個
+    let m = plan() {
+        Step { text: "a" }
+        choice {
+            「はい」 => Step { text: "b" }
+            「いいえ」 => Step { text: "c" }
+        }
+    }
+    次は ${m} 個
+    let { count, first } = summary() {
+        choice {
+            「北」 => Step { text: "北の道" }
+            「南」 => Step { text: "南" }
+        }
+        Step { text: "宿" }
+    }
+    分解 ${count} ${first}
+}

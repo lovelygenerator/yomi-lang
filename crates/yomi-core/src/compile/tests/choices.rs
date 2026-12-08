@@ -4,19 +4,19 @@ use super::*;
 
 pub(super) fn full_registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.stop::<(Option<crate::Identity>, String), ()>("ui.say_as")
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.stop::<(Option<crate::Identity>, String), ()>("ui::say_as")
         .unwrap();
-    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")
+    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
         .unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
-    r.bind(Sugar::Quote, "ui.say_as").unwrap();
-    r.bind(Sugar::Choice, "ui.choose").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
+    r.bind(Sugar::Quote, "ui::say_as").unwrap();
+    r.bind(Sugar::Choice, "ui::choose").unwrap();
     r
 }
 
 pub(super) fn full_diags(src: &str) -> Vec<Diagnostic> {
-    match compile_with_warnings(src, "m", &full_registry()) {
+    match crate::tests::script_with_warnings(src, "m", &full_registry()) {
         Ok((_, warnings)) => warnings,
         Err(d) => d,
     }
@@ -39,11 +39,11 @@ fn quote_line_expression_diagnostics_point_to_original_line_and_column_across_li
 #[test]
 fn quote_line_expressions_are_type_checked_even_when_sugar_ignored() {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
     r.ignore(Sugar::Quote).unwrap();
     let src = "label start {\n  「${1 + \"a\"}」\n}\n";
-    let d = match compile_with_warnings(src, "m", &r) {
+    let d = match crate::tests::script_with_warnings(src, "m", &r) {
         Ok((_, w)) => w,
         Err(d) => d,
     };

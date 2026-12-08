@@ -1,0 +1,31 @@
+enum Button { Left, Right, Jump(int) }
+struct Pad { last: Button }
+
+const FIRST: Button = Right
+
+fn press(b: Button) -> str {
+    return match b {
+        Left => "左"
+        Right => "右"
+        Jump(n) => "跳 ${n}"
+    }
+}
+
+fn pick(high: bool) -> Button {
+    if high { return Jump(3) }
+    return Left
+}
+
+label start {
+    let b: Button = Left
+    let p = Pad { last: Right }
+    let xs: list<Button> = [Left, Jump(1)]
+    let o: Option<Button> = Some(FIRST)
+    ${press(b)} ${press(p.last)} ${press(xs[1])} ${press(pick(true))}
+    if b == Left { b = Jump(2) }
+    if Right != b { ${press(b)} }
+    p.last = Left
+    let Left = 1
+    let n: Button = Right
+    ${Left} ${press(n)} ${o}
+}

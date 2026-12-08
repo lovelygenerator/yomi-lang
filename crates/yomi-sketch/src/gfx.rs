@@ -1,10 +1,10 @@
 //! The `gfx` package: the types of shapes and colors and the query commands that make them (`spec/packages/gfx.md`).
 //!
-//! Nothing is drawn here. Scripts build a `list<gfx.Shape>` and pass it to `frame.next`; the host draws it. Coordinates
+//! Nothing is drawn here. Scripts build a `list<gfx::Shape>` and pass it to `frame::next`; the host draws it. Coordinates
 //! are logical pixels from the top-left corner (x right, y down), color components are `0.0..=1.0`, and later shapes are
 //! drawn over earlier ones.
 
-use yomi_core::{CommandError, Ctx, Package, PackageReg, YomiType};
+use yomi_core::{CommandError, Ctx, IntoValue, Package, PackageReg, Value, YomiType};
 
 /// A color. Each component is `0.0..=1.0` when made with the commands of `gfx`.
 #[derive(Debug, Clone, Copy, PartialEq, YomiType)]
@@ -18,6 +18,35 @@ pub struct Color {
     pub b: f64,
     /// Opacity (1.0 is opaque).
     pub a: f64,
+}
+
+impl Color {
+    /// Opaque white (what a color or line that is not specified is drawn with).
+    pub const WHITE: Color = Color {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+    };
+
+    /// The color that is not specified (transparent black; the default color of text). `gfx::style` replaces it, and what
+    /// is left is drawn white.
+    pub const UNSET: Color = Color {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    };
+
+    /// Whether the color is not specified.
+    pub fn is_unset(&self) -> bool {
+        *self == Color::UNSET
+    }
+
+    /// The color to draw: white when not specified.
+    pub fn resolved(self) -> Color {
+        if self.is_unset() { Color::WHITE } else { self }
+    }
 }
 
 /// How a line or an outline is drawn.
@@ -35,6 +64,10 @@ pub struct Stroke {
 }
 
 impl Stroke {
+    /// The line that is not specified (transparent, width 0; the default of the commands that take a line). `gfx::style`
+    /// replaces it, and what is left is drawn white with width 1.
+    pub const UNSET: Stroke = Stroke::new(Color::UNSET, 0.0);
+
     /// A line of the color and width with butt ends and round corners.
     pub const fn new(color: Color, width: f64) -> Stroke {
         Stroke {
@@ -44,9 +77,24 @@ impl Stroke {
             join: Join::Round,
         }
     }
+
+    /// Whether the line is not specified.
+    pub fn is_unset(&self) -> bool {
+        *self == Stroke::UNSET
+    }
+
+    /// The line to draw: white with width 1 when not specified.
+    pub fn resolved(self) -> Stroke {
+        if self.is_unset() {
+            Stroke::new(Color::WHITE, 1.0)
+        } else {
+            self
+        }
+    }
 }
 
-/// How a shape is filled and outlined. `None` draws nothing for that part.
+/// How a shape is filled and outlined. `None` draws nothing for that part, except that a paint with neither (`Paint::UNSET`)
+/// is not specified: `gfx::style` replaces it, and what is left is filled white.
 #[derive(Debug, Clone, Copy, PartialEq, YomiType)]
 #[yomi(namespace = "gfx")]
 pub struct Paint {
@@ -54,6 +102,34 @@ pub struct Paint {
     pub fill: Option<Color>,
     /// The outline.
     pub stroke: Option<Stroke>,
+}
+
+impl Paint {
+    /// The paint that is not specified (the default of the commands that take a paint).
+    pub const UNSET: Paint = Paint {
+        fill: None,
+        stroke: None,
+    };
+
+    /// Whether the paint is not specified.
+    pub fn is_unset(&self) -> bool {
+        self.fill.is_none() && self.stroke.is_none()
+    }
+
+    /// The paint to draw: white fill when not specified, and an outline that is not specified drawn white with width 1.
+    pub fn resolved(self) -> Paint {
+        if self.is_unset() {
+            Paint {
+                fill: Some(Color::WHITE),
+                stroke: None,
+            }
+        } else {
+            Paint {
+                fill: self.fill,
+                stroke: self.stroke.map(Stroke::resolved),
+            }
+        }
+    }
 }
 
 /// The shape of the ends of an open outline.
@@ -281,6 +357,39 @@ fn path(
     }
 }
 
+/// What `gfx::style` gives the shapes inside it that do not specify them.
+#[derive(Clone, Copy)]
+struct Style {
+    paint: Paint,
+    pen: Stroke,
+    color: Color,
+}
+
+/// Gives the shapes (inside groups too) the paint, line and text color of `style` where they do not specify them.
+fn styled(shapes: Vec<Shape>, style: Style) -> Vec<Shape> {
+    let set = |p: Paint| if p.is_unset() { style.paint } else { p };
+    let pen = |s: Stroke| if s.is_unset() { style.pen } else { s };
+    shapes
+        .into_iter()
+        .map(|shape| match shape {
+            Shape::Circle(x, y, r, p) => Shape::Circle(x, y, r, set(p)),
+            Shape::Rect(x, y, w, h, p) => Shape::Rect(x, y, w, h, set(p)),
+            Shape::Ellipse(x, y, rx, ry, p) => Shape::Ellipse(x, y, rx, ry, set(p)),
+            Shape::Polygon(points, p) => Shape::Polygon(points, set(p)),
+            Shape::Path(segs, p, rule) => Shape::Path(segs, set(p), rule),
+            Shape::Line(x1, y1, x2, y2, s) => Shape::Line(x1, y1, x2, y2, pen(s)),
+            Shape::Polyline(points, s) => Shape::Polyline(points, pen(s)),
+            Shape::Bezier(p0, c1, c2, p1, s) => Shape::Bezier(p0, c1, c2, p1, pen(s)),
+            Shape::Arc(c, r, a, b, s) => Shape::Arc(c, r, a, b, pen(s)),
+            Shape::Text(s, x, y, size, c, anchor) if c.is_unset() => {
+                Shape::Text(s, x, y, size, style.color, anchor)
+            }
+            Shape::Group(inner, t) => Shape::Group(styled(inner, style), t),
+            other => other,
+        })
+        .collect()
+}
+
 fn enough(command: &str, points: &[Point], min: usize) -> Result<(), CommandError> {
     if points.len() >= min {
         Ok(())
@@ -345,8 +454,8 @@ pub fn parse_hex(code: &str) -> Result<Color, CommandError> {
 
 /// Converts hue (degrees; taken modulo 360), saturation and value to an opaque color.
 pub fn hsv(h: f64, s: f64, v: f64) -> Result<Color, CommandError> {
-    let s = unit("gfx.hsv", "s", s)?;
-    let v = unit("gfx.hsv", "v", v)?;
+    let s = unit("gfx::hsv", "s", s)?;
+    let v = unit("gfx::hsv", "v", v)?;
     let h = h.rem_euclid(360.0) / 60.0;
     let sector = h.floor();
     let f = h - sector;
@@ -375,6 +484,7 @@ impl Package for Gfx {
     const NAMESPACE: Option<&'static str> = Some("sketch");
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.ty::<Color>()
@@ -388,65 +498,65 @@ impl Package for Gfx {
             .ty::<Seg>()
             .ty::<FillRule>()
             .ty::<Shape>();
-        reg.query("gfx.rgb", |_: &Ctx<Gfx>, r: f64, g: f64, b: f64| {
-            rgba("gfx.rgb", r, g, b, 1.0)
+        reg.query("gfx::rgb", |_: &Ctx<Gfx>, r: f64, g: f64, b: f64| {
+            rgba("gfx::rgb", r, g, b, 1.0)
         })
         .doc("色（不透明度 1.0。各成分は 0.0〜1.0）")
         .param_names(&["r", "g", "b"]);
         reg.query(
-            "gfx.rgba",
-            |_: &Ctx<Gfx>, r: f64, g: f64, b: f64, a: f64| rgba("gfx.rgba", r, g, b, a),
+            "gfx::rgba",
+            |_: &Ctx<Gfx>, r: f64, g: f64, b: f64, a: f64| rgba("gfx::rgba", r, g, b, a),
         )
         .doc("色（各成分は 0.0〜1.0）")
         .param_names(&["r", "g", "b", "a"]);
-        reg.query("gfx.rgb255", |_: &Ctx<Gfx>, r: i64, g: i64, b: i64| {
+        reg.query("gfx::rgb255", |_: &Ctx<Gfx>, r: i64, g: i64, b: i64| {
             Ok::<_, CommandError>(Color {
-                r: byte("gfx.rgb255", "r", r)?,
-                g: byte("gfx.rgb255", "g", g)?,
-                b: byte("gfx.rgb255", "b", b)?,
+                r: byte("gfx::rgb255", "r", r)?,
+                g: byte("gfx::rgb255", "g", g)?,
+                b: byte("gfx::rgb255", "b", b)?,
                 a: 1.0,
             })
         })
         .doc("0〜255 の整数から、色（不透明度 1.0）")
         .param_names(&["r", "g", "b"]);
         reg.query(
-            "gfx.rgba255",
+            "gfx::rgba255",
             |_: &Ctx<Gfx>, r: i64, g: i64, b: i64, a: i64| {
                 Ok::<_, CommandError>(Color {
-                    r: byte("gfx.rgba255", "r", r)?,
-                    g: byte("gfx.rgba255", "g", g)?,
-                    b: byte("gfx.rgba255", "b", b)?,
-                    a: byte("gfx.rgba255", "a", a)?,
+                    r: byte("gfx::rgba255", "r", r)?,
+                    g: byte("gfx::rgba255", "g", g)?,
+                    b: byte("gfx::rgba255", "b", b)?,
+                    a: byte("gfx::rgba255", "a", a)?,
                 })
             },
         )
         .doc("0〜255 の整数から、色")
         .param_names(&["r", "g", "b", "a"]);
-        reg.query("gfx.hex", |_: &Ctx<Gfx>, code: String| parse_hex(&code))
+        reg.query("gfx::hex", |_: &Ctx<Gfx>, code: String| parse_hex(&code))
             .doc("#RRGGBB または #RRGGBBAA から、色")
             .param_names(&["code"]);
-        reg.query("gfx.hsv", |_: &Ctx<Gfx>, h: f64, s: f64, v: f64| {
+        reg.query("gfx::hsv", |_: &Ctx<Gfx>, h: f64, s: f64, v: f64| {
             hsv(h, s, v)
         })
         .doc("色相（度）・彩度・明度から、色（不透明度 1.0）")
         .param_names(&["h", "s", "v"]);
-        reg.query("gfx.gray", |_: &Ctx<Gfx>, v: f64| {
-            rgba("gfx.gray", v, v, v, 1.0)
+        reg.query("gfx::gray", |_: &Ctx<Gfx>, v: f64| {
+            rgba("gfx::gray", v, v, v, 1.0)
         })
         .doc("灰色（rgb(v, v, v)）")
         .param_names(&["v"]);
-        reg.query("gfx.with_alpha", |_: &Ctx<Gfx>, color: Color, a: f64| {
+        reg.query("gfx::with_alpha", |_: &Ctx<Gfx>, color: Color, a: f64| {
             Ok::<_, CommandError>(Color {
-                a: unit("gfx.with_alpha", "a", a)?,
+                a: unit("gfx::with_alpha", "a", a)?,
                 ..color
             })
         })
         .doc("不透明度だけを替えた色")
         .param_names(&["color", "a"]);
         reg.query(
-            "gfx.lerp_color",
+            "gfx::lerp_color",
             |_: &Ctx<Gfx>, from: Color, to: Color, t: f64| {
-                let t = unit("gfx.lerp_color", "t", t)?;
+                let t = unit("gfx::lerp_color", "t", t)?;
                 let mix = |a: f64, b: f64| a + (b - a) * t;
                 Ok::<_, CommandError>(Color {
                     r: mix(from.r, to.r),
@@ -458,299 +568,388 @@ impl Package for Gfx {
         )
         .doc("2 つの色の、成分ごとの線形補間（t は 0.0〜1.0）")
         .param_names(&["from", "to", "t"]);
-        reg.query("gfx.to_rgba255", |_: &Ctx<Gfx>, color: Color| {
+        reg.query("gfx::to_rgba255", |_: &Ctx<Gfx>, color: Color| {
             to_rgba255(color).to_vec()
         })
         .doc("色を、0〜255 の整数 4 つ（赤・緑・青・不透明度）にする")
         .param_names(&["color"]);
-        reg.query("gfx.to_hex", |_: &Ctx<Gfx>, color: Color| {
+        reg.query("gfx::to_hex", |_: &Ctx<Gfx>, color: Color| {
             let [r, g, b, a] = to_rgba255(color);
             format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
         })
         .doc("色を、#rrggbbaa（小文字）にする")
         .param_names(&["color"]);
-        reg.query("gfx.pen", |_: &Ctx<Gfx>, color: Color, width: f64| {
-            Ok::<_, CommandError>(Stroke::new(color, size("gfx.pen", "width", width)?))
-        })
-        .doc("線の描き方（端は切りっぱなし、角は丸）")
-        .param_names(&["color", "width"]);
-        reg.query("gfx.fill", |_: &Ctx<Gfx>, color: Color| Paint {
-            fill: Some(color),
-            stroke: None,
-        })
-        .doc("塗るだけの Paint（輪郭なし）")
-        .param_names(&["color"]);
-        reg.query("gfx.stroke", |_: &Ctx<Gfx>, pen: Stroke| Paint {
-            fill: None,
+        register_paints_and_shapes(reg);
+        register_paths(reg);
+        register_groups(reg);
+        register_outlines(reg);
+    }
+}
+
+/// Pens, paints, and the shapes that take them directly (clear, circle, rect, line, text, images).
+fn register_paints_and_shapes(reg: &mut PackageReg<'_, Gfx>) {
+    reg.query("gfx::pen", |_: &Ctx<Gfx>, color: Color, width: f64| {
+        Ok::<_, CommandError>(Stroke::new(color, size("gfx::pen", "width", width)?))
+    })
+    .doc("線の描き方（端は切りっぱなし、角は丸）")
+    .param_names(&["color", "width"]);
+    reg.query("gfx::fill", |_: &Ctx<Gfx>, color: Color| Paint {
+        fill: Some(color),
+        stroke: None,
+    })
+    .doc("塗るだけの Paint（輪郭なし）")
+    .param_names(&["color"]);
+    reg.query("gfx::stroke", |_: &Ctx<Gfx>, pen: Stroke| Paint {
+        fill: None,
+        stroke: Some(pen),
+    })
+    .doc("輪郭だけの Paint（塗らない）")
+    .param_names(&["pen"]);
+    reg.query(
+        "gfx::fill_stroke",
+        |_: &Ctx<Gfx>, fill: Color, pen: Stroke| Paint {
+            fill: Some(fill),
             stroke: Some(pen),
-        })
-        .doc("輪郭だけの Paint（塗らない）")
-        .param_names(&["pen"]);
-        reg.query(
-            "gfx.fill_stroke",
-            |_: &Ctx<Gfx>, fill: Color, pen: Stroke| Paint {
-                fill: Some(fill),
-                stroke: Some(pen),
-            },
-        )
-        .doc("塗りと輪郭の Paint")
-        .param_names(&["fill", "pen"]);
-        reg.query("gfx.clear", |_: &Ctx<Gfx>, color: Color| {
-            Shape::Clear(color)
-        })
-        .doc("描く範囲の全体を、その色で塗る")
-        .param_names(&["color"]);
-        reg.query(
-            "gfx.circle",
-            |_: &Ctx<Gfx>, x: f64, y: f64, r: f64, paint: Paint| {
-                Ok::<_, CommandError>(Shape::Circle(x, y, size("gfx.circle", "r", r)?, paint))
-            },
-        )
-        .doc("円（中心の x, y と半径）")
-        .param_names(&["x", "y", "r", "paint"]);
-        reg.query(
-            "gfx.rect",
-            |_: &Ctx<Gfx>, x: f64, y: f64, w: f64, h: f64, paint: Paint| {
-                Ok::<_, CommandError>(Shape::Rect(
-                    x,
-                    y,
-                    size("gfx.rect", "w", w)?,
-                    size("gfx.rect", "h", h)?,
-                    paint,
-                ))
-            },
-        )
-        .doc("長方形（左上の x, y と幅・高さ）")
-        .param_names(&["x", "y", "w", "h", "paint"]);
-        reg.query(
-            "gfx.line",
-            |_: &Ctx<Gfx>, x1: f64, y1: f64, x2: f64, y2: f64, pen: Stroke| {
-                Shape::Line(x1, y1, x2, y2, pen)
-            },
-        )
-        .doc("線（始点・終点）")
-        .param_names(&["x1", "y1", "x2", "y2", "pen"]);
-        reg.query(
-            "gfx.text",
-            |_: &Ctx<Gfx>, s: String, x: f64, y: f64, size: f64, color: Color| {
-                text("gfx.text", s, x, y, size, color, Anchor::TopLeft)
-            },
-        )
-        .doc("文字（左上を (x, y) に合わせる。size は文字の大きさ）")
-        .param_names(&["s", "x", "y", "size", "color"]);
-        reg.query(
-            "gfx.text_at",
-            |_: &Ctx<Gfx>, s: String, x: f64, y: f64, size: f64, color: Color, anchor: Anchor| {
-                text("gfx.text_at", s, x, y, size, color, anchor)
-            },
-        )
-        .doc("文字（anchor の位置を (x, y) に合わせる）")
-        .param_names(&["s", "x", "y", "size", "color", "anchor"]);
-        reg.query("gfx.image", |_: &Ctx<Gfx>, name: String, x: f64, y: f64| {
-            Shape::Image(name, x, y, None, None, 1.0)
-        })
-        .doc("画像（左上を (x, y) に置く。元の大きさ）")
-        .param_names(&["name", "x", "y"]);
-        reg.query(
-            "gfx.image_sized",
-            |_: &Ctx<Gfx>, name: String, x: f64, y: f64, w: f64, h: f64| {
-                Ok::<_, CommandError>(Shape::Image(
-                    name,
-                    x,
-                    y,
-                    Some(size("gfx.image_sized", "w", w)?),
-                    Some(size("gfx.image_sized", "h", h)?),
-                    1.0,
-                ))
-            },
-        )
-        .doc("画像（左上を (x, y) に置き、幅と高さを指定する）")
-        .param_names(&["name", "x", "y", "w", "h"]);
-        reg.query(
-            "gfx.with_image_alpha",
-            |_: &Ctx<Gfx>, shape: Shape, a: f64| {
-                let a = unit("gfx.with_image_alpha", "a", a)?;
-                match shape {
-                    Shape::Image(name, x, y, w, h, _) => Ok(Shape::Image(name, x, y, w, h, a)),
-                    _ => Err(CommandError::with_code(
-                        "gfx.not_image",
-                        [("command", "gfx.with_image_alpha".into())],
-                    )),
-                }
-            },
-        )
-        .doc("画像の不透明度を替える（画像でなければ実行時エラー）")
-        .param_names(&["shape", "a"]);
-        reg.query("gfx.move_to", |_: &Ctx<Gfx>, p: Point| Seg::MoveTo(p))
-            .doc("パスの区切り：新しい輪郭を始める")
-            .param_names(&["p"]);
-        reg.query("gfx.line_to", |_: &Ctx<Gfx>, p: Point| Seg::LineTo(p))
-            .doc("パスの区切り：直線")
-            .param_names(&["p"]);
-        reg.query("gfx.quad_to", |_: &Ctx<Gfx>, c: Point, p: Point| {
-            Seg::QuadTo(c, p)
-        })
-        .doc("パスの区切り：2 次のベジェ曲線（制御点・終点）")
-        .param_names(&["c", "p"]);
-        reg.query(
-            "gfx.cubic_to",
-            |_: &Ctx<Gfx>, c1: Point, c2: Point, p: Point| Seg::CubicTo(c1, c2, p),
-        )
-        .doc("パスの区切り：3 次のベジェ曲線（制御点 2 つ・終点）")
-        .param_names(&["c1", "c2", "p"]);
-        reg.query(
-            "gfx.arc_to",
-            |_: &Ctx<Gfx>, center: Point, r: f64, start: f64, end: f64| {
-                Ok::<_, CommandError>(Seg::ArcTo(center, size("gfx.arc_to", "r", r)?, start, end))
-            },
-        )
-        .doc("パスの区切り：円弧（中心・半径・始めと終わりの角度。いまの点から弧の始めまでは直線）")
-        .param_names(&["center", "r", "start", "end"]);
-        reg.query("gfx.with_cap", |_: &Ctx<Gfx>, pen: Stroke, cap: Cap| {
-            Stroke { cap, ..pen }
-        })
-        .doc("線の端の形を替える")
-        .param_names(&["pen", "cap"]);
-        reg.query("gfx.with_join", |_: &Ctx<Gfx>, pen: Stroke, join: Join| {
-            Stroke { join, ..pen }
-        })
-        .doc("線の角の形を替える")
-        .param_names(&["pen", "join"]);
-        reg.query("gfx.close", |_: &Ctx<Gfx>| Seg::Close)
-            .doc("パスの区切り：輪郭を始めの点へ閉じる");
-        reg.query("gfx.path", |_: &Ctx<Gfx>, segs: Vec<Seg>, paint: Paint| {
-            path("gfx.path", segs, paint, FillRule::NonZero)
-        })
-        .doc("パス（塗りの規則は非ゼロ）")
-        .param_names(&["segs", "paint"]);
-        reg.query(
-            "gfx.path_with",
-            |_: &Ctx<Gfx>, segs: Vec<Seg>, paint: Paint, rule: FillRule| {
-                path("gfx.path_with", segs, paint, rule)
-            },
-        )
-        .doc("塗りの規則を選んだパス")
-        .param_names(&["segs", "paint", "rule"]);
-        reg.query("gfx.pt", |_: &Ctx<Gfx>, x: f64, y: f64| Point { x, y })
-            .doc("点")
-            .param_names(&["x", "y"]);
-        reg.query(
-            "gfx.transform",
-            |_: &Ctx<Gfx>, x: f64, y: f64, rotate: f64, scale_x: f64, scale_y: f64| Transform {
+        },
+    )
+    .doc("塗りと輪郭の Paint")
+    .param_names(&["fill", "pen"]);
+    reg.query("gfx::clear", |_: &Ctx<Gfx>, color: Color| {
+        Shape::Clear(color)
+    })
+    .doc("描く範囲の全体を、その色で塗る")
+    .param_names(&["color"]);
+    reg.query(
+        "gfx::circle",
+        |_: &Ctx<Gfx>, x: f64, y: f64, r: f64, paint: Paint| {
+            Ok::<_, CommandError>(Shape::Circle(x, y, size("gfx::circle", "r", r)?, paint))
+        },
+    )
+    .doc("円（中心の x, y と半径）")
+    .param_names(&["x", "y", "r", "paint"])
+    .defaults(&[("paint", unset())]);
+    reg.query(
+        "gfx::rect",
+        |_: &Ctx<Gfx>, x: f64, y: f64, w: f64, h: f64, paint: Paint| {
+            Ok::<_, CommandError>(Shape::Rect(
                 x,
                 y,
-                rotate,
-                scale_x,
-                scale_y,
-            },
-        )
-        .doc("変換（拡大・縮小、回転（ラジアン、画面で時計回り）、移動の順）")
-        .param_names(&["x", "y", "rotate", "scale_x", "scale_y"]);
-        reg.query(
-            "gfx.group",
-            |_: &Ctx<Gfx>, shapes: Vec<Shape>, t: Transform| Shape::Group(shapes, t),
-        )
-        .doc("図形をまとめ、変換をかける")
-        .param_names(&["shapes", "t"]);
-        reg.query(
-            "gfx.translate",
-            |_: &Ctx<Gfx>, shapes: Vec<Shape>, x: f64, y: f64| {
-                Shape::Group(
-                    shapes,
-                    Transform {
-                        x,
-                        y,
-                        ..Transform::IDENTITY
-                    },
-                )
-            },
-        )
-        .doc("図形をまとめて動かす")
-        .param_names(&["shapes", "x", "y"]);
-        reg.query(
-            "gfx.rotate",
-            |_: &Ctx<Gfx>, shapes: Vec<Shape>, angle: f64| {
-                Shape::Group(
-                    shapes,
-                    Transform {
-                        rotate: angle,
-                        ..Transform::IDENTITY
-                    },
-                )
-            },
-        )
-        .doc("図形をまとめて原点のまわりに回す（ラジアン、画面で時計回り）")
-        .param_names(&["shapes", "angle"]);
-        reg.query(
-            "gfx.scale",
-            |_: &Ctx<Gfx>, shapes: Vec<Shape>, sx: f64, sy: f64| {
-                Shape::Group(
-                    shapes,
-                    Transform {
-                        scale_x: sx,
-                        scale_y: sy,
-                        ..Transform::IDENTITY
-                    },
-                )
-            },
-        )
-        .doc("図形をまとめて原点を中心に拡大・縮小する")
-        .param_names(&["shapes", "sx", "sy"]);
-        reg.query(
-            "gfx.polygon",
-            |_: &Ctx<Gfx>, points: Vec<Point>, paint: Paint| {
-                enough("gfx.polygon", &points, 3)?;
-                Ok::<_, CommandError>(Shape::Polygon(points, paint))
-            },
-        )
-        .doc("多角形（3 点以上。閉じた形）")
-        .param_names(&["points", "paint"]);
-        reg.query(
-            "gfx.polyline",
-            |_: &Ctx<Gfx>, points: Vec<Point>, pen: Stroke| {
-                enough("gfx.polyline", &points, 2)?;
-                Ok::<_, CommandError>(Shape::Polyline(points, pen))
-            },
-        )
-        .doc("折れ線（2 点以上）")
-        .param_names(&["points", "pen"]);
-        reg.query(
-            "gfx.bezier",
-            |_: &Ctx<Gfx>, p0: Point, c1: Point, c2: Point, p1: Point, pen: Stroke| {
-                Shape::Bezier(p0, c1, c2, p1, pen)
-            },
-        )
-        .doc("3 次のベジェ曲線（始点・制御点 2 つ・終点）")
-        .param_names(&["p0", "c1", "c2", "p1", "pen"]);
-        reg.query(
-            "gfx.ellipse",
-            |_: &Ctx<Gfx>, x: f64, y: f64, rx: f64, ry: f64, paint: Paint| {
-                Ok::<_, CommandError>(Shape::Ellipse(
+                size("gfx::rect", "w", w)?,
+                size("gfx::rect", "h", h)?,
+                paint,
+            ))
+        },
+    )
+    .doc("長方形（左上の x, y と幅・高さ）")
+    .param_names(&["x", "y", "w", "h", "paint"])
+    .defaults(&[("paint", unset())]);
+    reg.query(
+        "gfx::line",
+        |_: &Ctx<Gfx>, x1: f64, y1: f64, x2: f64, y2: f64, pen: Stroke| {
+            Shape::Line(x1, y1, x2, y2, pen)
+        },
+    )
+    .doc("線（始点・終点）")
+    .param_names(&["x1", "y1", "x2", "y2", "pen"])
+    .defaults(&[("pen", unset_pen())]);
+    reg.query(
+        "gfx::text",
+        |_: &Ctx<Gfx>, s: String, x: f64, y: f64, size: f64, color: Color, anchor: Anchor| {
+            text("gfx::text", s, x, y, size, color, anchor)
+        },
+    )
+    .doc("文字（anchor の位置を (x, y) に合わせる。size は文字の大きさ）")
+    .param_names(&["s", "x", "y", "size", "color", "anchor"])
+    .defaults(&[
+        ("color", Color::UNSET.into_value()),
+        ("anchor", Anchor::TopLeft.into_value()),
+    ]);
+    reg.query(
+        "gfx::image",
+        |_: &Ctx<Gfx>, name: String, x: f64, y: f64| Shape::Image(name, x, y, None, None, 1.0),
+    )
+    .doc("画像（左上を (x, y) に置く。元の大きさ）")
+    .param_names(&["name", "x", "y"]);
+    reg.query(
+        "gfx::image_sized",
+        |_: &Ctx<Gfx>, name: String, x: f64, y: f64, w: f64, h: f64| {
+            Ok::<_, CommandError>(Shape::Image(
+                name,
+                x,
+                y,
+                Some(size("gfx::image_sized", "w", w)?),
+                Some(size("gfx::image_sized", "h", h)?),
+                1.0,
+            ))
+        },
+    )
+    .doc("画像（左上を (x, y) に置き、幅と高さを指定する）")
+    .param_names(&["name", "x", "y", "w", "h"]);
+    reg.query(
+        "gfx::with_image_alpha",
+        |_: &Ctx<Gfx>, shape: Shape, a: f64| {
+            let a = unit("gfx::with_image_alpha", "a", a)?;
+            match shape {
+                Shape::Image(name, x, y, w, h, _) => Ok(Shape::Image(name, x, y, w, h, a)),
+                _ => Err(CommandError::with_code(
+                    "gfx.not_image",
+                    [("command", "gfx::with_image_alpha".into())],
+                )),
+            }
+        },
+    )
+    .doc("画像の不透明度を替える（画像でなければ実行時エラー）")
+    .param_names(&["shape", "a"]);
+}
+
+/// Path segments, line ends and corners, and paths.
+fn register_paths(reg: &mut PackageReg<'_, Gfx>) {
+    reg.query("gfx::move_to", |_: &Ctx<Gfx>, p: Point| Seg::MoveTo(p))
+        .doc("パスの区切り：新しい輪郭を始める")
+        .param_names(&["p"]);
+    reg.query("gfx::line_to", |_: &Ctx<Gfx>, p: Point| Seg::LineTo(p))
+        .doc("パスの区切り：直線")
+        .param_names(&["p"]);
+    reg.query("gfx::quad_to", |_: &Ctx<Gfx>, c: Point, p: Point| {
+        Seg::QuadTo(c, p)
+    })
+    .doc("パスの区切り：2 次のベジェ曲線（制御点・終点）")
+    .param_names(&["c", "p"]);
+    reg.query(
+        "gfx::cubic_to",
+        |_: &Ctx<Gfx>, c1: Point, c2: Point, p: Point| Seg::CubicTo(c1, c2, p),
+    )
+    .doc("パスの区切り：3 次のベジェ曲線（制御点 2 つ・終点）")
+    .param_names(&["c1", "c2", "p"]);
+    reg.query(
+        "gfx::arc_to",
+        |_: &Ctx<Gfx>, center: Point, r: f64, start: f64, end: f64| {
+            Ok::<_, CommandError>(Seg::ArcTo(center, size("gfx::arc_to", "r", r)?, start, end))
+        },
+    )
+    .doc("パスの区切り：円弧（中心・半径・始めと終わりの角度。いまの点から弧の始めまでは直線）")
+    .param_names(&["center", "r", "start", "end"]);
+    reg.query("gfx::with_cap", |_: &Ctx<Gfx>, pen: Stroke, cap: Cap| {
+        Stroke { cap, ..pen }
+    })
+    .doc("線の端の形を替える")
+    .param_names(&["pen", "cap"]);
+    reg.query("gfx::with_join", |_: &Ctx<Gfx>, pen: Stroke, join: Join| {
+        Stroke { join, ..pen }
+    })
+    .doc("線の角の形を替える")
+    .param_names(&["pen", "join"]);
+    reg.query("gfx::close", |_: &Ctx<Gfx>| Seg::Close)
+        .doc("パスの区切り：輪郭を始めの点へ閉じる");
+    reg.query(
+        "gfx::path",
+        |_: &Ctx<Gfx>, paint: Paint, rule: FillRule, segs: Vec<Seg>| {
+            path("gfx::path", segs, paint, rule)
+        },
+    )
+    .doc("パス（区切りの列。塗りの規則の既定は非ゼロ）")
+    .param_names(&["paint", "rule", "segs"])
+    .defaults(&[
+        ("paint", unset()),
+        ("rule", FillRule::NonZero.into_value()),
+        ("segs", empty::<Seg>()),
+    ]);
+}
+
+/// Points, transforms, groups (`group`, `translate`, `rotate`, `scale`, `place`), `style` and `scene`.
+fn register_groups(reg: &mut PackageReg<'_, Gfx>) {
+    reg.query("gfx::pt", |_: &Ctx<Gfx>, x: f64, y: f64| Point { x, y })
+        .doc("点")
+        .param_names(&["x", "y"]);
+    reg.query(
+        "gfx::transform",
+        |_: &Ctx<Gfx>, x: f64, y: f64, rotate: f64, scale_x: f64, scale_y: f64| Transform {
+            x,
+            y,
+            rotate,
+            scale_x,
+            scale_y,
+        },
+    )
+    .doc("変換（拡大・縮小、回転（ラジアン、画面で時計回り）、移動の順）")
+    .param_names(&["x", "y", "rotate", "scale_x", "scale_y"]);
+    reg.query(
+        "gfx::group",
+        |_: &Ctx<Gfx>, t: Transform, shapes: Vec<Shape>| Shape::Group(shapes, t),
+    )
+    .doc("図形をまとめ、変換をかける")
+    .param_names(&["t", "shapes"])
+    .defaults(&[("shapes", empty::<Shape>())]);
+    reg.query(
+        "gfx::translate",
+        |_: &Ctx<Gfx>, x: f64, y: f64, shapes: Vec<Shape>| {
+            Shape::Group(
+                shapes,
+                Transform {
                     x,
                     y,
-                    size("gfx.ellipse", "rx", rx)?,
-                    size("gfx.ellipse", "ry", ry)?,
-                    paint,
-                ))
-            },
-        )
-        .doc("楕円（中心と、横・縦の半径）")
-        .param_names(&["x", "y", "rx", "ry", "paint"]);
-        reg.query(
-            "gfx.arc",
-            |_: &Ctx<Gfx>, center: Point, r: f64, start: f64, end: f64, pen: Stroke| {
-                Ok::<_, CommandError>(Shape::Arc(
-                    center,
-                    size("gfx.arc", "r", r)?,
-                    start,
-                    end,
-                    pen,
-                ))
-            },
-        )
-        .doc("円弧（中心・半径・始めと終わりの角度（ラジアン、右から画面で時計回り））")
-        .param_names(&["center", "r", "start", "end", "pen"]);
-    }
+                    ..Transform::IDENTITY
+                },
+            )
+        },
+    )
+    .doc("図形をまとめて動かす")
+    .param_names(&["x", "y", "shapes"])
+    .defaults(&[("shapes", empty::<Shape>())]);
+    reg.query(
+        "gfx::rotate",
+        |_: &Ctx<Gfx>, angle: f64, shapes: Vec<Shape>| {
+            Shape::Group(
+                shapes,
+                Transform {
+                    rotate: angle,
+                    ..Transform::IDENTITY
+                },
+            )
+        },
+    )
+    .doc("図形をまとめて原点のまわりに回す（ラジアン、画面で時計回り）")
+    .param_names(&["angle", "shapes"])
+    .defaults(&[("shapes", empty::<Shape>())]);
+    reg.query(
+        "gfx::scale",
+        |_: &Ctx<Gfx>, sx: f64, sy: f64, shapes: Vec<Shape>| {
+            Shape::Group(
+                shapes,
+                Transform {
+                    scale_x: sx,
+                    scale_y: sy,
+                    ..Transform::IDENTITY
+                },
+            )
+        },
+    )
+    .doc("図形をまとめて原点を中心に拡大・縮小する")
+    .param_names(&["sx", "sy", "shapes"])
+    .defaults(&[("shapes", empty::<Shape>())]);
+    reg.query(
+        "gfx::place",
+        |_: &Ctx<Gfx>, x: f64, y: f64, angle: f64, scale: f64, shapes: Vec<Shape>| {
+            let scale = size("gfx::place", "scale", scale)?;
+            Ok::<_, CommandError>(Shape::Group(
+                shapes,
+                Transform {
+                    x,
+                    y,
+                    rotate: angle,
+                    scale_x: scale,
+                    scale_y: scale,
+                },
+            ))
+        },
+    )
+    .doc("図形をまとめて、拡大・縮小（縦横とも scale）・回転・移動をかける")
+    .param_names(&["x", "y", "angle", "scale", "shapes"])
+    .defaults(&[
+        ("x", Value::Float(0.0)),
+        ("y", Value::Float(0.0)),
+        ("angle", Value::Float(0.0)),
+        ("scale", Value::Float(1.0)),
+        ("shapes", empty::<Shape>()),
+    ]);
+    reg.query(
+        "gfx::style",
+        |_: &Ctx<Gfx>, paint: Paint, pen: Stroke, color: Color, shapes: Vec<Shape>| {
+            let style = Style { paint, pen, color };
+            Shape::Group(styled(shapes, style), Transform::IDENTITY)
+        },
+    )
+    .doc("図形をまとめ、塗り・線・文字の色を指定していない図形（中のまとまりの中も）に、paint・pen・color を使う")
+    .param_names(&["paint", "pen", "color", "shapes"])
+    .defaults(&[
+        ("paint", unset()),
+        ("pen", unset_pen()),
+        ("color", Color::UNSET.into_value()),
+        ("shapes", empty::<Shape>()),
+    ])
+    .charge_by_size();
+    reg.query("gfx::scene", |_: &Ctx<Gfx>, shapes: Vec<Shape>| shapes)
+        .doc("図形の列をそのまま返す（描く関数を gfx::scene() { … } と書くため）")
+        .param_names(&["shapes"])
+        .defaults(&[("shapes", empty::<Shape>())]);
+}
+
+/// Polygons, polylines, curves, ellipses and arcs.
+fn register_outlines(reg: &mut PackageReg<'_, Gfx>) {
+    reg.query(
+        "gfx::polygon",
+        |_: &Ctx<Gfx>, paint: Paint, points: Vec<Point>| {
+            enough("gfx::polygon", &points, 3)?;
+            Ok::<_, CommandError>(Shape::Polygon(points, paint))
+        },
+    )
+    .doc("多角形（3 点以上。閉じた形）")
+    .param_names(&["paint", "points"])
+    .defaults(&[("paint", unset()), ("points", empty::<Point>())]);
+    reg.query(
+        "gfx::polyline",
+        |_: &Ctx<Gfx>, pen: Stroke, points: Vec<Point>| {
+            enough("gfx::polyline", &points, 2)?;
+            Ok::<_, CommandError>(Shape::Polyline(points, pen))
+        },
+    )
+    .doc("折れ線（2 点以上）")
+    .param_names(&["pen", "points"])
+    .defaults(&[("pen", unset_pen()), ("points", empty::<Point>())]);
+    reg.query(
+        "gfx::bezier",
+        |_: &Ctx<Gfx>, p0: Point, c1: Point, c2: Point, p1: Point, pen: Stroke| {
+            Shape::Bezier(p0, c1, c2, p1, pen)
+        },
+    )
+    .doc("3 次のベジェ曲線（始点・制御点 2 つ・終点）")
+    .param_names(&["p0", "c1", "c2", "p1", "pen"])
+    .defaults(&[("pen", unset_pen())]);
+    reg.query(
+        "gfx::ellipse",
+        |_: &Ctx<Gfx>, x: f64, y: f64, rx: f64, ry: f64, paint: Paint| {
+            Ok::<_, CommandError>(Shape::Ellipse(
+                x,
+                y,
+                size("gfx::ellipse", "rx", rx)?,
+                size("gfx::ellipse", "ry", ry)?,
+                paint,
+            ))
+        },
+    )
+    .doc("楕円（中心と、横・縦の半径）")
+    .param_names(&["x", "y", "rx", "ry", "paint"])
+    .defaults(&[("paint", unset())]);
+    reg.query(
+        "gfx::arc",
+        |_: &Ctx<Gfx>, center: Point, r: f64, start: f64, end: f64, pen: Stroke| {
+            Ok::<_, CommandError>(Shape::Arc(
+                center,
+                size("gfx::arc", "r", r)?,
+                start,
+                end,
+                pen,
+            ))
+        },
+    )
+    .doc("円弧（中心・半径・始めと終わりの角度（ラジアン、右から画面で時計回り））")
+    .param_names(&["center", "r", "start", "end", "pen"])
+    .defaults(&[("pen", unset_pen())]);
+}
+
+/// The default of paint parameters (not specified).
+fn unset() -> Value {
+    Paint::UNSET.into_value()
+}
+
+/// The default of pen parameters (not specified).
+fn unset_pen() -> Value {
+    Stroke::UNSET.into_value()
+}
+
+/// The default of list parameters (the empty list).
+fn empty<T: IntoValue>() -> Value {
+    Vec::<T>::new().into_value()
 }
 
 #[cfg(test)]

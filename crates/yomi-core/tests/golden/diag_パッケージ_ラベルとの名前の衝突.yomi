@@ -1,5 +1,5 @@
 // @packages: counter
-import counter
+use counter
 
 label counter {
 }

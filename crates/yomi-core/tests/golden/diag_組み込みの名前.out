@@ -1,0 +1,6 @@
+1:8 duplicate_name name="Option"
+2:6 duplicate_name name="Ordering"
+3:10 builtin_name name="Ok"
+4:10 builtin_name name="Some"
+7:4 builtin_name name="None"
+16:7 builtin_name name="Err"

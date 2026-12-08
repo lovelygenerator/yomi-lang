@@ -8,7 +8,7 @@ mod approval;
 
 fn script() -> Option<String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/approval/approval.yomi");
+        .join("../../examples/approval/approval.script.yomi");
     std::fs::read_to_string(path).ok()
 }
 

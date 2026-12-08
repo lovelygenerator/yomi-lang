@@ -1,0 +1,6 @@
+// @packages: counter
+use counter
+
+label start {
+  ${counter::divide(1.0, 0.0)}
+}

@@ -1,11 +1,12 @@
-//! Checks the code in the guide (`guide/*.md`) so that it cannot drift from the implementation.
+//! Checks the code in the guide (`guide/*.md` and the English translation `guide/en/*.md`) so that it cannot drift from the implementation.
 //!
-//! - A `yomi` block is a complete script, and `yomi check` accepts it without warnings.
+//! - A `yomi` block is a complete core language file, and a `yomi script` block a complete script file
+//!   (`main.script.yomi`); `yomi check` accepts it without warnings.
 //! - A `rust` block is a verbatim excerpt of a host example (`crates/yomi-std/examples/approval.rs`,
 //!   `crates/yomi-runs/examples/approval_runs.rs`, or
-//!   `crates/yomi-sketch-bevy/examples/bouncing.rs` for the sketch chapter); indentation and blank lines at the ends are
+//!   `crates/yomi-bevy/examples/bouncing.rs` for the sketch chapter); indentation and blank lines at the ends are
 //!   ignored.
-//! - A link to another chapter points at a file that exists.
+//! - A link to another chapter (relative to the chapter's directory) points at a file that exists.
 //!
 //! If `guide/` is missing (such as when only the package is extracted), it finishes without checking anything.
 
@@ -16,18 +17,22 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The chapters of the guide and of its English translation (`guide/en/`): (name relative to `guide/`, text).
 fn chapters() -> Vec<(String, String)> {
-    let Ok(dir) = std::fs::read_dir(root().join("guide")) else {
-        return Vec::new();
-    };
-    let mut out: Vec<_> = dir
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|x| x == "md"))
-        .map(|p| {
-            let name = p.file_name().unwrap().to_string_lossy().into_owned();
-            (name, std::fs::read_to_string(&p).unwrap())
-        })
-        .collect();
+    let mut out = Vec::new();
+    for sub in ["", "en/"] {
+        let Ok(dir) = std::fs::read_dir(root().join("guide").join(sub)) else {
+            continue;
+        };
+        out.extend(
+            dir.map(|e| e.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|x| x == "md"))
+                .map(|p| {
+                    let name = p.file_name().unwrap().to_string_lossy();
+                    (format!("{sub}{name}"), std::fs::read_to_string(&p).unwrap())
+                }),
+        );
+    }
     out.sort();
     out
 }
@@ -67,13 +72,15 @@ fn yomi_blocks_pass_check() {
     let dir = tempfile::tempdir().unwrap();
     for (c, (name, text)) in chapters().into_iter().enumerate() {
         for (i, (lang, body)) in blocks(&text).iter().enumerate() {
-            if lang != "yomi" {
-                continue;
-            }
+            let file_name = match lang.as_str() {
+                "yomi" => "main.yomi",
+                "yomi script" => "main.script.yomi",
+                _ => continue,
+            };
             // One directory per block, with the entry file named `main` (its `start` label is the start label)
             let sub = dir.path().join(format!("ch{c}b{i}"));
             std::fs::create_dir(&sub).unwrap();
-            let file = sub.join("main.yomi");
+            let file = sub.join(file_name);
             std::fs::write(&file, body).unwrap();
             let out = Command::new(env!("CARGO_BIN_EXE_yomi"))
                 .args(["check", file.to_str().unwrap()])
@@ -99,7 +106,7 @@ fn rust_blocks_are_excerpts_of_the_host_example() {
     let sources: Vec<Vec<String>> = [
         "crates/yomi-std/examples/approval.rs",
         "crates/yomi-runs/examples/approval_runs.rs",
-        "crates/yomi-sketch-bevy/examples/bouncing.rs",
+        "crates/yomi-bevy/examples/bouncing.rs",
     ]
     .iter()
     .map(|p| normalized(&std::fs::read_to_string(root().join(p)).unwrap()))
@@ -131,8 +138,9 @@ fn links_between_chapters_exist() {
                 continue;
             }
             let file = target.split('#').next().unwrap();
+            let base = root().join("guide").join(&name);
             assert!(
-                root().join("guide").join(file).exists(),
+                base.parent().unwrap().join(file).exists(),
                 "{name}: link target {target} does not exist"
             );
         }

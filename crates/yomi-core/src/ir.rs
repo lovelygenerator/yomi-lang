@@ -8,8 +8,8 @@
 //! The order of evaluation is determined by the order here (arguments, elements and operands in the order written).
 //! Backends do not reorder side-effecting expressions.
 
-use crate::ops::{Action, ArithOp, BinOp, PathStep, PlaceRef, StopInfo, UnOp};
-use crate::pool::{Idx, Pool};
+use crate::base::ops::{Action, ArithOp, BinOp, PathStep, PlaceRef, StopInfo, UnOp};
+use crate::base::pool::{Idx, Pool};
 use crate::value::Value;
 
 pub(crate) type ExprId = Idx<Expr>;
@@ -45,8 +45,34 @@ pub(crate) struct Body {
     pub in_fn: bool,
     /// The number of local variables (parameters, `let`, bindings, and hidden variables of `for`).
     pub locals: u32,
+    /// The kind of type of each local variable.
+    pub kinds: Vec<LocalKind>,
     /// The line of the final instruction.
     pub line: u32,
+}
+
+/// What the backend needs to know about the type of a local variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocalKind {
+    /// A number or `bool` (its size never changes).
+    Scalar,
+    List,
+    Struct,
+    Other,
+}
+
+/// `Body::kinds` for the local variables.
+pub(crate) fn local_kinds(locals: &[crate::program::LocalInfo]) -> Vec<LocalKind> {
+    use crate::value::Ty;
+    locals
+        .iter()
+        .map(|l| match l.ty {
+            Ty::Int | Ty::Float | Ty::Fixed | Ty::Bool => LocalKind::Scalar,
+            Ty::List(_) => LocalKind::List,
+            Ty::Struct(..) => LocalKind::Struct,
+            _ => LocalKind::Other,
+        })
+        .collect()
 }
 
 /// The end of a body (when execution proceeds past the last statement).
@@ -80,6 +106,11 @@ pub(crate) enum ExprKind {
         base: ExprId,
         field: u32,
     },
+    /// `list.map(|x| x.f.g)`: the value reached through the fields of `path` from each element.
+    MapField {
+        list: ExprId,
+        path: Box<[u32]>,
+    },
     /// The `id` (false) or `name` (true) of an `Identity`.
     IdField {
         base: ExprId,
@@ -97,6 +128,8 @@ pub(crate) enum ExprKind {
         rhs: ExprId,
     },
     List(Vec<ExprId>),
+    /// A tuple of the values (2 to 12).
+    Tuple(Vec<ExprId>),
     /// Pairs of key and value (in the order written).
     Map(Vec<(ExprId, ExprId)>),
     Some(ExprId),
@@ -122,6 +155,8 @@ pub(crate) enum ExprKind {
         ty: u32,
         order: Vec<u32>,
         fields: Vec<ExprId>,
+        /// `..base`: the fields not written come from this value (evaluated after `fields`).
+        base: Option<ExprId>,
     },
     /// An `enum` value with arguments (those without arguments are `Const`).
     Enum {
@@ -176,6 +211,8 @@ pub(crate) enum ExprKind {
         label: u32,
         args: Vec<ExprId>,
         hash: u64,
+        /// The block of the call, for a label that takes one.
+        block: Option<Box<LabelBlockIr>>,
     },
     /// A query command. `native` is an index into `Program::natives`.
     CallQuery {
@@ -190,6 +227,15 @@ pub(crate) enum ExprKind {
     /// A stop point (a stop command, plain line or quote line). Has a value only when the return value is received
     /// (`info.binds`).
     Stop(Box<Stop>),
+    /// The value removed by the `Mutate` statement just run (`pop`, `remove`).
+    Taken,
+    /// `&mut place`, as an argument of a call whose parameter rewrites the caller's place: the place, not its value. Only an
+    /// argument of `CallFn`, `CallTrait`, `CallQuery` or `CallEffect`. The indices are evaluated where the argument is.
+    RefArg {
+        place: PlaceRef,
+        path: Vec<PathStep>,
+        indices: Vec<ExprId>,
+    },
     /// A value block: runs the statements, then gives the value of `value`.
     Block {
         stmts: Vec<StmtId>,
@@ -198,6 +244,12 @@ pub(crate) enum ExprKind {
     /// An `if` expression.
     If {
         cond: ExprId,
+        then: ExprId,
+        otherwise: ExprId,
+    },
+    /// An `if` expression whose condition is terms joined with `&&`, some of them `let`.
+    IfChain {
+        terms: Vec<CondTerm>,
         then: ExprId,
         otherwise: ExprId,
     },
@@ -279,6 +331,17 @@ pub(crate) enum StmtKind {
         cond: ExprId,
         body: Vec<StmtId>,
     },
+    /// An `if` whose condition is terms joined with `&&`, some of them `let`.
+    IfChain {
+        terms: Vec<CondTerm>,
+        body: Vec<StmtId>,
+        else_body: Vec<StmtId>,
+    },
+    /// A `while` whose condition has a `let`.
+    WhileChain {
+        terms: Vec<CondTerm>,
+        body: Vec<StmtId>,
+    },
     /// `for`. `list` and `idx` are hidden local variables, `var` is the variable that receives the element (the value for a
     /// `map`), and `key` is the second variable (the index for a `list`, the key for a `map`). What `list` and `idx` hold
     /// depends on `kind`.
@@ -304,6 +367,31 @@ pub(crate) enum StmtKind {
     End,
     /// Returns to the caller.
     Return(Option<ExprId>),
+    /// Runs the block of the call of this label with the values (`yield`). `hash` is the content hash of the line (used to
+    /// find the position on load, like a label call).
+    Yield {
+        args: Vec<ExprId>,
+        hash: u64,
+    },
+}
+
+/// The block of a label call (`call f() {` … `}`): code of the caller that the called label runs with `yield`.
+#[derive(Debug)]
+pub(crate) struct LabelBlockIr {
+    /// The local variables that receive the values of `yield`.
+    pub params: Vec<u32>,
+    pub body: Vec<StmtId>,
+}
+
+/// A term of a condition joined with `&&`: tested in order, the first that fails makes the whole condition false.
+#[derive(Debug)]
+pub(crate) enum CondTerm {
+    Bool(ExprId),
+    /// Matches the value against the pattern, binding its names.
+    Let {
+        scrutinee: ExprId,
+        pat: Pat,
+    },
 }
 
 /// One arm of an `if`. `line` is the line of the branch instruction of the condition.
@@ -387,7 +475,8 @@ pub(crate) struct ChoiceOpt {
 pub(crate) enum Operand {
     Int,
     Float,
-    /// Other than `int` and `float` (comparison with `==` and `!=`).
+    Fixed,
+    /// Other than `int`, `float` and `fixed` (comparison with `==` and `!=`).
     Other,
 }
 
@@ -396,6 +485,7 @@ impl Operand {
         match ty {
             Some(crate::value::Ty::Int) => Operand::Int,
             Some(crate::value::Ty::Float) => Operand::Float,
+            Some(crate::value::Ty::Fixed) => Operand::Fixed,
             _ => Operand::Other,
         }
     }
@@ -422,10 +512,14 @@ pub(crate) enum Method {
     ListSort,
     /// `xs.reverse()`: a reversed copy.
     ListReverse,
+    /// `xs.choose()`: one element picked with the main random stream (`None` for an empty list).
+    ListChoose,
     /// `xs.sum()` of an `int` list.
     ListSum,
     /// `xs.sum()` of a `float` list.
     ListSumFloat,
+    /// `xs.sum()` of a `fixed` list.
+    ListSumFixed,
     /// Stable ascending copy of `base`, ordered by the `keys` list (the first argument).
     ListSortBy,
     /// The element of `base` with the least key in the `keys` list (the first argument), as an `Option`.
@@ -440,6 +534,15 @@ pub(crate) enum Method {
     MapGet,
     MapKeys,
     MapValues,
+    /// A method that makes a new value from the receiver (and one argument for those that take one).
+    List(crate::base::ops::ListOp),
+    /// `xs.min()` / `xs.max()`: the least or greatest element (ordered as `sort` orders), as an `Option`.
+    ListMin,
+    ListMax,
+    /// `xs.dedup()`: runs of equal elements made into one (compared as `==` compares).
+    ListDedup,
+    /// A method of a number type (`x.abs()`, `x.sqrt()`, …). The receiver is the first value.
+    Num(crate::value::numeric::NumMethod),
 }
 
 /// How a `for` iterates.
@@ -458,8 +561,10 @@ pub(crate) enum ForKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Builtin {
     ToInt,
-    /// `float(x)` (converts an `int` to a `float`).
+    /// `to_float(x)` (converts an `int` or a `fixed` to a `float`).
     ToFloat,
+    /// `to_fixed(x)` (converts an `int` or a `float` to a `fixed`).
+    ToFixed,
     Seen,
     Visited,
     Random,

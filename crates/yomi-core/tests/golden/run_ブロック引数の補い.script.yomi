@@ -1,0 +1,63 @@
+identity 案内人 = "あんないにん"
+
+struct Quest {
+    name: str,
+    reward: int,
+}
+
+fn rewards(xs: list<Quest>) -> list<int> {
+    return xs.map() { q => q.reward }
+}
+
+fn grade(n: int, f: fn(int) -> str) -> str {
+    return f(n)
+}
+
+label start {
+    let extra = ["鍵", "地図"]
+    let bag = collect() {
+        "剣"
+        ..extra
+        for k in range(0, 2) {
+            "薬${k}"
+        }
+    }
+    持ち物 ${bag}
+    let empty: list<int> = collect() {}
+    空 ${empty.len()}
+    let quests = collect() {
+        Quest { name: "薬草", reward: 10 }
+        案内人「次の依頼です」
+        「(括弧) {波括弧}
+          二行目」
+        Quest { name: "竜", reward: 500 }
+    }
+    依頼 ${rewards(quests)}
+    let a = grade(3) { n =>
+        if n > 2 {
+            let s = "高"
+            s
+        } else if n > 0 {
+            "中"
+        } else {
+            "低"
+        }
+    }
+    let b = grade(0) { n =>
+        match n {
+            0 => "零"
+            _ => "多"
+        }
+    }
+    評価 ${a} ${b}
+    if quests.any() { q => q.reward > 100 } {
+        大物がいる
+    }
+    let Some(top) = quests.find() { q => q.reward > 100 } else {
+        end
+    }
+    最大 ${top.name}
+    for q in quests.filter() { q => q.reward < 100 } {
+        小物 ${q.name}
+    }
+}

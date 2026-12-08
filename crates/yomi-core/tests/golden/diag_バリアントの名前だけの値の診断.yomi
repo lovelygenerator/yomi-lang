@@ -1,0 +1,14 @@
+enum Button { Left, Right, Jump(int) }
+
+fn press(b: Button) -> int {
+    return 0
+}
+
+label start {
+    let a = Left
+    let b: Button = Lfet
+    let c: Button = Jump
+    let d: Button = Jump("x")
+    let e = press(Up)
+    end
+}

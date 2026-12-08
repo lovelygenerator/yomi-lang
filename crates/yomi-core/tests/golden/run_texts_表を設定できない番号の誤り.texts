@@ -1,3 +1,3 @@
 @lang en
-main.start#a	one ${1} two ${3}
-main.start#b	none ${1}
+main::start#a	one ${1} two ${3}
+main::start#b	none ${1}

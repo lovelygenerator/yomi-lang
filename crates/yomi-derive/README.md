@@ -14,6 +14,8 @@ use yomi_core::YomiType;
 struct Chara { name: String, hp: i64 }
 ```
 
+`#[yomi(rename = "name")]` on a field or variant changes its name in scripts. Field names may be reserved words of yomi (`end`, `label`, `map`).
+
 ## License
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

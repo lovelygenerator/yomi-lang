@@ -1,0 +1,6 @@
+label start {
+    let x = 1000000000000000.0
+    前
+    let _f = to_fixed(x)
+    後
+}

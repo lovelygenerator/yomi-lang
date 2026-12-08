@@ -1,0 +1,5 @@
+停止 game::pause()
+停止 ui::choose(["店へ行く", "宿へ戻る"], [None, None])
+選択 1
+停止 game::give("宿", 1)
+終了

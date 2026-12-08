@@ -14,7 +14,7 @@ mod common;
 use common::rng::{self, Rng};
 
 use yomi_core::{
-    Completeness, Input, Program, Registry, Repl, ReplYield, Value, Vm, VmConfig, Yield, compile,
+    Completeness, Input, Program, Registry, Repl, ReplYield, Value, Vm, VmConfig, Yield,
     completeness,
 };
 
@@ -50,12 +50,12 @@ label add(a: int, b: int) -> int {
 
 fn registry() -> Registry {
     let mut r = common::full_registry();
-    r.stop::<(String,), String>("game.ask").unwrap();
+    r.stop::<(String,), String>("game::ask").unwrap();
     r
 }
 
 fn program(reg: &Registry) -> Program {
-    compile(GAME, "main", reg).unwrap()
+    compile_script(GAME, "main", reg).unwrap()
 }
 
 fn config() -> VmConfig {
@@ -95,10 +95,10 @@ const FRAGMENTS: &[&str] = &[
     "struct Q { v: int }",
     "enum E { A, B(int) }",
     "identity 村長 = \"たろう\"",
-    "import counter",
-    "import nothing",
+    "use counter",
+    "use nothing",
     "f(1)",
-    "E.B(3)",
+    "E::B(3)",
     "村長「こんにちは」",
     "案内人「こんにちは」",
     "\\ただの行",
@@ -114,10 +114,10 @@ const FRAGMENTS: &[&str] = &[
     "let r = call add(favor, 2)",
     "call more()",
     "call start()",
-    "@counter.inc(2)",
-    "counter.get()",
-    "let n = @game.roll(6)",
-    "let w = @game.ask(\"?\")",
+    "@counter::inc(2)",
+    "counter::get()",
+    "let n = @game::roll(6)",
+    "let w = @game::ask(\"?\")",
     "jump more",
     "end",
     "return",
@@ -209,9 +209,9 @@ fn drive(repl: &mut Repl<'_>, reg: &Registry, input: &str) -> (String, bool) {
                     break;
                 }
                 let v = match reg.command(command).name.as_str() {
-                    "ui.choose" => Value::Int((step % 2) as i64),
-                    "game.roll" => Value::Int(3),
-                    "game.ask" => Value::Str("答".into()),
+                    "ui::choose" => Value::Int((step % 2) as i64),
+                    "game::roll" => Value::Int(3),
+                    "game::ask" => Value::Str("答".into()),
                     _ => Value::Unit,
                 };
                 if let Err(e) = repl.resume(Input::Return(v)) {
@@ -360,4 +360,26 @@ fn completeness_never_panics_and_prefixes_of_valid_input_are_complete_or_incompl
             );
         }
     }
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

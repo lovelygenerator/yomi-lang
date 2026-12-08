@@ -1,7 +1,7 @@
 //! Tests of the passed stop points without stable IDs (fingerprints in the persistent data) and of `Vm::stop_key`.
 
 use super::util::*;
-use crate::registry::Sugar;
+use crate::host::registry::Sugar;
 use crate::vm::*;
 
 fn registry() -> Registry {
@@ -62,7 +62,7 @@ fn rewritten_lines_follow_by_similarity_and_removed_lines_are_unread_again() {
     let report = vm.load_persistent(&bytes).unwrap();
     assert_eq!(report.remapped_read.len(), 1, "{report:?}");
     assert_eq!(report.dropped_read.len(), 1, "{report:?}");
-    assert!(report.dropped_read[0].starts_with("main.start@"));
+    assert!(report.dropped_read[0].starts_with("main::start@"));
     assert_eq!(walk(&mut vm), [true, false]);
 }
 
@@ -77,23 +77,18 @@ fn the_same_lines_are_kept_when_a_line_is_added_before_them() {
 }
 
 #[test]
-fn version_5_persistent_data_is_read_as_having_no_passed_lines() {
-    let (_, bytes) = read_in("label start {\n  おはよう\n}\n", None);
-    let body = crate::vm::save::unwrap(&bytes, b"YOMP", 7).unwrap();
-    // An empty `read` is one byte (a length of zero) at the end of the body
-    let v5 = crate::vm::save::wrap(b"YOMP", 5, &body[..body.len() - 1]);
-    let (read, _) = read_in("label start {\n  おはよう\n}\n", Some(v5));
-    assert_eq!(read, [false]);
-}
-
-#[test]
-fn version_6_persistent_data_is_read_as_it_is() {
+fn persistent_data_of_versions_5_to_8_cannot_be_read() {
     let src = "label start {\n  おはよう\n}\n";
     let (_, bytes) = read_in(src, None);
-    let body = crate::vm::save::unwrap(&bytes, b"YOMP", 7).unwrap();
-    let v6 = crate::vm::save::wrap(b"YOMP", 6, body);
-    let (read, _) = read_in(src, Some(v6));
-    assert_eq!(read, [true]);
+    let body = crate::vm::save::unwrap(&bytes, b"YOMP", 9).unwrap();
+    let reg = registry();
+    let prog = compile_ok(src, &reg);
+    for old in 5u32..=8 {
+        let data = crate::vm::save::wrap(b"YOMP", old, body);
+        let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+        let e = vm.load_persistent(&data).unwrap_err();
+        assert_eq!(e.kind, LoadErrorKind::UnsupportedVersion(old));
+    }
 }
 
 #[test]
@@ -127,12 +122,12 @@ fn stop_key_is_the_explicit_key_or_the_derived_key() {
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     assert!(vm.stop_key().is_err());
     vm.run().unwrap();
-    assert_eq!(vm.stop_key().unwrap().as_deref(), Some("main.start#a"));
+    assert_eq!(vm.stop_key().unwrap().as_deref(), Some("main::start#a"));
     resume(&mut vm);
     vm.run().unwrap();
     let key = vm.stop_key().unwrap().unwrap();
     assert!(
-        key.starts_with("main.start@") && key.len() == "main.start@".len() + 16,
+        key.starts_with("main::start@") && key.len() == "main::start@".len() + 16,
         "{key}"
     );
 }

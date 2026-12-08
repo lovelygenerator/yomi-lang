@@ -1,0 +1,6 @@
+label start {
+  前
+  let big: fixed = -140737488355328
+  let _x = big.abs()
+  後
+}

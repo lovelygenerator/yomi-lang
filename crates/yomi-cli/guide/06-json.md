@@ -2,12 +2,12 @@
 
 外部から届くデータや、AI エージェントが返す結果は、たいてい JSON です。yomi にはジェネリクスがなく、どんな形でも入る JSON を 1 つの型で表せないので、JSON を木の値にはしません。JSON は**文字列のまま**持ち、`json` パッケージで、**パスを指定して**取り出します。
 
-```yomi
-import std::json
+```yomi script
+use std::json
 
 label start {
     let data = "{\"title\":\"モニター\",\"amount\":120000,\"items\":[{\"name\":\"arm\"}]}"
-    match json.get_int(data, "amount") {
+    match json::get_int(data, "amount") {
         Some(amount) => {
             金額は${amount}円です。
         }
@@ -15,7 +15,7 @@ label start {
             金額が読めません。
         }
     }
-    match json.get_str(data, "items[0].name") {
+    match json::get_str(data, "items[0].name") {
         Some(name) => {
             最初の品目は${name}です。
         }
@@ -44,27 +44,27 @@ label start {
 
 | 関数 | 戻り値 | 意味 |
 | --- | --- | --- |
-| `json.get_str(s, path)` | `Option<str>` | 文字列の値 |
-| `json.get_int(s, path)` | `Option<int>` | 整数の値（`1.5`・`1e3` は `None`） |
-| `json.get_float(s, path)` | `Option<float>` | 数の値（整数も含む） |
-| `json.get_bool(s, path)` | `Option<bool>` | 真偽の値 |
-| `json.get_raw(s, path)` | `Option<str>` | 値を JSON の文字列として。配列・オブジェクトを取り出して、次の呼び出しへ渡せる |
-| `json.kind(s, path)` | `Option<str>` | `"null"`・`"bool"`・`"number"`・`"string"`・`"array"`・`"object"` |
-| `json.len(s, path)` | `Option<int>` | 配列の要素数、オブジェクトのキーの数 |
-| `json.keys(s, path)` | `Option<list<str>>` | オブジェクトのキー（コードポイント順） |
-| `json.has(s, path)` | `bool` | パスに値がある（`null` も値） |
-| `json.valid(s)` | `bool` | 正しい JSON か |
+| `json::get_str(s, path)` | `Option<str>` | 文字列の値 |
+| `json::get_int(s, path)` | `Option<int>` | 整数の値（`1.5`・`1e3` は `None`） |
+| `json::get_float(s, path)` | `Option<float>` | 数の値（整数も含む） |
+| `json::get_bool(s, path)` | `Option<bool>` | 真偽の値 |
+| `json::get_raw(s, path)` | `Option<str>` | 値を JSON の文字列として。配列・オブジェクトを取り出して、次の呼び出しへ渡せる |
+| `json::kind(s, path)` | `Option<str>` | `"null"`・`"bool"`・`"number"`・`"string"`・`"array"`・`"object"` |
+| `json::len(s, path)` | `Option<int>` | 配列の要素数、オブジェクトのキーの数 |
+| `json::keys(s, path)` | `Option<list<str>>` | オブジェクトのキー（コードポイント順） |
+| `json::has(s, path)` | `bool` | パスに値がある（`null` も値） |
+| `json::valid(s)` | `bool` | 正しい JSON か |
 
 ## 書き換える
 
-書き出しは最小限です。値は、JSON の文字列で渡します。文字列を入れるときは、`json.quote` で包みます。
+書き出しは最小限です。値は、JSON の文字列で渡します。文字列を入れるときは、`json::quote` で包みます。
 
-```yomi
-import std::json
+```yomi script
+use std::json
 
 label start {
     let doc = "{\"status\":\"pending\"}"
-    match json.set(doc, "status", json.quote("approved")) {
+    match json::set(doc, "status", json::quote("approved")) {
         Some(updated) => {
             ${updated}
         }
@@ -76,8 +76,8 @@ label start {
 }
 ```
 
-- `json.set(s, path, value)` は、パスの値を置き換えた文書を返します。オブジェクトのキーなら、なければ足します。配列は、既存の添字を置き換え、長さと同じ添字なら末尾に足します。途中のキーは、自動では作りません。
-- `json.remove(s, path)` は、値を消した文書を返します。
+- `json::set(s, path, value)` は、パスの値を置き換えた文書を返します。オブジェクトのキーなら、なければ足します。配列は、既存の添字を置き換え、長さと同じ添字なら末尾に足します。途中のキーは、自動では作りません。
+- `json::remove(s, path)` は、値を消した文書を返します。
 - 出力は、コンパクトな形で、キーはコードポイント順です（文書の順は保ちません）。
 
 ## 制限

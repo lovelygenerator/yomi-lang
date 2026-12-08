@@ -3,8 +3,16 @@
 use super::*;
 
 impl<'a> ExprParser<'a> {
-    /// Reads a type name (`int`, `list<int>`, `module.TypeName`). Nesting is limited the same as expressions (24).
+    /// Reads a type name (`int`, `list<int>`, `module::TypeName`). Nesting is limited the same as expressions (24).
     pub fn parse_type_name(&mut self) -> PResult<TyName> {
+        self.skip_ws()?;
+        if self.peek() == Some('(') {
+            let pos = self.here();
+            self.nest_in(pos)?;
+            let r = self.parse_tuple_type(pos);
+            self.nest -= 1;
+            return r;
+        }
         let Some((mut name, pos)) = self.ident()? else {
             return unexpected_char(self.peek(), self.here());
         };
@@ -17,14 +25,8 @@ impl<'a> ExprParser<'a> {
             let Some((mut tr, tpos)) = self.ident()? else {
                 return unexpected_char(self.peek(), self.here());
             };
-            if self.peek() == Some('.')
-                && self.rest()[1..].chars().next().is_some_and(is_ident_start)
-            {
-                self.bump();
-                let (member, _) = self.ident()?.expect("識別子の始まりを確かめた");
-                tr.push('.');
-                tr.push_str(&member);
-            }
+            self.path_tail(&mut tr)?;
+            self.reject_dot_path(&tr, tpos)?;
             let inner = TyName {
                 name: tr,
                 args: Vec::new(),
@@ -37,22 +39,8 @@ impl<'a> ExprParser<'a> {
             });
         }
         self.reject_versioned_name(&name, pos)?;
-        if self.schema_names {
-            while self.rest().starts_with("::")
-                && self.rest()[2..].chars().next().is_some_and(is_ident_start)
-            {
-                self.pos += 2;
-                let (seg, _) = self.ident()?.expect("識別子の始まりを確かめた");
-                name.push_str("::");
-                name.push_str(&seg);
-            }
-        }
-        if self.peek() == Some('.') && self.rest()[1..].chars().next().is_some_and(is_ident_start) {
-            self.bump();
-            let (member, _) = self.ident()?.expect("識別子の始まりを確かめた");
-            name.push('.');
-            name.push_str(&member);
-        }
+        self.path_tail(&mut name)?;
+        self.reject_dot_path(&name, pos)?;
         self.skip_ws()?;
         let mut args = Vec::new();
         if self.peek() == Some('<') {
@@ -78,6 +66,31 @@ impl<'a> ExprParser<'a> {
             self.expect_char('>')?;
         }
         Ok(TyName { name, args, pos })
+    }
+
+    /// Reads a tuple type `(T, U, ...)`. It is kept as a type name with an empty name and the elements as arguments.
+    fn parse_tuple_type(&mut self, pos: Pos) -> PResult<TyName> {
+        self.bump();
+        let mut args = Vec::new();
+        loop {
+            self.skip_ws()?;
+            if self.peek() == Some(')') && !args.is_empty() {
+                break;
+            }
+            args.push(self.parse_type_name()?);
+            self.skip_ws()?;
+            if self.peek() == Some(',') {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        self.expect_char(')')?;
+        Ok(TyName {
+            name: String::new(),
+            args,
+            pos,
+        })
     }
 
     /// Reads what follows `fn` in a function type `fn(type, ...) -> type`. The return type cannot be omitted.

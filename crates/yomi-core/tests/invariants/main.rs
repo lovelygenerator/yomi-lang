@@ -23,14 +23,23 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use yomi_core::{
     CompileOptions, Diagnostic, Identity, Input, Program, Registry, ResolvedBy, Severity, Sugar,
-    Value, Vm, VmConfig, VmErrorKind, Yield, compile_modules_with_options,
+    Value, Vm, VmConfig, VmErrorKind, Yield,
 };
 
 fn compile_modules_with_warnings(
     modules: &[(&str, &str)],
     registry: &Registry,
 ) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
-    compile_modules_with_options(modules, registry, &CompileOptions::default())
+    // Generated scripts use script syntax, so every module is a script file
+    yomi_core::compile(&scripts(modules), registry, &CompileOptions::default())
+}
+
+/// The modules as scripts.
+fn scripts<'a>(modules: &[(&'a str, &'a str)]) -> Vec<yomi_core::Source<'a>> {
+    modules
+        .iter()
+        .map(|(m, s)| yomi_core::Source::script(*m, s))
+        .collect()
 }
 
 fn compile_modules(

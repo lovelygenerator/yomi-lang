@@ -1,0 +1,11 @@
+1:1 legacy_import
+1:8 unknown_module name="std::math"
+8:11 legacy_path_dot written="math.abs" suggestion="math::abs"
+9:11 legacy_path_dot written="Dir.North" suggestion="Dir::North"
+10:11 legacy_path_dot written="Dir.South" suggestion="Dir::South"
+11:11 legacy_path_dot written="main.P" suggestion="main::P"
+12:10 legacy_path_dot written="main.P" suggestion="main::P"
+13:3 legacy_path_dot written="main.hp" suggestion="main::hp"
+14:4 legacy_path_dot written="ui.say" suggestion="ui::say"
+15:8 legacy_path_dot written="main.sub" suggestion="main::sub"
+16:8 legacy_path_dot written="main.done" suggestion="main::done"

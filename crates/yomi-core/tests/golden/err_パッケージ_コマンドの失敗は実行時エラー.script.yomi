@@ -1,0 +1,8 @@
+// @packages: counter
+use counter
+
+label start {
+  前
+  @counter::fail("だめでした")
+  後
+}

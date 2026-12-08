@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) const ASK_SCRIPT: &str = "import cued\nlabel start {\n  @cued.ask(5) #ask\n  あと\n}\n";
+pub(super) const ASK_SCRIPT: &str = "use cued\nlabel start {\n  @cued::ask(5) #ask\n  あと\n}\n";
 
 #[test]
 fn checked_stop_commands_accept_values_meeting_constraints() {
@@ -56,7 +56,7 @@ fn checked_stop_commands_reject_wrong_type_as_bad_input() {
 fn checked_stop_commands_error_on_argument_check_before_stopping() {
     let reg = cued_registry();
     let prog = compile_ok(
-        "import cued\nlabel start {\n  @cued.ask(-1)\n  あと\n}\n",
+        "use cued\nlabel start {\n  @cued::ask(-1)\n  あと\n}\n",
         &reg,
     );
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();

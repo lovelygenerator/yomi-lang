@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::{Inner, State, Variable, Vm, VmError, VmErrorKind, Yield};
 use crate::program::Program;
 
-pub use crate::source_map::UnitKind;
+pub use crate::tools::source_map::UnitKind;
 
 /// What the hook decides at a line event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,11 +137,17 @@ impl<'a> Vm<'a> {
         executed: &mut u64,
     ) -> Result<DebugYield, VmError> {
         loop {
-            let unit = self.dbg_unit();
+            let mut unit = self.dbg_unit();
             let line = Self::unit_lines(program, unit)
                 .get(self.pc)
                 .copied()
                 .unwrap_or(0);
+            let mut depth = self.frames.len() + self.fn_frames.len();
+            // The body of an expanded `fn` is seen as a call of it
+            if let Some(site) = self.reg_code(program).inline_at(self.pc) {
+                unit = Unit::Fn(site.f as usize);
+                depth += 1;
+            }
             if line != 0 {
                 let key = DbgKey { unit, line };
                 if self.dbg_last != Some(key) {
@@ -160,11 +166,14 @@ impl<'a> Vm<'a> {
                         unit: name,
                         kind,
                         line,
-                        depth: self.frames.len() + self.fn_frames.len(),
+                        depth,
                     };
                     // Remember the line before pausing, so that going on does not report it again
                     self.dbg_last = Some(key);
-                    if hook.on_line(&event) == HookAction::Pause {
+                    // The lines of a package's source are not shown to the debugger
+                    if !program.is_package_module(module)
+                        && hook.on_line(&event) == HookAction::Pause
+                    {
                         self.state = State::Paused;
                         return Ok(DebugYield::Paused);
                     }
@@ -207,18 +216,40 @@ impl<'a> Vm<'a> {
         let Some(f) = frames.get(frame) else {
             return Ok(Vec::new());
         };
-        let infos = match f.unit {
-            Unit::Label(l) => &self.program.labels[l].locals,
-            Unit::Fn(i) => &self.program.fns[i].locals,
+        let (infos, ref_slots): (_, &[u32]) = match f.unit {
+            Unit::Label(l) => (&self.program.labels[l].locals, &[]),
+            Unit::Fn(i) => (&self.program.fns[i].locals, &self.program.fns[i].refs),
+        };
+        // A `&mut` parameter shows the value of the place it refers to
+        let shown = |slot: usize, v: &crate::value::Value| match ref_slots
+            .iter()
+            .position(|&s| s as usize == slot)
+            .and_then(|k| match f.places.get(k) {
+                Some(crate::base::ops::PlaceRef::Local(x)) => {
+                    Err(&self.locals[*x as usize]).transpose()
+                }
+                Some(crate::base::ops::PlaceRef::Ref(j)) => f.refs.get(*j as usize).map(Ok),
+                _ => f.refs.get(k).map(Ok),
+            }) {
+            Some(Err(v)) => v.clone(),
+            Some(Ok(t)) => super::run::refs::value_of(
+                (&self.fn_frames, &self.locals),
+                &self.globals,
+                &self.host_vars,
+                t,
+            )
+            .clone(),
+            None => v.clone(),
         };
         Ok(infos
             .iter()
             .zip(f.locals)
-            .filter(|(l, _)| !l.name.starts_with('$') && !l.ty.contains_fn())
-            .map(|(l, v)| Variable {
+            .enumerate()
+            .filter(|(_, (l, _))| !l.name.starts_with('$') && !l.ty.contains_fn())
+            .map(|(slot, (l, v))| Variable {
                 module: None,
                 name: l.name.clone(),
-                value: v.clone(),
+                value: shown(slot, v),
                 local: true,
                 persistent: false,
             })
@@ -242,23 +273,47 @@ impl<'a> Vm<'a> {
         let Some(value) = value.normalized() else {
             return Err(self.misuse(VmErrorKind::NonFiniteFloat));
         };
+        enum Target {
+            Current,
+            FnFrame(usize),
+            Entry(usize),
+        }
         let top = self.dbg_unit();
-        let (unit, locals): (Unit, &mut Vec<crate::value::Value>) = if frame == 0 {
-            (top, &mut self.locals)
+        // The frame of an expanded `fn` body is part of the current registers
+        let site = self
+            .frame_site()
+            .map(|s| (s.f as usize, s.base as usize, s.places.clone()));
+        let mut frame = frame;
+        let mut offset = 0;
+        let mut places = Vec::new();
+        let (unit, target) = if let Some((f, base, p)) = &site
+            && frame == 0
+        {
+            offset = *base;
+            places = p.clone();
+            let f = *f;
+            (Unit::Fn(f), Target::Current)
+        } else if site.is_some() && frame == 1 || site.is_none() && frame == 0 {
+            (top, Target::Current)
         } else {
+            if site.is_some() {
+                frame -= 1;
+            }
             let nf = self.fn_frames.len();
             let i = frame - 1;
             if i < nf {
-                let fr = &mut self.fn_frames[nf - 1 - i];
+                let fr = &self.fn_frames[nf - 1 - i];
                 let unit = match fr.caller {
                     Some(f) => Unit::Fn(f),
                     None => Unit::Label(self.label),
                 };
-                (unit, &mut fr.locals)
+                (unit, Target::FnFrame(nf - 1 - i))
             } else if i - nf < self.frames.len() {
-                let n = self.frames.len();
-                let f = &mut self.frames[n - 1 - (i - nf)];
-                (Unit::Label(f.label), &mut f.locals)
+                let k = self.frames.len() - 1 - (i - nf);
+                (
+                    Unit::Label(self.frames[k].label),
+                    Target::Entry(self.block_holder(k)),
+                )
             } else {
                 return Err(unknown(self));
             }
@@ -281,7 +336,47 @@ impl<'a> Vm<'a> {
                 expected: Box::new(expected),
             }));
         }
-        locals[index] = value;
+        // A `&mut` parameter writes the place it refers to
+        let place = match (unit, &target) {
+            (Unit::Fn(f), Target::Current | Target::FnFrame(_)) => self.program.fns[f]
+                .refs
+                .iter()
+                .position(|&r| r as usize == index)
+                .and_then(|k| match (&target, places.get(k)) {
+                    (Target::FnFrame(j), _) => self.fn_frames[*j].refs.get(k).cloned().map(Ok),
+                    (_, Some(crate::base::ops::PlaceRef::Local(x))) => Some(Err(*x)),
+                    (_, Some(crate::base::ops::PlaceRef::Ref(j))) => {
+                        self.refs.get(*j as usize).cloned().map(Ok)
+                    }
+                    _ => self.refs.get(k).cloned().map(Ok),
+                }),
+            _ => None,
+        };
+        if let Some(Err(x)) = place {
+            self.locals[x as usize] = value;
+            self.total_valid = false;
+            return Ok(());
+        }
+        if let Some(Ok(t)) = place {
+            self.refs.push(t);
+            let k = (self.refs.len() - 1) as u32;
+            let result = self.mutate_with(
+                crate::base::ops::PlaceRef::Ref(k),
+                (&[], crate::base::ops::Action::Set),
+                &[],
+                None,
+                Some(value),
+            );
+            self.refs.pop();
+            self.total_valid = false;
+            return result.map(|_| ()).map_err(|e| self.misuse(e));
+        }
+        let locals = match target {
+            Target::Current => &mut self.locals,
+            Target::FnFrame(j) => &mut self.fn_frames[j].locals,
+            Target::Entry(k) => self.entry_locals_mut(k),
+        };
+        locals[offset + index] = value;
         Ok(())
     }
 
@@ -373,11 +468,25 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// The expanded `fn` body that the innermost frame is in (where [`Vm::frame_list`] looks).
+    fn frame_site(&self) -> Option<&crate::program::InlineSite> {
+        let at = match self.state {
+            State::Paused => self.pc,
+            State::Stopped { .. } | State::Poisoned => {
+                self.reg_code(&self.program).last_run(self.pc)
+            }
+            _ => return None,
+        };
+        self.reg_code(&self.program).inline_at(at)
+    }
+
     fn frame_list(&self) -> Result<Vec<RawFrame<'_>>, VmError> {
         let current_line = match self.state {
             State::Paused => Some(self.pc),
             // After a runtime error `pc` is past the instruction that failed (as for the error's own line)
-            State::Stopped { .. } | State::Poisoned => Some(self.pc.saturating_sub(1)),
+            State::Stopped { .. } | State::Poisoned => {
+                Some(self.reg_code(&self.program).last_run(self.pc))
+            }
             _ => None,
         };
         let Some(at) = current_line else {
@@ -390,11 +499,27 @@ impl<'a> Vm<'a> {
                 .unwrap_or(0)
         };
         let unit = self.dbg_unit();
-        let mut out = vec![RawFrame {
+        let mut out = Vec::new();
+        let mut line = line_of(unit, at);
+        if let Some(site) = self.reg_code(&self.program).inline_at(at) {
+            let base = site.base as usize;
+            let n = self.program.fns[site.f as usize].locals.len();
+            out.push(RawFrame {
+                unit: Unit::Fn(site.f as usize),
+                line,
+                locals: &self.locals[base..base + n],
+                refs: &self.refs,
+                places: &site.places,
+            });
+            line = line_of(unit, site.call as usize);
+        }
+        out.push(RawFrame {
             unit,
-            line: line_of(unit, at),
+            line,
             locals: &self.locals,
-        }];
+            refs: &self.refs,
+            places: &[],
+        });
         for fr in self.fn_frames.iter().rev() {
             let unit = match fr.caller {
                 Some(f) => Unit::Fn(f),
@@ -404,17 +529,66 @@ impl<'a> Vm<'a> {
                 unit,
                 line: line_of(unit, fr.ret_pc.saturating_sub(1)),
                 locals: &fr.locals,
+                refs: &fr.refs,
+                places: &[],
             });
         }
-        for f in self.frames.iter().rev() {
+        for (k, f) in self.frames.iter().enumerate().rev() {
             let unit = Unit::Label(f.label);
             out.push(RawFrame {
                 unit,
                 line: line_of(unit, f.ret_pc.saturating_sub(1)),
-                locals: &f.locals,
+                locals: self.entry_locals(self.block_holder(k)),
+                refs: &[],
+                places: &[],
             });
         }
         Ok(out)
+    }
+
+    /// The entry of the call stack (`frames.len()` for the label running now) that holds the locals the frame `k` uses: a
+    /// block and the label that wrote it share them, and the topmost of them holds them.
+    fn block_holder(&self, k: usize) -> usize {
+        let n = self.frames.len();
+        let in_block = |i: usize| {
+            if i == n {
+                self.in_block
+            } else {
+                self.frames[i].in_block
+            }
+        };
+        let owner = super::save::block_owner(in_block, k);
+        (0..=n)
+            .rev()
+            .find(|&i| super::save::block_owner(in_block, i) == owner)
+            .unwrap_or(k)
+    }
+
+    /// The locals of an entry of the call stack (for the label running now, those of the label even while a `fn` runs).
+    fn entry_locals(&self, k: usize) -> &[crate::value::Value] {
+        if k < self.frames.len() {
+            &self.frames[k].locals
+        } else if self.cur_fn.is_none() {
+            &self.locals
+        } else {
+            self.fn_frames
+                .iter()
+                .find(|f| f.caller.is_none())
+                .map_or(&self.locals, |f| &f.locals)
+        }
+    }
+
+    fn entry_locals_mut(&mut self, k: usize) -> &mut Vec<crate::value::Value> {
+        if k < self.frames.len() {
+            &mut self.frames[k].locals
+        } else if self.cur_fn.is_none() {
+            &mut self.locals
+        } else {
+            match self.fn_frames.iter_mut().find(|f| f.caller.is_none()) {
+                Some(f) => &mut f.locals,
+                None => &mut self.locals,
+            }
+        }
     }
 }
 
@@ -422,6 +596,10 @@ struct RawFrame<'v> {
     unit: Unit,
     line: u32,
     locals: &'v [crate::value::Value],
+    /// The places the frame's `&mut` parameters refer to.
+    refs: &'v [super::run::refs::RefTarget],
+    /// For an expanded body: where each `&mut` parameter's place is in the caller (a variable, or one of `refs`).
+    places: &'v [crate::base::ops::PlaceRef],
 }
 
 /// How the [`Debugger`] goes on after a pause.
@@ -519,14 +697,17 @@ impl Debugger {
         };
         let m = m as u32;
         let mut lines: BTreeSet<u32> = BTreeSet::new();
+        // The bodies of expanded `fn`s are counted with those `fn`s
         for c in &program.labels {
             if c.module == m {
-                lines.extend(c.lines.iter().copied().filter(|&l| l != 0));
+                let own = &c.lines[..c.reg.own_len().min(c.lines.len())];
+                lines.extend(own.iter().copied().filter(|&l| l != 0));
             }
         }
         for c in &program.fns {
             if c.module == m {
-                lines.extend(c.lines.iter().copied().filter(|&l| l != 0));
+                let own = &c.lines[..c.reg.own_len().min(c.lines.len())];
+                lines.extend(own.iter().copied().filter(|&l| l != 0));
             }
         }
         lines.into_iter().collect()

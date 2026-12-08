@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) const AID_SCRIPT: &str = "import std::flow\nidentity 案内人 = \"案内人\"\nlabel start {\n  おはよう\n  案内人「やあ」 #hi\n  @flow.wait(1.0)\n  choice {\n    「はい」 => jump start\n    「いいえ」 #no => jump start\n  }\n}\n";
+pub(super) const AID_SCRIPT: &str = "use std::flow\nidentity 案内人 = \"案内人\"\nlabel start {\n  おはよう\n  案内人「やあ」 #hi\n  @flow::wait(1.0)\n  choice {\n    「はい」 => jump start\n    「いいえ」 #no => jump start\n  }\n}\n";
 
 /// Compares with the ID parts (`#` + 6 alphanumerics) replaced by `#ID`.
 pub(super) fn mask_ids(s: &str) -> String {
@@ -32,7 +32,7 @@ pub(super) fn mask_ids(s: &str) -> String {
 #[test]
 fn assign_ids_writes_missing_ids_and_second_run_changes_nothing() {
     let dir = scratch("aid_basic");
-    let path = write_file(&dir, "a.yomi", AID_SCRIPT);
+    let path = write_file(&dir, "a.script.yomi", AID_SCRIPT);
     let p = path.to_str().unwrap();
     let o = yomi(&["--lang", "ja", "assign-ids", p, "--seed", "5"], "");
     assert_eq!(o.code, 0, "{}", o.stderr);
@@ -40,7 +40,7 @@ fn assign_ids_writes_missing_ids_and_second_run_changes_nothing() {
     let after = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
         mask_ids(&after),
-        "import std::flow\nidentity 案内人 = \"案内人\"\nlabel start {\n  おはよう #ID\n  案内人「やあ」 #hi\n  @flow.wait(1.0) #ID\n  choice {\n    「はい」 #ID => jump start\n    「いいえ」 #no => jump start\n  }\n}\n"
+        "use std::flow\nidentity 案内人 = \"案内人\"\nlabel start {\n  おはよう #ID\n  案内人「やあ」 #hi\n  @flow::wait(1.0) #ID\n  choice {\n    「はい」 #ID => jump start\n    「いいえ」 #no => jump start\n  }\n}\n"
     );
     // Second time: changes nothing
     let o2 = yomi(&["--lang", "ja", "assign-ids", p], "");
@@ -48,7 +48,7 @@ fn assign_ids_writes_missing_ids_and_second_run_changes_nothing() {
     assert_eq!(o2.stdout, "付ける ID はありません\n");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
     // The same seed gives the same IDs
-    let other = write_file(&dir, "b.yomi", AID_SCRIPT);
+    let other = write_file(&dir, "b.script.yomi", AID_SCRIPT);
     let other_dir = scratch("aid_basic_b");
     let other = other_dir.join(other.file_name().unwrap());
     std::fs::write(&other, AID_SCRIPT).unwrap();
@@ -65,9 +65,8 @@ fn assign_ids_writes_missing_ids_and_second_run_changes_nothing() {
 #[test]
 fn assign_ids_keeps_line_endings_and_bom() {
     let dir = scratch("aid_crlf");
-    let src =
-        "\u{feff}import std::flow\r\nlabel start {\r\n  おはよう\r\n  @flow.wait(1.0)\r\n}\r\n";
-    let path = write_file(&dir, "a.yomi", src);
+    let src = "\u{feff}use std::flow\r\nlabel start {\r\n  おはよう\r\n  @flow::wait(1.0)\r\n}\r\n";
+    let path = write_file(&dir, "a.script.yomi", src);
     let o = yomi(&["assign-ids", path.to_str().unwrap(), "--seed", "2"], "");
     assert_eq!(o.code, 0, "{}", o.stderr);
     let bytes = std::fs::read(&path).unwrap();
@@ -77,14 +76,14 @@ fn assign_ids_keeps_line_endings_and_bom() {
     assert_eq!(after.matches('\n').count(), 5);
     assert_eq!(
         mask_ids(&after),
-        "\u{feff}import std::flow\r\nlabel start {\r\n  おはよう #ID\r\n  @flow.wait(1.0) #ID\r\n}\r\n"
+        "\u{feff}use std::flow\r\nlabel start {\r\n  おはよう #ID\r\n  @flow::wait(1.0) #ID\r\n}\r\n"
     );
 }
 
 #[test]
 fn assign_ids_dry_run_prints_ids_and_positions_without_writing() {
     let dir = scratch("aid_dry");
-    let path = write_file(&dir, "a.yomi", AID_SCRIPT);
+    let path = write_file(&dir, "a.script.yomi", AID_SCRIPT);
     let p = path.to_str().unwrap();
     let o = yomi(
         &["--lang", "ja", "assign-ids", p, "--dry-run", "--seed", "5"],
@@ -99,7 +98,7 @@ fn assign_ids_dry_run_prints_ids_and_positions_without_writing() {
         "{}",
         lines[0]
     );
-    assert!(lines[1].contains(":6:18: #") && lines[1].contains("停止型コマンドの行"));
+    assert!(lines[1].contains(":6:19: #") && lines[1].contains("停止型コマンドの行"));
     assert!(lines[2].contains(":8:10: #") && lines[2].contains("選択肢の文"));
     assert_eq!(
         lines[3],
@@ -117,7 +116,7 @@ fn assign_ids_dry_run_prints_ids_and_positions_without_writing() {
 #[test]
 fn assign_ids_check_returns_1_without_writing_when_lines_lack_ids() {
     let dir = scratch("aid_check");
-    let path = write_file(&dir, "a.yomi", AID_SCRIPT);
+    let path = write_file(&dir, "a.script.yomi", AID_SCRIPT);
     let p = path.to_str().unwrap();
     let o = yomi(&["--lang", "ja", "assign-ids", p, "--check"], "");
     assert_eq!(o.code, 1);
@@ -135,8 +134,12 @@ fn assign_ids_check_returns_1_without_writing_when_lines_lack_ids() {
 #[test]
 fn assign_ids_leaves_all_files_on_compile_errors() {
     let dir = scratch("aid_error");
-    let good = write_file(&dir, "good.yomi", "label start {\n  おはよう\n}\n");
-    let bad = write_file(&dir, "bad.yomi", "label other {\n  あ\n  jump nowhere\n}\n");
+    let good = write_file(&dir, "good.script.yomi", "label start {\n  おはよう\n}\n");
+    let bad = write_file(
+        &dir,
+        "bad.script.yomi",
+        "label other {\n  あ\n  jump nowhere\n}\n",
+    );
     let o = yomi(
         &[
             "--lang",
@@ -148,7 +151,7 @@ fn assign_ids_leaves_all_files_on_compile_errors() {
         "",
     );
     assert_eq!(o.code, 1);
-    assert!(o.stderr.contains("bad.yomi:3:"), "{}", o.stderr);
+    assert!(o.stderr.contains("bad.script.yomi:3:"), "{}", o.stderr);
     assert!(o.stderr.contains("エラー"));
     assert_eq!(
         std::fs::read_to_string(&good).unwrap(),
@@ -160,12 +163,12 @@ fn assign_ids_leaves_all_files_on_compile_errors() {
     );
 }
 
-pub(super) const AID_ONCE_SCRIPT: &str = "import std::flow\nlabel start {\n  おはよう\n  choice {\n    「見る」 once => jump start\n    「待つ」 once if true => jump start\n    「帰る」 #bye => jump start\n  }\n}\n";
+pub(super) const AID_ONCE_SCRIPT: &str = "use std::flow\nlabel start {\n  おはよう\n  choice {\n    「見る」 once => jump start\n    「待つ」 once if true => jump start\n    「帰る」 #bye => jump start\n  }\n}\n";
 
 #[test]
 fn assign_ids_adds_missing_once_ids_and_script_compiles() {
     let dir = scratch("aid_once");
-    let path = write_file(&dir, "a.yomi", AID_ONCE_SCRIPT);
+    let path = write_file(&dir, "a.script.yomi", AID_ONCE_SCRIPT);
     let p = path.to_str().unwrap();
     // Before adding, `yomi check` fails with once_without_id
     let o = yomi(&["--lang", "ja", "check", p], "");
@@ -176,7 +179,7 @@ fn assign_ids_adds_missing_once_ids_and_script_compiles() {
     let after = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
         mask_ids(&after),
-        "import std::flow\nlabel start {\n  おはよう #ID\n  choice {\n    「見る」 once #ID => jump start\n    「待つ」 once if true #ID => jump start\n    「帰る」 #bye => jump start\n  }\n}\n"
+        "use std::flow\nlabel start {\n  おはよう #ID\n  choice {\n    「見る」 once #ID => jump start\n    「待つ」 once if true #ID => jump start\n    「帰る」 #bye => jump start\n  }\n}\n"
     );
     // Compilation passes, and the second time changes nothing
     let o = yomi(&["--lang", "ja", "check", p], "");
@@ -190,7 +193,7 @@ fn assign_ids_adds_missing_once_ids_and_script_compiles() {
 #[test]
 fn assign_ids_check_and_dry_run_count_missing_once_ids_without_writing() {
     let dir = scratch("aid_once_check");
-    let path = write_file(&dir, "a.yomi", AID_ONCE_SCRIPT);
+    let path = write_file(&dir, "a.script.yomi", AID_ONCE_SCRIPT);
     let p = path.to_str().unwrap();
     let o = yomi(&["--lang", "ja", "assign-ids", p, "--check"], "");
     assert_eq!(o.code, 1);
@@ -215,7 +218,7 @@ fn assign_ids_check_and_dry_run_count_missing_once_ids_without_writing() {
 fn assign_ids_writes_nothing_if_other_errors_besides_missing_once_ids() {
     let dir = scratch("aid_once_error");
     let src = "label start {\n  おはよう\n  choice {\n    「見る」 once => jump nowhere\n  }\n}\n";
-    let path = write_file(&dir, "a.yomi", src);
+    let path = write_file(&dir, "a.script.yomi", src);
     let o = yomi(&["--lang", "ja", "assign-ids", path.to_str().unwrap()], "");
     assert_eq!(o.code, 1);
     assert!(o.stderr.contains("エラー"), "{}", o.stderr);
@@ -226,7 +229,7 @@ fn assign_ids_writes_nothing_if_other_errors_besides_missing_once_ids() {
 fn chosen_once_option_still_disappears_after_assign_ids_adds_once_ids() {
     let dir = scratch("aid_once_run");
     let src = "label start {\n  choice {\n    「見る」 once => { 見た; jump start }\n    「帰る」 #bye => 帰った\n  }\n}\n";
-    let path = write_file(&dir, "a.yomi", src);
+    let path = write_file(&dir, "a.script.yomi", src);
     let p = path.to_str().unwrap();
     assert_eq!(yomi(&["assign-ids", p, "--seed", "9"], "").code, 0);
     // The first time there are 2 options (choose 1); the second time the `once` one disappears and there is 1 option (go
@@ -242,11 +245,11 @@ fn assign_ids_handles_files_and_directories_and_leaves_non_targets() {
     let dir = scratch("aid_multi");
     let a = write_file(
         &dir,
-        "a.yomi",
-        "import b\nlabel start {\n  あ\n  jump b.other\n}\n",
+        "a.script.yomi",
+        "use b\nlabel start {\n  あ\n  jump b::other\n}\n",
     );
-    let b = write_file(&dir, "b.yomi", "label other {\n  い\n}\n");
-    let c = write_file(&dir, "c.yomi", "label third {\n  う\n}\n");
+    let b = write_file(&dir, "b.script.yomi", "label other {\n  い\n}\n");
+    let c = write_file(&dir, "c.script.yomi", "label third {\n  う\n}\n");
     // Specify only a and b. c is read as a module but not rewritten
     let o = yomi(
         &[
@@ -275,20 +278,20 @@ fn assign_ids_handles_files_and_directories_and_leaves_non_targets() {
 #[test]
 fn texts_template_lists_all_lines_after_assign_ids() {
     let dir = scratch("aid_texts");
-    let path = write_file(&dir, "a.yomi", "label start {\n  あ\n  い\n}\n");
+    let path = write_file(&dir, "a.script.yomi", "label start {\n  あ\n  い\n}\n");
     let p = path.to_str().unwrap();
     let before = yomi(&["texts", "template", p], "");
     assert_eq!(before.code, 0);
     // Lines without IDs are listed by their derived keys
     assert!(
-        before.stdout.contains("a.start@") && !before.stdout.contains("a.start#"),
+        before.stdout.contains("a::start@") && !before.stdout.contains("a::start#"),
         "{}",
         before.stdout
     );
     yomi(&["assign-ids", p], "");
     let after = yomi(&["texts", "template", p], "");
     assert!(
-        after.stdout.contains("a.start#") && !after.stdout.contains("a.start@"),
+        after.stdout.contains("a::start#") && !after.stdout.contains("a::start@"),
         "{}",
         after.stdout
     );
@@ -365,7 +368,7 @@ fn codes_packages_appends_command_error_codes_and_output_without_it_is_unchanged
             "{lang}: 先頭が変わった"
         );
         let extra: Vec<&str> = with.stdout[base.stdout.len()..].lines().collect();
-        assert_eq!(extra.len(), 39 + 8);
+        assert_eq!(extra.len(), 63 + 8);
         assert!(
             extra.iter().all(|l| l.split('\t').count() == 5),
             "{extra:?}"
@@ -386,7 +389,7 @@ fn codes_packages_appends_command_error_codes_and_output_without_it_is_unchanged
         );
         assert_eq!(
             jw.stdout.matches("\"code\": \"").count(),
-            jb.stdout.matches("\"code\": \"").count() + 39 + 8
+            jb.stdout.matches("\"code\": \"").count() + 63 + 8
         );
     }
     let a = yomi(&["--lang", "ja", "codes", "--json", "--packages"], "");
@@ -396,7 +399,7 @@ fn codes_packages_appends_command_error_codes_and_output_without_it_is_unchanged
 
 #[test]
 fn list_insert_inserts_and_out_of_range_is_runtime_error() {
-    let o = run("ja", "m8d_insert.yomi", &[], "");
+    let o = run("ja", "m8d_insert.script.yomi", &[], "");
     assert_eq!(o.stdout, "[a, b, c]\n");
     assert_ne!(o.code, 0, "{}", o.stderr);
     assert!(o.stderr.contains("範囲外"), "{}", o.stderr);
@@ -404,7 +407,7 @@ fn list_insert_inserts_and_out_of_range_is_runtime_error() {
 
 #[test]
 fn decomposed_identifiers_work_as_same_variables_and_bodies_print_as_is() {
-    let o = run("ja", "m8d_nfc.yomi", &[], "");
+    let o = run("ja", "m8d_nfc.script.yomi", &[], "");
     assert_eq!(o.code, 0, "{}", o.stderr);
     // The "が" in the body stays decomposed (not normalized)
     assert_eq!(o.stdout, "本文\u{304B}\u{3099} 3\n（おわり）\n");

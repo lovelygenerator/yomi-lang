@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn compile_with_warnings_returns_them_in_position_order() {
     let src = "save var random: int = 1\nlabel start {\n  let seen = 2\n  let to_int = 3\n}\n";
-    let (program, warnings) = compile_with_warnings(src, "m", &registry()).unwrap();
+    let (program, warnings) = crate::tests::script_with_warnings(src, "m", &registry()).unwrap();
     assert_eq!(program.module(), "m");
     let got: Vec<_> = warnings
         .iter()
@@ -57,22 +57,23 @@ fn compile_with_warnings_returns_them_in_position_order() {
 fn compile_drops_warnings_and_returns_same_program() {
     let src = "save var random: int = 1\nlabel start {\n  a\n}\n";
     let reg = registry();
-    let a = compile(src, "m", &reg).unwrap();
-    let (b, w) = compile_with_warnings(src, "m", &reg).unwrap();
+    let a = crate::tests::script(src, "m", &reg).unwrap();
+    let (b, w) = crate::tests::script_with_warnings(src, "m", &reg).unwrap();
     assert_eq!(a, b);
     assert_eq!(w.len(), 1);
 }
 
 #[test]
 fn scripts_without_warnings_return_empty_warnings() {
-    let (_, w) = compile_with_warnings("label start {\n  a\n}\n", "m", &registry()).unwrap();
+    let (_, w) =
+        crate::tests::script_with_warnings("label start {\n  a\n}\n", "m", &registry()).unwrap();
     assert!(w.is_empty());
 }
 
 #[test]
 fn errors_return_errors_and_warnings_together_in_position_order() {
     let src = "save var random: int = 1\nlabel start {\n  x = 1\n}\n";
-    let d = compile_with_warnings(src, "m", &registry()).unwrap_err();
+    let d = crate::tests::script_with_warnings(src, "m", &registry()).unwrap_err();
     let got: Vec<_> = d.iter().map(|d| (d.severity, d.code)).collect();
     assert_eq!(
         got,
@@ -81,8 +82,8 @@ fn errors_return_errors_and_warnings_together_in_position_order() {
             (Severity::Error, DiagCode::UnknownName),
         ]
     );
-    // `compile` returns diagnostics including warnings as they are
-    let d2 = compile(src, "m", &registry()).unwrap_err();
+    // `compile_script` returns diagnostics including warnings as they are
+    let d2 = crate::tests::script(src, "m", &registry()).unwrap_err();
     assert_eq!(d, d2);
 }
 
@@ -146,7 +147,7 @@ label start {
 fn short_names_are_close_within_distance_1_and_long_within_2() {
     let reg = registry();
     let name = |src: &str| -> Option<Vec<String>> {
-        let d = compile(src, "m", &reg).unwrap_err();
+        let d = crate::tests::script(src, "m", &reg).unwrap_err();
         d[0].arg_list("suggestions").map(<[String]>::to_vec)
     };
     // The shorter one is 4 characters or less: distance 1
@@ -171,11 +172,11 @@ fn short_names_are_close_within_distance_1_and_long_within_2() {
 
 #[test]
 fn close_command_names_are_also_suggested() {
-    let d = diags("label start {\n  @game.giev(\"a\", 1)\n}\n");
+    let d = diags("label start {\n  @game::giev(\"a\", 1)\n}\n");
     assert_eq!(d[0].code, DiagCode::UnknownCommand);
     assert_eq!(
         d[0].arg_list("suggestions"),
-        Some(&["game.give".to_string()][..])
+        Some(&["game::give".to_string()][..])
     );
 }
 
@@ -265,7 +266,7 @@ fn let_inside_while_is_not_visible_outside() {
 #[test]
 fn operations_unusable_on_type_are_invalid_operation() {
     let d = diags(
-        "label a {\n  let a = true + 1\n  let b = -\"x\"\n  let c = \"a\" <= \"b\"\n  let d = 1.0 % 2.0\n}\n",
+        "label a {\n  let a = true + 1\n  let b = -\"x\"\n  let c = [1] <= [2]\n  let d = 1.0 % 2.0\n}\n",
     );
     let got: Vec<_> = d
         .iter()
@@ -276,7 +277,7 @@ fn operations_unusable_on_type_are_invalid_operation() {
         vec![
             (DiagCode::InvalidOperation, Some("+"), Some("bool")),
             (DiagCode::InvalidOperation, Some("-"), Some("str")),
-            (DiagCode::InvalidOperation, Some("<="), Some("str")),
+            (DiagCode::InvalidOperation, Some("<="), Some("list<int>")),
             (DiagCode::InvalidOperation, Some("%"), Some("float")),
         ]
     );
@@ -404,16 +405,16 @@ fn duplicate_stable_ids_are_checked_per_label() {
 pub(super) fn modules(
     sources: &[(&str, &str)],
 ) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
-    compile_modules_with_warnings(sources, &registry())
+    crate::tests::script_modules_with_warnings(sources, &registry())
 }
 
 #[test]
 fn combines_multiple_modules_into_one_program() {
     let (p, w) = modules(&[
-        ("main", "import lib\nlabel start {\n  call lib.f(1)\n}\n"),
+        ("main", "use lib\nlabel start {\n  call lib::f(1)\n}\n"),
         (
             "lib",
-            "save var v: int = 0\nlabel f(n: int) {\n  lib.v += n\n}\n",
+            "save var v: int = 0\nlabel f(n: int) {\n  lib::v += n\n}\n",
         ),
     ])
     .unwrap();
@@ -427,8 +428,8 @@ fn combines_multiple_modules_into_one_program() {
 #[test]
 fn cyclic_imports_can_be_written() {
     let r = modules(&[
-        ("a", "import b\nlabel x {\n  jump b.y\n}\n"),
-        ("b", "import a\nlabel y {\n  jump a.x\n}\n"),
+        ("a", "use b\nlabel x {\n  jump b::y\n}\n"),
+        ("b", "use a\nlabel y {\n  jump a::x\n}\n"),
     ]);
     assert!(r.is_ok(), "{r:?}");
 }
@@ -478,7 +479,7 @@ fn unimported_and_nonexistent_modules_are_different_errors() {
     let d = modules(&[
         (
             "main",
-            "label start {\n  jump other.x\n  jump ghost.x\n  let v = other.v\n}\n",
+            "label start {\n  jump other::x\n  jump ghost::x\n  let v = other::v\n}\n",
         ),
         ("other", "save var v: int = 0\nlabel x {\n  end\n}\n"),
     ])
@@ -500,7 +501,7 @@ fn importing_unknown_name_gives_diagnostic_with_suggestions_without_repeating_at
     let d = modules(&[
         (
             "main",
-            "import chaptr\nlabel start {\n  jump chaptr.x\n  let a = chaptr.v\n}\n",
+            "use chaptr\nlabel start {\n  jump chaptr::x\n  let a = chaptr::v\n}\n",
         ),
         ("chapter", "label x {\n  end\n}\n"),
     ])
@@ -517,7 +518,7 @@ fn importing_unknown_name_gives_diagnostic_with_suggestions_without_repeating_at
 fn own_module_name_can_be_written_without_import() {
     let r = modules(&[(
         "main",
-        "save var n: int = 0\nlabel start {\n  main.n = 1\n  jump main.start2\n}\nlabel start2 {\n}\n",
+        "save var n: int = 0\nlabel start {\n  main::n = 1\n  jump main::start2\n}\nlabel start2 {\n}\n",
     )]);
     assert!(r.is_ok(), "{r:?}");
 }
@@ -526,7 +527,7 @@ fn own_module_name_can_be_written_without_import() {
 fn hierarchical_modules_can_be_written_by_last_word_without_import() {
     let (p, w) = modules(&[(
         "story::ch1",
-        "save var n: int = 0\nlabel start {\n  ch1.n = 1\n  jump ch1.next\n}\nlabel next {\n}\n",
+        "save var n: int = 0\nlabel start {\n  ch1::n = 1\n  jump ch1::next\n}\nlabel next {\n}\n",
     )])
     .unwrap();
     assert!(w.is_empty(), "{w:?}");
@@ -549,7 +550,7 @@ fn using_imported_module_name_as_variable_label_or_local_is_error() {
     let d = modules(&[
         (
             "main",
-            "import lib\nsave var lib: int = 0\nlabel start(lib: int) {\n  let lib = 1\n  return\n}\n",
+            "use lib\nsave var lib: int = 0\nlabel start {\n  call f(1)\n}\nlabel f(lib: int) {\n  let lib = 1\n  return\n}\n",
         ),
         ("lib", "label start {\n}\n"),
     ])
@@ -616,7 +617,7 @@ fn label_with_return_type_reaching_end_without_return_is_error() {
 #[test]
 fn label_never_called_or_jumped_to_without_ending_warns() {
     let w = |src: &str| {
-        compile_with_warnings(src, "m", &registry())
+        crate::tests::script_with_warnings(src, "m", &registry())
             .unwrap()
             .1
             .iter()
@@ -639,7 +640,7 @@ fn label_never_called_or_jumped_to_without_ending_warns() {
     let (_, w2) = modules(&[
         (
             "m",
-            "import n\nlabel start {\n  call n.a(1)\n  jump n.b\n}\n",
+            "use n\nlabel start {\n  call n::a(1)\n  jump n::b\n}\n",
         ),
         ("n", "label a(x: int) {\n  あ\n}\nlabel b {\n  end\n}\n"),
     ])
@@ -651,7 +652,7 @@ fn label_never_called_or_jumped_to_without_ending_warns() {
 fn start_labels_can_be_excluded_from_warnings_by_config() {
     let reg = registry();
     let names = |src: &str, entries: &[&str]| {
-        let mut o = CompileOptions::default();
+        let mut o = CompileOptions::default().source_kind("m", SourceKind::Script);
         for e in entries {
             o = o.entry_label(e);
         }
@@ -666,11 +667,11 @@ fn start_labels_can_be_excluded_from_warnings_by_config() {
     // Without specifying, only `start` is excluded
     assert_eq!(names(src, &[]), vec!["intro"]);
     // If specified, `start` is also covered again (`module.label`; with one module, just the name is fine)
-    assert_eq!(names(src, &["m.intro"]), vec!["start"]);
+    assert_eq!(names(src, &["m::intro"]), vec!["start"]);
     assert_eq!(names(src, &["intro"]), vec!["start"]);
-    assert!(names(src, &["m.intro", "m.start"]).is_empty());
+    assert!(names(src, &["m::intro", "m::start"]).is_empty());
     // The same name in another module is not excluded
-    assert_eq!(names(src, &["x.intro"]), vec!["start", "intro"]);
+    assert_eq!(names(src, &["x::intro"]), vec!["start", "intro"]);
 }
 
 #[test]

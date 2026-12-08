@@ -1,5 +1,5 @@
-停止 ui.say("99")
-停止 ui.say("2")
-停止 ui.say("5")
-停止 ui.say("6")
+停止 ui::say("99")
+停止 ui::say("2")
+停止 ui::say("5")
+停止 ui::say("6")
 終了

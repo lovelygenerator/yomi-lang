@@ -1,5 +1,5 @@
-4:3 missing_argument name="audio.play" arg="name"
-6:13 type_mismatch expected="str" found="int"
-7:3 arg_count name="audio.voice" expected=1 found=0
-8:3 invalid_command_use name="audio.playing" kind="query"
-9:11 invalid_command_use name="audio.se" kind="effect"
+4:3 missing_argument name="audio::play" arg="name"
+6:14 type_mismatch expected="str" found="int"
+7:3 arg_count name="audio::voice" expected=1 found=0
+8:3 invalid_command_use name="audio::playing" kind="query"
+9:11 invalid_command_use name="audio::se" kind="effect"

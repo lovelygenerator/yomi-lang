@@ -1,8 +1,8 @@
-//! Checks that the examples and tables of the REPL spec (`spec/host/07-repl.md`) match the actual `yomi repl`.
+//! Checks that the examples and tables of the REPL spec (`spec/host/07-repl/`) match the actual `yomi repl`.
 //!
-//! - The script `game.yomi` of 7.1 passes `yomi check`.
+//! - The script `game.script.yomi` of 7.1 passes `yomi check`.
 //! - The interaction examples in the spec (blocks containing lines starting with `yomi> `) are fed to
-//!   `yomi repl game.yomi` exactly as their input, and the output lines written in the example appear on standard output
+//!   `yomi repl game.script.yomi` exactly as their input, and the output lines written in the example appear on standard output
 //!   (lines starting with `<repl>` on standard error), in the order written.
 //! - The table of interactive commands in 7.6 matches the list of `:help` (`:repl` cannot be used inside the REPL, so it
 //!   is not in the list).
@@ -24,11 +24,27 @@ fn spec_text() -> Option<String> {
         "..",
         "spec",
         "host",
-        "07-repl.md",
+        "07-repl",
     ]
     .iter()
     .collect();
-    std::fs::read_to_string(path).ok()
+    read_chapter(&path)
+}
+
+/// The text of a spec chapter split into a directory: its `README.md` first, then the section files in order.
+fn read_chapter(dir: &std::path::Path) -> Option<String> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "md"))
+        .collect();
+    files.sort_by_key(|p| (!p.ends_with("README.md"), p.clone()));
+    let texts: Vec<String> = files
+        .iter()
+        .map(std::fs::read_to_string)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    Some(texts.join("\n"))
 }
 
 /// Returns only the blocks without a language, skipping blocks with a language.
@@ -130,9 +146,9 @@ fn spec_script_and_interaction_examples_match_actual_yomi_repl() {
     let game = blocks
         .iter()
         .find(|b| b.contains("label start") && b.contains("label shop"))
-        .expect("7.1 の台本 game.yomi がある");
+        .expect("7.1 の台本 game.script.yomi がある");
     let dir = scratch("game");
-    let path = dir.join("game.yomi");
+    let path = dir.join("game.script.yomi");
     std::fs::write(&path, format!("{game}\n")).unwrap();
     let path = path.to_str().unwrap();
 

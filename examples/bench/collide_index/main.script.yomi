@@ -1,0 +1,28 @@
+// 負荷用: collide_struct と同じ当たり判定を、要素を変数に置かずに `bodies[i].x` と直接読む形で書く。
+struct Body { x: int, y: int, r: int }
+fn hits(bodies: list<Body>) -> int {
+    let n = 0
+    let len = bodies.len()
+    for i in range(0, len) {
+        for j in range(i + 1, len) {
+            let dx = bodies[i].x - bodies[j].x
+            let dy = bodies[i].y - bodies[j].y
+            let rr = bodies[i].r + bodies[j].r
+            if dx * dx + dy * dy < rr * rr {
+                n += 1
+            }
+        }
+    }
+    return n
+}
+label start {
+    let bodies: list<Body> = []
+    for i in range(0, 200) {
+        bodies.push(Body { x: i * 7919 % 3200, y: i * 104729 % 2400, r: 40 + i % 20 })
+    }
+    let t = 0
+    for _ in range(0, 20) {
+        t += hits(bodies)
+    }
+    当たり: ${t}
+}

@@ -1,0 +1,39 @@
+identity 案内人 = "あんないにん"
+
+fn apply(f: fn(int) -> int) -> int {
+    return f(1)
+}
+
+fn one(xs: list<int>) -> Option<int> {
+    return xs.find() { x => x > 0 }
+}
+
+label start {
+    let a = collect() {}
+    let b = collect(1)
+    let c = apply() { x =>
+        ..[x]
+    }
+    let d = apply() { x =>
+        if x > 0 {
+            1
+        }
+    }
+    let e = 1 + collect() {
+        案内人「止まる」
+        2
+    }.len()
+    let Some(f) = one() {
+        1
+    } else {
+        end
+    }
+    let g = collect() {
+        ..1
+    }
+    let h = apply() { x =>
+        案内人「止まれない」
+        x
+    }
+    end
+}

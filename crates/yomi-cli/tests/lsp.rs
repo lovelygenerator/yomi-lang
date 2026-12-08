@@ -180,7 +180,11 @@ fn runs_from_initialize_through_diagnostics_hover_definition_completion_to_shutd
 fn migrations_file_is_not_treated_as_a_module() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.yomi"), "label start {\n  end\n}\n").unwrap();
-    std::fs::write(dir.path().join("migrations.yomi"), "min_save_version 1\n").unwrap();
+    std::fs::write(
+        dir.path().join("save.migrations.yomi"),
+        "min_save_version 1\n",
+    )
+    .unwrap();
     let root = file_uri(&dir.path().canonicalize().unwrap());
     let uri = format!("{root}/main.yomi");
     let mut c = Client::start();
@@ -228,7 +232,10 @@ fn formatting_returns_one_edit_for_unformatted_text() {
 
 /// The text of section 6.12 (`yomi lsp`) of the CLI spec, or `None` when the spec is not there.
 fn lsp_spec() -> Option<String> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/host/06-cli.md");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/host/06-cli/12-lsp.md"
+    );
     let text = std::fs::read_to_string(path).ok()?;
     let start = text.find("## 6.12")?;
     let rest = &text[start..];

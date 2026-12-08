@@ -18,8 +18,14 @@ impl<'a> Parser<'a> {
                 off += n;
                 at
             });
+            let infix = infix_prefix(&raw[off..]).map(|n| {
+                let at = Line::new(raw, no).pos(off);
+                off += n;
+                at
+            });
             let t = &raw[off..];
             let word = first_word(t);
+            self.infix_at = infix;
             if let Some(at) = private {
                 match declared_name(t) {
                     Some(name) => self.out.privates.push((name, at)),
@@ -29,8 +35,8 @@ impl<'a> Parser<'a> {
                             args: vec![("what", DiagArg::Str(word.to_string()))],
                             pos: at,
                         });
-                        // `import` is still read (so that its uses are not reported again)
-                        if word != "import" {
+                        // `use` is still read (so that its uses are not reported again)
+                        if word != "use" {
                             continue;
                         }
                     }
@@ -57,7 +63,11 @@ impl<'a> Parser<'a> {
                     self.seen_decl = true;
                     self.parse_const(&line, off)
                 }
-                "import" => self.parse_import(&line, off),
+                "use" => self.parse_import(&line, off, "use"),
+                // The old form: read it as `use` (so that its uses are not reported again), then report it
+                "import" if is_legacy_import(t) => self
+                    .parse_import(&line, off, "import")
+                    .and_then(|()| err(DiagCode::LegacyImport, vec![], line.pos(off))),
                 "save" | "persistent" => {
                     self.seen_decl = true;
                     self.parse_var_decl(&line, off, word == "persistent")
@@ -96,11 +106,13 @@ impl<'a> Parser<'a> {
         }
     }
 
-    pub(super) fn parse_import(&mut self, line: &Line<'_>, off: usize) -> PResult<()> {
+    pub(super) fn parse_import(&mut self, line: &Line<'_>, off: usize, word: &str) -> PResult<()> {
         let pos = line.pos(off);
-        let mut ep = ExprParser::new(line, off + "import".len());
+        let mut ep = ExprParser::new(line, off + word.len());
         let mut items = Vec::new();
-        parse_import_tree(&mut ep, &mut Vec::new(), &mut items, 0)?;
+        // The old form `import a.b` also separates levels with `.`
+        let legacy = word == "import";
+        parse_import_tree(&mut ep, &mut Vec::new(), &mut items, 0, legacy)?;
         ep.expect_end()?;
         self.out.imports.extend(items);
         if self.seen_decl {
@@ -234,6 +246,7 @@ impl<'a> Parser<'a> {
             let mut params = Vec::new();
             let mut type_params = Vec::new();
             let mut ret = None;
+            let mut yields = None;
             ep.skip_ws()?;
             if is_fn && ep.peek() == Some('<') {
                 type_params = parse_type_params(&mut ep)?;
@@ -251,11 +264,26 @@ impl<'a> Parser<'a> {
                     ep.pos += 2;
                     ret = Some(parse_type(&mut ep)?);
                 }
+                ep.skip_ws()?;
+                if !is_fn && first_word(ep.rest()) == "yields" {
+                    ep.pos += "yields".len();
+                    let mut types = Vec::new();
+                    if ep.eat("(")? && !ep.eat(")")? {
+                        loop {
+                            types.push(parse_type(&mut ep)?);
+                            if ep.eat(")")? {
+                                break;
+                            }
+                            ep.expect_char(',')?;
+                        }
+                    }
+                    yields = Some(types);
+                }
             }
             ep.expect_char('{')?;
-            Ok((type_params, params, ret))
+            Ok((type_params, params, ret, yields))
         })();
-        let (type_params, params, ret) = match header {
+        let (type_params, params, ret, yields) = match header {
             Ok(h) => h,
             Err(e) => {
                 self.out.poisoned.insert(name);
@@ -278,8 +306,10 @@ impl<'a> Parser<'a> {
             type_params,
             params,
             ret,
+            yields,
             body,
             pos,
+            infix: self.infix_at.take(),
         };
         if is_fn {
             self.out.fns.push(decl);
@@ -317,7 +347,7 @@ impl<'a> Parser<'a> {
             pos,
             constraints: vec![(Constraint::Trait(name.clone()), pos)],
         }];
-        let methods = self.parse_methods(pos, &self_ty, &type_params, &name, true);
+        let methods = self.parse_methods(pos, &self_ty, &type_params, &name, None);
         self.out.traits.push(TraitDecl { name, pos, methods });
         Ok(())
     }
@@ -334,11 +364,18 @@ impl<'a> Parser<'a> {
                 Vec::new()
             };
             let (mut trait_name, trait_pos) = ep.expect_name()?;
-            if ep.peek() == Some('.') {
+            ep.path_tail(&mut trait_name)?;
+            ep.reject_dot_path(&trait_name, trait_pos)?;
+            ep.skip_ws()?;
+            let trait_arg = if ep.peek() == Some('<') {
                 ep.bump();
-                let (member, _) = ep.expect_name()?;
-                trait_name = format!("{trait_name}.{member}");
-            }
+                let t = parse_type(&mut ep)?;
+                ep.skip_ws()?;
+                ep.expect_char('>')?;
+                Some(t)
+            } else {
+                None
+            };
             match ep.ident()? {
                 Some((w, _)) if w == "for" => {}
                 Some((w, p)) => return unexpected(&w, p),
@@ -347,9 +384,9 @@ impl<'a> Parser<'a> {
             let target = parse_type(&mut ep)?;
             ep.expect_char('{')?;
             ep.expect_end()?;
-            Ok((type_params, trait_name, trait_pos, target))
+            Ok((type_params, trait_name, trait_pos, trait_arg, target))
         })();
-        let (type_params, trait_name, trait_pos, target) = match head {
+        let (type_params, trait_name, trait_pos, trait_arg, target) = match head {
             Ok(h) => h,
             Err(e) => {
                 if opens_block(line.text) {
@@ -359,14 +396,17 @@ impl<'a> Parser<'a> {
             }
         };
         let prefix = format!("{}.{trait_name}", target.name);
-        let methods = self.parse_methods(pos, &target, &type_params, &prefix, false);
+        let mut outputs = Vec::new();
+        let methods = self.parse_methods(pos, &target, &type_params, &prefix, Some(&mut outputs));
         self.out.impls.push(ImplDecl {
             pos,
             type_params,
             trait_name,
             trait_pos,
+            trait_arg,
             target,
             methods,
+            outputs,
         });
         Ok(())
     }
@@ -380,8 +420,9 @@ impl<'a> Parser<'a> {
         self_ty: &TyName,
         type_params: &[TypeParamAst],
         prefix: &str,
-        in_trait: bool,
+        mut outputs: Option<&mut Vec<(TyName, Pos)>>,
     ) -> Vec<MethodAst> {
+        let in_trait = outputs.is_none();
         let mut methods = Vec::new();
         while self.i < self.lines.len() {
             let raw = self.lines[self.i];
@@ -401,6 +442,15 @@ impl<'a> Parser<'a> {
                 return methods;
             }
             let line = Line::new(raw, no);
+            if first_word(t) == "type"
+                && let Some(out) = outputs.as_deref_mut()
+            {
+                match parse_output(&line, off) {
+                    Ok(o) => out.push(o),
+                    Err(e) => self.push(e),
+                }
+                continue;
+            }
             if first_word(t) != "fn" {
                 if starts_block(first_word(t)) && opens_block(raw) {
                     self.skip_block();
@@ -438,6 +488,8 @@ impl<'a> Parser<'a> {
             let (name, pos) = ep.expect_name()?;
             ep.expect_char('(')?;
             ep.skip_ws()?;
+            let self_mut = ep.mut_ref_prefix()?;
+            ep.skip_ws()?;
             let self_pos = ep.here();
             match ep.ident()? {
                 Some((w, _)) if w == "self" => {}
@@ -463,9 +515,9 @@ impl<'a> Parser<'a> {
             if has_body {
                 ep.bump();
             }
-            Ok((name, pos, self_pos, params, ret, has_body))
+            Ok((name, pos, self_pos, self_mut, params, ret, has_body))
         })();
-        let (name, pos, self_pos, mut params, mut ret, has_body) = match header {
+        let (name, pos, self_pos, self_mut, mut params, mut ret, has_body) = match header {
             Ok(h) => h,
             Err(e) => {
                 if opens_block(line.text) {
@@ -500,6 +552,7 @@ impl<'a> Parser<'a> {
             let mut all = vec![Param {
                 name: "self".to_string(),
                 pos: self_pos,
+                mut_ref: self_mut,
                 ty: TyName {
                     pos: self_pos,
                     ..self_ty.clone()
@@ -512,8 +565,10 @@ impl<'a> Parser<'a> {
                 type_params: type_params.to_vec(),
                 params: all,
                 ret: ret.clone(),
+                yields: None,
                 body: stmts,
                 pos,
+                infix: None,
             });
             Some(self.out.fns.len() - 1)
         } else {
@@ -522,6 +577,7 @@ impl<'a> Parser<'a> {
         Ok(MethodAst {
             name,
             pos,
+            self_mut,
             params,
             ret,
             body,
@@ -537,7 +593,15 @@ impl<'a> Parser<'a> {
     ) -> PResult<()> {
         let kw = if is_enum { "enum" } else { "struct" };
         let mut head = ExprParser::new(line, off + kw.len());
-        let (name, pos) = match head.expect_name() {
+        // The built-in type names that are not reserved words still cannot name a type
+        let named = head.expect_name().and_then(|(n, p)| {
+            if matches!(n.as_str(), "list" | "map" | "fixed") {
+                unexpected(&n, p)
+            } else {
+                Ok((n, p))
+            }
+        });
+        let (name, pos) = match named {
             Ok(v) => v,
             Err(e) => {
                 if opens_block(line.text) {
@@ -625,7 +689,7 @@ fn put_self(t: &mut TyName, to: &TyName) {
 }
 
 /// Reads `<T, U: Ord + Key>` (at `<`) and the spaces after it.
-pub(super) fn parse_type_params(ep: &mut ExprParser<'_>) -> PResult<Vec<TypeParamAst>> {
+pub(crate) fn parse_type_params(ep: &mut ExprParser<'_>) -> PResult<Vec<TypeParamAst>> {
     ep.expect_char('<')?;
     let mut out = Vec::new();
     loop {
@@ -639,11 +703,8 @@ pub(super) fn parse_type_params(ep: &mut ExprParser<'_>) -> PResult<Vec<TypePara
                 match Constraint::from_name(&c) {
                     Some(c) => constraints.push((c, cpos)),
                     None => {
-                        if ep.peek() == Some('.') {
-                            ep.bump();
-                            let (member, _) = ep.expect_name()?;
-                            c = format!("{c}.{member}");
-                        }
+                        ep.path_tail(&mut c)?;
+                        ep.reject_dot_path(&c, cpos)?;
                         constraints.push((Constraint::Trait(c), cpos));
                     }
                 }
@@ -673,7 +734,7 @@ pub(super) fn parse_type_params(ep: &mut ExprParser<'_>) -> PResult<Vec<TypePara
 /// The maximum nesting depth of `{ }` (so deeply nested input on one line does not exhaust the stack).
 const IMPORT_MAX_DEPTH: usize = 16;
 
-/// Reads the tree of an `import`.
+/// Reads the tree of a `use`.
 ///
 /// ```text
 /// import_tree = "{" import_tree { "," import_tree } [ "," ] "}"
@@ -689,24 +750,26 @@ fn parse_import_tree(
     prefix: &mut Vec<String>,
     out: &mut Vec<Import>,
     depth: usize,
+    legacy: bool,
 ) -> PResult<()> {
     ep.skip_ws()?;
     if ep.peek() == Some('{') {
-        return parse_import_group(ep, prefix, out, depth);
+        return parse_import_group(ep, prefix, out, depth, legacy);
     }
     let base = prefix.len();
-    let result = parse_import_path(ep, prefix, out, depth);
+    let result = parse_import_path(ep, prefix, out, depth, legacy);
     prefix.truncate(base);
     result
 }
 
-/// Reads one path of an `import` (`a::b::c`, an `as` alias, `{…}` groups) and adds it to `out`. `prefix` is the levels so
+/// Reads one path of an `use` (`a::b::c`, an `as` alias, `{…}` groups) and adds it to `out`. `prefix` is the levels so
 /// far.
 fn parse_import_path(
     ep: &mut ExprParser<'_>,
     prefix: &mut Vec<String>,
     out: &mut Vec<Import>,
     depth: usize,
+    legacy: bool,
 ) -> PResult<()> {
     // Attach diagnostics to the start of this item (the first word of the path)
     let mut item_pos = None;
@@ -714,10 +777,10 @@ fn parse_import_path(
         let (seg, seg_pos) = ep.expect_name()?;
         let item_pos = *item_pos.get_or_insert(seg_pos);
         prefix.push(seg.clone());
-        if ep.eat("::")? {
+        if ep.eat("::")? || (legacy && ep.eat(".")?) {
             ep.skip_ws()?;
             if ep.peek() == Some('{') {
-                return parse_import_group(ep, prefix, out, depth);
+                return parse_import_group(ep, prefix, out, depth, legacy);
             }
             continue;
         }
@@ -742,19 +805,20 @@ fn parse_import_path(
     }
 }
 
-/// Reads a `{…}` group of an `import` (`a::{b, c}`).
+/// Reads a `{…}` group of an `use` (`a::{b, c}`).
 fn parse_import_group(
     ep: &mut ExprParser<'_>,
     prefix: &mut Vec<String>,
     out: &mut Vec<Import>,
     depth: usize,
+    legacy: bool,
 ) -> PResult<()> {
     if depth >= IMPORT_MAX_DEPTH {
         return unexpected_char(ep.peek(), ep.here());
     }
     ep.expect_char('{')?;
     loop {
-        parse_import_tree(ep, prefix, out, depth + 1)?;
+        parse_import_tree(ep, prefix, out, depth + 1, legacy)?;
         if ep.eat(",")? {
             // A trailing comma is allowed
             ep.skip_ws()?;
@@ -777,7 +841,7 @@ pub(crate) fn is_const_decl(t: &str) -> bool {
 }
 
 /// The length of `private` and the spaces after it, when the line starts with `private` followed by a declaration word (or
-/// `import`, which cannot be private).
+/// `use`, which cannot be private).
 pub(crate) fn private_prefix(t: &str) -> Option<usize> {
     if first_word(t) != "private" {
         return None;
@@ -790,20 +854,26 @@ pub(crate) fn private_prefix(t: &str) -> Option<usize> {
     let w = first_word(after);
     let decl = matches!(
         w,
-        "label"
-            | "fn"
-            | "save"
-            | "persistent"
-            | "struct"
-            | "enum"
-            | "trait"
-            | "identity"
-            | "import"
-    ) || is_const_decl(after);
+        "label" | "fn" | "save" | "persistent" | "struct" | "enum" | "trait" | "identity" | "use"
+    ) || is_const_decl(after)
+        || infix_prefix(after).is_some();
     decl.then_some(t.len() - after.len())
 }
 
-/// The name a declaration line declares (`None` for `import`).
+/// The length of `infix` and the spaces after it, when the line starts with `infix` followed by `fn`.
+pub(crate) fn infix_prefix(t: &str) -> Option<usize> {
+    let rest = t.strip_prefix("infix")?;
+    let after = rest.trim_start_matches([' ', '\t']);
+    (after.len() < rest.len() && first_word(after) == "fn").then_some(t.len() - after.len())
+}
+
+/// Whether the line is the old form `import path` (`import` followed by a space or `{`).
+pub(super) fn is_legacy_import(t: &str) -> bool {
+    t.strip_prefix("import")
+        .is_some_and(|r| r.starts_with([' ', '\t', '{']))
+}
+
+/// The name a declaration line declares (`None` for `use`).
 fn declared_name(t: &str) -> Option<String> {
     let w = first_word(t);
     let mut rest = t[w.len()..].trim_start_matches([' ', '\t']);
@@ -816,5 +886,21 @@ fn declared_name(t: &str) -> Option<String> {
         _ => return None,
     }
     let name = first_word(rest);
-    (!name.is_empty()).then(|| crate::ident::normalize_name(name))
+    (!name.is_empty()).then(|| crate::base::ident::normalize_name(name))
+}
+
+/// `type Output = T` in the body of an `impl` (the result type of an operator trait).
+fn parse_output(line: &Line<'_>, off: usize) -> PResult<(TyName, Pos)> {
+    let pos = line.pos(off);
+    let mut ep = ExprParser::new(line, off + "type".len());
+    match ep.ident()? {
+        Some((w, _)) if w == "Output" => {}
+        Some((w, p)) => return unexpected(&w, p),
+        None => return unexpected_eol(ep.here()),
+    }
+    ep.skip_ws()?;
+    ep.expect_char('=')?;
+    let ty = parse_type(&mut ep)?;
+    ep.expect_end()?;
+    Ok((ty, pos))
 }

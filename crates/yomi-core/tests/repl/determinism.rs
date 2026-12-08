@@ -13,11 +13,12 @@ fn same_input_sequences_give_same_results() {
         "let b = f(a)",
         "items.push(\"x\")",
         "random(1, 1000)",
-        "@counter.inc(2)",
-        "counter.get()",
+        "@counter::inc(2)",
+        "counter::get()",
     ];
     let run = || {
         let mut repl = Repl::from_program(&prog, &reg, config().seed(42)).unwrap();
+        repl.set_source_kind(SourceKind::Script);
         let mut out = Vec::new();
         for s in script {
             out.push(format!("{:?}", exec(&mut repl, s)));
@@ -39,7 +40,7 @@ fn script_vm_is_unchanged_by_using_repl() {
                 let mut repl = Repl::attach_or_start(&vm, &prog, &reg);
                 exec(&mut repl, "favor += 100");
                 exec(&mut repl, "let x = random(1, 100)");
-                exec(&mut repl, "@counter.inc(1)");
+                exec(&mut repl, "@counter::inc(1)");
             }
             let y = vm.run().unwrap();
             log.push(format!("{y:?}"));

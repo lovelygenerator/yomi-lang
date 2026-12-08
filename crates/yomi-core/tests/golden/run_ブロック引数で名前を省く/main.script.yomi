@@ -1,0 +1,18 @@
+use shapes
+
+fn circle(size: int) -> shapes::Shape {
+    return shapes::Shape { kind: "自前の丸", size: size }
+}
+
+label start {
+    let s = shapes::group("外") {
+        rect(1)
+        rect(BIG)
+        circle(2)
+        shapes::group("内") {
+            rect(3)
+        }
+        [4, 5].fold(rect(0)) { acc, n => rect(acc.size + n) }
+    }
+    ${s.kind} の大きさは ${s.size}
+}

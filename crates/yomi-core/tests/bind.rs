@@ -9,36 +9,35 @@ mod common;
 use common::Counter;
 use yomi_core::{
     DiagCode, Input, Program, Registry, ResolvedBy, Severity, Sugar, Value, Vm, VmConfig, Yield,
-    compile, compile_with_warnings,
 };
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
         .unwrap();
-    r.stop::<(String,), String>("game.ask").unwrap();
-    r.stop::<(i64,), i64>("game.roll").unwrap();
-    r.stop::<(String,), bool>("game.yes").unwrap();
-    r.stop::<(f64,), f64>("game.half").unwrap();
-    r.stop::<(String,), Vec<String>>("game.names").unwrap();
-    r.stop::<(), ()>("game.pause").unwrap();
+    r.stop::<(String,), String>("game::ask").unwrap();
+    r.stop::<(i64,), i64>("game::roll").unwrap();
+    r.stop::<(String,), bool>("game::yes").unwrap();
+    r.stop::<(f64,), f64>("game::half").unwrap();
+    r.stop::<(String,), Vec<String>>("game::names").unwrap();
+    r.stop::<(), ()>("game::pause").unwrap();
     r.package::<Counter>().unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
-    r.bind(Sugar::Choice, "ui.choose").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
+    r.bind(Sugar::Choice, "ui::choose").unwrap();
     r
 }
 
 fn compile_ok(src: &str, reg: &Registry) -> Program {
-    match compile(src, "main", reg) {
+    match compile_script(src, "main", reg) {
         Ok(p) => p,
         Err(d) => panic!("コンパイルできない: {d:?}\n{src}"),
     }
 }
 
-/// The list of codes of compile diagnostics (errors only).
+/// The list of codes of compile_script diagnostics (errors only).
 fn errors(src: &str) -> Vec<DiagCode> {
-    match compile_with_warnings(src, "main", &registry()) {
+    match compile_script_with_warnings(src, "main", &registry()) {
         Ok(_) => Vec::new(),
         Err(d) => d
             .iter()
@@ -51,14 +50,14 @@ fn errors(src: &str) -> Vec<DiagCode> {
 /// The return value decided by the number of the stop point (matching the command name and arguments).
 fn answer(name: &str, args: &[Value], index: usize) -> Value {
     match name {
-        "game.ask" => Value::Str(format!("答{index}").into()),
-        "game.roll" => Value::Int(((index * 7) % 5 + 1) as i64),
-        "game.yes" => Value::Bool(index.is_multiple_of(2)),
-        "game.half" => match args.first() {
+        "game::ask" => Value::Str(format!("答{index}").into()),
+        "game::roll" => Value::Int(((index * 7) % 5 + 1) as i64),
+        "game::yes" => Value::Bool(index.is_multiple_of(2)),
+        "game::half" => match args.first() {
             Some(Value::Float(x)) => Value::Float(x / 2.0),
             _ => Value::Float(0.0),
         },
-        "ui.choose" => Value::Int(0),
+        "ui::choose" => Value::Int(0),
         _ => Value::Unit,
     }
 }
@@ -117,7 +116,7 @@ fn stop_text(y: &Yield) -> String {
     }
 }
 
-const BASIC: &str = "save var total: int = 0\nlabel start {\n  let name = @game.ask(\"名前は？\") #name\n  こんにちは ${name} #hello\n  let n: int = @game.roll(3)\n  total = @game.roll(n)\n  合計 ${total}、${n} #sum\n}\n";
+const BASIC: &str = "save var total: int = 0\nlabel start {\n  let name = @game::ask(\"名前は？\") #name\n  こんにちは ${name} #hello\n  let n: int = @game::roll(3)\n  total = @game::roll(n)\n  合計 ${total}、${n} #sum\n}\n";
 
 // ---------------------------------------------------------------------------
 // Execution
@@ -167,14 +166,14 @@ fn resume_with_mismatched_received_type_is_bad_input_and_variable_unchanged() {
 
 #[test]
 fn bool_and_float_can_be_received() {
-    let src = "label start {\n  let y = @game.yes(\"はい？\")\n  let h = @game.half(5.0)\n  ${y} ${h}\n}\n";
+    let src = "label start {\n  let y = @game::yes(\"はい？\")\n  let h = @game::half(5.0)\n  ${y} ${h}\n}\n";
     let (log, _) = play(src, None);
     assert_eq!(
         log,
         vec![
-            "game.yes(はい？) -> true",
-            "game.half(5.0) -> 2.5",
-            "ui.say(true 2.5) -> "
+            "game::yes(はい？) -> true",
+            "game::half(5.0) -> 2.5",
+            "ui::say(true 2.5) -> "
         ]
     );
 }
@@ -182,7 +181,7 @@ fn bool_and_float_can_be_received() {
 #[test]
 fn effect_return_values_are_stored_immediately() {
     let reg = registry();
-    let src = "import counter\nsave var seen_roll: int = 0\nlabel start {\n  let v = @counter.roll(6)\n  seen_roll = @counter.roll(6)\n  counter.step = @counter.roll(6)\n  値 ${v} ${seen_roll} ${counter.step} 状態 ${counter.get()}\n}\n";
+    let src = "use counter\nsave var seen_roll: int = 0\nlabel start {\n  let v = @counter::roll(6)\n  seen_roll = @counter::roll(6)\n  counter::step = @counter::roll(6)\n  値 ${v} ${seen_roll} ${counter::step} 状態 ${counter::get()}\n}\n";
     let prog = compile_ok(src, &reg);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     let y = vm.run().unwrap();
@@ -201,7 +200,7 @@ fn effect_return_values_are_stored_immediately() {
 
 #[test]
 fn can_receive_in_blocks_label_parameters_and_called_labels() {
-    let src = "label start {\n  let i = 0\n  while i < 2 {\n    let w = @game.ask(\"言葉${i}\")\n    ${i}:${w}\n    i += 1\n  }\n  if i == 2 {\n    let k = @game.roll(i)\n    choice {\n      「はい」 => {\n        let who = @game.ask(\"誰？\")\n        ${who}と${k}\n      }\n      「いいえ」 => {\n        end\n      }\n    }\n  }\n  let t = call tail(\"甲\")\n  結果 ${t}\n}\nlabel tail(who: str) -> int {\n  let r = @game.roll(5)\n  ${who}:${r}\n  if r > 2 {\n    let extra = @game.roll(r)\n    return r + extra\n  }\n  return r\n}\n";
+    let src = "label start {\n  let i = 0\n  while i < 2 {\n    let w = @game::ask(\"言葉${i}\")\n    ${i}:${w}\n    i += 1\n  }\n  if i == 2 {\n    let k = @game::roll(i)\n    choice {\n      「はい」 => {\n        let who = @game::ask(\"誰？\")\n        ${who}と${k}\n      }\n      「いいえ」 => {\n        end\n      }\n    }\n  }\n  let t = call tail(\"甲\")\n  結果 ${t}\n}\nlabel tail(who: str) -> int {\n  let r = @game::roll(5)\n  ${who}:${r}\n  if r > 2 {\n    let extra = @game::roll(r)\n    return r + extra\n  }\n  return r\n}\n";
     let (base, vars) = play(src, None);
     assert!(base.len() >= 10, "{base:?}");
     // The same whichever stop point it is saved and loaded at
@@ -211,7 +210,7 @@ fn can_receive_in_blocks_label_parameters_and_called_labels() {
         assert_eq!(v, vars, "k={k}");
     }
     // The received value is used
-    assert!(base.iter().any(|l| l.starts_with("ui.say(答")), "{base:?}");
+    assert!(base.iter().any(|l| l.starts_with("ui::say(答")), "{base:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -237,7 +236,7 @@ fn save_and_load_at_stop_point_store_resume_value_in_same_variable() {
 
 #[test]
 fn can_receive_without_stable_id_found_by_hash() {
-    let src = "label start {\n  あ\n  let a = @game.ask(\"一\")\n  let b = @game.ask(\"二\")\n  ${a}${b}\n}\n";
+    let src = "label start {\n  あ\n  let a = @game::ask(\"一\")\n  let b = @game::ask(\"二\")\n  ${a}${b}\n}\n";
     let reg = registry();
     let prog = compile_ok(src, &reg);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -257,10 +256,9 @@ fn can_receive_without_stable_id_found_by_hash() {
 
 #[test]
 fn load_without_position_reruns_that_let_from_label_start() {
-    let old =
-        "label start {\n  let a = @game.ask(\"一\")\n  let b = @game.ask(\"二\")\n  ${a}${b}\n}\n";
+    let old = "label start {\n  let a = @game::ask(\"一\")\n  let b = @game::ask(\"二\")\n  ${a}${b}\n}\n";
     // The local variables increased, so the position of the stop point cannot be trusted
-    let new = "label start {\n  let z = 0\n  let a = @game.ask(\"一\")\n  let b = @game.ask(\"二\")\n  ${a}${b}${z}\n}\n";
+    let new = "label start {\n  let z = 0\n  let a = @game::ask(\"一\")\n  let b = @game::ask(\"二\")\n  ${a}${b}${z}\n}\n";
     let reg = registry();
     let prog_old = compile_ok(old, &reg);
     let prog_new = compile_ok(new, &reg);
@@ -289,15 +287,15 @@ fn load_without_position_reruns_that_let_from_label_start() {
 }
 
 #[test]
-fn save_version_is_15() {
+fn save_version_is_19() {
     let reg = registry();
     let prog = compile_ok(BASIC, &reg);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let mut bytes = vm.save().unwrap();
-    assert_eq!(&bytes[4..8], &15u32.to_le_bytes());
-    // Version 14 is not read
-    bytes[4..8].copy_from_slice(&14u32.to_le_bytes());
+    assert_eq!(&bytes[4..8], &19u32.to_le_bytes());
+    // Version 18 is not read
+    bytes[4..8].copy_from_slice(&18u32.to_le_bytes());
     let e = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap_err();
     assert_eq!(e.kind.code(), "unsupported_version");
 }
@@ -308,7 +306,7 @@ fn save_version_is_15() {
 
 #[test]
 fn rollback_restores_received_variable_to_value_before_stop_point() {
-    let src = "save var g: int = 0\nlabel start {\n  let a = @game.roll(1)\n  あ ${a}\n  let b = @game.roll(1)\n  g = @game.roll(1)\n  い ${a} ${b} ${g}\n}\n";
+    let src = "save var g: int = 0\nlabel start {\n  let a = @game::roll(1)\n  あ ${a}\n  let b = @game::roll(1)\n  g = @game::roll(1)\n  い ${a} ${b} ${g}\n}\n";
     let reg = registry();
     let prog = compile_ok(src, &reg);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -379,10 +377,10 @@ fn choice_return_value_in_history_is_number_passed() {
 #[test]
 fn at_mid_expression_is_invalid_command_use() {
     for src in [
-        "label start {\n  let a = 1 + @game.roll(2)\n}\n",
-        "label start {\n  if @game.yes(\"?\") {\n  }\n}\n",
-        "label start {\n  @game.roll(@game.roll(1))\n}\n",
-        "label start {\n  let a = (@game.roll(1))\n}\n",
+        "label start {\n  let a = 1 + @game::roll(2)\n}\n",
+        "label start {\n  if @game::yes(\"?\") {\n  }\n}\n",
+        "label start {\n  @game::roll(@game::roll(1))\n}\n",
+        "label start {\n  let a = (@game::roll(1))\n}\n",
     ] {
         let e = errors(src);
         assert!(!e.is_empty(), "{src}");
@@ -396,11 +394,11 @@ fn at_mid_expression_is_invalid_command_use() {
 #[test]
 fn unit_returning_commands_and_queries_cannot_be_received() {
     for src in [
-        "label start {\n  let a = @game.pause()\n}\n",
-        "label start {\n  let a = @ui.say(\"x\")\n}\n",
-        "import counter\nlabel start {\n  let a = @counter.inc(1)\n}\n",
-        "import counter\nlabel start {\n  let a = @counter.get()\n}\n",
-        "import counter\nlabel start {\n  let a = 0\n  a = @counter.get()\n}\n",
+        "label start {\n  let a = @game::pause()\n}\n",
+        "label start {\n  let a = @ui::say(\"x\")\n}\n",
+        "use counter\nlabel start {\n  let a = @counter::inc(1)\n}\n",
+        "use counter\nlabel start {\n  let a = @counter::get()\n}\n",
+        "use counter\nlabel start {\n  let a = 0\n  a = @counter::get()\n}\n",
     ] {
         assert_eq!(errors(src), vec![DiagCode::InvalidCommandUse], "{src}");
     }
@@ -409,15 +407,15 @@ fn unit_returning_commands_and_queries_cannot_be_received() {
 #[test]
 fn type_mismatch_when_receiving_variable_and_return_types_differ() {
     assert_eq!(
-        errors("label start {\n  let a: int = @game.ask(\"x\")\n}\n"),
+        errors("label start {\n  let a: int = @game::ask(\"x\")\n}\n"),
         vec![DiagCode::TypeMismatch]
     );
     assert_eq!(
-        errors("label start {\n  let a = 0\n  a = @game.ask(\"x\")\n}\n"),
+        errors("label start {\n  let a = 0\n  a = @game::ask(\"x\")\n}\n"),
         vec![DiagCode::TypeMismatch]
     );
     assert_eq!(
-        errors("save var n: bool = false\nlabel start {\n  n = @game.roll(1)\n}\n"),
+        errors("save var n: bool = false\nlabel start {\n  n = @game::roll(1)\n}\n"),
         vec![DiagCode::TypeMismatch]
     );
 }
@@ -425,7 +423,7 @@ fn type_mismatch_when_receiving_variable_and_return_types_differ() {
 #[test]
 fn cannot_be_written_on_compound_assignment_rhs() {
     assert_eq!(
-        errors("label start {\n  let a = 0\n  a += @game.roll(1)\n}\n"),
+        errors("label start {\n  let a = 0\n  a += @game::roll(1)\n}\n"),
         vec![DiagCode::InvalidCommandUse]
     );
 }
@@ -433,12 +431,12 @@ fn cannot_be_written_on_compound_assignment_rhs() {
 #[test]
 fn list_return_values_can_be_received_in_variables() {
     assert_eq!(
-        errors("label start {\n  let a = @game.names(\"x\")\n  let n: int = a.len()\n}\n"),
+        errors("label start {\n  let a = @game::names(\"x\")\n  let n: int = a.len()\n}\n"),
         vec![]
     );
     // The type is the command's return type (`list<str>`)
     assert_eq!(
-        errors("label start {\n  let a: list<int> = @game.names(\"x\")\n}\n"),
+        errors("label start {\n  let a: list<int> = @game::names(\"x\")\n}\n"),
         vec![DiagCode::TypeMismatch]
     );
 }
@@ -446,11 +444,11 @@ fn list_return_values_can_be_received_in_variables() {
 #[test]
 fn argument_errors_and_unregistered_commands_are_diagnosed() {
     assert_eq!(
-        errors("label start {\n  let a = @game.roll(\"x\")\n}\n"),
+        errors("label start {\n  let a = @game::roll(\"x\")\n}\n"),
         vec![DiagCode::TypeMismatch]
     );
     assert_eq!(
-        errors("label start {\n  let a = @game.nothing(1)\n}\n"),
+        errors("label start {\n  let a = @game::nothing(1)\n}\n"),
         vec![DiagCode::UnknownCommand]
     );
 }
@@ -458,7 +456,7 @@ fn argument_errors_and_unregistered_commands_are_diagnosed() {
 #[test]
 fn received_variable_cannot_be_used_before_declaration() {
     assert_eq!(
-        errors("label start {\n  let a = @game.roll(a)\n}\n"),
+        errors("label start {\n  let a = @game::roll(a)\n}\n"),
         vec![DiagCode::UnknownName]
     );
 }
@@ -467,11 +465,33 @@ fn received_variable_cannot_be_used_before_declaration() {
 fn deeply_nested_at_calls_are_rejected_at_depth_limit_without_exhausting_stack() {
     let n = 20_000;
     let src = format!(
-        "label start {{\n  let a = @game.roll({}1{})\n}}\n",
-        "@game.roll(".repeat(n),
+        "label start {{\n  let a = @game::roll({}1{})\n}}\n",
+        "@game::roll(".repeat(n),
         ")".repeat(n)
     );
-    let r = compile_with_warnings(&src, "main", &registry());
+    let r = compile_script_with_warnings(&src, "main", &registry());
     let d = r.expect_err("コンパイルできない");
     assert!(d.iter().any(|d| d.code == DiagCode::TooDeep), "{d:?}");
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

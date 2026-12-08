@@ -30,18 +30,14 @@ fn decls_prints_builtin_registry_stably_and_matches_golden() {
 #[test]
 fn check_validates_without_running_and_prints_diagnostics_to_stderr() {
     let dir = scratch("check_plain");
-    let ok = write_file(&dir, "ok.yomi", "label start {\n  おはよう\n}\n");
+    let ok = write_file(&dir, "ok.script.yomi", "label start {\n  おはよう\n}\n");
     let o = yomi(&["--lang", "ja", "check", ok.to_str().unwrap()], "");
     assert_eq!(
         (o.code, o.stdout.as_str(), o.stderr.as_str()),
         (0, "問題は見つかりませんでした\n", "")
     );
     let dir = scratch("check_bad");
-    let bad = write_file(
-        &dir,
-        "bad.yomi",
-        "import nothing\nlabel start {\n  x = 1\n}\n",
-    );
+    let bad = write_file(&dir, "bad.yomi", "use nothing\nlabel start {\n  x = 1\n}\n");
     let o = yomi(&["--lang", "en", "check", bad.to_str().unwrap()], "");
     assert_eq!(o.code, 1);
     assert!(
@@ -59,7 +55,7 @@ fn check_with_decls_gives_same_diagnostics_without_host_rust() {
     let script = write_file(
         &dir,
         "a.yomi",
-        "import std::audio\nlabel start {\n  @audio.play(\"bgm\", \"x\", fade: 1)\n  @audio.nope()\n  @audio.se(1)\n}\n",
+        "use std::audio\nlabel start {\n  @audio::play(\"bgm\", \"x\", fade: 1)\n  @audio::nope()\n  @audio::se(1)\n}\n",
     );
     let with = yomi(
         &[
@@ -76,7 +72,7 @@ fn check_with_decls_gives_same_diagnostics_without_host_rust() {
     assert_eq!(with.code, 1);
     assert_eq!(with.stderr, without.stderr);
     assert_eq!(with.stdout, without.stdout);
-    assert!(with.stderr.contains("audio.nope"), "{}", with.stderr);
+    assert!(with.stderr.contains("audio::nope"), "{}", with.stderr);
 }
 
 #[test]
@@ -96,7 +92,7 @@ fn check_with_unreadable_decls_reports_in_ja_and_en_and_returns_1() {
             "unsupported declaration file version 9",
         ),
         (
-            "{\"format\":\"yomi-decls\",\"version\":1,\"commands\":[{\"name\":\"a.b\",\"kind\":\"stop\",\"params\":[{\"type\":\"zzz\"}]}]}",
+            "{\"format\":\"yomi-decls\",\"version\":1,\"commands\":[{\"name\":\"a::b\",\"kind\":\"stop\",\"params\":[{\"type\":\"zzz\"}]}]}",
             "commands[0].params[0].type",
             "invalid type name: zzz",
         ),

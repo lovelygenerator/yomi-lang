@@ -242,7 +242,7 @@ fn after_runtime_error_can_go_back_to_snapshot_and_continue() {
     // The state stopped inside a `fn` disappears when restored
     vm.restore(&snap).unwrap();
     assert!(vm.fn_frames.is_empty() && vm.cur_fn.is_none());
-    vm.set_var("none.x", Value::Int(1)).unwrap_err();
+    vm.set_var("none::x", Value::Int(1)).unwrap_err();
     resume(&mut vm);
     assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::DivisionByZero);
 }

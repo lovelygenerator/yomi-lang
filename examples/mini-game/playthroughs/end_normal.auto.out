@@ -85,17 +85,17 @@
 3: 「村の長老に挨拶する」 #elder
 4: 「そろそろ森へ向かう」 #83j1e2
 5: 「受付で依頼を確かめる」 #board
-chara.trust = 5
-chara.talked = []
-ending.cleared = []
-ending.best_money = 0
-main.player = "みなと"
-main.turns = 1
-main.promised = false
-quest.quests = [Fetch { item: "護符", pay: Reward { money: 300, trust: 1 } }, Collect { what: "練習場の景品", items: ["木の盾", "銀の指輪"], need: 2, pay: Reward { money: 500, trust: 2 } }, Talk { who: "長老", pay: Reward { money: 100, trust: 1 } }]
-quest.claimed = []
-shop.money = 250
-shop.bag = map { "回復薬": 1, "携帯食": 1, "釣り竿": 1 }
+chara::trust = 5
+chara::talked = []
+ending::cleared = []
+ending::best_money = 0
+main::player = "みなと"
+main::turns = 1
+main::promised = false
+quest::quests = [Fetch { item: "護符", pay: Reward { money: 300, trust: 1 } }, Collect { what: "練習場の景品", items: ["木の盾", "銀の指輪"], need: 2, pay: Reward { money: 500, trust: 2 } }, Talk { who: "長老", pay: Reward { money: 100, trust: 1 } }]
+quest::claimed = []
+shop::money = 250
+shop::bag = map { "回復薬": 1, "携帯食": 1, "釣り竿": 1 }
 gain = 0
 prizes = []
 name = ""

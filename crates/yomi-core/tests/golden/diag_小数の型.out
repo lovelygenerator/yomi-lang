@@ -12,5 +12,5 @@
 25:12 type_mismatch expected="bool" found="float"
 26:11 type_mismatch expected="bool" found="float"
 27:6 condition_not_bool found="float"
-29:19 type_mismatch expected="int" found="float"
-30:14 type_mismatch expected="int" found="float"
+29:20 type_mismatch expected="int" found="float"
+30:15 type_mismatch expected="int" found="float"

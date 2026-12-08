@@ -12,7 +12,7 @@ fn yomi(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_yomi"))
         .env("YOMI_CLI_LANG", "en")
         .arg("test")
-        .arg(fixture("main.yomi"))
+        .arg(fixture("main.script.yomi"))
         .args(args)
         .output()
         .unwrap()
@@ -43,11 +43,11 @@ fn bool_and_plain_enum_answers_are_tried_and_other_types_wait_for_answers() {
     assert_eq!(code, Some(1), "{r}");
     let stuck = r["unanswered"].as_array().unwrap();
     assert_eq!(stuck.len(), 1, "{r}");
-    assert_eq!(stuck[0]["command"], "game.name");
-    // Both answers of game.ask and both moods were tried; only the line after game.name was not reached
+    assert_eq!(stuck[0]["command"], "game::name");
+    // Both answers of game::ask and both moods were tried; only the line after game::name was not reached
     assert_eq!(
         r["unreached_stops"],
-        serde_json::json!(["main.start:17"]),
+        serde_json::json!(["main::start:17"]),
         "{r}"
     );
 }
@@ -60,9 +60,9 @@ fn answers_given_for_a_command_are_tried_and_written_as_json() {
         "--decls",
         &decls,
         "--answer",
-        "game.name=\"ミオ\"",
+        "game::name=\"ミオ\"",
         "--answer",
-        "game.ask=false",
+        "game::ask=false",
     ]);
     assert_eq!(code, Some(0), "{r}");
     let paths = r["paths"].as_array().unwrap();
@@ -76,7 +76,7 @@ fn answers_given_for_a_command_are_tried_and_written_as_json() {
 #[test]
 fn an_answer_for_a_built_in_command_or_a_wrong_value_is_an_error() {
     let decls = fixture("game.decls.json");
-    for answer in ["ui.say=\"x\"", "game.ask=3", "nothing.here=1"] {
+    for answer in ["ui::say=\"x\"", "game::ask=3", "nothing::here=1"] {
         let out = yomi(&["--decls", &decls, "--answer", answer]);
         assert_eq!(out.status.code(), Some(1), "{answer}");
         assert!(!out.stderr.is_empty(), "{answer}");

@@ -1,7 +1,7 @@
 // @packages: counter
-import counter
+use counter
 
 label start {
-  @counter.inc(9223372036854775807)
-  @counter.inc(1)
+  @counter::inc(9223372036854775807)
+  @counter::inc(1)
 }

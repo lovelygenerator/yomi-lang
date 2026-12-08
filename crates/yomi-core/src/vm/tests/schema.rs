@@ -1,8 +1,8 @@
 //! Tests of the schema in saves and persistent data: `LoadPolicy`, schema mismatches and version checks.
 
 use super::util::{self, *};
+use crate::host::registry::Sugar;
 use crate::program::Program;
-use crate::registry::Sugar;
 use crate::vm::*;
 
 fn registry() -> Registry {
@@ -33,7 +33,7 @@ fn strict_load_returns_every_mismatched_variable_with_expanded_types() {
         panic!("{e:?}");
     };
     let names: Vec<&str> = diffs.iter().map(|d| d.name.as_str()).collect();
-    assert_eq!(names, ["main.p", "main.n"]);
+    assert_eq!(names, ["main::p", "main::n"]);
     assert_eq!(diffs[1].saved, "int");
     assert_eq!(diffs[1].current, "str");
     assert!(diffs[0].saved.contains("hp: int") && !diffs[0].saved.contains("mp"));
@@ -48,7 +48,7 @@ fn lenient_load_resets_mismatched_variables_and_goes_back_to_label_start() {
     let (bytes, _) = saved_old(&reg, &old);
     let cfg = VmConfig::default().load_policy(LoadPolicy::Lenient);
     let (vm, report) = Vm::load(&new, &reg, cfg, &bytes).unwrap();
-    assert_eq!(report.type_changed_vars, ["main.p", "main.n"]);
+    assert_eq!(report.type_changed_vars, ["main::p", "main::n"]);
     assert_eq!(report.resolved_by, ResolvedBy::LabelStart);
     assert!(!vm.is_stopped());
     assert_eq!(report.from_schema_version, 1);
@@ -75,8 +75,8 @@ fn added_and_removed_variables_are_not_schema_mismatches() {
     );
     let (bytes, _) = saved_old(&reg, &old);
     let (_, report) = Vm::load(&new, &reg, VmConfig::default(), &bytes).unwrap();
-    assert_eq!(report.added_vars, ["main.extra"]);
-    assert_eq!(report.removed_vars, ["main.n", "main.s"]);
+    assert_eq!(report.added_vars, ["main::extra"]);
+    assert_eq!(report.removed_vars, ["main::n", "main::s"]);
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn strict_load_persistent_fails_and_keeps_the_vm_and_lenient_resets() {
         panic!("{e:?}");
     };
     assert_eq!(diffs.len(), 1);
-    assert_eq!(diffs[0].name, "main.best");
+    assert_eq!(diffs[0].name, "main::best");
     assert_eq!(var(&vm, "best").to_text(), "-");
     let mut vm = Vm::new(
         &new,
@@ -100,7 +100,7 @@ fn strict_load_persistent_fails_and_keeps_the_vm_and_lenient_resets() {
     )
     .unwrap();
     let report = vm.load_persistent(&persistent).unwrap();
-    assert_eq!(report.type_changed_vars, ["main.best"]);
+    assert_eq!(report.type_changed_vars, ["main::best"]);
     assert_eq!(var(&vm, "best").to_text(), "-");
 }
 

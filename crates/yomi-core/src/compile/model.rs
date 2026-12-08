@@ -8,7 +8,7 @@ pub(super) type Typed = (Option<Ty>, ExprId);
 /// One row of a type's method table (name, parameter types, instruction, return type).
 pub(super) type MethodSig<'a> = (&'a str, Vec<Ty>, Method, Ty);
 
-/// The names of built-in functions in the spec (section 3.8 of `spec/language/03-statements.md`). Declaring a variable
+/// The names of built-in functions in the spec (section 3.8 of `spec/language/03-statements/`). Declaring a variable
 /// with the same name gives a warning.
 pub(super) const BUILTIN_NAMES: &[&str] = &[
     "random",
@@ -17,7 +17,9 @@ pub(super) const BUILTIN_NAMES: &[&str] = &[
     "visited",
     "to_int",
     "to_float",
+    "to_fixed",
     "range",
+    "collect",
     "Ok",
     "Err",
 ];
@@ -28,6 +30,7 @@ impl Builtin {
         match name {
             "to_int" => Some(Builtin::ToInt),
             "to_float" => Some(Builtin::ToFloat),
+            "to_fixed" => Some(Builtin::ToFixed),
             "seen" => Some(Builtin::Seen),
             "visited" => Some(Builtin::Visited),
             "random" => Some(Builtin::Random),
@@ -41,10 +44,19 @@ impl Builtin {
     pub(super) fn params(self) -> &'static [Ty] {
         match self {
             Builtin::ToInt => &[Ty::Float],
-            Builtin::ToFloat => &[Ty::Int],
+            Builtin::ToFloat | Builtin::ToFixed => &[Ty::Int],
             Builtin::Seen | Builtin::Visited => &[Ty::Str],
             Builtin::Random | Builtin::Range => &[Ty::Int, Ty::Int],
             Builtin::RandomFloat => &[],
+        }
+    }
+
+    /// The other parameter types a conversion accepts (`to_int(fixed)`, `to_float(fixed)`, `to_fixed(float)`).
+    pub(super) fn also_accepts(self) -> Option<Ty> {
+        match self {
+            Builtin::ToInt | Builtin::ToFloat => Some(Ty::Fixed),
+            Builtin::ToFixed => Some(Ty::Float),
+            _ => None,
         }
     }
 
@@ -54,6 +66,7 @@ impl Builtin {
             Builtin::Range => Ty::List(Box::new(Ty::Int)),
             Builtin::ToInt | Builtin::Random => Ty::Int,
             Builtin::ToFloat | Builtin::RandomFloat => Ty::Float,
+            Builtin::ToFixed => Ty::Fixed,
             Builtin::Seen | Builtin::Visited => Ty::Bool,
         }
     }
@@ -63,7 +76,7 @@ impl Builtin {
 pub(super) enum Target {
     /// A module (index).
     Module(usize),
-    /// An `import`ed package.
+    /// An `use`d package.
     Package,
 }
 
@@ -102,6 +115,22 @@ pub(super) struct Sig {
     pub(super) ret: RetTy,
     /// The type parameters of a `fn`, with their constraints.
     pub(super) type_params: Vec<TypeParam>,
+    /// For a label that takes a block (`yields`): the types of the values `yield` passes.
+    pub(super) yields: Option<Vec<Option<Ty>>>,
+    /// Which parameters rewrite the caller's place (`&mut`). Empty when none does.
+    pub(super) muts: Vec<bool>,
+}
+
+impl Sig {
+    /// Whether parameter `i` rewrites the caller's place.
+    pub(super) fn is_mut(&self, i: usize) -> bool {
+        self.muts.get(i).copied().unwrap_or(false)
+    }
+
+    /// Whether some parameter rewrites the caller's place.
+    pub(super) fn has_mut(&self) -> bool {
+        self.muts.iter().any(|m| *m)
+    }
 }
 
 /// The parameter names and default values of the callee (for arranging the arguments of a call;
@@ -113,6 +142,28 @@ pub(super) struct ParamSpec {
 }
 
 impl Sig {
+    /// The form kept in the program for the host (`Vm::start_label`, `Vm::call_fn`).
+    pub(super) fn entry(&self) -> crate::program::EntrySig {
+        let blocked = if self.yields.is_some() {
+            Some("yields")
+        } else if !self.type_params.is_empty() {
+            Some("generic")
+        } else if self.has_mut() {
+            Some("mut_ref")
+        } else {
+            None
+        };
+        crate::program::EntrySig {
+            params: self
+                .params
+                .iter()
+                .map(|t| t.clone().unwrap_or(Ty::Unit))
+                .collect(),
+            defaults: self.defaults.clone(),
+            blocked,
+        }
+    }
+
     /// Turns parameter names and default values into the form for arranging the arguments of a call.
     pub(super) fn specs(&self) -> Vec<ParamSpec> {
         self.names
@@ -129,7 +180,7 @@ impl Sig {
 impl Sig {
     /// Whether it can only be called with `call` (it has parameters or a return type).
     pub(super) fn callable(&self) -> bool {
-        !self.params.is_empty() || !matches!(self.ret, RetTy::None)
+        !self.params.is_empty() || !matches!(self.ret, RetTy::None) || self.yields.is_some()
     }
 }
 
@@ -163,18 +214,18 @@ pub(super) struct ModDecl {
     pub(super) poisoned: HashSet<String>,
     /// Names declared with `private` (other modules cannot use them).
     pub(super) private: HashSet<String>,
-    /// `import`ed modules (name → module index).
+    /// `use`d modules (name → module index).
     pub(super) imports: HashMap<String, usize>,
-    /// `import`ed packages (and namespaces in which the host declared variables).
+    /// `use`d packages (and namespaces in which the host declared variables).
     pub(super) pkg_imports: HashSet<String>,
-    /// Names of `import`s that did not exist (even if used, diagnostics are not repeated).
+    /// Names of `use`s that did not exist (even if used, diagnostics are not repeated).
     pub(super) bad_imports: HashSet<String>,
     /// `struct`s and `enum`s declared in this module (name → index into `Compiler::types`).
     pub(super) type_map: HashMap<String, u32>,
     /// Traits declared in this module (name → index into `Compiler::traits`).
     pub(super) trait_map: HashMap<String, usize>,
     /// `const`s declared in this module.
-    pub(super) consts: HashMap<String, super::consts::ConstEntry>,
+    pub(super) consts: HashMap<String, crate::compile::decl::consts::ConstEntry>,
 }
 
 /// The state of one label (or `fn`) being compiled: instructions, line numbers, local variables, scopes, loops, return
@@ -199,9 +250,31 @@ pub(super) struct LabelCtx {
     /// variables cannot be written to).
     pub(super) in_fn: bool,
     /// The record for the liveness check of local variables of function types.
-    pub(super) live: lambda::FnLive,
+    pub(super) live: crate::compile::expr::lambda::FnLive,
     /// The record for the warning `unused_variable`.
     pub(super) lets: LetUse,
+    /// The collecting block arguments being compiled, innermost last (`None` for a value block, whose lines are not
+    /// collected).
+    pub(super) collect: Vec<Option<Collecting>>,
+    /// The `{` of the collecting block whose call is being hoisted into statements (it contains stop points).
+    pub(super) hoist: Option<Pos>,
+    /// The statements made while hoisting, to run before the statement being compiled.
+    pub(super) pre: Vec<StmtId>,
+    /// For a label that takes a block: the types of the values `yield` passes.
+    pub(super) yields: Option<Vec<Option<Ty>>>,
+    /// The loop depth where each block of a label call being compiled starts, innermost last (`break` and `continue`
+    /// cannot leave the block).
+    pub(super) label_blocks: Vec<u32>,
+    /// The number of `.N` written directly on each variable (local or not, slot), for the warning `repeated_tuple_index`.
+    pub(super) tuple_uses: HashMap<(bool, u32), u32>,
+}
+
+/// A collecting block argument being compiled: its hidden `list` and the element type (decided by the first item when the
+/// parameter's type parameter is still open).
+#[derive(Clone)]
+pub(super) struct Collecting {
+    pub(super) slot: u32,
+    pub(super) elem: Option<Ty>,
 }
 
 impl LabelCtx {
@@ -219,12 +292,22 @@ impl LabelCtx {
             in_fn,
             live: Default::default(),
             lets: Default::default(),
+            collect: Vec::new(),
+            hoist: None,
+            pre: Vec::new(),
+            yields: None,
+            label_blocks: Vec::new(),
+            tuple_uses: HashMap::new(),
         }
     }
 
     /// The state for compiling a lambda or a fused chain (a function the compiler makes) with these locals and first scope.
     pub(super) fn lambda(locals: Vec<LocalInfo>, scope: Scope) -> Self {
-        let mut ctx = Self::new(super::lambda::LAMBDA_NAME.to_string(), RetTy::None, true);
+        let mut ctx = Self::new(
+            crate::compile::expr::lambda::LAMBDA_NAME.to_string(),
+            RetTy::None,
+            true,
+        );
         ctx.locals = locals;
         ctx.scopes = vec![scope];
         ctx
@@ -239,7 +322,7 @@ pub(super) struct LetValue {
     /// The position of the name in the `let`.
     pub(super) at: Pos,
     pub(super) slots: Vec<u32>,
-    pub(super) origins: Vec<crate::source_map::ValueOrigin>,
+    pub(super) origins: Vec<crate::tools::source_map::ValueOrigin>,
 }
 
 /// What a traced constant computation used (`Program::command_calls`).
@@ -248,11 +331,11 @@ pub(super) struct ConstTrace {
     /// Whether `let`s of the body may be used (not inside lambdas and fused chains, which have their own locals).
     pub(super) follow_lets: bool,
     pub(super) slots: Vec<u32>,
-    pub(super) origins: Vec<crate::source_map::ValueOrigin>,
+    pub(super) origins: Vec<crate::tools::source_map::ValueOrigin>,
 }
 
 impl ConstTrace {
-    pub(super) fn add_origin(&mut self, o: crate::source_map::ValueOrigin) {
+    pub(super) fn add_origin(&mut self, o: crate::tools::source_map::ValueOrigin) {
         if !self
             .origins
             .iter()
@@ -279,7 +362,7 @@ pub(super) struct LetUse {
 
 /// The state of the whole compiler: the registry, diagnostics, declarations per module, the module and label being looked
 /// at.
-/// One `import` that could be registered.
+/// One `use` that could be registered.
 pub(super) struct ImportSite {
     pub(super) module: usize,
     pub(super) local: String,
@@ -289,17 +372,25 @@ pub(super) struct ImportSite {
 
 pub(super) struct Compiler<'a> {
     pub(super) registry: &'a Registry,
+    /// The places passed with `&mut` (and updated by methods that rewrite their receiver) in the order compiled, for checking
+    /// that one call does not pass overlapping places twice.
+    pub(super) ref_log: Vec<crate::compile::expr::mutref::RefDesc>,
+    /// Shared with the program, so that constants share names and shapes with the values the VM builds.
+    pub(super) names: crate::value::NameCache,
     pub(super) diags: Vec<Diagnostic>,
     pub(super) modules: Vec<ModDecl>,
     /// Module name (path, `story::ch1`) → index (only the first one with a valid name).
     pub(super) module_index: HashMap<String, usize>,
-    /// `import`s used (module index, name used in the script). Used for the warning `unused_import`.
+    /// `use`s used (module index, name used in the script). Used for the warning `unused_import`.
     pub(super) used_imports: std::cell::RefCell<HashSet<(usize, String)>>,
-    /// `import`s that could be registered (subject to the warning `unused_import`).
+    /// `use`s that could be registered (subject to the warning `unused_import`).
     pub(super) import_sites: Vec<ImportSite>,
     /// The last word of the path → index (if the same word appears more than once, the earlier one). Used for the diagnostic
-    /// of using a module that is not `import`ed, and for searching candidates.
+    /// of using a module that is not `use`d, and for searching candidates.
     pub(super) module_last: HashMap<String, usize>,
+    /// Package name → the index of the module of its source (`spec/host/03-packages.md` 3.1a). These modules are not in
+    /// `module_index`: scripts reach them through the package.
+    pub(super) pkg_modules: HashMap<String, usize>,
     /// The module being read.
     pub(super) cur_mod: usize,
     pub(super) globals: Vec<GlobalInfo>,
@@ -328,21 +419,33 @@ pub(super) struct Compiler<'a> {
     /// Constraints met while reading type declarations, checked after them (module index, position, type parameter name,
     /// type, constraint, the type parameters in scope).
     pub(super) pending_bounds: Vec<PendingBound>,
-    pub(super) traits: Vec<traits::TraitInfo>,
-    pub(super) impls: Vec<traits::ImplInfo>,
+    pub(super) traits: Vec<crate::compile::decl::traits::TraitInfo>,
+    pub(super) impls: Vec<crate::compile::decl::traits::ImplInfo>,
     /// (trait, kind of values) → index into `impls`.
     pub(super) impl_index: HashMap<(usize, String), usize>,
+    /// The `fn`s declared with `infix`.
+    pub(super) infix_fns: HashSet<u32>,
+    /// Operator implementations (scripts' `impl Add for T` and the host's operators).
+    pub(super) op_impls: Vec<crate::compile::expr::operators::OpImpl>,
     /// The number of trait methods (slots of `Program::trait_dispatch`).
     pub(super) trait_slots: u32,
     /// Whether text lines without a stable ID are errors (`CompileOptions::require_text_ids`).
     pub(super) require_text_ids: bool,
+    /// The modules whose file kind allows script syntax (NFC names).
+    pub(super) script_modules: HashSet<String>,
     /// Whether values of local variables are never moved out (`CompileOptions::keep_variables`).
     pub(super) keep_variables: bool,
     /// The lines that can have stable IDs (in script order).
     pub(super) id_sites: Vec<IdSite>,
     /// The types of local variables (module index, position, type).
     pub(super) local_types: Vec<(usize, Pos, String)>,
-    /// The state while compiling REPL input (`spec/host/07-repl.md`).
+    /// Where a bare name could be a variant of the `enum` (for editors; see `Inference::variant_hints`).
+    pub(super) variant_hints: Vec<(usize, Pos, String)>,
+    /// The literals read as `fixed`: the value and whether the written decimal is exactly it (for editors).
+    pub(super) fixed_literals: Vec<(usize, Pos, crate::value::Fixed, bool)>,
+    /// The collecting blocks (module index, position of `{`, the module whose names can be written without `module.`).
+    pub(super) block_modules: Vec<(usize, Pos, Option<String>)>,
+    /// The state while compiling REPL input (`spec/host/07-repl/`).
     pub(super) repl: Option<repl::ReplState>,
     /// Bodies whose number of registers exceeded the limit (module index, position). If there are no front-end diagnostics,
     /// they become errors.
@@ -354,11 +457,11 @@ pub(super) struct Compiler<'a> {
     /// The `fn`s of lambdas and higher-order methods (from the `fn_total`-th entry of `Program::fns`; `None` until made).
     pub(super) lambdas: Vec<Option<FnCode>>,
     /// The `fn`s made for higher-order methods (indices into `Program::fns`).
-    pub(super) hofs: HashMap<lambda::Hof, u32>,
+    pub(super) hofs: HashMap<crate::compile::expr::lambda::Hof, u32>,
     /// The `fn`s made for the methods of `Option` (indices into `Program::fns`).
-    pub(super) opt_fns: HashMap<option::OptMethod, u32>,
+    pub(super) opt_fns: HashMap<crate::compile::expr::option::OptMethod, u32>,
     /// The same for the methods of `Result`.
-    pub(super) res_fns: HashMap<result::ResMethod, u32>,
+    pub(super) res_fns: HashMap<crate::compile::expr::result::ResMethod, u32>,
     /// Whether the expression being compiled is a `convert` expression of `migrations`, where scripts' `fn`s, variables, host
     /// commands and the random generator cannot be used (`migrate_impure_expr`).
     pub(super) migrate_expr: bool,
@@ -371,12 +474,17 @@ pub(super) struct Compiler<'a> {
     pub(super) const_trace: Option<ConstTrace>,
     /// The number of value blocks being compiled (stop points cannot be written in them).
     pub(super) value_depth: u32,
+    /// For each value block being compiled, whether it is a collecting block argument (for the diagnostic of a stop point).
+    pub(super) value_kinds: Vec<bool>,
+    /// For each collecting block argument being compiled, the script name of the module whose names can be written
+    /// without `module.` (lambdas inside keep it).
+    pub(super) omit: Vec<Option<String>>,
     /// The type parameters of the `fn` (or type declaration) whose signature or body is being compiled.
     pub(super) type_params: Vec<TypeParam>,
     /// The label or `fn` whose body is being compiled (lambdas inside it keep it). `None` outside bodies.
-    pub(super) unit: Option<(String, crate::source_map::UnitKind)>,
+    pub(super) unit: Option<(String, crate::tools::source_map::UnitKind)>,
     /// The calls of host commands compiled so far (`Program::command_calls`).
-    pub(super) calls: Vec<crate::source_map::CommandCall>,
+    pub(super) calls: Vec<crate::tools::source_map::CommandCall>,
 }
 
 impl Compiler<'_> {
@@ -442,8 +550,8 @@ pub(super) fn name_args(name: &str, suggestions: Vec<String>) -> Vec<(&'static s
 /// Whether the return value of a command has a type that can be stored in script variables.
 pub(super) fn bindable(t: &Ty) -> bool {
     match t {
-        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Identity => true,
-        Ty::Struct(_, args) | Ty::Enum(_, args) => args.iter().all(bindable),
+        Ty::Int | Ty::Float | Ty::Fixed | Ty::Bool | Ty::Str | Ty::Identity => true,
+        Ty::Struct(_, args) | Ty::Enum(_, args) | Ty::Tuple(args) => args.iter().all(bindable),
         Ty::List(i) | Ty::Option(i) => bindable(i),
         Ty::Map(k, v) | Ty::Result(k, v) => bindable(k) && bindable(v),
         _ => false,
@@ -453,7 +561,7 @@ pub(super) fn bindable(t: &Ty) -> bool {
 /// Whether the type is numeric (`int` or `float`). With `int_only`, only `int`.
 pub(super) fn numeric_ok(t: &Ty, int_only: bool) -> bool {
     match t {
-        Ty::Int => true,
+        Ty::Int | Ty::Fixed => true,
         Ty::Float => !int_only,
         _ => false,
     }

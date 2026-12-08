@@ -1,0 +1,135 @@
+// Balls bounce inside the canvas. Click to add a ball, press Backspace to remove the last one.
+// A windmill turns with nested groups (its blades painted with one style), a wave runs along a Bézier curve, an arc
+// counts down each second, and a star (a path that crosses itself, filled even-odd) leaves its middle open. A pie opens
+// and closes its mouth with an arc in a path and sharp (miter) corners. The counter slides in with a tween.
+// Edit and save while it runs: the sketch is swapped in place and keeps its state.
+use std::math
+use std::tween
+use sketch::gfx
+use sketch::frame
+
+struct Ball { x: float, y: float, vx: float, vy: float, hue: float }
+
+fn step(b: Ball, dt: float) -> Ball {
+  let x = b.x + b.vx * dt
+  let y = b.y + b.vy * dt
+  let vx = b.vx
+  if x < 20 || x > 620 {
+    vx = -vx
+  }
+  let vy = b.vy
+  if y < 20 || y > 460 {
+    vy = -vy
+  }
+  return Ball { x: x.clamp(20, 620), y: y.clamp(20, 460), vx: vx, vy: vy, hue: b.hue }
+}
+
+// Three blades turned around the hub, then the whole wheel turned with time and moved onto the pole
+fn windmill(t: float) -> gfx::Shape {
+  let wood = gfx::fill(gfx::hex("#c8a46e"))
+  return gfx::place(120, 150) {
+    ellipse(0, 150, 30, 6, fill(rgba(0, 0, 0, 0.3)))
+    rect(-4, 0, 8, 150, wood)
+    place(angle: t * 1.5) {
+      style(fill_stroke(gray(0.95), pen(gray(0.3), 1.5))) {
+        for k in range(0, 3) {
+          place(angle: to_float(k) * math::tau() / 3) {
+            polygon() { pt(0, 0); pt(70, -10); pt(70, 10) }
+          }
+        }
+      }
+    }
+    circle(0, 0, 6, wood)
+  }
+}
+
+// A wave whose control points rise and fall with time
+fn wave(t: float) -> gfx::Shape {
+  let up = 40 * (t * 2).sin()
+  return gfx::bezier(gfx::pt(0, 430), gfx::pt(213, 430 - up), gfx::pt(426, 430 + up), gfx::pt(640, 430), gfx::pen(gfx::with_alpha(gfx::hsv(190, 0.7, 1), 0.6), 3))
+}
+
+// A ring that empties once every second (its ends are round)
+fn timer(t: float) -> gfx::Shape {
+  let left = 1 - (t - to_float(t.floor()))
+  let start = -math::tau() / 4
+  return gfx::place() {
+    arc(pt(600, 60), 18, start, start + math::tau(), pen(with_alpha(gray(1), 0.15), 4))
+    arc(pt(600, 60), 18, start, start + math::tau() * left, with_cap(pen(hsv(40, 0.8, 1), 4), gfx::Cap::Round))
+  }
+}
+
+// Five points joined every other one; the even-odd rule leaves the pentagon in the middle empty
+fn star(t: float) -> gfx::Shape {
+  let paint = gfx::fill_stroke(gfx::hsv(50, 0.7, 1), gfx::pen(gfx::gray(1), 1.5))
+  return gfx::place(320, 50, angle: t * -0.5) {
+    path(paint, gfx::FillRule::EvenOdd) {
+      for k in range(0, 5) {
+        let a = to_float(k * 2) * math::tau() / 5
+        let p = pt(30 * a.sin(), -30 * a.cos())
+        if k == 0 { move_to(p) } else { line_to(p) }
+      }
+      close()
+    }
+  }
+}
+
+fn pie(t: float) -> gfx::Shape {
+  let mouth = 0.4 * (t * 4).sin().abs()
+  let c = gfx::pt(40, 40)
+  let paint = gfx::fill_stroke(gfx::hsv(55, 0.9, 1), gfx::with_join(gfx::pen(gfx::gray(0.2), 2), gfx::Join::Miter))
+  return gfx::path(paint) {
+    move_to(c)
+    arc_to(c, 22, mouth, math::tau() - mouth)
+    close()
+  }
+}
+
+fn draw(balls: list<Ball>, t: float) -> list<gfx::Shape> {
+  return gfx::scene() {
+    clear(hex("#1d2330"))
+    windmill(t)
+    wave(t)
+    star(t)
+    pie(t)
+    timer(t)
+    for i, b in balls {
+      let r = 14 + 6 * (t * 3 + to_float(i)).sin()
+      circle(b.x, b.y, r, fill_stroke(hsv(b.hue, 0.6, 0.95), pen(gray(1), 2)))
+    }
+    polyline(pen(with_alpha(gray(1), 0.4), 2)) { pt(0, 470); pt(200, 465); pt(400, 472); pt(640, 468) }
+    // The counter slides in from the right and fades in once, at the start
+    let enter = tween::par() {
+      track("x", from(700).to(570, 0.8, ease: tween::Ease::OutBack))
+      track("alpha", from(0).to(1, 0.6))
+    }
+    text("balls: ${balls.len()}", enter.get("x", t), 10, 18, with_alpha(gray(1), enter.get("alpha", t)), gfx::Anchor::TopRight)
+  }
+}
+
+label start {
+  @frame::size(640, 480)
+  let balls: list<Ball> = []
+  for i in range(0, 8) {
+    let k = to_float(i)
+    balls.push(Ball { x: 60 + k * 70, y: 80 + k * 30, vx: 120 + k * 15, vy: 90 - k * 20, hue: k * 45 })
+  }
+  let t = 0.0
+  while true {
+    let { dt, input } = @frame::next(draw(balls, t))
+    t += dt
+    if let Some(p) = input.mouse {
+      if input.mouse_pressed.contains("left") {
+        balls.push(Ball { x: p.x, y: p.y, vx: 140, vy: -110, hue: to_float(balls.len()) * 45 })
+      }
+    }
+    if input.keys_pressed.contains("Backspace") && balls.len() > 0 {
+      balls.remove(balls.len() - 1)
+    }
+    let next: list<Ball> = []
+    for b in balls {
+      next.push(step(b, dt))
+    }
+    balls = next
+  }
+}

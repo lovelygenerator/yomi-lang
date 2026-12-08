@@ -195,6 +195,28 @@ impl Analysis<'_> {
                 }
                 next
             }
+            StmtKind::IfChain {
+                terms,
+                body,
+                else_body,
+            } => {
+                let fail = self.stmts(else_body, st.clone());
+                let pass = self.stmts(body, st);
+                self.terms(terms, pass, fail)
+            }
+            StmtKind::WhileChain { terms, body } => {
+                let after = st;
+                let step = |a: &mut Self, head: &State| {
+                    a.loops.push(LoopState {
+                        exit: after.clone(),
+                        head: head.clone(),
+                    });
+                    let b = a.stmts(body, head.clone());
+                    a.loops.pop();
+                    a.terms(terms, b, after.clone())
+                };
+                self.fixpoint(id, after.clone(), step)
+            }
             StmtKind::While { cond, body } => {
                 let after = st;
                 let step = |a: &mut Self, head: &State| {
@@ -285,6 +307,12 @@ impl Analysis<'_> {
                 .last()
                 .map_or_else(|| self.empty(), |l| l.head.clone()),
             StmtKind::JumpLabel(_) | StmtKind::End => self.empty(),
+            // The caller's block runs here and can stop
+            StmtKind::Yield { args, .. } => {
+                let mut st = st;
+                st.saved.fill(self.locals);
+                self.roots(args, st)
+            }
             StmtKind::Return(e) => {
                 let st = self.empty();
                 match e {
@@ -349,7 +377,10 @@ impl Analysis<'_> {
                 self.expr(*lhs, r)
             }
             // The parts inside are analyzed as expressions of their own
-            ExprKind::Block { .. } | ExprKind::If { .. } | ExprKind::Match { .. } => {
+            ExprKind::Block { .. }
+            | ExprKind::If { .. }
+            | ExprKind::IfChain { .. }
+            | ExprKind::Match { .. } => {
                 let n = self.blocked.len();
                 self.blocked.extend(self.counts.keys().copied());
                 let st = self.flow(e, st);
@@ -358,12 +389,42 @@ impl Analysis<'_> {
             }
             ExprKind::Stop(_) | ExprKind::CallLabel { .. } => {
                 st.saved.fill(self.locals);
+                // The block of the call runs any number of times during the call; it is analyzed twice so that what it
+                // reads in a later run is alive in an earlier one (nothing moves: a stop can follow)
+                if let ExprKind::CallLabel { block: Some(b), .. } = &ir.exprs[e].kind {
+                    let marking = std::mem::replace(&mut self.marking, false);
+                    let once = self.stmts(&b.body, st.clone());
+                    let mut again = st.clone();
+                    again.union(&once);
+                    let twice = self.stmts(&b.body, again);
+                    self.marking = marking;
+                    st.union(&twice);
+                }
                 for c in children(&ir.exprs[e].kind).into_iter().rev() {
                     st = self.expr(c, st);
                 }
                 st
             }
+            ExprKind::RefArg { place, indices, .. } => {
+                if let PlaceRef::Local(x) = place {
+                    st.live.insert(*x);
+                }
+                for &c in indices.iter().rev() {
+                    st = self.expr(c, st);
+                }
+                st
+            }
             kind => {
+                // A place passed with `&mut` is used by the call, after every argument
+                for c in children(kind) {
+                    if let ExprKind::RefArg {
+                        place: PlaceRef::Local(x),
+                        ..
+                    } = ir.exprs[c].kind
+                    {
+                        st.live.insert(x);
+                    }
+                }
                 for c in children(kind).into_iter().rev() {
                     st = self.expr(c, st);
                 }
@@ -374,6 +435,34 @@ impl Analysis<'_> {
 }
 
 impl Analysis<'_> {
+    /// The state before the terms of a condition, given the state where it passes and where it fails (any term can fail).
+    fn terms(&mut self, terms: &[crate::ir::CondTerm], pass: State, fail: State) -> State {
+        let ir = self.ir;
+        let mut next = pass;
+        for t in terms.iter().rev() {
+            next = match t {
+                crate::ir::CondTerm::Bool(c) => {
+                    next.union(&fail);
+                    self.root(*c, next)
+                }
+                crate::ir::CondTerm::Let { scrutinee, pat } => {
+                    let mut slots = Vec::new();
+                    pat.binds(&mut slots);
+                    for local in slots {
+                        next.kill(local);
+                    }
+                    next.union(&fail);
+                    // The pattern reads the subject
+                    if let ExprKind::Var(PlaceRef::Local(x)) = ir.exprs[*scrutinee].kind {
+                        next.live.insert(x);
+                    }
+                    self.root(*scrutinee, next)
+                }
+            };
+        }
+        next
+    }
+
     fn flow(&mut self, e: ExprId, st: State) -> State {
         let ir = self.ir;
         match &ir.exprs[e].kind {
@@ -390,6 +479,15 @@ impl Analysis<'_> {
                 let o = self.root(*otherwise, st);
                 t.union(&o);
                 self.root(*cond, t)
+            }
+            ExprKind::IfChain {
+                terms,
+                then,
+                otherwise,
+            } => {
+                let t = self.root(*then, st.clone());
+                let o = self.root(*otherwise, st);
+                self.terms(terms, t, o)
             }
             ExprKind::Match { scrutinee, arms } => {
                 let mut merged = st.clone();
@@ -425,20 +523,24 @@ fn children(kind: &ExprKind) -> Vec<ExprId> {
         ExprKind::Error
         | ExprKind::Const(_)
         | ExprKind::Var(_)
+        | ExprKind::Taken
         | ExprKind::Block { .. }
         | ExprKind::If { .. }
+        | ExprKind::IfChain { .. }
         | ExprKind::Match { .. } => Vec::new(),
-        ExprKind::Field { base, .. } | ExprKind::IdField { base, .. } => vec![*base],
+        ExprKind::Field { base, .. }
+        | ExprKind::IdField { base, .. }
+        | ExprKind::MapField { list: base, .. } => vec![*base],
         ExprKind::Unary { operand, .. } => vec![*operand],
         ExprKind::Binary { lhs, rhs, .. } => vec![*lhs, *rhs],
-        ExprKind::List(v) => v.clone(),
+        ExprKind::List(v) | ExprKind::Tuple(v) => v.clone(),
         ExprKind::Map(pairs) => pairs.iter().flat_map(|&(k, v)| [k, v]).collect(),
         ExprKind::Some(e)
         | ExprKind::Try(e)
         | ExprKind::TryResult(e)
         | ExprKind::Result { value: e, .. }
         | ExprKind::CheckDepth { expr: e, .. } => vec![*e],
-        ExprKind::Struct { fields, .. } => fields.clone(),
+        ExprKind::Struct { fields, base, .. } => fields.iter().copied().chain(*base).collect(),
         ExprKind::Enum { args, .. }
         | ExprKind::Builtin { args, .. }
         | ExprKind::CallFn { args, .. }
@@ -462,6 +564,7 @@ fn children(kind: &ExprKind) -> Vec<ExprId> {
             .collect(),
         ExprKind::MakeFn { captures, .. } => captures.clone(),
         ExprKind::Stop(stop) => stop.args.iter().map(|a| a.expr).collect(),
+        ExprKind::RefArg { indices, .. } => indices.clone(),
     }
 }
 

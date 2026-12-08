@@ -2,11 +2,11 @@
 
 use super::*;
 
-const SKETCH: &str = "import sketch::gfx\nimport sketch::frame\n\nfn draw(x: float) -> list<gfx.Shape> {\n  return [gfx.clear(gfx.gray(0)), gfx.circle(x, 20, 5, gfx.fill(gfx.gray(1)))]\n}\n\nlabel start {\n  @frame.size(320, 240)\n  let x = 0.0\n  while x < 2 {\n    let { dt } = @frame.next(draw(x))\n    x += 60 * dt\n  }\n  終わり ${x}\n  end\n}\n";
+const SKETCH: &str = "use sketch::gfx\nuse sketch::frame\n\nfn draw(x: float) -> list<gfx::Shape> {\n  return [gfx::clear(gfx::gray(0)), gfx::circle(x, 20, 5, gfx::fill(gfx::gray(1)))]\n}\n\nlabel start {\n  @frame::size(320, 240)\n  let x = 0.0\n  while x < 2 {\n    let { dt } = @frame::next(draw(x))\n    x += 60 * dt\n  }\n  終わり ${x}\n  end\n}\n";
 
 fn script(test: &str) -> String {
     let dir = scratch(test);
-    write_file(&dir, "a.yomi", SKETCH)
+    write_file(&dir, "a.script.yomi", SKETCH)
         .to_str()
         .unwrap()
         .to_string()

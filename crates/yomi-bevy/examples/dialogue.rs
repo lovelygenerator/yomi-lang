@@ -1,4 +1,4 @@
-//! Runs `assets/dialogue.yomi` without a window: prints the lines, answers the choice, and exits at the end.
+//! Runs `assets/dialogue.script.yomi` without a window: prints the lines, answers the choice, and exits at the end.
 //!
 //! `cargo run --example dialogue` (in `crates/yomi-bevy`)
 
@@ -19,8 +19,8 @@ fn game(
 ) {
     for c in commands.read() {
         match (c.command.as_str(), c.args.as_slice()) {
-            ("ui.say", [Value::Str(text)]) => println!("{text}"),
-            ("game.choose", args) => {
+            ("ui::say", [Value::Str(text)]) => println!("{text}"),
+            ("game::choose", args) => {
                 let first = args.first().map(Value::to_text).unwrap_or_default();
                 println!("[choice] {args:?} -> 0 ({first})");
                 resume.write(YomiResume::with(c.runner, Value::Int(0)));
@@ -43,13 +43,13 @@ fn main() {
         ))
         .add_plugins(
             YomiPlugin::new(|reg| {
-                reg.stop::<(String,), ()>("ui.say")?;
-                reg.stop::<(String, String), i64>("game.choose")?;
-                reg.bind(Sugar::Plain, "ui.say")?;
+                reg.stop::<(String,), ()>("ui::say")?;
+                reg.stop::<(String, String), i64>("game::choose")?;
+                reg.bind(Sugar::Plain, "ui::say")?;
                 Ok(())
             })
-            .script("dialogue.yomi")
-            .immediate(["ui.say"]),
+            .script("dialogue.script.yomi")
+            .immediate(["ui::say"]),
         )
         .add_systems(Startup, |mut commands: Commands| {
             commands.spawn(YomiRunner::new());

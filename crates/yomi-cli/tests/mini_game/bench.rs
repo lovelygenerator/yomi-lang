@@ -28,6 +28,7 @@ pub(super) const BENCHES: &[(&str, &str)] = &[
     ("label_call", "結果: 10000300000\n"),
     ("list_chain", "結果: 3004928260\n"),
     ("move_last_use", "要素数: 20000\n"),
+    ("game_loop", "当たり: 3323、先頭: 348,290\n"),
 ];
 
 /// Load scripts produce fixed result values. The run time is only printed to standard error and not used for pass/fail
@@ -39,7 +40,7 @@ fn bench_scripts_run_with_fixed_results() {
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/bench")
             .join(name)
-            .join("main.yomi");
+            .join("main.script.yomi");
         let started = std::time::Instant::now();
         let o = yomi(&dir, &["--lang", "ja", "run", script.to_str().unwrap()], "");
         let elapsed = started.elapsed();
@@ -54,7 +55,8 @@ fn bench_scripts_run_with_fixed_results() {
 #[test]
 fn stop_heavy_load_script_runs_and_prints_bodies_and_total() {
     let dir = scratch("bench_stops");
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bench/stops/main.yomi");
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bench/stops/main.script.yomi");
     let started = std::time::Instant::now();
     let o = yomi(&dir, &["--lang", "ja", "run", script.to_str().unwrap()], "");
     eprintln!("bench stops: {:.3} 秒", started.elapsed().as_secs_f64());

@@ -1,5 +1,8 @@
 //! Diagnostics (errors and warnings). Only codes and arguments; no message text.
 
+pub(crate) mod codes;
+pub(crate) mod suggest;
+
 /// Severity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -117,21 +120,58 @@ pub enum DiagCode {
     OutsideLoop,
     /// A variable was declared with the same name as a built-in function (warning). Argument `name`.
     ShadowedBuiltin,
-    /// An `import` is written after other declarations.
+    /// A `use` is written after other declarations.
     ImportNotFirst,
+    /// The old form `import` was written (write `use`).
+    LegacyImport,
+    /// A name inside a module, package or type was reached with `.`. Arguments `written` (as written) and `suggestion` (the
+    /// form with `::`).
+    LegacyPathDot,
+    /// An old function of the package `math` that became a method of the number types. Arguments `name` (the old name)
+    /// and `suggestion` (the new form).
+    LegacyMathFunction,
+    /// An operator trait (`Add`, …) was written as a constraint. Argument `trait`.
+    OperatorTraitConstraint,
+    /// An `infix fn` without exactly two parameters without defaults and a return type, or named with a contextual word.
+    /// Argument `name`.
+    InvalidInfixFn,
+    /// A function that is not marked infix was called as `left name right`. Argument `name`.
+    NotInfix,
+    /// A built-in name that makes values (`Some`, `None`, `Ok`, `Err`) names a variable, label, `fn` or variant. Argument
+    /// `name`.
+    BuiltinName,
+    /// A command that only the source of its package may call was called from elsewhere. Argument `name`.
+    InternalCommand,
+    /// The source of a package declares something it cannot (a variable, a text line, a choice or a text ID). Arguments
+    /// `package` and `what`.
+    InvalidPackageSource,
+    /// A string the host does not allow was written for a parameter with allowed values. Arguments `value`, `command` and
+    /// `param`, and `suggestions` if there are close values.
+    ValueNotAllowed,
+    /// Something other than a string literal was written for a parameter with allowed values, or other than a `map` literal
+    /// with string-literal keys for a parameter with allowed keys. Arguments `command` and `param`.
+    LiteralRequired,
+    /// A key not allowed for the value of the deciding parameter was written in a `map` parameter with allowed keys.
+    /// Arguments `key`, `value`, `command` and `param`, and `suggestions` if there are close keys.
+    KeyNotAllowed,
     /// A module that does not exist. Argument `name`, and `suggestions` if there are close names (up to 3, closest first).
     UnknownModule,
-    /// A module that is not `import`ed was used. Argument `name`.
+    /// A module that is not `use`d was used. Argument `name`.
     ModuleNotImported,
     /// Module names collide. Argument `name`.
     DuplicateModule,
+    /// A file name names a DSL that does not exist (`name.dsl.yomi`). Argument `name` (the DSL name).
+    UnknownDsl,
+    /// Script syntax (plain lines, quote lines, stable IDs, `「text」` options) in a core language file (warning; it is
+    /// compiled as in a script file). Argument `what` (`plain`, `quote`, `id` or `choice_text`).
+    ScriptSyntaxInCore,
     /// A module name is not a valid identifier. Argument `name`.
     InvalidModuleName,
-    /// An alias was given with `as` to the `import` of a package. Argument `name` (the package name).
+    /// An alias was given with `as` to the `use` of a package. Argument `name` (the package name).
     PackageAlias,
-    /// A name used by an `import` collides with a name already `import`ed (an alias can be given with `as`). Argument `name`.
+    /// A name used by an `use` collides with a name already `use`d (an alias can be given with `as`). Argument `name`.
     DuplicateImport,
-    /// `import`ed but not used (warning). Argument `name` (the path written in the `import`).
+    /// `use`d but not used (warning). Argument `name` (the path written in the `use`).
     UnusedImport,
     /// A local variable declared with `let` is never read (warning). Argument `name`.
     UnusedVariable,
@@ -153,6 +193,9 @@ pub enum DiagCode {
     UnexpectedReturnValue,
     /// A label that is never `call`ed and does not end with `jump` / `return` / `end` (warning). Argument `name`.
     LabelFallsThrough,
+    /// A label named `start` that is the start label cannot be started as it is: it has a parameter without a default
+    /// (`reason` is `arguments`) or takes a block (`yields`) (warning). Arguments `name` and `reason`.
+    StartLabelNotStartable,
     /// The `「` of a quote line or an option is not closed by `」` (quote lines with an identity, and option texts).
     UnterminatedQuote,
     /// A bracket of an expression is not closed by the end of the file or the limit of continuation lines. Argument `open`.
@@ -167,6 +210,12 @@ pub enum DiagCode {
     SchemaNameOutsideMigrations,
     /// A frozen schema file with a wrong file name or header. Argument `path`.
     InvalidSchemaFile,
+    /// More than one save migration file. Argument `path` (the second file).
+    DuplicateMigrations,
+    /// The save migration file is not directly under the project root. Argument `path`.
+    MisplacedMigrations,
+    /// A save migration file or frozen schema with the old name (`migrations.yomi`, `schema/vN.yomi`). Argument `path`.
+    LegacyMigrationFile,
     /// The content of a frozen schema does not match its recorded hash. Argument `version`.
     SchemaHashMismatch,
     /// Two `migrate` blocks of the same version. Argument `version`.
@@ -193,7 +242,7 @@ pub enum DiagCode {
     UnhandledTypeChange,
     /// The schema changed after the latest freeze but there is no newer `migrate` (warning). Argument `version`.
     SchemaChangedSinceFreeze,
-    /// An identity with the same name exists in multiple `import`ed modules. Arguments `name`, `candidates` (a list of
+    /// An identity with the same name exists in multiple `use`d modules. Arguments `name`, `candidates` (a list of
     /// `module.name`).
     AmbiguousIdentity,
     /// A plain line where an undeclared name is followed by `「`, and there is an identity with a close spelling (warning).
@@ -213,6 +262,8 @@ pub enum DiagCode {
     /// A `match` does not cover all values. Argument `missing` (a list of missing patterns, such as `None`, `Dir.South`,
     /// `_`).
     NonExhaustiveMatch,
+    /// The same variable had `.number` written on it three or more times in one body (the third; warning). Argument `name`.
+    RepeatedTupleIndex,
     /// An arm of a `match` is hidden by an earlier arm and is never chosen (warning).
     UnreachablePattern,
     /// A field the type does not have. Arguments `name` (the field name), `type` (the type name), and `suggestions` if there
@@ -241,6 +292,9 @@ pub enum DiagCode {
     QuestionReturnType,
     /// The `else` block of `let … else` can reach its end instead of leaving.
     LetElseNotDiverging,
+    /// A `let` in a condition that is not a term of the outermost `&&` of an `if` or `while` condition (inside `( )`, a
+    /// term of `||`, or in the middle of an expression).
+    InvalidLetCondition,
     /// A destructuring `let` without `else` has a pattern that may not match.
     RefutablePattern,
     /// An `if` written as an expression has no `else`.
@@ -249,6 +303,27 @@ pub enum DiagCode {
     ValueBlockWithoutValue,
     /// A statement that can stop (or `jump`, `end`) was written in a value block. Argument `what` (as in `not_allowed_in_fn`).
     NotAllowedInValueBlock,
+    /// A block argument is written for a parameter whose type is neither `list` nor a function type. Arguments `name` (the
+    /// callee) and `type`.
+    BlockArgumentType,
+    /// A collecting block argument has parameters (`{ a =>`). Argument `name` (the callee).
+    BlockParamsNotAllowed,
+    /// A collecting block that can stop is written where its call is not the whole of a statement. Argument `what` (as in
+    /// `not_allowed_in_fn`).
+    StopInBlockArgument,
+    /// An expression line that is not collected (not the last item of a function block, or a line of a value block).
+    UnusedBlockValue,
+    /// A block argument over several lines in the right-hand side of `let … else`, not in `( )`. Argument `name` (the
+    /// callee).
+    BlockArgumentInHead,
+    /// `yield` in a label that does not take a block.
+    YieldOutsideYieldsLabel,
+    /// A call without a block of a label that takes one. Argument `name`.
+    MissingLabelBlock,
+    /// A block on the call of a label that does not take one. Argument `name`.
+    UnexpectedLabelBlock,
+    /// `jump`, `return`, `yield`, or a `break` / `continue` that leaves it, in the block of a label call. Argument `what`.
+    NotAllowedInLabelBlock,
     /// The alternatives of a `|` pattern do not bind the same names with the same types. Argument `name`.
     OrPatternBindings,
     /// `const` declarations refer to each other in a cycle. Argument `names`.
@@ -259,24 +334,41 @@ pub enum DiagCode {
     AssignToConst,
     /// A lambda body assigned or updated one of its parameters or a captured variable. Argument `name`.
     AssignInLambda,
-    /// A method that updates a variable (`push`, `remove`, `clear`) was called inside an expression. Write it as a statement.
-    /// Argument `name`.
-    StatementMethodInExpression,
+    /// A parameter that rewrites the caller's place (`&mut`) was given an argument without `&mut`. Arguments `name` (the
+    /// callee) and `arg` (the parameter's name, or its position counted from 0).
+    MutRefRequired,
+    /// `&mut` was written for a parameter that does not rewrite a place, or where no parameter is. Arguments `name` and `arg`.
+    UnexpectedMutRef,
+    /// After `&mut`, or as the receiver of a method that takes `&mut self`, an expression that is not a place. Argument `name`
+    /// (the callee).
+    MutRefNotPlace,
+    /// One call passes overlapping places with `&mut` twice. Argument `name` (the variable the places start from).
+    MutRefConflict,
+    /// `&mut` on a parameter that cannot have it. Argument `what` (`label`, `lambda` or `default`).
+    InvalidMutRef,
+    /// A `fn` or trait method with a `&mut` parameter was made a function value. Argument `name`.
+    MutRefFnValue,
     /// A `list` method that needs ordered or summable elements (`sort`, `sort_by`, `min_by`, `max_by`, `sum`) was used with a
     /// type that is not `int`, `float`, `str` or `bool` (`sum`: `int` or `float`). Arguments `method` and `type` (the type of
     /// the elements, or of the keys for `sort_by`, `min_by` and `max_by`).
     UnsupportedElementType,
+    /// A tuple with 1, 0, or more than 12 elements (in a type, an expression or a pattern). Argument `len`.
+    InvalidTuple,
+    /// The number of a tuple element is out of range. Arguments `index` and `len`.
+    TupleIndexOutOfRange,
     /// A type that cannot be a `map` key (`float`, `list`, `map`, `Option`, and `struct`s and `enum`s containing them).
     /// Argument `type` (the name of the type written as the key).
     InvalidMapKey,
     /// An integer literal used as a `float` that a `float` cannot hold exactly (its absolute value is over 2^53).
     /// Argument `value` (the literal).
     IntLiteralNotExact,
+    /// A literal used as a `fixed` that is out of the range of `fixed`. Argument `value` (the literal).
+    FixedLiteralOutOfRange,
     /// The value of `let { ... } = expr` is not a `struct`. Argument `type` (the type of the value).
     DestructureNotStruct,
     /// A statement that cannot be written inside a `fn` (quote lines, plain lines, `choice`, `jump`, `call`, `end`, and
     /// effect and stop commands). Argument `what` (`plain`, `quote`, `choice`, `jump`, `call`, `end`; for commands, the name
-    /// with `@`, such as `@audio.play`).
+    /// with `@`, such as `@audio::play`).
     NotAllowedInFn,
     /// Tried to write to a `save var`, a `persistent var` or a host-declared variable inside a `fn` (reading is fine).
     /// Argument `name` (the name of the written variable; variables of other modules are `module.name`).
@@ -294,7 +386,7 @@ pub enum DiagCode {
     /// `what` (`var`: `save var` or `persistent var`; `field`: a field or argument of a `struct` or `enum`; `stop`: a local
     /// variable that lives across a stop point; `call`: a local variable that lives across a `call`; `repl`: a REPL `let`).
     FnNotSaveable,
-    /// Something that cannot be written in REPL input (section 7.7 of `spec/host/07-repl.md`). Argument `what` (`stable_id`,
+    /// Something that cannot be written in REPL input (section 7.7 of `spec/host/07-repl/`). Argument `what` (`stable_id`,
     /// `once`, `save`, `persistent`, `label`, `jump`, `end`, `return` (outside a `fn`)).
     ReplNotAllowed,
 }
@@ -353,9 +445,23 @@ impl DiagCode {
         DiagCode::OutsideLoop,
         DiagCode::ShadowedBuiltin,
         DiagCode::ImportNotFirst,
+        DiagCode::LegacyImport,
+        DiagCode::LegacyPathDot,
+        DiagCode::LegacyMathFunction,
+        DiagCode::OperatorTraitConstraint,
+        DiagCode::InvalidInfixFn,
+        DiagCode::NotInfix,
+        DiagCode::BuiltinName,
+        DiagCode::InternalCommand,
+        DiagCode::InvalidPackageSource,
+        DiagCode::ValueNotAllowed,
+        DiagCode::LiteralRequired,
+        DiagCode::KeyNotAllowed,
         DiagCode::UnknownModule,
         DiagCode::ModuleNotImported,
         DiagCode::DuplicateModule,
+        DiagCode::UnknownDsl,
+        DiagCode::ScriptSyntaxInCore,
         DiagCode::InvalidModuleName,
         DiagCode::PackageAlias,
         DiagCode::DuplicateImport,
@@ -369,6 +475,7 @@ impl DiagCode {
         DiagCode::MissingReturnValue,
         DiagCode::UnexpectedReturnValue,
         DiagCode::LabelFallsThrough,
+        DiagCode::StartLabelNotStartable,
         DiagCode::UnterminatedQuote,
         DiagCode::UnclosedBracket,
         DiagCode::TextAfterQuote,
@@ -376,6 +483,9 @@ impl DiagCode {
         DiagCode::EmptyChoice,
         DiagCode::SchemaNameOutsideMigrations,
         DiagCode::InvalidSchemaFile,
+        DiagCode::DuplicateMigrations,
+        DiagCode::MisplacedMigrations,
+        DiagCode::LegacyMigrationFile,
         DiagCode::SchemaHashMismatch,
         DiagCode::DuplicateMigrate,
         DiagCode::InvalidMigrateVersion,
@@ -396,6 +506,7 @@ impl DiagCode {
         DiagCode::InvalidCommandUse,
         DiagCode::AssignToReadOnly,
         DiagCode::NonExhaustiveMatch,
+        DiagCode::RepeatedTupleIndex,
         DiagCode::UnreachablePattern,
         DiagCode::UnknownField,
         DiagCode::UnknownVariant,
@@ -408,19 +519,37 @@ impl DiagCode {
         DiagCode::QuestionOutsideFn,
         DiagCode::QuestionReturnType,
         DiagCode::LetElseNotDiverging,
+        DiagCode::InvalidLetCondition,
         DiagCode::RefutablePattern,
         DiagCode::IfWithoutElse,
         DiagCode::ValueBlockWithoutValue,
         DiagCode::NotAllowedInValueBlock,
+        DiagCode::BlockArgumentType,
+        DiagCode::BlockParamsNotAllowed,
+        DiagCode::StopInBlockArgument,
+        DiagCode::UnusedBlockValue,
+        DiagCode::BlockArgumentInHead,
+        DiagCode::YieldOutsideYieldsLabel,
+        DiagCode::MissingLabelBlock,
+        DiagCode::UnexpectedLabelBlock,
+        DiagCode::NotAllowedInLabelBlock,
         DiagCode::OrPatternBindings,
         DiagCode::ConstCycle,
         DiagCode::ConstEvalFailed,
         DiagCode::AssignToConst,
         DiagCode::AssignInLambda,
-        DiagCode::StatementMethodInExpression,
+        DiagCode::MutRefRequired,
+        DiagCode::UnexpectedMutRef,
+        DiagCode::MutRefNotPlace,
+        DiagCode::MutRefConflict,
+        DiagCode::InvalidMutRef,
+        DiagCode::MutRefFnValue,
         DiagCode::UnsupportedElementType,
+        DiagCode::InvalidTuple,
+        DiagCode::TupleIndexOutOfRange,
         DiagCode::InvalidMapKey,
         DiagCode::IntLiteralNotExact,
+        DiagCode::FixedLiteralOutOfRange,
         DiagCode::DestructureNotStruct,
         DiagCode::NotAllowedInFn,
         DiagCode::AssignInFn,
@@ -438,8 +567,10 @@ impl DiagCode {
             | DiagCode::UnknownPosition
             | DiagCode::UnknownLabelLiteral
             | DiagCode::UnreachablePattern
+            | DiagCode::RepeatedTupleIndex
             | DiagCode::ShadowedBuiltin
             | DiagCode::LabelFallsThrough
+            | DiagCode::StartLabelNotStartable
             | DiagCode::UnusedImport
             | DiagCode::UnusedVariable
             | DiagCode::UnhandledTypeChange
@@ -468,10 +599,10 @@ impl DiagCode {
             | DiagCode::DuplicateName
             | DiagCode::DuplicateField
             | DiagCode::RecursiveType
-            | DiagCode::StatementMethodInExpression
             | DiagCode::QuestionReturnType
             | DiagCode::ModuleNotImported
             | DiagCode::DuplicateModule
+            | DiagCode::UnknownDsl
             | DiagCode::InvalidModuleName
             | DiagCode::PackageAlias
             | DiagCode::DuplicateImport
@@ -484,11 +615,22 @@ impl DiagCode {
             | DiagCode::AssignToReadOnly
             | DiagCode::AssignInFn
             | DiagCode::ShadowedBuiltin
-            | DiagCode::LabelFallsThrough => &["name"],
+            | DiagCode::BuiltinName
+            | DiagCode::InternalCommand
+            | DiagCode::LabelFallsThrough
+            | DiagCode::RepeatedTupleIndex => &["name"],
+            DiagCode::StartLabelNotStartable => &["name", "reason"],
+            DiagCode::InvalidPackageSource => &["package", "what"],
+            DiagCode::ValueNotAllowed => &["value", "command", "param"],
+            DiagCode::LiteralRequired => &["command", "param"],
+            DiagCode::KeyNotAllowed => &["key", "value", "command", "param"],
             DiagCode::SchemaNameOutsideMigrations
             | DiagCode::MigrateKindMismatch
             | DiagCode::DuplicateMigrateTarget => &["name"],
-            DiagCode::InvalidSchemaFile => &["path"],
+            DiagCode::InvalidSchemaFile
+            | DiagCode::DuplicateMigrations
+            | DiagCode::MisplacedMigrations
+            | DiagCode::LegacyMigrationFile => &["path"],
             DiagCode::SchemaHashMismatch
             | DiagCode::DuplicateMigrate
             | DiagCode::InvalidMigrateVersion
@@ -526,7 +668,7 @@ impl DiagCode {
             DiagCode::UnusedTypeParam | DiagCode::GenericFnValue | DiagCode::PrivateItem => {
                 &["name"]
             }
-            DiagCode::PrivateNotAllowed => &["what"],
+            DiagCode::PrivateNotAllowed | DiagCode::ScriptSyntaxInCore => &["what"],
             DiagCode::ConstraintNotMet => &["name", "type", "constraint"],
             DiagCode::MissingImplMethod => &["trait", "name", "type"],
             DiagCode::UnknownImplMethod => &["trait", "name"],
@@ -537,7 +679,9 @@ impl DiagCode {
             DiagCode::InvalidDyn => &["trait"],
             DiagCode::DynPatternType => &["type"],
             DiagCode::InvalidMapKey => &["type"],
-            DiagCode::IntLiteralNotExact => &["value"],
+            DiagCode::InvalidTuple => &["len"],
+            DiagCode::TupleIndexOutOfRange => &["index", "len"],
+            DiagCode::IntLiteralNotExact | DiagCode::FixedLiteralOutOfRange => &["value"],
             DiagCode::DestructureNotStruct => &["type"],
             DiagCode::FnNotSaveable => &["type", "what"],
             DiagCode::TooDeep | DiagCode::BlockTooDeep | DiagCode::TooManyRegisters => &["limit"],
@@ -546,6 +690,10 @@ impl DiagCode {
             DiagCode::UnknownPosition => &["position"],
             DiagCode::UnknownLabelLiteral => &["label"],
             DiagCode::DeprecatedCommandName => &["name", "new"],
+            DiagCode::LegacyPathDot => &["written", "suggestion"],
+            DiagCode::LegacyMathFunction => &["name", "suggestion"],
+            DiagCode::OperatorTraitConstraint => &["trait"],
+            DiagCode::InvalidInfixFn | DiagCode::NotInfix => &["name"],
             DiagCode::UnterminatedString
             | DiagCode::FullWidthSpace
             | DiagCode::UnterminatedBlock
@@ -555,6 +703,7 @@ impl DiagCode {
             | DiagCode::NotConstant
             | DiagCode::UnexpectedEol
             | DiagCode::ImportNotFirst
+            | DiagCode::LegacyImport
             | DiagCode::CallInExpression
             | DiagCode::UnexpectedReturnValue
             | DiagCode::UnterminatedQuote
@@ -564,14 +713,29 @@ impl DiagCode {
             | DiagCode::UnreachablePattern
             | DiagCode::QuestionOutsideFn
             | DiagCode::LetElseNotDiverging
+            | DiagCode::InvalidLetCondition
             | DiagCode::RefutablePattern
             | DiagCode::IfWithoutElse
             | DiagCode::ValueBlockWithoutValue
+            | DiagCode::UnusedBlockValue
+            | DiagCode::YieldOutsideYieldsLabel
             | DiagCode::CannotInferType => &[],
-            DiagCode::NotAllowedInValueBlock => &["what"],
-            DiagCode::OrPatternBindings | DiagCode::AssignToConst | DiagCode::AssignInLambda => {
-                &["name"]
-            }
+            DiagCode::NotAllowedInValueBlock
+            | DiagCode::StopInBlockArgument
+            | DiagCode::NotAllowedInLabelBlock => &["what"],
+            DiagCode::BlockArgumentType => &["name", "type"],
+            DiagCode::BlockParamsNotAllowed
+            | DiagCode::BlockArgumentInHead
+            | DiagCode::MissingLabelBlock
+            | DiagCode::UnexpectedLabelBlock => &["name"],
+            DiagCode::OrPatternBindings
+            | DiagCode::AssignToConst
+            | DiagCode::AssignInLambda
+            | DiagCode::MutRefNotPlace
+            | DiagCode::MutRefConflict
+            | DiagCode::MutRefFnValue => &["name"],
+            DiagCode::MutRefRequired | DiagCode::UnexpectedMutRef => &["name", "arg"],
+            DiagCode::InvalidMutRef => &["what"],
             DiagCode::ConstCycle => &["names"],
             DiagCode::ConstEvalFailed => &["error"],
         }
@@ -631,9 +795,23 @@ impl DiagCode {
             DiagCode::OutsideLoop => "outside_loop",
             DiagCode::ShadowedBuiltin => "shadowed_builtin",
             DiagCode::ImportNotFirst => "import_not_first",
+            DiagCode::LegacyImport => "legacy_import",
+            DiagCode::LegacyPathDot => "legacy_path_dot",
+            DiagCode::LegacyMathFunction => "legacy_math_function",
+            DiagCode::OperatorTraitConstraint => "operator_trait_constraint",
+            DiagCode::InvalidInfixFn => "invalid_infix_fn",
+            DiagCode::NotInfix => "not_infix",
+            DiagCode::BuiltinName => "builtin_name",
+            DiagCode::InternalCommand => "internal_command",
+            DiagCode::InvalidPackageSource => "invalid_package_source",
+            DiagCode::ValueNotAllowed => "value_not_allowed",
+            DiagCode::LiteralRequired => "literal_required",
+            DiagCode::KeyNotAllowed => "key_not_allowed",
             DiagCode::UnknownModule => "unknown_module",
             DiagCode::ModuleNotImported => "module_not_imported",
             DiagCode::DuplicateModule => "duplicate_module",
+            DiagCode::UnknownDsl => "unknown_dsl",
+            DiagCode::ScriptSyntaxInCore => "script_syntax_in_core",
             DiagCode::InvalidModuleName => "invalid_module_name",
             DiagCode::PackageAlias => "package_alias",
             DiagCode::DuplicateImport => "duplicate_import",
@@ -647,12 +825,16 @@ impl DiagCode {
             DiagCode::MissingReturnValue => "missing_return_value",
             DiagCode::UnexpectedReturnValue => "unexpected_return_value",
             DiagCode::LabelFallsThrough => "label_falls_through",
+            DiagCode::StartLabelNotStartable => "start_label_not_startable",
             DiagCode::UnterminatedQuote => "unterminated_quote",
             DiagCode::UnclosedBracket => "unclosed_bracket",
             DiagCode::TextAfterQuote => "text_after_quote",
             DiagCode::OnceWithoutId => "once_without_id",
             DiagCode::SchemaNameOutsideMigrations => "schema_name_outside_migrations",
             DiagCode::InvalidSchemaFile => "invalid_schema_file",
+            DiagCode::DuplicateMigrations => "duplicate_migrations",
+            DiagCode::MisplacedMigrations => "misplaced_migrations",
+            DiagCode::LegacyMigrationFile => "legacy_migration_file",
             DiagCode::SchemaHashMismatch => "schema_hash_mismatch",
             DiagCode::DuplicateMigrate => "duplicate_migrate",
             DiagCode::InvalidMigrateVersion => "invalid_migrate_version",
@@ -682,15 +864,30 @@ impl DiagCode {
             DiagCode::RecursiveType => "recursive_type",
             DiagCode::CannotInferType => "cannot_infer_type",
             DiagCode::UnknownMethod => "unknown_method",
-            DiagCode::StatementMethodInExpression => "statement_method_in_expression",
+            DiagCode::MutRefRequired => "mut_ref_required",
+            DiagCode::UnexpectedMutRef => "unexpected_mut_ref",
+            DiagCode::MutRefNotPlace => "mut_ref_not_place",
+            DiagCode::MutRefConflict => "mut_ref_conflict",
+            DiagCode::InvalidMutRef => "invalid_mut_ref",
+            DiagCode::MutRefFnValue => "mut_ref_fn_value",
             DiagCode::AmbiguousMethod => "ambiguous_method",
             DiagCode::QuestionOutsideFn => "question_outside_fn",
             DiagCode::QuestionReturnType => "question_return_type",
             DiagCode::LetElseNotDiverging => "let_else_not_diverging",
+            DiagCode::InvalidLetCondition => "invalid_let_condition",
             DiagCode::RefutablePattern => "refutable_pattern",
             DiagCode::IfWithoutElse => "if_without_else",
             DiagCode::ValueBlockWithoutValue => "value_block_without_value",
             DiagCode::NotAllowedInValueBlock => "not_allowed_in_value_block",
+            DiagCode::BlockArgumentType => "block_argument_type",
+            DiagCode::BlockParamsNotAllowed => "block_params_not_allowed",
+            DiagCode::StopInBlockArgument => "stop_in_block_argument",
+            DiagCode::UnusedBlockValue => "unused_block_value",
+            DiagCode::BlockArgumentInHead => "block_argument_in_head",
+            DiagCode::YieldOutsideYieldsLabel => "yield_outside_yields_label",
+            DiagCode::MissingLabelBlock => "missing_label_block",
+            DiagCode::UnexpectedLabelBlock => "unexpected_label_block",
+            DiagCode::NotAllowedInLabelBlock => "not_allowed_in_label_block",
             DiagCode::OrPatternBindings => "or_pattern_bindings",
             DiagCode::ConstCycle => "const_cycle",
             DiagCode::ConstEvalFailed => "const_eval_failed",
@@ -698,7 +895,11 @@ impl DiagCode {
             DiagCode::AssignInLambda => "assign_in_lambda",
             DiagCode::UnsupportedElementType => "unsupported_element_type",
             DiagCode::InvalidMapKey => "invalid_map_key",
+            DiagCode::InvalidTuple => "invalid_tuple",
+            DiagCode::TupleIndexOutOfRange => "tuple_index_out_of_range",
+            DiagCode::RepeatedTupleIndex => "repeated_tuple_index",
             DiagCode::IntLiteralNotExact => "int_literal_not_exact",
+            DiagCode::FixedLiteralOutOfRange => "fixed_literal_out_of_range",
             DiagCode::DestructureNotStruct => "destructure_not_struct",
             DiagCode::NotAllowedInFn => "not_allowed_in_fn",
             DiagCode::AssignInFn => "assign_in_fn",

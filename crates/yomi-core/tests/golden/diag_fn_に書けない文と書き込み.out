@@ -9,6 +9,6 @@
 25:3 assign_in_fn name="best"
 26:3 assign_in_fn name="items"
 27:3 assign_in_fn name="items"
-28:3 assign_in_fn name="main.score"
+28:3 assign_in_fn name="main::score"
 31:3 not_allowed_in_fn what="plain"
 35:11 not_allowed_in_fn what="call"

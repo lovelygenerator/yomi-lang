@@ -1,0 +1,3 @@
+schema/v1:1:1 invalid_schema_file path="schema/v1.yomi"
+migrations:1:1 duplicate_migrations path="b.migrations.yomi"
+migrations:1:1 misplaced_migrations path="sub/c.migrations.yomi"

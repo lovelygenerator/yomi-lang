@@ -1,4 +1,4 @@
-//! Many approval flows (`examples/approval/approval.yomi`) kept in a directory with `yomi-runs`: each request is a run
+//! Many approval flows (`examples/approval/approval.script.yomi`) kept in a directory with `yomi-runs`: each request is a run
 //! that sleeps in the store until its approval arrives or its time limit passes.
 //!
 //! `cargo run -p yomi-runs --example approval_runs`
@@ -6,15 +6,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use yomi_core::{Registry, Sugar, Value, VmConfig, compile};
+use yomi_core::{CompileOptions, Registry, Source, Sugar, Value, VmConfig, compile};
 use yomi_runs::{DirStore, ManualClock, Reply, RunId, Runs};
 
 type Handler = fn(&RunId, &str, &[Value], Option<&str>) -> Reply;
 
-/// Answers the commands other than `event.wait` and `flow.wait`. Here it prints the lines.
+/// Answers the commands other than `event::wait` and `flow::wait`. Here it prints the lines.
 fn handler(run: &RunId, command: &str, args: &[Value], _: Option<&str>) -> Reply {
     match (command, args.first()) {
-        ("ui.say", Some(Value::Str(text))) => {
+        ("ui::say", Some(Value::Str(text))) => {
             println!("[{run}] {text}");
             Reply::Return(Value::Unit)
         }
@@ -29,10 +29,17 @@ fn open(
     clock: &ManualClock,
 ) -> Result<Runs<DirStore, Handler>, Box<dyn std::error::Error>> {
     let mut reg = Registry::new();
-    reg.stop::<(String,), ()>("ui.say")?;
+    reg.stop::<(String,), ()>("ui::say")?;
     yomi_std::register_all(&mut reg)?;
-    reg.bind(Sugar::Plain, "ui.say")?;
-    let program = Arc::new(compile(source, "approval", &reg).map_err(|d| format!("{d:?}"))?);
+    reg.bind(Sugar::Plain, "ui::say")?;
+    // `approval.script.yomi` is a script file (plain lines)
+    let (program, _warnings) = compile(
+        &[Source::script("approval", source)],
+        &reg,
+        &CompileOptions::default(),
+    )
+    .map_err(|d| format!("{d:?}"))?;
+    let program = Arc::new(program);
     let store = DirStore::open(dir)?;
     let runs = Runs::new(
         program,
@@ -72,7 +79,8 @@ pub fn run(source: &str, dir: &Path) -> Result<Vec<String>, Box<dyn std::error::
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/approval/approval.yomi");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/approval/approval.script.yomi");
     let source = std::fs::read_to_string(path)?;
     let dir = std::env::temp_dir().join(format!("yomi-runs-approval-{}", std::process::id()));
     let states = run(&source, &dir);

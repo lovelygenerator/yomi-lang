@@ -1,6 +1,6 @@
-6:5 non_exhaustive_match missing=["Tree.Node(_, Tree.Node(_, _, _), _)"]
+6:5 non_exhaustive_match missing=["Tree::Node(_, Tree::Node(_, _, _), _)"]
 14:5 non_exhaustive_match missing=["Some(None)"]
-22:5 non_exhaustive_match missing=["Ball { dir: Dir.North, o: None }"]
+22:5 non_exhaustive_match missing=["Ball { dir: Dir::North, o: None }"]
 警告 25:9 unreachable_pattern
 32:19 or_pattern_bindings name="n"
 警告 33:9 unreachable_pattern
@@ -8,7 +8,7 @@
 警告 34:9 unreachable_pattern
 40:18 duplicate_field name="hp"
 警告 41:9 unreachable_pattern
-41:11 unknown_field name="nope" type="main.Ball"
+41:11 unknown_field name="nope" type="main::Ball"
 警告 42:9 unreachable_pattern
 警告 43:9 unreachable_pattern
 48:5 non_exhaustive_match missing=["_"]

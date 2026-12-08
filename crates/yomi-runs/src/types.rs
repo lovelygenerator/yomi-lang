@@ -101,14 +101,14 @@ impl fmt::Display for RunKey {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wait {
-    /// `event.wait`: one of the named events, until the deadline if there is one.
+    /// `event::wait`: one of the named events, until the deadline if there is one.
     Event {
         /// The names of the events waited for.
         names: Vec<String>,
         /// The time limit.
         deadline: Option<Timestamp>,
     },
-    /// `flow.wait`: until the deadline.
+    /// `flow::wait`: until the deadline.
     Timer {
         /// The time limit.
         deadline: Timestamp,
@@ -165,6 +165,9 @@ pub struct RunMeta {
     pub state: RunState,
     /// When the state was last written.
     pub saved_at: Timestamp,
+    /// The context kept for observing the run (such as the trace of OpenTelemetry), returned by
+    /// [`Observer::trace`](crate::Observer::trace).
+    pub trace: Option<String>,
 }
 
 impl RunMeta {
@@ -175,7 +178,14 @@ impl RunMeta {
             key,
             state,
             saved_at,
+            trace: None,
         }
+    }
+
+    /// Sets [`RunMeta::trace`].
+    pub fn with_trace(mut self, trace: Option<String>) -> Self {
+        self.trace = trace;
+        self
     }
 }
 

@@ -1,0 +1,19 @@
+struct Shape {
+    kind: str,
+    size: int,
+}
+
+const BIG = 10
+
+fn rect(size: int) -> Shape {
+    return Shape { kind: "四角", size: size }
+}
+
+fn circle(size: int) -> Shape {
+    return Shape { kind: "丸", size: size }
+}
+
+fn group(name: str, items: list<Shape>) -> Shape {
+    let total = items.map(|s| s.size).sum()
+    return Shape { kind: "${name}(${items.map(|s| s.kind)})", size: total }
+}

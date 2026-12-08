@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn without_input_runs_to_end_and_finishes() {
-    let o = run("ja", "hello.yomi", &[], "");
+    let o = run("ja", "hello.script.yomi", &[], "");
     assert_eq!(o.code, 0);
     assert_eq!(
         o.stdout,
@@ -15,7 +15,7 @@ fn without_input_runs_to_end_and_finishes() {
 
 #[test]
 fn can_display_in_english() {
-    let o = run("en", "hello.yomi", &[], "");
+    let o = run("en", "hello.script.yomi", &[], "");
     assert_eq!(o.code, 0);
     assert!(o.stdout.ends_with("(end)\n"), "{}", o.stdout);
 }
@@ -23,30 +23,30 @@ fn can_display_in_english() {
 #[test]
 fn empty_line_advances_to_next_stop_point() {
     // `:quit` while stopped at line 1, and line 2 does not appear.
-    let o = run("ja", "hello.yomi", &[], ":quit\n");
+    let o = run("ja", "hello.script.yomi", &[], ":quit\n");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "おはよう\n");
     // One empty line advances to line 2, and `:quit` ends.
-    let o = run("ja", "hello.yomi", &[], "\n:quit\n");
+    let o = run("ja", "hello.script.yomi", &[], "\n:quit\n");
     assert_eq!(o.stdout, "おはよう\nこんにちは 1\n");
 }
 
 #[test]
 fn start_label_can_be_specified_and_jump_between_labels_works() {
-    let o = run("ja", "labels.yomi", &[], "");
+    let o = run("ja", "labels.script.yomi", &[], "");
     assert_eq!(o.stdout, "最初\n別のラベル\n（おわり）\n");
-    let o = run("ja", "labels.yomi", &["--start", "other"], "");
+    let o = run("ja", "labels.script.yomi", &["--start", "other"], "");
     assert_eq!(o.stdout, "別のラベル\n（おわり）\n");
 }
 
 #[test]
 fn missing_start_label_ends_with_runtime_error() {
-    let o = run("ja", "labels.yomi", &["--start", "nowhere"], "");
+    let o = run("ja", "labels.script.yomi", &["--start", "nowhere"], "");
     assert_eq!(o.code, 1);
     assert_eq!(o.stdout, "");
     assert!(
         o.stderr
-            .contains("エラー: 開始のラベル 'labels.nowhere' がありません"),
+            .contains("エラー: 開始のラベル 'labels::nowhere' がありません"),
         "{}",
         o.stderr
     );
@@ -54,25 +54,30 @@ fn missing_start_label_ends_with_runtime_error() {
 
 #[test]
 fn vars_prints_variables_with_names_and_values() {
-    let o = run("ja", "hello.yomi", &[], "\n:vars\n:quit\n");
+    let o = run("ja", "hello.script.yomi", &[], "\n:vars\n:quit\n");
     assert_eq!(o.stdout, "おはよう\nこんにちは 1\nn = 1\n");
 }
 
 #[test]
 fn vars_prints_compound_variables_in_fixed_notation() {
-    let o = run("ja", "composite.yomi", &[], ":vars\n\n:vars\n:quit\n");
+    let o = run(
+        "ja",
+        "composite.script.yomi",
+        &[],
+        ":vars\n\n:vars\n:quit\n",
+    );
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(
         o.stdout,
         concat!(
             "はじまり 7\n",
             "c = Chara { name: \"案内人\", hp: 7, items: [\"薬\"] }\n",
-            "mode = Mode.Idle\n",
+            "mode = Mode::Idle\n",
             "best = None\n",
             "n = 0\n",
             "2歩\n",
             "c = Chara { name: \"案内人\", hp: 7, items: [\"薬\"] }\n",
-            "mode = Mode.Run(2)\n",
+            "mode = Mode::Run(2)\n",
             "best = Some(7)\n",
             "n = 2\n",
         )
@@ -87,14 +92,14 @@ fn compound_variables_restore_with_save_and_load() {
     // Save at the second stop point (after `mode` and `best` changed)
     let o = run(
         "ja",
-        "composite.yomi",
+        "composite.script.yomi",
         &[],
         &format!("\n:save {save}\n:quit\n"),
     );
     assert_eq!(o.code, 0, "{}", o.stderr);
     let o = run(
         "ja",
-        "composite.yomi",
+        "composite.script.yomi",
         &[],
         &format!(":load {save}\n:vars\n:quit\n"),
     );
@@ -102,7 +107,7 @@ fn compound_variables_restore_with_save_and_load() {
     assert!(
         o.stdout.contains(concat!(
             "c = Chara { name: \"案内人\", hp: 7, items: [\"薬\"] }\n",
-            "mode = Mode.Run(2)\n",
+            "mode = Mode::Run(2)\n",
             "best = Some(7)\n",
         )),
         "{}",
@@ -117,7 +122,12 @@ fn save_writes_and_load_continues_from_stop_point() {
     let save = save.to_str().unwrap();
 
     // Save at the second stop point (n = 1) and end.
-    let o = run("ja", "hello.yomi", &[], &format!("\n:save {save}\n:quit\n"));
+    let o = run(
+        "ja",
+        "hello.script.yomi",
+        &[],
+        &format!("\n:save {save}\n:quit\n"),
+    );
     assert_eq!(o.code, 0);
     assert_eq!(
         o.stdout,
@@ -126,7 +136,12 @@ fn save_writes_and_load_continues_from_stop_point() {
     assert!(std::fs::metadata(save).unwrap().len() > 0);
 
     // Loading at the first stop point of a new run continues from the saved stop point.
-    let o = run("ja", "hello.yomi", &[], &format!(":load {save}\n:vars\n\n"));
+    let o = run(
+        "ja",
+        "hello.script.yomi",
+        &[],
+        &format!(":load {save}\n:vars\n\n"),
+    );
     assert_eq!(o.code, 0);
     assert_eq!(
         o.stdout,
@@ -143,7 +158,7 @@ fn loading_broken_save_ends_with_error() {
     std::fs::write(&bad, b"not a save file at all").unwrap();
     let o = run(
         "en",
-        "hello.yomi",
+        "hello.script.yomi",
         &[],
         &format!(":load {}\n", bad.display()),
     );
@@ -158,7 +173,12 @@ fn loading_broken_save_ends_with_error() {
 
 #[test]
 fn loading_unreadable_file_can_continue() {
-    let o = run("en", "hello.yomi", &[], ":load /nonexistent/x.sav\n:quit\n");
+    let o = run(
+        "en",
+        "hello.script.yomi",
+        &[],
+        ":load /nonexistent/x.sav\n:quit\n",
+    );
     assert_eq!(o.code, 0);
     assert!(o.stderr.contains("/nonexistent/x.sav"), "{}", o.stderr);
 }
@@ -167,7 +187,7 @@ fn loading_unreadable_file_can_continue() {
 fn back_returns_to_previous_stop_point_with_variables() {
     let o = run(
         "ja",
-        "hello.yomi",
+        "hello.script.yomi",
         &[],
         "\n\n:vars\n:back\n:vars\n:back\n:vars\n:quit\n",
     );
@@ -186,7 +206,7 @@ fn back_returns_to_previous_stop_point_with_variables() {
 
 #[test]
 fn advancing_after_back_passes_same_stop_point_again() {
-    let o = run("ja", "hello.yomi", &[], "\n\n:back\n\n");
+    let o = run("ja", "hello.script.yomi", &[], "\n\n:back\n\n");
     assert_eq!(
         o.stdout,
         "おはよう\nこんにちは 1\nさようなら 2\nこんにちは 1\nさようなら 2\n（おわり）\n"
@@ -195,14 +215,14 @@ fn advancing_after_back_passes_same_stop_point_again() {
 
 #[test]
 fn reports_and_stays_when_there_is_no_stop_point_to_go_back_to() {
-    let o = run("ja", "hello.yomi", &[], ":back\n:quit\n");
+    let o = run("ja", "hello.script.yomi", &[], ":back\n:quit\n");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "おはよう\n戻れる停止点がありません\n");
 }
 
 #[test]
 fn unknown_interactive_commands_print_to_stderr_and_continue() {
-    let o = run("en", "hello.yomi", &[], ":nope\n:quit\n");
+    let o = run("en", "hello.script.yomi", &[], ":nope\n:quit\n");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "おはよう\n");
     assert!(o.stderr.contains("unknown command: :nope"), "{}", o.stderr);
@@ -210,42 +230,42 @@ fn unknown_interactive_commands_print_to_stderr_and_continue() {
 
 #[test]
 fn diagnostics_print_file_line_column_severity_message_and_exit_1_japanese() {
-    let o = run("ja", "broken.yomi", &[], "");
-    let path = fixture("broken.yomi");
+    let o = run("ja", "broken.script.yomi", &[], "");
+    let path = fixture("broken.script.yomi");
     assert_eq!(o.code, 1);
     assert_eq!(o.stdout, "");
     assert_eq!(
         o.stderr,
         format!(
             "{}:3:3: エラー: 存在しないラベルです: 'nowhere'\n",
-            path.display()
+            shown(&path)
         )
     );
 }
 
 #[test]
 fn diagnostics_print_file_line_column_severity_message_and_exit_1_english() {
-    let o = run("en", "broken.yomi", &[], "");
-    let path = fixture("broken.yomi");
+    let o = run("en", "broken.script.yomi", &[], "");
+    let path = fixture("broken.script.yomi");
     assert_eq!(o.code, 1);
     assert_eq!(o.stdout, "");
     assert_eq!(
         o.stderr,
-        format!("{}:3:3: error: unknown label 'nowhere'\n", path.display())
+        format!("{}:3:3: error: unknown label 'nowhere'\n", shown(&path))
     );
 }
 
 #[test]
 fn runtime_errors_print_to_stderr_with_location_and_exit_1() {
-    let o = run("ja", "divzero.yomi", &[], "");
-    let path = fixture("divzero.yomi");
+    let o = run("ja", "divzero.script.yomi", &[], "");
+    let path = fixture("divzero.script.yomi");
     assert_eq!(o.code, 1);
     assert_eq!(o.stdout, "あ\n");
     assert_eq!(
         o.stderr,
         format!(
-            "{}: エラー: 0 で割りました（ラベル divzero.start、4 行目）\n",
-            path.display()
+            "{}: エラー: 0 で割りました（ラベル divzero::start、4 行目）\n",
+            shown(&path)
         )
     );
 }
@@ -263,18 +283,18 @@ fn missing_script_file_ends_with_error() {
 
 #[test]
 fn warnings_print_to_stderr_and_script_runs() {
-    let o = run("en", "warn.yomi", &[], "");
-    let path = fixture("warn.yomi");
+    let o = run("en", "warn.script.yomi", &[], "");
+    let path = fixture("warn.script.yomi");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "9\n(end)\n");
     assert_eq!(
         o.stderr,
         format!(
             "{}:1:10: warning: the variable 'to_int' has the same name as a built-in function (the built-in function can no longer be used)\n",
-            path.display()
+            shown(&path)
         )
     );
-    let ja = run("ja", "warn.yomi", &[], "");
+    let ja = run("ja", "warn.script.yomi", &[], "");
     assert!(
         ja.stderr
             .contains(":1:10: 警告: 組み込み関数と同じ名前 'to_int'"),
@@ -292,14 +312,14 @@ fn diagnostics_get_did_you_mean_for_close_names() {
         o.stderr,
         format!(
             "{}:4:3: エラー: 宣言されていない名前です: 'gld'（もしかして: gold）\n",
-            path.display()
+            shown(&path)
         )
     );
 }
 
 #[test]
 fn scripts_using_floats_and_while_run() {
-    let o = run("en", "whilefloat.yomi", &[], "");
+    let o = run("en", "whilefloat.script.yomi", &[], "");
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(o.stdout, "1.0 after 4 steps\n3\n(end)\n");
 }
@@ -312,8 +332,8 @@ fn float_runtime_errors_show_module_label_and_line() {
     assert_eq!(
         o.stderr,
         format!(
-            "{}: error: division by zero (label floatdiv.start, line 3)\n",
-            path.display()
+            "{}: error: division by zero (label floatdiv::start, line 3)\n",
+            shown(&path)
         )
     );
 }

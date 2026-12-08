@@ -9,7 +9,7 @@ label start {
   let a = P { hp: 1 }
   let b = P { hp: 1, name: "a", hp: 2 }
   let c = P { hp: 1, name: "a", mp: 3 }
-  let d = Dir.East
+  let d = Dir::East
   let p = P { hp: 1, name: "a" }
   let e = p.mp
   let f = p.hp.len()

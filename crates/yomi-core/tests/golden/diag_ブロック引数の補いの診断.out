@@ -1,0 +1,9 @@
+12:23 cannot_infer_type
+13:21 type_mismatch expected="list<_>" found="int"
+15:11 unused_block_value
+17:21 value_block_without_value
+23:9 stop_in_block_argument what="quote"
+26:25 block_argument_in_head name="one"
+31:23 cannot_infer_type
+32:11 type_mismatch expected="list<_>" found="int"
+35:9 not_allowed_in_fn what="quote"

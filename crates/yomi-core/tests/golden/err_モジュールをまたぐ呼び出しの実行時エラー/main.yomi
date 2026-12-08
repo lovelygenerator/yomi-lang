@@ -1,5 +1,5 @@
-import lib
+use lib
 
 label start {
-  call lib.work(0)
+  call lib::work(0)
 }

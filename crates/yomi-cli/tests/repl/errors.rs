@@ -1,4 +1,4 @@
-//! Showing errors and aborting (section 7.7 of `spec/host/07-repl.md`)
+//! Showing errors and aborting (section 7.7 of `spec/host/07-repl/`)
 
 use super::*;
 
@@ -36,7 +36,7 @@ fn runtime_error_inside_called_label_has_label_and_line() {
     assert_eq!(o.stdout, "3\n");
     assert_eq!(
         o.stderr,
-        "<repl>: error: the list index 3 is out of range (the list has 1 items) (label repl_game.boom, line 63)\n"
+        "<repl>: error: the list index 3 is out of range (the list has 1 items) (label repl_game::boom, line 63)\n"
     );
 }
 

@@ -16,15 +16,15 @@ pub(super) fn project(test: &str, files: &[(&str, &str)]) -> PathBuf {
 
 pub(super) const GAME: &[(&str, &str)] = &[
     (
-        "main.yomi",
-        "import story::chapter2\nimport lib::util\n\nsave var score: int = 1\n\nlabel start {\n  開始\n  call chapter2.intro(3)\n  let d = call util.double(score)\n  倍は ${d}\n  chapter2.favor += 10\n  jump chapter2.scene\n}\n\nlabel back {\n  戻った ${chapter2.favor}\n}\n",
+        "main.script.yomi",
+        "use story::chapter2\nuse lib::util\n\nsave var score: int = 1\n\nlabel start {\n  開始\n  call chapter2::intro(3)\n  let d = call util::double(score)\n  倍は ${d}\n  chapter2::favor += 10\n  jump chapter2::scene\n}\n\nlabel back {\n  戻った ${chapter2::favor}\n}\n",
     ),
     (
-        "story/chapter2.yomi",
-        "import main\n\nsave var favor: int = 5\n\nlabel intro(n: int) {\n  導入 ${n} #i1\n  main.score += n\n}\n\nlabel scene {\n  場面\n  jump main.back\n}\n",
+        "story/chapter2.script.yomi",
+        "use main\n\nsave var favor: int = 5\n\nlabel intro(n: int) {\n  導入 ${n} #i1\n  main::score += n\n}\n\nlabel scene {\n  場面\n  jump main::back\n}\n",
     ),
     (
-        "lib/util.yomi",
+        "lib/util.script.yomi",
         "label double(x: int) -> int {\n  return x * 2\n}\n",
     ),
 ];
@@ -32,7 +32,7 @@ pub(super) const GAME: &[(&str, &str)] = &[
 #[test]
 fn collects_modules_under_entry_dir_and_call_jump_move_between_files() {
     let dir = project("basic", GAME);
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let o = yomi(&["--lang", "ja", "run", main.to_str().unwrap()], "");
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(
@@ -45,7 +45,7 @@ fn collects_modules_under_entry_dir_and_call_jump_move_between_files() {
 #[test]
 fn start_can_include_module() {
     let dir = project("start", GAME);
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let o = yomi(
         &[
             "--lang",
@@ -53,7 +53,7 @@ fn start_can_include_module() {
             "run",
             main.to_str().unwrap(),
             "--start",
-            "story::chapter2.scene",
+            "story::chapter2::scene",
         ],
         "",
     );
@@ -78,7 +78,7 @@ fn start_can_include_module() {
 fn root_changes_search_directory() {
     let dir = project("root", GAME);
     // Even if the entry file is in a subdirectory, `--root` reads the whole
-    let chapter = dir.join("story/chapter2.yomi");
+    let chapter = dir.join("story/chapter2.script.yomi");
     let o = yomi(
         &[
             "--lang",
@@ -109,8 +109,8 @@ fn root_changes_search_directory() {
     assert_eq!(o.code, 1);
     assert!(
         o.stderr.contains(&format!(
-            "{}:1:8: エラー: 存在しないモジュールです: 'main'",
-            chapter.display()
+            "{}:1:5: エラー: 存在しないモジュールです: 'main'",
+            shown(&chapter)
         )),
         "{}",
         o.stderr
@@ -120,7 +120,7 @@ fn root_changes_search_directory() {
 #[test]
 fn entry_file_outside_search_dir_is_error() {
     let dir = project("outside", GAME);
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let lib = dir.join("lib");
     let o = yomi(
         &[
@@ -147,14 +147,14 @@ fn same_file_name_in_different_directories_are_different_modules_importable_with
         "dup",
         &[
             (
-                "main.yomi",
-                "import {a::util as autil, b::util as butil}\nlabel start {\n  call autil.x()\n  call butil.x()\n}\n",
+                "main.script.yomi",
+                "use {a::util as autil, b::util as butil}\nlabel start {\n  call autil::x()\n  call butil::x()\n}\n",
             ),
-            ("a/util.yomi", "label x {\n  あ\n}\n"),
-            ("b/util.yomi", "label x {\n  い\n}\n"),
+            ("a/util.script.yomi", "label x {\n  あ\n}\n"),
+            ("b/util.script.yomi", "label x {\n  い\n}\n"),
         ],
     );
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let o = yomi(&["--lang", "en", "run", main.to_str().unwrap()], "");
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(o.stdout, "あ\nい\n(end)\n");
@@ -166,19 +166,19 @@ fn imports_with_same_last_word_are_errors_without_alias() {
         "dup-local",
         &[
             (
-                "main.yomi",
-                "import {a::util, b::util}\nlabel start {\n  あ\n}\n",
+                "main.script.yomi",
+                "use {a::util, b::util}\nlabel start {\n  あ\n}\n",
             ),
-            ("a/util.yomi", "label x {\n}\n"),
-            ("b/util.yomi", "label x {\n}\n"),
+            ("a/util.script.yomi", "label x {\n}\n"),
+            ("b/util.script.yomi", "label x {\n}\n"),
         ],
     );
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let o = yomi(&["--lang", "en", "run", main.to_str().unwrap()], "");
     assert_eq!(o.code, 1);
     assert!(
         o.stderr.contains(
-            "main.yomi:1:18: error: 'util' is already imported (use 'as' to give it another name)"
+            "main.script.yomi:1:15: error: 'util' is already used by a 'use' (add 'as' to give it another name)"
         ),
         "{}",
         o.stderr
@@ -191,23 +191,23 @@ fn diagnostics_use_module_file_path() {
         "diag",
         &[
             (
-                "main.yomi",
-                "import sub::lib\nlabel start {\n  call lib.work(1)\n}\n",
+                "main.script.yomi",
+                "use sub::lib\nlabel start {\n  call lib::work(1)\n}\n",
             ),
             (
-                "sub/lib.yomi",
+                "sub/lib.script.yomi",
                 "label work(n: int) {\n  jump nowhere\n  call work()\n}\n",
             ),
         ],
     );
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let o = yomi(&["--lang", "en", "run", main.to_str().unwrap()], "");
     assert_eq!(o.code, 1);
     assert_eq!(
         o.stderr,
         format!(
             "{0}:2:3: error: unknown label 'nowhere'\n{0}:3:3: error: 'work' takes 1 argument(s), but 0 given\n",
-            dir.join("sub").join("lib.yomi").display()
+            shown(&dir.join("sub").join("lib.script.yomi"))
         )
     );
 }
@@ -217,11 +217,11 @@ fn warnings_also_use_module_file_path() {
     let dir = project(
         "warn",
         &[
-            ("main.yomi", "label start {\n  あ\n}\n"),
-            ("lib.yomi", "label orphan(n: int) {\n  い\n}\n"),
+            ("main.script.yomi", "label start {\n  あ\n}\n"),
+            ("lib.script.yomi", "label orphan(n: int) {\n  い\n}\n"),
         ],
     );
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let o = yomi(&["--lang", "en", "run", main.to_str().unwrap()], "");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "あ\n(end)\n");
@@ -229,7 +229,7 @@ fn warnings_also_use_module_file_path() {
         o.stderr,
         format!(
             "{}:1:7: warning: the label 'orphan' is never called or jumped to, is not the start label, and does not end with jump, return or end\n",
-            dir.join("lib.yomi").display()
+            shown(&dir.join("lib.script.yomi"))
         )
     );
 }
@@ -239,11 +239,11 @@ fn start_label_given_with_start_is_not_warned() {
     let dir = project(
         "warn_start",
         &[(
-            "main.yomi",
+            "main.script.yomi",
             "label start {\n  あ\n}\nlabel intro {\n  い\n}\n",
         )],
     );
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let o = yomi(&["--lang", "en", "run", main.to_str().unwrap()], "");
     assert_eq!(o.code, 0);
     assert!(o.stderr.contains("the label 'intro'"), "{}", o.stderr);
@@ -255,7 +255,7 @@ fn start_label_given_with_start_is_not_warned() {
             "run",
             main.to_str().unwrap(),
             "--start",
-            "main.intro",
+            "main::intro",
         ],
         "",
     );
@@ -271,24 +271,24 @@ fn runtime_errors_show_file_and_label_of_module_where_they_happened() {
         "runtime",
         &[
             (
-                "main.yomi",
-                "import lib\nlabel start {\n  call lib.work(0)\n}\n",
+                "main.script.yomi",
+                "use lib\nlabel start {\n  call lib::work(0)\n}\n",
             ),
             (
-                "lib.yomi",
+                "lib.script.yomi",
                 "label work(d: int) {\n  あ\n  let _x = 1 / d\n}\n",
             ),
         ],
     );
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let o = yomi(&["--lang", "ja", "run", main.to_str().unwrap()], "");
     assert_eq!(o.code, 1);
     assert_eq!(o.stdout, "あ\n");
     assert_eq!(
         o.stderr,
         format!(
-            "{}: エラー: 0 で割りました（ラベル lib.work、3 行目）\n",
-            dir.join("lib.yomi").display()
+            "{}: エラー: 0 で割りました（ラベル lib::work、3 行目）\n",
+            shown(&dir.join("lib.script.yomi"))
         )
     );
 }
@@ -298,18 +298,18 @@ fn exceeding_call_depth_limit_stops_with_runtime_error() {
     let dir = project(
         "depth",
         &[(
-            "main.yomi",
+            "main.script.yomi",
             "label start {\n  call loop(0)\n}\n\nlabel loop(n: int) {\n  call loop(n + 1)\n}\n",
         )],
     );
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let o = yomi(&["--lang", "en", "run", main.to_str().unwrap()], "");
     assert_eq!(o.code, 1);
     assert_eq!(
         o.stderr,
         format!(
-            "{}: error: calls (call or fn) are nested deeper than the call depth limit (label main.loop, line 6)\n",
-            main.display()
+            "{}: error: calls (call or fn) are nested deeper than the call depth limit (label main::loop, line 6)\n",
+            shown(&main)
         )
     );
 }
@@ -317,7 +317,7 @@ fn exceeding_call_depth_limit_stops_with_runtime_error() {
 #[test]
 fn saving_in_call_and_loading_in_another_run_continues_to_return_point() {
     let dir = project("saveload", GAME);
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let main = main.to_str().unwrap();
     let save = dir.join("a.sav");
     let save = save.to_str().unwrap();
@@ -339,10 +339,10 @@ fn saving_in_call_and_loading_in_another_run_continues_to_return_point() {
     assert_eq!(
         o.stdout,
         format!(
-            "開始\n{save} から読み込みました\n導入 3\nmain.score = 1\nstory::chapter2.favor = 5\nn = 3\n倍は 8\n場面\n戻った 15\n（おわり）\n"
+            "開始\n{save} から読み込みました\n導入 3\nmain::score = 1\nstory::chapter2::favor = 5\nn = 3\n倍は 8\n場面\n戻った 15\n（おわり）\n"
         )
     );
-    // After loading, `main.score += n` in `intro` runs, and `倍は` becomes 8
+    // After loading, `main::score += n` in `intro` runs, and `倍は` becomes 8
     assert!(o.stdout.contains("戻った 15"));
 }
 
@@ -351,11 +351,11 @@ fn back_returns_to_stop_points_inside_and_outside_call() {
     let dir = project(
         "back",
         &[(
-            "main.yomi",
+            "main.script.yomi",
             "label start {\n  外1\n  call inner(1)\n  外2\n}\n\nlabel inner(n: int) {\n  内 ${n}\n}\n",
         )],
     );
-    let main = dir.join("main.yomi");
+    let main = dir.join("main.script.yomi");
     let o = yomi(
         &["--lang", "ja", "run", main.to_str().unwrap()],
         "\n\n:back\n:back\n\n\n",
@@ -370,7 +370,7 @@ fn back_returns_to_stop_points_inside_and_outside_call() {
 #[test]
 fn quote_lines_print_with_names_and_choices_list_numbers_selectable_by_number() {
     // The first time, "話す". The second time the count has grown and "帰る" appears in the list, so choose 3.
-    let o = run("ja", "choices.yomi", &[], "\n\n1\n\n\n\n\n3\n");
+    let o = run("ja", "choices.script.yomi", &[], "\n\n1\n\n\n\n\n3\n");
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(
         o.stdout,
@@ -384,7 +384,7 @@ fn quote_lines_print_with_names_and_choices_list_numbers_selectable_by_number() 
 fn choice_reprompts_on_out_of_range_or_non_number() {
     let o = run(
         "en",
-        "choices.yomi",
+        "choices.script.yomi",
         &[],
         "\n\n0\n9\nabc\n\n2\n\n\n\n\n1\n\n\n\n\n2\n",
     );
@@ -395,7 +395,12 @@ fn choice_reprompts_on_out_of_range_or_non_number() {
 
 #[test]
 fn chosen_once_option_disappears_from_later_lists() {
-    let o = run("ja", "choices.yomi", &[], "\n\n2\n\n\n\n\n1\n\n\n\n\n2\n");
+    let o = run(
+        "ja",
+        "choices.script.yomi",
+        &[],
+        "\n\n2\n\n\n\n\n1\n\n\n\n\n2\n",
+    );
     assert_eq!(o.code, 0, "{}", o.stderr);
     let rounds: Vec<&str> = o.stdout.split("案内人「どうする？」\n").collect();
     assert_eq!(rounds.len(), 4, "{}", o.stdout);
@@ -409,7 +414,7 @@ fn back_before_choice_restores_once_state() {
     // Doing :back right after choosing "調べる" goes back to the choice stop point, and "調べる" appears in the list again.
     let o = run(
         "ja",
-        "choices.yomi",
+        "choices.script.yomi",
         &[],
         "\n\n2\n:back\n2\n\n\n\n\n1\n\n\n\n\n2\n",
     );
@@ -424,7 +429,7 @@ fn back_before_choice_restores_once_state() {
 
 #[test]
 fn choice_picks_1_when_input_runs_out() {
-    let o = run("ja", "eof_choice.yomi", &[], "");
+    let o = run("ja", "eof_choice.script.yomi", &[], "");
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(
         o.stdout,
@@ -440,12 +445,17 @@ fn save_and_load_return_to_choice_stop_point() {
     // Save at the choice stop point, load in another run, and choose number 2
     let o = run(
         "ja",
-        "eof_choice.yomi",
+        "eof_choice.script.yomi",
         &[],
         &format!(":save {save}\n:quit\n"),
     );
     assert_eq!(o.code, 0, "{}", o.stderr);
-    let o = run("ja", "eof_choice.yomi", &[], &format!(":load {save}\n2\n"));
+    let o = run(
+        "ja",
+        "eof_choice.script.yomi",
+        &[],
+        &format!(":load {save}\n2\n"),
+    );
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert!(o.stdout.ends_with("（おわり）\n"), "{}", o.stdout);
     assert!(!o.stdout.contains("最後"), "{}", o.stdout);

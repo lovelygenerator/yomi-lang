@@ -1,0 +1,44 @@
+identity 案内人 = "あんないにん"
+
+struct Chara {
+    name: str,
+    hp: int,
+}
+
+label with_frame(title: str) yields {
+    「── ${title} ──」
+    yield
+    「── おわり ──」
+}
+
+label each_member(xs: list<Chara>) yields(Chara, int) {
+    let i = 0
+    for m in xs {
+        yield(m, i)
+        i += 1
+    }
+}
+
+label twice() -> int yields(int) {
+    yield(1)
+    yield(2)
+    return 3
+}
+
+label start {
+    let party = [Chara { name: "ミナ", hp: 3 }, Chara { name: "ソラ", hp: 5 }]
+    let total = 0
+    call with_frame("出発") {
+        案内人「準備はいい？」
+        call each_member(party) { m, i =>
+            「${i}: ${m.name}」
+            total += m.hp
+        }
+    }
+    合計 ${total}
+    let sum = 0
+    let r = call twice() { n =>
+        sum += n * 10
+    }
+    戻り ${r} ${sum}
+}

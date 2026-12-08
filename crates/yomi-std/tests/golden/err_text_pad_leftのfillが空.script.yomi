@@ -1,0 +1,7 @@
+use std::text
+
+label start {
+  前
+  ${text::pad_left("a", 3, "")}
+  後
+}

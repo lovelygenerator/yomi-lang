@@ -24,7 +24,7 @@ vm = loaded;
 承認フローを、承認待ちまで進めて保存し、別のプロセスで読み込んで再開します（`:save`・`:load` は、`yomi run` の対話コマンドです）。
 
 ```sh
-printf '\nsubmitted {"amount":120000}\n\n:save wait.save\n:quit\n' | yomi run approval.yomi
+printf '\nsubmitted {"amount":120000}\n\n:save wait.save\n:quit\n' | yomi run approval.script.yomi
 ```
 
 ```text
@@ -36,7 +36,7 @@ saved to wait.save
 ```
 
 ```sh
-printf ':load wait.save\napproved\n\n' | yomi run approval.yomi
+printf ':load wait.save\napproved\n\n' | yomi run approval.script.yomi
 ```
 
 ```text
@@ -53,9 +53,9 @@ loaded from wait.save
 
 休眠しているセーブがあるあいだに、台本を直したくなります。セーブは、止まったラベルの停止点の**指紋**（各行の内容のハッシュの並び）を持っていて、ロードのとき、直した台本と突き合わせて、止まった位置を探し当てます。行末の**安定 ID**（`#id`）がある行は、ID で決まります。見つからなければ、ラベルの先頭から再開します。ラベルが台本から消えていれば、セーブは無効になり、ロードは失敗します。
 
-- ID のない停止点には、`yomi assign-ids 台本.yomi` が、自動の ID を書き足します。`--check` なら、書かずに、足りない行を報告します。
-- 本文の差し替え表（翻訳）は、`yomi texts update 台本.yomi 表.texts` で、直した台本に合わせて書き直せます。直した行の訳はキーを付け替えて残し、原文が変わった訳は `yomi texts check` が `stale`（古い訳）として知らせます。AI エージェントに訳を頼むときは、MCP の `texts_entries`（本文ごとのキー・原文・訳・状態）と `texts_update`（書き直した表を返す。ファイルは書かない）が使えます。
-- 変数を足したときは、既定値で補います。型を変えたときは、移行（`migrations` ファイル）を書きます。決まりは、[host/04-save.md](../spec/host/04-save.md) と [language/07-migrate.md](../spec/language/07-migrate.md) にあります。
+- ID のない停止点には、`yomi assign-ids 台本.script.yomi` が、自動の ID を書き足します。`--check` なら、書かずに、足りない行を報告します。
+- 本文の差し替え表（翻訳）は、`yomi texts update 台本.script.yomi 表.texts` で、直した台本に合わせて書き直せます。直した行の訳はキーを付け替えて残し、原文が変わった訳は `yomi texts check` が `stale`（古い訳）として知らせます。AI エージェントに訳を頼むときは、MCP の `texts_entries`（本文ごとのキー・原文・訳・状態）と `texts_update`（書き直した表を返す。ファイルは書かない）が使えます。
+- 変数を足したときは、既定値で補います。型を変えたときは、移行のファイル（`名前.migrations.yomi`）を書きます。決まりは、[host/04-save/](../spec/host/04-save/README.md) と [language/07-migrate.md](../spec/language/07-migrate.md) にあります。
 - 型の変わった変数があるとき、`LoadPolicy::Strict`（既定）はロードを失敗させ、`Lenient` は初期値に戻して続けます（`yomi run --lenient`）。
 
 ## 動いている VM の台本を差し替える

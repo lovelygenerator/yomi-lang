@@ -40,6 +40,7 @@ fn sample_args(code: DiagCode) -> Vec<(&'static str, DiagArg)> {
         | DiagCode::UnknownModule
         | DiagCode::ModuleNotImported
         | DiagCode::DuplicateModule
+        | DiagCode::UnknownDsl
         | DiagCode::InvalidModuleName
         | DiagCode::PackageAlias
         | DiagCode::DuplicateImport
@@ -51,7 +52,21 @@ fn sample_args(code: DiagCode) -> Vec<(&'static str, DiagArg)> {
         | DiagCode::MissingReturn
         | DiagCode::AssignInFn
         | DiagCode::UnknownFunction
+        | DiagCode::BuiltinName
+        | DiagCode::InternalCommand
         | DiagCode::LabelFallsThrough => vec![("name", s("@@"))],
+        DiagCode::InvalidPackageSource => vec![("package", s("@p")), ("what", s("@w"))],
+        DiagCode::ValueNotAllowed => {
+            vec![("value", s("@v")), ("command", s("@c")), ("param", s("@p"))]
+        }
+        DiagCode::LiteralRequired => vec![("command", s("@c")), ("param", s("@p"))],
+        DiagCode::KeyNotAllowed => vec![
+            ("key", s("@k")),
+            ("value", s("@v")),
+            ("command", s("@c")),
+            ("param", s("@p")),
+        ],
+        DiagCode::LegacyPathDot => vec![("written", s("@w")), ("suggestion", s("@s"))],
         DiagCode::MissingReturnValue => vec![("expected", s("@exp"))],
         DiagCode::InvalidOperation => vec![("op", s("@@")), ("type", s("@ty"))],
         DiagCode::DeclarationNotAllowed
@@ -72,7 +87,9 @@ fn sample_args(code: DiagCode) -> Vec<(&'static str, DiagArg)> {
         DiagCode::InvalidCommandUse => vec![("name", s("@@")), ("kind", s("@k"))],
         DiagCode::AssignToReadOnly | DiagCode::QuestionReturnType => vec![("name", s("@@"))],
         DiagCode::DeprecatedCommandName => vec![("name", s("@@")), ("new", s("@new"))],
-        DiagCode::NotYetSupported | DiagCode::PrivateNotAllowed => vec![("what", s("@@"))],
+        DiagCode::NotYetSupported | DiagCode::PrivateNotAllowed | DiagCode::ScriptSyntaxInCore => {
+            vec![("what", s("@@"))]
+        }
         DiagCode::NotCallable => vec![("type", s("@@"))],
         DiagCode::MissingImplMethod => {
             vec![("trait", s("@t")), ("name", s("@@")), ("type", s("@y"))]
@@ -106,7 +123,16 @@ fn sample_args(code: DiagCode) -> Vec<(&'static str, DiagArg)> {
                 DiagArg::List(vec!["@s1".into(), "@s2".into()]),
             ),
         ],
-        DiagCode::NotAllowedInValueBlock => vec![("what", s("@@"))],
+        DiagCode::NotAllowedInValueBlock | DiagCode::StopInBlockArgument => {
+            vec![("what", s("@@"))]
+        }
+        DiagCode::BlockArgumentType => vec![("name", s("@@")), ("type", s("@ty"))],
+        DiagCode::BlockParamsNotAllowed => vec![("name", s("@@"))],
+        DiagCode::BlockArgumentInHead
+        | DiagCode::MissingLabelBlock
+        | DiagCode::UnexpectedLabelBlock => vec![("name", s("@@"))],
+        DiagCode::NotAllowedInLabelBlock => vec![("what", s("@@"))],
+        DiagCode::YieldOutsideYieldsLabel => vec![],
         DiagCode::OrPatternBindings | DiagCode::AssignToConst | DiagCode::AssignInLambda => {
             vec![("name", s("@@"))]
         }
@@ -122,13 +148,25 @@ fn sample_args(code: DiagCode) -> Vec<(&'static str, DiagArg)> {
         DiagCode::UnsupportedElementType => vec![("method", s("@m")), ("type", s("@ty"))],
         DiagCode::InvalidMapKey => vec![("type", s("@ty"))],
         DiagCode::IntLiteralNotExact => vec![("value", s("@v"))],
+        DiagCode::InvalidTuple => vec![("len", DiagArg::Int(13))],
+        DiagCode::TupleIndexOutOfRange => {
+            vec![("index", DiagArg::Int(7)), ("len", DiagArg::Int(2))]
+        }
+        DiagCode::RepeatedTupleIndex => vec![("name", s("@@"))],
+        DiagCode::FixedLiteralOutOfRange => vec![("value", s("@v"))],
         DiagCode::DestructureNotStruct => vec![("type", s("@ty"))],
         DiagCode::FnNotSaveable => vec![("type", s("@ty")), ("what", s("@w"))],
         DiagCode::DuplicateField
         | DiagCode::RecursiveType
-        | DiagCode::StatementMethodInExpression => {
+        | DiagCode::MutRefNotPlace
+        | DiagCode::MutRefConflict
+        | DiagCode::MutRefFnValue => {
             vec![("name", s("@@"))]
         }
+        DiagCode::MutRefRequired | DiagCode::UnexpectedMutRef => {
+            vec![("name", s("@@")), ("arg", s("@a"))]
+        }
+        DiagCode::InvalidMutRef => vec![("what", s("label"))],
         DiagCode::UnknownArgument
         | DiagCode::DuplicateArgument
         | DiagCode::MissingArgument
@@ -144,7 +182,10 @@ fn sample_args(code: DiagCode) -> Vec<(&'static str, DiagArg)> {
         DiagCode::SchemaNameOutsideMigrations
         | DiagCode::MigrateKindMismatch
         | DiagCode::DuplicateMigrateTarget => vec![("name", s("@@"))],
-        DiagCode::InvalidSchemaFile => vec![("path", s("@@"))],
+        DiagCode::InvalidSchemaFile
+        | DiagCode::DuplicateMigrations
+        | DiagCode::MisplacedMigrations
+        | DiagCode::LegacyMigrationFile => vec![("path", s("@@"))],
         DiagCode::SchemaHashMismatch
         | DiagCode::DuplicateMigrate
         | DiagCode::InvalidMigrateVersion
@@ -164,9 +205,16 @@ fn sample_args(code: DiagCode) -> Vec<(&'static str, DiagArg)> {
         }
         DiagCode::MigrateImpureExpr => vec![("what", s("@@"))],
         DiagCode::UnclosedBracket => vec![("open", s("("))],
+        DiagCode::LegacyMathFunction => vec![("name", s("@old")), ("suggestion", s("@new"))],
+        DiagCode::OperatorTraitConstraint => vec![("trait", s("@tr"))],
+        DiagCode::InvalidInfixFn | DiagCode::NotInfix => vec![("name", s("@name"))],
+        DiagCode::StartLabelNotStartable => vec![("name", s("@@")), ("reason", s("yields"))],
         _ => Vec::new(),
     }
 }
+
+/// Arguments that choose the wording instead of being shown.
+const SELECTOR_ARGS: &[(DiagCode, &str)] = &[(DiagCode::StartLabelNotStartable, "reason")];
 
 #[test]
 fn diagnostic_args_appear_in_message() {
@@ -181,6 +229,9 @@ fn diagnostic_args_appear_in_message() {
                 "{lang} {code:?}: 引数が残っている: {text}"
             );
             for (name, value) in &args {
+                if SELECTOR_ARGS.contains(&(code, *name)) {
+                    continue;
+                }
                 let shown = match value {
                     DiagArg::Str(v) => v.clone(),
                     DiagArg::Int(n) => n.to_string(),
@@ -233,6 +284,21 @@ fn vm_kinds() -> Vec<VmErrorKind> {
         VmErrorKind::SliceSerialize("@@".to_string()),
         VmErrorKind::DeclOnlyRegistry,
         VmErrorKind::ValueTooDeep { limit: 64 },
+        VmErrorKind::FixedOverflow,
+        VmErrorKind::FixedOutOfRange,
+        VmErrorKind::NotIdle,
+        VmErrorKind::EntryNotFound("@@".to_string()),
+        VmErrorKind::EntryNotCallable {
+            name: "@@".to_string(),
+            reason: "yields",
+        },
+        VmErrorKind::ArgMismatch(Box::new(yomi_core::ArgMismatch::new(
+            "@@",
+            0,
+            "int".into(),
+            "str".into(),
+        ))),
+        VmErrorKind::ArgCount(Box::new(yomi_core::ArgCount::new("@@", 1, 2))),
     ]
 }
 
@@ -245,7 +311,7 @@ fn all_runtime_errors_have_text_in_en_and_ja() {
             assert!(loc.has_own(&id), "{lang} に {id} がない");
             let text = vm_kind_message(&loc, &kind, (Some("main"), Some("start")), Some(7));
             assert!(!text.contains("{$"), "{lang}: 引数が残っている: {text}");
-            assert!(text.contains("main.start") && text.contains('7'), "{text}");
+            assert!(text.contains("main::start") && text.contains('7'), "{text}");
         }
     }
 }
@@ -310,7 +376,7 @@ fn runtime_errors_with_known_module_show_module_label() {
             (Some("main"), Some("start")),
             Some(4)
         ),
-        "0 で割りました（ラベル main.start、4 行目）"
+        "0 で割りました（ラベル main::start、4 行目）"
     );
     let en = Localizer::only(&LOCALES, "en");
     assert_eq!(
@@ -320,7 +386,7 @@ fn runtime_errors_with_known_module_show_module_label() {
             (Some("main"), Some("start")),
             Some(4)
         ),
-        "division by zero (label main.start, line 4)"
+        "division by zero (label main::start, line 4)"
     );
 }
 
@@ -354,7 +420,7 @@ fn adds_did_you_mean_when_close_candidates_exist() {
 #[test]
 fn all_text_table_errors_and_check_results_have_text_in_en_and_ja() {
     use crate::diag::{text_error_message, text_issue_message};
-    use yomi_core::{TextTable, compile};
+    use yomi_core::{CompileOptions, Source, TextTable, compile};
     // Table files for each kind of error
     let files = [
         "k\tbad \\q\n",
@@ -381,15 +447,18 @@ fn all_text_table_errors_and_check_results_have_text_in_en_and_ja() {
         ]
     );
     // For each kind of check result (missing translation, extra translation, number error)
-    let program = compile(
-        "label start {\n  あ ${1} #a\n  い #b\n}\n",
-        "main",
+    let (program, _) = compile(
+        &[Source::script(
+            "main",
+            "label start {\n  あ ${1} #a\n  い #b\n}\n",
+        )],
         &session::registry(),
+        &CompileOptions::default(),
     )
     .expect("コンパイルできる");
     let mut table = TextTable::new("en");
-    table.insert("main.start#a", "x ${2}").unwrap();
-    table.insert("main.start#zz", "y").unwrap();
+    table.insert("main::start#a", "x ${2}").unwrap();
+    table.insert("main::start#zz", "y").unwrap();
     let issues = table.check(&program);
     let codes: Vec<&str> = issues.iter().map(|i| i.kind.code()).collect();
     assert_eq!(codes, ["bad_number", "missing", "unused"]);
@@ -430,7 +499,7 @@ fn all_text_table_errors_and_check_results_have_text_in_en_and_ja() {
 
 #[test]
 fn all_declaration_file_errors_have_text_in_en_and_ja() {
-    use crate::decls::decl_error_message;
+    use crate::commands::decls::decl_error_message;
     use yomi_core::{DeclError, DeclErrorKind, RegistryError};
     let kinds = vec![
         DeclErrorKind::Syntax { line: 3, col: 9 },
@@ -478,7 +547,7 @@ fn all_code_list_entries_have_text_in_en_and_ja() {
             let id = format!("{}{}", c.group.ftl_prefix(), c.code);
             assert!(loc.has_own(&id), "{lang} に {id} がない");
             // The description with arguments filled in is not empty and has no arguments left over
-            let line = crate::codes::human_line(&loc, &c);
+            let line = crate::commands::codes::human_line(&loc, &c);
             assert!(!line.contains("{$"), "{lang} {id}: {line}");
             assert!(
                 !line.contains(&format!("\t{id}")),
@@ -521,7 +590,7 @@ fn codes_json_items(text: &str) -> Vec<serde_json::Value> {
 
 #[test]
 fn code_list_json_has_all_codes_and_is_language_independent() {
-    let items = codes_json_items(&crate::codes::json(&yomi_core::all_codes()));
+    let items = codes_json_items(&crate::commands::codes::json(&yomi_core::all_codes()));
     let codes = yomi_core::all_codes();
     assert_eq!(items.len(), codes.len());
     for (item, c) in items.iter().zip(&codes) {
@@ -540,13 +609,13 @@ fn code_list_json_has_all_codes_and_is_language_independent() {
 /// Runs a REPL without a script with in-memory input and output (standard output, standard error, exit code).
 fn repl_with(interactive: bool, input: &str) -> (String, String, i32) {
     let loc = Localizer::only(&LOCALES, "en");
-    let options = crate::repl::ReplOptions {
+    let options = crate::commands::repl::ReplOptions {
         interactive,
         seed: Some(1),
         ..Default::default()
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = crate::repl::run_repl(
+    let code = crate::commands::repl::run_repl(
         &loc,
         None,
         &options,
@@ -580,9 +649,9 @@ fn repl_cancel_returns_from_continuation_prompt_to_first_prompt() {
 
 #[test]
 fn no_prompt_while_waiting_at_stop_point_in_repl() {
-    let (out, _, code) = repl_with(true, "\\あ\n\n1\n");
+    let (out, _, code) = repl_with(true, ":dsl script\n\\あ\n\n1\n");
     assert_eq!(code, 0);
-    assert_eq!(out, "yomi> あ\nyomi> 1\nyomi> ");
+    assert_eq!(out, "yomi> yomi> あ\nyomi> 1\nyomi> ");
 }
 
 #[test]
@@ -593,16 +662,16 @@ fn packages_list_matches_all_error_codes_and_core_codes_with_descriptions() {
         .chain(yomi_core::core_command_error_codes())
         .map(|c| c.code)
         .collect();
-    let listed: Vec<&str> = crate::codes::command_codes()
+    let listed: Vec<&str> = crate::commands::codes::command_codes()
         .iter()
         .map(|(_, c)| c.code)
         .collect();
     assert_eq!(listed, expected);
-    assert_eq!(expected.len(), 39 + 8);
+    assert_eq!(expected.len(), 63 + 8);
     for lang in LANGS {
         let loc = Localizer::only(&LOCALES, lang);
-        for (kind, c) in crate::codes::command_codes() {
-            let line = crate::codes::command_human_line(&loc, kind, c);
+        for (kind, c) in crate::commands::codes::command_codes() {
+            let line = crate::commands::codes::command_human_line(&loc, kind, c);
             let cols: Vec<&str> = line.split('\t').collect();
             assert_eq!(cols.len(), 5, "{line}");
             assert_eq!(cols[0], kind.name());
@@ -615,7 +684,9 @@ fn packages_list_matches_all_error_codes_and_core_codes_with_descriptions() {
 
 #[test]
 fn packages_json_has_kind_and_differs_from_json_without_packages() {
-    let items = codes_json_items(&crate::codes::json_with_commands(&yomi_core::all_codes()));
+    let items = codes_json_items(&crate::commands::codes::json_with_commands(
+        &yomi_core::all_codes(),
+    ));
     let of = |kind: &str| items.iter().filter(|i| i["kind"] == kind).count();
     let seconds = items
         .iter()
@@ -648,6 +719,6 @@ fn packages_json_has_kind_and_differs_from_json_without_packages() {
     assert_eq!(of("core"), yomi_core::core_command_error_codes().len());
     assert_eq!(items.len(), of("language") + of("package") + of("core"));
     // The form without `--packages` has no `kind`
-    let plain = codes_json_items(&crate::codes::json(&yomi_core::all_codes()));
+    let plain = codes_json_items(&crate::commands::codes::json(&yomi_core::all_codes()));
     assert!(plain.iter().all(|i| i.get("kind").is_none()));
 }

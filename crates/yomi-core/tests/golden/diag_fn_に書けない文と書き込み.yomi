@@ -25,7 +25,7 @@ fn b() {
   best = 2
   items.push(1)
   items[0] = 1
-  main.score = 3
+  main::score = 3
   let ok = 1
   ok += 1
   ${ok}

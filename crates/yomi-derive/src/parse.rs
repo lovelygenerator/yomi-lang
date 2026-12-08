@@ -18,7 +18,7 @@ pub enum Tok {
 pub struct Item {
     /// The name of the Rust type.
     pub rust_name: String,
-    /// The name in scripts (`namespace.TypeName`).
+    /// The name in scripts (`namespace::TypeName`).
     pub full_name: String,
     /// Contents.
     pub kind: ItemKind,
@@ -27,10 +27,32 @@ pub struct Item {
 /// Whether it is a `struct` or an `enum`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemKind {
-    /// A `struct` with named fields (field names, and the types as written).
-    Struct(Vec<(String, String)>),
-    /// An `enum` (variant names, and the argument types as strings).
-    Enum(Vec<(String, Vec<String>)>),
+    /// A `struct` with named fields.
+    Struct(Vec<Field>),
+    /// An `enum`.
+    Enum(Vec<Variant>),
+}
+
+/// A field of a `struct`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    /// The Rust name as written (`r#match` stays raw).
+    pub rust: String,
+    /// The name in scripts (`#[yomi(rename = "…")]`, or the Rust name).
+    pub name: String,
+    /// The type as written.
+    pub ty: String,
+}
+
+/// A variant of an `enum`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variant {
+    /// The Rust name as written.
+    pub rust: String,
+    /// The name in scripts.
+    pub name: String,
+    /// The argument types as written.
+    pub args: Vec<String>,
 }
 
 /// Turns tokens into a Rust source string (used to reproduce types).
@@ -80,11 +102,19 @@ fn unquote(lit: &str) -> Option<String> {
 struct YomiAttr {
     name: Option<String>,
     namespace: Option<String>,
+    rename: Option<String>,
+}
+
+/// What a `#[yomi(...)]` is attached to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum On {
+    Type,
+    Member,
 }
 
 /// Reads the contents of `#[yomi(...)]` (`name = "…"` and `namespace = "…"` separated by commas) into `attr`.
 /// `Err` (a message shown to users) if the form is wrong, a value is empty or contains whitespace, or a key is unknown.
-fn parse_yomi_args(inner: &[Tok], attr: &mut YomiAttr) -> Result<(), String> {
+fn parse_yomi_args(inner: &[Tok], attr: &mut YomiAttr, on: On) -> Result<(), String> {
     let mut i = 0;
     while i < inner.len() {
         let (Some(Tok::Ident(key)), Some(Tok::Punct('=', _)), Some(Tok::Literal(lit))) =
@@ -97,12 +127,29 @@ fn parse_yomi_args(inner: &[Tok], attr: &mut YomiAttr) -> Result<(), String> {
         let value = unquote(lit)
             .filter(|v| !v.is_empty() && !v.contains(char::is_whitespace))
             .ok_or("#[yomi(...)] の値は、空でない文字列リテラルにしてください")?;
-        match key.as_str() {
-            "name" => attr.name = Some(value),
-            "namespace" => attr.namespace = Some(value),
-            other => {
+        match (key.as_str(), on) {
+            ("name", On::Type) => attr.name = Some(value),
+            ("namespace", On::Type) => attr.namespace = Some(value),
+            ("rename", On::Member) => attr.rename = Some(value),
+            ("name" | "namespace", On::Member) => {
                 return Err(format!(
-                    "#[yomi({other} = …)] は使えません（使えるのは name と namespace だけです）"
+                    "#[yomi({key} = …)] は、型にだけ付けられます（フィールド・バリアントには rename を使います）"
+                ));
+            }
+            ("rename", On::Type) => {
+                return Err(
+                    "#[yomi(rename = …)] は、フィールド・バリアントに付けます（型の名前は name で変えます）"
+                        .into(),
+                );
+            }
+            (other, On::Type) => {
+                return Err(format!(
+                    "#[yomi({other} = …)] は使えません（型に使えるのは name と namespace だけです）"
+                ));
+            }
+            (other, On::Member) => {
+                return Err(format!(
+                    "#[yomi({other} = …)] は使えません（フィールド・バリアントに使えるのは rename だけです）"
                 ));
             }
         }
@@ -116,9 +163,8 @@ fn parse_yomi_args(inner: &[Tok], attr: &mut YomiAttr) -> Result<(), String> {
     Ok(())
 }
 
-/// Skips leading attributes. If there is a `yomi` attribute, collects it into `attr` (an error if `allow_yomi` is false).
-fn skip_attrs(toks: &[Tok], mut i: usize, attr: Option<&mut YomiAttr>) -> Result<usize, String> {
-    let mut attr = attr;
+/// Skips leading attributes, collecting a `yomi` attribute into `attr`.
+fn skip_attrs(toks: &[Tok], mut i: usize, attr: &mut YomiAttr, on: On) -> Result<usize, String> {
     while let Some(Tok::Punct('#', _)) = toks.get(i) {
         let Some(Tok::Group('[', inner)) = toks.get(i + 1) else {
             return Err("属性の形が読めません".into());
@@ -126,13 +172,10 @@ fn skip_attrs(toks: &[Tok], mut i: usize, attr: Option<&mut YomiAttr>) -> Result
         if let Some(Tok::Ident(name)) = inner.first()
             && name == "yomi"
         {
-            let Some(a) = attr.as_deref_mut() else {
-                return Err("#[yomi(...)] は、型にだけ付けられます（フィールド・バリアントには付けられません）".into());
-            };
             let Some(Tok::Group('(', args)) = inner.get(1) else {
                 return Err("#[yomi(...)] の形で書いてください".into());
             };
-            parse_yomi_args(args, a)?;
+            parse_yomi_args(args, attr, on)?;
         }
         i += 2;
     }
@@ -186,10 +229,11 @@ fn plain(name: &str) -> String {
 }
 
 /// Turns a list of named fields (`name: type`) into a sequence of `(name, type source)`. `Err` if the form is wrong.
-fn parse_fields(body: &[Tok]) -> Result<Vec<(String, String)>, String> {
+fn parse_fields(body: &[Tok]) -> Result<Vec<Field>, String> {
     let mut fields = Vec::new();
     for part in split_commas(body) {
-        let i = skip_attrs(part, 0, None)?;
+        let mut attr = YomiAttr::default();
+        let i = skip_attrs(part, 0, &mut attr, On::Member)?;
         let i = skip_vis(part, i);
         let (Some(Tok::Ident(name)), Some(Tok::Punct(':', _))) = (part.get(i), part.get(i + 1))
         else {
@@ -199,16 +243,21 @@ fn parse_fields(body: &[Tok]) -> Result<Vec<(String, String)>, String> {
         if ty.is_empty() {
             return Err(format!("フィールド {name} の型がありません"));
         }
-        fields.push((plain(name), render(ty)));
+        fields.push(Field {
+            rust: name.clone(),
+            name: attr.rename.unwrap_or_else(|| plain(name)),
+            ty: render(ty),
+        });
     }
     Ok(fields)
 }
 
 /// Turns a list of enum variants into `(name, sequence of argument type sources)`. `Err` if a name cannot be read.
-fn parse_variants(body: &[Tok]) -> Result<Vec<(String, Vec<String>)>, String> {
+fn parse_variants(body: &[Tok]) -> Result<Vec<Variant>, String> {
     let mut variants = Vec::new();
     for part in split_commas(body) {
-        let i = skip_attrs(part, 0, None)?;
+        let mut attr = YomiAttr::default();
+        let i = skip_attrs(part, 0, &mut attr, On::Member)?;
         let Some(Tok::Ident(name)) = part.get(i) else {
             return Err("バリアントの名前が読めません".into());
         };
@@ -243,7 +292,11 @@ fn parse_variants(body: &[Tok]) -> Result<Vec<(String, Vec<String>)>, String> {
                 ));
             }
         };
-        variants.push((plain(name), args));
+        variants.push(Variant {
+            rust: name.clone(),
+            name: attr.rename.unwrap_or_else(|| plain(name)),
+            args,
+        });
     }
     Ok(variants)
 }
@@ -252,7 +305,7 @@ fn parse_variants(body: &[Tok]) -> Result<Vec<(String, Vec<String>)>, String> {
 /// Japanese.
 pub fn parse(toks: &[Tok]) -> Result<Item, String> {
     let mut attr = YomiAttr::default();
-    let i = skip_attrs(toks, 0, Some(&mut attr))?;
+    let i = skip_attrs(toks, 0, &mut attr, On::Type)?;
     let i = skip_vis(toks, i);
     let keyword = match toks.get(i) {
         Some(Tok::Ident(k)) if k == "struct" || k == "enum" => k.clone(),
@@ -306,17 +359,17 @@ pub fn parse(toks: &[Tok]) -> Result<Item, String> {
     };
     // The name in scripts
     let local = attr.name.clone().unwrap_or_else(|| rust_name.clone());
-    let full_name = match (&attr.namespace, local.contains('.')) {
+    let full_name = match (&attr.namespace, local.contains("::")) {
         (Some(_), true) => {
             return Err(format!(
-                "{rust_name}: name に名前空間（`.`）を含めるときは、namespace を併記できません"
+                "{rust_name}: name に名前空間（`::`）を含めるときは、namespace を併記できません"
             ));
         }
         (Some(ns), false) => {
-            if ns.contains('.') {
-                return Err(format!("{rust_name}: namespace に `.` は使えません"));
+            if ns.contains("::") {
+                return Err(format!("{rust_name}: namespace に `::` は使えません"));
             }
-            format!("{ns}.{local}")
+            format!("{ns}::{local}")
         }
         (None, true) => local,
         (None, false) => {

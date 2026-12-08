@@ -2,7 +2,7 @@
   "name": "yomi",
   "displayName": "yomi",
   "description": "yomi スクリプト言語のシンタックスハイライト、Language Server（診断・補完・定義・参照・ホバー・名前の変更）、デバッガ（`yomi dap`）",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "yomi-lang",
   "license": "MIT OR Apache-2.0",
   "engines": {

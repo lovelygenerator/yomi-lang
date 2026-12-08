@@ -4,14 +4,14 @@
 use super::util::{self, *};
 use crate::compile::{CompileOptions, compile_modules_with_options};
 use crate::diag::DiagCode;
+use crate::host::registry::Sugar;
+use crate::host::texts::{TextErrorKind, TextIssueKind};
 use crate::program::Program;
-use crate::registry::Sugar;
-use crate::texts::{TextErrorKind, TextIssueKind};
 use crate::vm::*;
 
 fn registry() -> Registry {
     ui_registry(&[Sugar::Quote, Sugar::Choice], |r| {
-        r.stop::<(String, i64), ()>("game.give").unwrap();
+        r.stop::<(String, i64), ()>("game::give").unwrap();
     })
 }
 
@@ -41,15 +41,15 @@ fn all_bodies(vm: &mut Vm<'_>) -> Vec<String> {
     }
 }
 
-const SRC: &str = "identity 案内人 = \"案内人\"\nsave var n: int = 7\nlabel start {\n  朝 ${n} #a\n  案内人「やあ ${n}」 #b\n  ID なし\n  choice {\n    「はい ${n}」 #yes => {\n      はい返事 #e1\n    }\n    「いいえ」 #no => {\n      いいえ返事 #e2\n    }\n  }\n  @game.give(\"薬\", n)\n}\n";
+const SRC: &str = "identity 案内人 = \"案内人\"\nsave var n: int = 7\nlabel start {\n  朝 ${n} #a\n  案内人「やあ ${n}」 #b\n  ID なし\n  choice {\n    「はい ${n}」 #yes => {\n      はい返事 #e1\n    }\n    「いいえ」 #no => {\n      いいえ返事 #e2\n    }\n  }\n  @game::give(\"薬\", n)\n}\n";
 
 fn full_table() -> TextTable {
     table(&[
-        ("main.start#a", "Morning ${1}"),
-        ("main.start#b", "「Hi ${1}」"),
-        ("main.start#yes", "「Yes ${1}」"),
-        ("main.start#no", "「No」"),
-        ("main.start#e1", "Yes reply"),
+        ("main::start#a", "Morning ${1}"),
+        ("main::start#b", "「Hi ${1}」"),
+        ("main::start#yes", "「Yes ${1}」"),
+        ("main::start#no", "「No」"),
+        ("main::start#e1", "Yes reply"),
     ])
 }
 
@@ -62,16 +62,19 @@ fn text_table_stores_and_looks_up_keys_and_translations() {
     let mut t = TextTable::new("en");
     assert!(t.is_empty());
     assert_eq!(t.language(), "en");
-    t.insert("main.start#a", "one").unwrap();
-    t.insert("main.start#b", "two").unwrap();
+    t.insert("main::start#a", "one").unwrap();
+    t.insert("main::start#b", "two").unwrap();
     assert_eq!(t.len(), 2);
-    assert_eq!(t.get("main.start#a"), Some("one"));
-    assert_eq!(t.get("main.start#zz"), None);
+    assert_eq!(t.get("main::start#a"), Some("one"));
+    assert_eq!(t.get("main::start#zz"), None);
     // The same key is replaced, and the insertion order does not change
-    t.insert("main.start#a", "uno").unwrap();
+    t.insert("main::start#a", "uno").unwrap();
     assert_eq!(t.len(), 2);
     let all: Vec<_> = t.iter().collect();
-    assert_eq!(all, vec![("main.start#a", "uno"), ("main.start#b", "two")]);
+    assert_eq!(
+        all,
+        vec![("main::start#a", "uno"), ("main::start#b", "two")]
+    );
 }
 
 #[test]
@@ -128,7 +131,7 @@ fn translation_n_is_stringified_and_escapes_work() {
     let reg = registry();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.set_texts(Some(table(&[(
-        "main.start#a",
+        "main::start#a",
         "\\${1} ${1} $5 $ \\\\ \\「\\」\\=\\# ${1}${1}",
     )])))
     .unwrap();
@@ -193,27 +196,33 @@ fn translations_can_reorder_repeat_and_omit_indices() {
     );
     let reg = registry();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    vm.set_texts(Some(table(&[("main.start#a", "${3}/${2}/${2}/${1}/${1}")])))
-        .unwrap();
+    vm.set_texts(Some(table(&[(
+        "main::start#a",
+        "${3}/${2}/${2}/${1}/${1}",
+    )])))
+    .unwrap();
     assert_eq!(body(&vm.run().unwrap()), "3/2/2/X/X");
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    vm.set_texts(Some(table(&[("main.start#a", "${2} だけ")])))
+    vm.set_texts(Some(table(&[("main::start#a", "${2} だけ")])))
         .unwrap();
     assert_eq!(body(&vm.run().unwrap()), "2 だけ");
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    vm.set_texts(Some(table(&[("main.start#a", "値なし")])))
+    vm.set_texts(Some(table(&[("main::start#a", "値なし")])))
         .unwrap();
     assert_eq!(body(&vm.run().unwrap()), "値なし");
 }
 
 #[test]
 fn missing_from_table_uses_original_and_command_args_are_not_targeted() {
-    let prog = compile_ok("label start {\n  あ #a\n  い #b\n  @game.give(\"薬\", 1) #c\n}\n");
+    let prog = compile_ok("label start {\n  あ #a\n  い #b\n  @game::give(\"薬\", 1) #c\n}\n");
     let reg = registry();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     // `#c` is an `@` command, so it is not replaced even if in the table
-    vm.set_texts(Some(table(&[("main.start#a", "A"), ("main.start#c", "C")])))
-        .unwrap();
+    vm.set_texts(Some(table(&[
+        ("main::start#a", "A"),
+        ("main::start#c", "C"),
+    ])))
+    .unwrap();
     assert_eq!(all_bodies(&mut vm), vec!["A", "い", "1"]);
     assert_eq!(
         vm.history()[2].args,
@@ -227,7 +236,7 @@ fn translations_for_keys_not_in_script_can_be_set() {
     let reg = registry();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     assert!(
-        vm.set_texts(Some(table(&[("main.nothing#zz", "x")])))
+        vm.set_texts(Some(table(&[("main::nothing#zz", "x")])))
             .is_ok()
     );
     assert_eq!(all_bodies(&mut vm), vec!["あ"]);
@@ -238,11 +247,11 @@ fn tables_with_indices_beyond_original_count_cannot_be_set_and_previous_table_st
     let prog = compile_ok("save var n: int = 1\nlabel start {\n  あ ${n} #a\n  い #b\n}\n");
     let reg = registry();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    vm.set_texts(Some(table(&[("main.start#a", "ok ${1}")])))
+    vm.set_texts(Some(table(&[("main::start#a", "ok ${1}")])))
         .unwrap();
     let bad = table(&[
-        ("main.start#a", "one ${1} two ${2}"),
-        ("main.start#b", "no ${1}"),
+        ("main::start#a", "one ${1} two ${2}"),
+        ("main::start#b", "no ${1}"),
     ]);
     let errors = vm.set_texts(Some(bad)).unwrap_err();
     assert_eq!(errors.len(), 2);
@@ -254,7 +263,7 @@ fn tables_with_indices_beyond_original_count_cannot_be_set_and_previous_table_st
         }
     );
     assert_eq!(errors[0].severity, crate::Severity::Error);
-    assert_eq!(errors[0].key, "main.start#a");
+    assert_eq!(errors[0].key, "main::start#a");
     assert_eq!(
         errors[1].kind,
         TextIssueKind::BadNumber {
@@ -263,7 +272,7 @@ fn tables_with_indices_beyond_original_count_cannot_be_set_and_previous_table_st
         }
     );
     // Still the previous table
-    assert_eq!(vm.texts().unwrap().get("main.start#a"), Some("ok ${1}"));
+    assert_eq!(vm.texts().unwrap().get("main::start#a"), Some("ok ${1}"));
     assert_eq!(body(&vm.run().unwrap()), "ok 1");
 }
 
@@ -273,9 +282,9 @@ fn set_texts_none_returns_to_original_from_next_stop_point() {
     let reg = registry();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     let t = table(&[
-        ("main.start#a", "1"),
-        ("main.start#b", "2"),
-        ("main.start#c", "3"),
+        ("main::start#a", "1"),
+        ("main::start#b", "2"),
+        ("main::start#c", "3"),
     ]);
     vm.set_texts(Some(t)).unwrap();
     assert_eq!(body(&vm.run().unwrap()), "1");
@@ -286,7 +295,8 @@ fn set_texts_none_returns_to_original_from_next_stop_point() {
     resume(&mut vm);
     assert_eq!(body(&vm.run().unwrap()), "二");
     // Setting it again gives translations from the next stop point
-    vm.set_texts(Some(table(&[("main.start#c", "3")]))).unwrap();
+    vm.set_texts(Some(table(&[("main::start#c", "3")])))
+        .unwrap();
     assert_eq!(body(vm.current().unwrap()), "二");
     resume(&mut vm);
     assert_eq!(body(&vm.run().unwrap()), "3");
@@ -333,7 +343,7 @@ fn refresh_current_does_not_reevaluate_and_keeps_position_history_and_save() {
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     let first = body(&vm.run().unwrap());
     let nums: Vec<&str> = first.split_whitespace().collect();
-    vm.set_texts(Some(table(&[("main.start#a", "R ${2}, ${1}")])))
+    vm.set_texts(Some(table(&[("main::start#a", "R ${2}, ${1}")])))
         .unwrap();
     let saved = vm.save().unwrap();
     let history = vm.history().to_vec();
@@ -367,7 +377,7 @@ fn refresh_current_works_right_after_load() {
     // The values rebuilt by the load (including random numbers) can be used as they are
     assert_eq!(body(loaded.current().unwrap()), orig);
     loaded
-        .set_texts(Some(table(&[("main.start#a", "N=${1} R=${2}")])))
+        .set_texts(Some(table(&[("main::start#a", "N=${1} R=${2}")])))
         .unwrap();
     let y = loaded.refresh_current().unwrap();
     let words: Vec<&str> = orig.split_whitespace().collect();
@@ -381,12 +391,15 @@ fn refresh_current_works_right_after_load() {
 
 #[test]
 fn refresh_current_returns_same_notification_for_stop_points_without_body() {
-    let prog = compile_ok("label start {\n  @game.give(\"薬\", 2) #g\n  あ #a\n}\n");
+    let prog = compile_ok("label start {\n  @game::give(\"薬\", 2) #g\n  あ #a\n}\n");
     let reg = registry();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     let y = vm.run().unwrap();
-    vm.set_texts(Some(table(&[("main.start#g", "x"), ("main.start#a", "y")])))
-        .unwrap();
+    vm.set_texts(Some(table(&[
+        ("main::start#g", "x"),
+        ("main::start#a", "y"),
+    ])))
+    .unwrap();
     assert_eq!(vm.refresh_current().unwrap(), y);
 }
 
@@ -420,7 +433,7 @@ fn history_keeps_original_bodies_and_values_after_refresh_current_and_resume() {
     let prog = compile_ok("save var n: int = 4\nlabel start {\n  朝 ${n} #a\n}\n");
     let reg = registry();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    vm.set_texts(Some(table(&[("main.start#a", "Day ${1}")])))
+    vm.set_texts(Some(table(&[("main::start#a", "Day ${1}")])))
         .unwrap();
     vm.run().unwrap();
     resume(&mut vm);
@@ -428,8 +441,8 @@ fn history_keeps_original_bodies_and_values_after_refresh_current_and_resume() {
     assert_eq!(r.args, vec![Value::Str("朝 4".into())]);
     assert_eq!(r.values, vec![vec!["4".to_string()]]);
     assert_eq!(r.kind, StopKind::Plain);
-    assert_eq!(r.label, "main.start");
-    assert_eq!(r.key.as_deref(), Some("main.start#a"));
+    assert_eq!(r.label, "main::start");
+    assert_eq!(r.key.as_deref(), Some("main::start#a"));
 }
 
 // ---------------------------------------------------------------------------
@@ -583,7 +596,7 @@ fn stop_point_rebuilt_by_persistent_load_uses_current_language_and_history_stays
     o.run().unwrap();
     let persistent = o.save_persistent();
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    vm.set_texts(Some(table(&[("main.start#a", "value ${1}")])))
+    vm.set_texts(Some(table(&[("main::start#a", "value ${1}")])))
         .unwrap();
     vm.run().unwrap();
     assert_eq!(body(vm.current().unwrap()), "value 1");
@@ -608,12 +621,12 @@ fn stop_point_rebuilt_by_persistent_load_uses_current_language_and_history_stays
 fn table_check_returns_missing_extra_and_bad_indices() {
     let prog = compile_ok(SRC);
     let t = table(&[
-        ("identity:main.案内人", "Imouto"),
-        ("main.start#a", "x ${1} ${2}"),
-        ("main.start#b", "y"),
-        ("main.start#yes", "z"),
-        ("main.start#gone", "余り"),
-        ("main.other#zz", "余り 2"),
+        ("identity:main::案内人", "Imouto"),
+        ("main::start#a", "x ${1} ${2}"),
+        ("main::start#b", "y"),
+        ("main::start#yes", "z"),
+        ("main::start#gone", "余り"),
+        ("main::other#zz", "余り 2"),
     ]);
     let issues = t.check(&prog);
     let shown: Vec<(String, &str, crate::Severity)> = issues
@@ -624,37 +637,37 @@ fn table_check_returns_missing_extra_and_bad_indices() {
         shown,
         vec![
             (
-                "main.start#a".to_string(),
+                "main::start#a".to_string(),
                 "bad_number",
                 crate::Severity::Error
             ),
             (
-                "main.start@3acd6704e89192ce".to_string(),
+                "main::start@dcbcebefb9ae821a".to_string(),
                 "missing",
                 crate::Severity::Warning
             ),
             (
-                "main.start#no".to_string(),
+                "main::start#no".to_string(),
                 "missing",
                 crate::Severity::Warning
             ),
             (
-                "main.start#e1".to_string(),
+                "main::start#e1".to_string(),
                 "missing",
                 crate::Severity::Warning
             ),
             (
-                "main.start#e2".to_string(),
+                "main::start#e2".to_string(),
                 "missing",
                 crate::Severity::Warning
             ),
             (
-                "main.start#gone".to_string(),
+                "main::start#gone".to_string(),
                 "unused",
                 crate::Severity::Warning
             ),
             (
-                "main.other#zz".to_string(),
+                "main::other#zz".to_string(),
                 "unused",
                 crate::Severity::Warning
             ),
@@ -673,10 +686,10 @@ fn table_check_returns_missing_extra_and_bad_indices() {
 
 fn full_table_all() -> TextTable {
     let mut t = full_table();
-    t.insert("identity:main.案内人", "Imouto").unwrap();
-    t.insert("main.start#no", "「No」").unwrap();
-    t.insert("main.start@3acd6704e89192ce", "No ID").unwrap();
-    t.insert("main.start#e2", "No reply").unwrap();
+    t.insert("identity:main::案内人", "Imouto").unwrap();
+    t.insert("main::start#no", "「No」").unwrap();
+    t.insert("main::start@dcbcebefb9ae821a", "No ID").unwrap();
+    t.insert("main::start#e2", "No reply").unwrap();
     t
 }
 
@@ -690,13 +703,13 @@ fn template_is_table_with_numbered_interpolations_that_can_be_set_as_is() {
     assert_eq!(t.len(), 3);
     assert!(
         t.iter()
-            .any(|(k, v)| k.starts_with("main.start@") && v == "ID なし")
+            .any(|(k, v)| k.starts_with("main::start@") && v == "ID なし")
     );
     assert_eq!(
-        t.get("main.start#a"),
+        t.get("main::start#a"),
         Some("$5 の \\${} と ${1} と ${2} \\\\")
     );
-    assert_eq!(t.get("main.start#y"), Some("「はい ${1}」"));
+    assert_eq!(t.get("main::start#y"), Some("「はい ${1}」"));
     assert!(t.check(&prog).is_empty());
     // Setting it gives the same bodies as the original
     let reg = registry();
@@ -710,15 +723,15 @@ fn template_is_table_with_numbered_interpolations_that_can_be_set_as_is() {
 #[test]
 fn table_file_round_trips() {
     let mut t = TextTable::new("en");
-    t.insert("main.start#a", "改行\n\\n と タブ\t と \\\\ と ${1}")
+    t.insert("main::start#a", "改行\n\\n と タブ\t と \\\\ と ${1}")
         .unwrap_err();
-    t.insert("main.start#a", "改行\nと タブ\t と \\\\ と ${1}")
+    t.insert("main::start#a", "改行\nと タブ\t と \\\\ と ${1}")
         .unwrap();
-    t.insert("main.start#b", "「b」").unwrap();
+    t.insert("main::start#b", "「b」").unwrap();
     let file = t.to_file();
     assert_eq!(
         file,
-        "@lang en\nmain.start#a\t改行\\nと タブ\\t と \\\\ と ${1}\nmain.start#b\t「b」\n"
+        "@lang en\nmain::start#a\t改行\\nと タブ\\t と \\\\ と ${1}\nmain::start#b\t「b」\n"
     );
     let back = TextTable::from_file(&file).unwrap();
     assert_eq!(back, t);
@@ -727,12 +740,12 @@ fn table_file_round_trips() {
 
 #[test]
 fn table_file_skips_empty_lines_comments_crlf_and_bom() {
-    let src = "\u{feff}# コメント\r\n\r\n@lang  ja \r\nmain.start#a\tあ\r\n# 途中のコメント\r\nmain.start#b\tい#う\r\n";
+    let src = "\u{feff}# コメント\r\n\r\n@lang  ja \r\nmain::start#a\tあ\r\n# 途中のコメント\r\nmain::start#b\tい#う\r\n";
     let t = TextTable::from_file(src).unwrap();
     assert_eq!(t.language(), "ja");
-    assert_eq!(t.get("main.start#a"), Some("あ"));
+    assert_eq!(t.get("main::start#a"), Some("あ"));
     // `#` is a comment only at the start of a line
-    assert_eq!(t.get("main.start#b"), Some("い#う"));
+    assert_eq!(t.get("main::start#b"), Some("い#う"));
 }
 
 #[test]
@@ -767,12 +780,19 @@ fn table_file_errors_have_lines() {
 #[test]
 fn require_text_ids_makes_body_lines_without_ids_errors() {
     let reg = registry();
-    let src = "identity 案内人 = \"案内人\"\nlabel start {\n  素\n  案内人「引用」\n  素 #a\n  @game.give(\"c\", 1)\n  choice {\n    「甲」 => jump start\n    「乙」 #b => jump start\n  }\n}\n";
+    let src = "identity 案内人 = \"案内人\"\nlabel start {\n  素\n  案内人「引用」\n  素 #a\n  @game::give(\"c\", 1)\n  choice {\n    「甲」 => jump start\n    「乙」 #b => jump start\n  }\n}\n";
     // Disabled by default
     assert!(
-        compile_modules_with_options(&[("main", src)], &reg, &CompileOptions::default()).is_ok()
+        compile_modules_with_options(
+            &[("main", src)],
+            &reg,
+            &CompileOptions::default().source_kind("main", crate::SourceKind::Script)
+        )
+        .is_ok()
     );
-    let opts = CompileOptions::default().require_text_ids(true);
+    let opts = CompileOptions::default()
+        .require_text_ids(true)
+        .source_kind("main", crate::SourceKind::Script);
     let errors = compile_modules_with_options(&[("main", src)], &reg, &opts).unwrap_err();
     let found: Vec<(u32, &str)> = errors
         .iter()

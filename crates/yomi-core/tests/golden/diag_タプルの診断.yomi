@@ -1,0 +1,16 @@
+fn first(p: (int, str)) -> int {
+    return p.0
+}
+
+label start {
+    let p = (1, "a")
+    let one = (1,)
+    let many: (int, int, int, int, int, int, int, int, int, int, int, int, int) = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+    let out = p.2
+    let (a, b, c) = p
+    let less = ([1], "a") < ([2], "b")
+    p.0 = p.0 + p.0
+    let lead = p.01
+    let f = 1.5.2
+    end
+}

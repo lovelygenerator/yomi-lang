@@ -1,0 +1,10 @@
+schema 1 hash "b970848de34020e5"
+
+module main {
+    struct Item { id: str, tags: list<main::Tag> }
+    enum Tag { Plain, Nested(list<main::Tag>) }
+    save var bag: list<main::Item>
+    save var box: Option<main::Item>
+    save var kept: map<str, main::Item>
+    save var tags: list<main::Tag>
+}

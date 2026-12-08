@@ -1,0 +1,9 @@
+label start {
+  let a = (-2.5).abs()
+  let b = 1.5.min(-0.5)
+  let c = 1.5.max(-0.5)
+  let d = 9.5.clamp(0.0, 1.0)
+  let e = 2.0.powf(0.5)
+  let f = 2.0.powf(-2.0)
+  小数 ${a} ${b} ${c} ${d} ${e} ${f}
+}

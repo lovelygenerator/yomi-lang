@@ -14,8 +14,11 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       # 既定の feature（CLI の `lsp`・`mcp`）を外した構成
-      - run: cargo clippy --all-targets --no-default-features -- -D warnings
-      - run: cargo test --no-default-features
+      - run: cargo clippy -p yomi-cli --all-targets --no-default-features -- -D warnings
+      - run: cargo test -p yomi-cli --no-default-features
+      # `yomi-otel` の feature（`trace`・`metrics`・`runs`）は既定で無効なので、すべて有効にして確かめる
+      - run: cargo clippy -p yomi-otel --all-targets --all-features -- -D warnings
+      - run: cargo test -p yomi-otel --all-features
       - run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
@@ -40,10 +43,6 @@ jobs:
         working-directory: crates/yomi-bevy
       - run: cargo test
         working-directory: crates/yomi-bevy
-      - run: cargo clippy --all-targets -- -D warnings
-        working-directory: crates/yomi-sketch-bevy
-      - run: cargo test
-        working-directory: crates/yomi-sketch-bevy
   # 移植性の確認（コアと std だけ。CLI は `std::fs` などを使うので対象外）。
   wasm32:
     runs-on: ubuntu-latest

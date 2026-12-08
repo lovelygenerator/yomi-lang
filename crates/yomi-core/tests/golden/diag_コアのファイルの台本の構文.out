@@ -1,0 +1,5 @@
+4:3 script_syntax_in_core what="plain"
+5:3 script_syntax_in_core what="quote"
+6:18 script_syntax_in_core what="id"
+8:5 script_syntax_in_core what="choice_text"
+9:9 script_syntax_in_core what="id"

@@ -1,12 +1,12 @@
 //! Applying the `migrate` blocks to the variables of a save or persistent data when loading it
-//! (`spec/host/04-save.md`, 4.6; `spec/language/07-migrate.md`).
+//! (`spec/host/04-save/`, 4.6; `spec/language/07-migrate.md`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::value::SavedNode;
 use super::*;
+use crate::host::type_expand::Expander;
 use crate::program::MigrateOp;
-use crate::type_expand::Expander;
 
 /// The result of the migration.
 #[derive(Default)]

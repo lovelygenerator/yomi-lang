@@ -5,28 +5,28 @@ use yomi_core::IntoValue;
 use yomi_std::event::Outcome;
 
 /// The name of the stop command that waits for a number of seconds (`flow` of `yomi-std`).
-pub(super) const WAIT: &str = "flow.wait";
+pub(super) const WAIT: &str = "flow::wait";
 
 /// The name of the stop command that waits for input (`flow` of `yomi-std`).
-pub(super) const WAIT_INPUT: &str = "flow.wait_input";
+pub(super) const WAIT_INPUT: &str = "flow::wait_input";
 
 /// The name of the stop command that asks for string input (`input` of `yomi-std`).
-pub(super) const INPUT_TEXT: &str = "input.text";
+pub(super) const INPUT_TEXT: &str = "input::text";
 
 /// The name of the stop command that asks for integer input (`input` of `yomi-std`).
-pub(super) const INPUT_INT: &str = "input.integer";
+pub(super) const INPUT_INT: &str = "input::integer";
 
 /// The name of the stop command that asks yes or no (`input` of `yomi-std`).
-pub(super) const INPUT_CONFIRM: &str = "input.confirm";
+pub(super) const INPUT_CONFIRM: &str = "input::confirm";
 
 /// The name of the stop command that waits for an event (`event` of `yomi-std`).
-pub(super) const EVENT_WAIT: &str = "event.wait";
+pub(super) const EVENT_WAIT: &str = "event::wait";
 
 /// The name of the stop command that sets the size of a sketch's canvas (`frame` of `yomi-sketch`).
-pub(super) const FRAME_SIZE: &str = "frame.size";
+pub(super) const FRAME_SIZE: &str = "frame::size";
 
 /// The name of the stop command that draws a frame of a sketch (`frame` of `yomi-sketch`).
-pub(super) const FRAME_NEXT: &str = "frame.next";
+pub(super) const FRAME_NEXT: &str = "frame::next";
 
 /// What kind of input a stop point waits for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub(crate) enum Expect {
     Confirm,
     /// An event. `names` are the events waited for; with a time limit (`timed`), an empty line (and EOF) means that it ran out.
     Event { names: Vec<String>, timed: bool },
-    /// A frame of a sketch (`frame.next`). Enter goes to the next frame, one 60th of a second later; EOF ends the run.
+    /// A frame of a sketch (`frame::next`). Enter goes to the next frame, one 60th of a second later; EOF ends the run.
     Frame,
 }
 
@@ -96,7 +96,7 @@ pub(crate) enum AnswerError {
     EmptyEvent,
 }
 
-/// Interprets one line at a stop point (without the newline) as an answer (section 6.3.2 of `spec/host/06-cli.md`).
+/// Interprets one line at a stop point (without the newline) as an answer (section 6.3.2 of `spec/host/06-cli/`).
 pub(crate) fn parse_answer(expect: &Expect, raw: &str) -> Result<Answer, AnswerError> {
     let line = raw.trim();
     // Lines starting with `:` are interactive commands at any stop point

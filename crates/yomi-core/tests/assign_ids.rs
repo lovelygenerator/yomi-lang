@@ -1,38 +1,48 @@
 //! Tests of planning for `assign-ids` (`plan_ids`, `apply_insertions`).
 
 use yomi_core::{
-    CompileOptions, IdRng, Identity, Input, Insertion, Registry, ResolvedBy, StopKind, Sugar,
-    Value, Vm, VmConfig, Yield, apply_insertions, plan_ids,
+    CompileOptions, IdRng, Identity, Input, Insertion, Registry, ResolvedBy, Source, StopKind,
+    Sugar, Value, Vm, VmConfig, Yield, apply_insertions, plan_ids,
 };
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.stop::<(Option<Identity>, String), ()>("ui.say_as")
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.stop::<(Option<Identity>, String), ()>("ui::say_as")
         .unwrap();
-    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")
+    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
         .unwrap();
-    r.stop::<(f64,), ()>("flow.wait").unwrap();
-    r.stop::<(String,), String>("game.ask").unwrap();
-    r.text_param("game.ask", 0).unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
-    r.bind(Sugar::Quote, "ui.say_as").unwrap();
-    r.bind(Sugar::Choice, "ui.choose").unwrap();
+    r.stop::<(f64,), ()>("flow::wait").unwrap();
+    r.stop::<(String,), String>("game::ask").unwrap();
+    r.text_param("game::ask", 0).unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
+    r.bind(Sugar::Quote, "ui::say_as").unwrap();
+    r.bind(Sugar::Choice, "ui::choose").unwrap();
     r
+}
+
+/// The modules as scripts.
+fn scripts<'a>(modules: &[(&'a str, &'a str)]) -> Vec<Source<'a>> {
+    modules.iter().map(|(m, s)| Source::script(*m, s)).collect()
 }
 
 fn run(src: &str) -> (Vec<Insertion>, String) {
     let reg = registry();
     let mut rng = IdRng::new(7);
-    let ins = plan_ids(&[("main", src)], &reg, &CompileOptions::default(), &mut rng)
-        .unwrap_or_else(|d| panic!("コンパイルできる: {d:?}"));
+    let ins = plan_ids(
+        &scripts(&[("main", src)]),
+        &reg,
+        &CompileOptions::default(),
+        &mut rng,
+    )
+    .unwrap_or_else(|d| panic!("コンパイルできる: {d:?}"));
     let out = apply_insertions(src, &ins);
     (ins, out)
 }
 
 #[test]
 fn assigns_ids_to_plain_quote_choice_and_stop_command_lines() {
-    let src = "identity 案内人 = \"案内人\"\nlabel start {\n  おはよう\n  案内人「やあ」\n  @flow.wait(1.5)\n  let a = @game.ask(\"x\")\n  choice {\n    「はい」 => jump start\n    「いいえ」 if true => jump start\n  }\n}\n";
+    let src = "identity 案内人 = \"案内人\"\nlabel start {\n  おはよう\n  案内人「やあ」\n  @flow::wait(1.5)\n  let a = @game::ask(\"x\")\n  choice {\n    「はい」 => jump start\n    「いいえ」 if true => jump start\n  }\n}\n";
     let (ins, out) = run(src);
     assert_eq!(ins.len(), 6);
     let kinds: Vec<StopKind> = ins.iter().map(|i| i.kind).collect();
@@ -82,21 +92,21 @@ fn masked(out: &str) -> String {
 
 #[test]
 fn only_ids_are_appended_and_rest_of_original_text_is_unchanged() {
-    let src = "label start {\n  おはよう  \n  「やあ」\n  @flow.wait(1.0)   \n}\n";
+    let src = "label start {\n  おはよう  \n  「やあ」\n  @flow::wait(1.0)   \n}\n";
     let (_, out) = run(src);
     assert_eq!(
         masked(&out),
-        "label start {\n  おはよう #ID  \n  「やあ」 #ID\n  @flow.wait(1.0) #ID   \n}\n"
+        "label start {\n  おはよう #ID  \n  「やあ」 #ID\n  @flow::wait(1.0) #ID   \n}\n"
     );
 }
 
 #[test]
 fn existing_ids_stay_and_only_missing_lines_get_ids() {
-    let src = "label start {\n  おはよう #a\n  「やあ」\n  @flow.wait(1.0) #w\n  choice {\n    「はい」 #yes => jump start\n    「いいえ」 => jump start\n  }\n}\n";
+    let src = "label start {\n  おはよう #a\n  「やあ」\n  @flow::wait(1.0) #w\n  choice {\n    「はい」 #yes => jump start\n    「いいえ」 => jump start\n  }\n}\n";
     let (ins, out) = run(src);
     assert_eq!(ins.len(), 2);
     assert!(out.contains("おはよう #a\n"));
-    assert!(out.contains("@flow.wait(1.0) #w\n"));
+    assert!(out.contains("@flow::wait(1.0) #w\n"));
     assert!(out.contains("「はい」 #yes =>"));
 }
 
@@ -124,11 +134,11 @@ fn option_ids_go_before_arrow_and_survive_after_once_and_if() {
 
 #[test]
 fn columns_stay_correct_after_full_width_characters() {
-    let src = "label start {\n  choice {\n    「あ𠮷い」 if true => { @flow.wait(1.0); jump start }\n  }\n  こんにちは、世界\n}\n";
+    let src = "label start {\n  choice {\n    「あ𠮷い」 if true => { @flow::wait(1.0); jump start }\n  }\n  こんにちは、世界\n}\n";
     let (_, out) = run(src);
     assert_eq!(
         masked(&out),
-        "label start {\n  choice {\n    「あ𠮷い」 if true #ID => { @flow.wait(1.0) #ID; jump start }\n  }\n  こんにちは、世界 #ID\n}\n"
+        "label start {\n  choice {\n    「あ𠮷い」 if true #ID => { @flow::wait(1.0) #ID; jump start }\n  }\n  こんにちは、世界 #ID\n}\n"
     );
     let (again, _) = run(&out);
     assert!(again.is_empty());
@@ -136,11 +146,17 @@ fn columns_stay_correct_after_full_width_characters() {
 
 #[test]
 fn keeps_line_endings_and_bom() {
-    let src = "\u{feff}label start {\r\n  おはよう\r\n  案内人「x」\r\n  @flow.wait(1.0)\r\n}\r\n";
+    let src = "\u{feff}label start {\r\n  おはよう\r\n  案内人「x」\r\n  @flow::wait(1.0)\r\n}\r\n";
     let reg = registry();
     let mut rng = IdRng::new(1);
     // 案内人 is not an identity, so it is a plain line
-    let ins = plan_ids(&[("main", src)], &reg, &CompileOptions::default(), &mut rng).unwrap();
+    let ins = plan_ids(
+        &scripts(&[("main", src)]),
+        &reg,
+        &CompileOptions::default(),
+        &mut rng,
+    )
+    .unwrap();
     let out = apply_insertions(src, &ins);
     assert!(out.starts_with('\u{feff}'));
     assert_eq!(out.matches("\r\n").count(), 5);
@@ -148,10 +164,10 @@ fn keeps_line_endings_and_bom() {
     assert_eq!(ins.len(), 3);
     assert_eq!(
         masked(&out),
-        "\u{feff}label start {\r\n  おはよう #ID\r\n  案内人「x」 #ID\r\n  @flow.wait(1.0) #ID\r\n}\r\n"
+        "\u{feff}label start {\r\n  おはよう #ID\r\n  案内人「x」 #ID\r\n  @flow::wait(1.0) #ID\r\n}\r\n"
     );
     let ins2 = plan_ids(
-        &[("main", &out)],
+        &scripts(&[("main", &out)]),
         &reg,
         &CompileOptions::default(),
         &mut rng,
@@ -172,11 +188,11 @@ fn can_attach_to_plain_lines_with_whitespace_and_special_starts() {
 #[test]
 fn plans_multiple_modules_at_once_unique_per_label() {
     let reg = registry();
-    let a = "import b\nlabel start {\n  あ\n  い\n  jump b.other\n}\n";
+    let a = "use b\nlabel start {\n  あ\n  い\n  jump b::other\n}\n";
     let b = "label other {\n  う\n  え\n}\nlabel start2 {\n  お #x\n}\n";
     let mut rng = IdRng::new(3);
     let ins = plan_ids(
-        &[("a", a), ("b", b)],
+        &scripts(&[("a", a), ("b", b)]),
         &reg,
         &CompileOptions::default(),
         &mut rng,
@@ -231,7 +247,7 @@ fn no_plan_for_scripts_with_compile_errors() {
     let reg = registry();
     let mut rng = IdRng::new(1);
     let err = plan_ids(
-        &[("main", "label start {\n  あ\n  jump nowhere\n}\n")],
+        &scripts(&[("main", "label start {\n  あ\n  jump nowhere\n}\n")]),
         &reg,
         &CompileOptions::default(),
         &mut rng,
@@ -255,13 +271,13 @@ fn compile_modules_strict(
     reg: &Registry,
     o: &CompileOptions,
 ) -> Result<(), Vec<yomi_core::Diagnostic>> {
-    yomi_core::compile_modules_with_options(&[("main", src)], reg, o).map(|_| ())
+    compile_modules_with_options(&[("main", src)], reg, o).map(|_| ())
 }
 
 #[test]
 fn can_assign_with_require_text_ids_even_with_sugar_ignoring_registry() {
     let mut reg = Registry::new();
-    reg.stop::<(String,), ()>("ui.say").unwrap();
+    reg.stop::<(String,), ()>("ui::say").unwrap();
     reg.ignore(Sugar::Plain).unwrap();
     reg.ignore(Sugar::Quote).unwrap();
     reg.ignore(Sugar::Choice).unwrap();
@@ -269,7 +285,13 @@ fn can_assign_with_require_text_ids_even_with_sugar_ignoring_registry() {
     let src = "label start {\n  あ\n  「い」\n  choice {\n    「は」 => jump start\n  }\n}\n";
     assert!(compile_modules_strict(src, &reg, &strict).is_err());
     let mut rng = IdRng::new(5);
-    let ins = plan_ids(&[("main", src)], &reg, &CompileOptions::default(), &mut rng).unwrap();
+    let ins = plan_ids(
+        &scripts(&[("main", src)]),
+        &reg,
+        &CompileOptions::default(),
+        &mut rng,
+    )
+    .unwrap();
     assert_eq!(ins.len(), 3);
     let out = apply_insertions(src, &ins);
     assert!(compile_modules_strict(&out, &reg, &strict).is_ok());
@@ -279,10 +301,10 @@ fn can_assign_with_require_text_ids_even_with_sugar_ignoring_registry() {
 fn saves_from_before_adding_load_with_new_script_and_once_and_seen_unchanged() {
     let reg = registry();
     let src = "label start {\n  あ #first\n  い\n  choice {\n    「u」 once #u => jump start\n    「v」 => jump start\n  }\n}\n";
-    let before = yomi_core::compile(src, "main", &reg).unwrap();
+    let before = compile_script(src, "main", &reg).unwrap();
     let (_, out) = run(src);
-    let after = yomi_core::compile(&out, "main", &reg).unwrap();
-    let cfg = || VmConfig::default().start("main.start");
+    let after = compile_script(&out, "main", &reg).unwrap();
+    let cfg = || VmConfig::default().start("main::start");
     let mut vm = Vm::new(&before, &reg, cfg()).unwrap();
     let mut saves = Vec::new();
     // Advance to the second choice after choosing "u"
@@ -342,7 +364,7 @@ fn saves_from_before_adding_load_with_new_script_and_once_and_seen_unchanged() {
 fn run_codes(src: &str, options: &CompileOptions) -> Result<(Vec<Insertion>, String), Vec<String>> {
     let reg = registry();
     let mut rng = IdRng::new(11);
-    match plan_ids(&[("main", src)], &reg, options, &mut rng) {
+    match plan_ids(&scripts(&[("main", src)]), &reg, options, &mut rng) {
         Ok(ins) => {
             let out = apply_insertions(src, &ins);
             Ok((ins, out))
@@ -355,15 +377,15 @@ fn run_codes(src: &str, options: &CompileOptions) -> Result<(Vec<Insertion>, Str
 fn missing_once_ids_can_be_added_and_script_compiles() {
     let reg = registry();
     let src = "label start {\n  choice {\n    「は」 once => jump start\n    「い」 once if true => jump start\n    「う」 => jump start\n  }\n}\n";
-    // Before adding, it cannot compile
-    assert!(yomi_core::compile(src, "main", &reg).is_err());
+    // Before adding, it cannot compile_script
+    assert!(compile_script(src, "main", &reg).is_err());
     let (ins, out) = run_codes(src, &CompileOptions::default()).unwrap();
     assert_eq!(ins.len(), 3);
     assert_eq!(
         masked(&out),
         "label start {\n  choice {\n    「は」 once #ID => jump start\n    「い」 once if true #ID => jump start\n    「う」 #ID => jump start\n  }\n}\n"
     );
-    assert!(yomi_core::compile(&out, "main", &reg).is_ok());
+    assert!(compile_script(&out, "main", &reg).is_ok());
     // Idempotent
     let (again, out2) = run_codes(&out, &CompileOptions::default()).unwrap();
     assert!(again.is_empty());
@@ -419,11 +441,11 @@ fn script_with_added_once_ids_has_same_stop_points_and_once_behavior() {
     let with_ids = "label start {\n  あ\n  choice {\n    「は」 once #u1 => jump start\n    「い」 => 抜けた\n  }\n  い\n}\n";
     let without = "label start {\n  あ\n  choice {\n    「は」 once => jump start\n    「い」 => 抜けた\n  }\n  い\n}\n";
     let (_, assigned) = run_codes(without, &CompileOptions::default()).unwrap();
-    let a = yomi_core::compile(with_ids, "main", &reg).unwrap();
-    let b = yomi_core::compile(&assigned, "main", &reg).unwrap();
+    let a = compile_script(with_ids, "main", &reg).unwrap();
+    let b = compile_script(&assigned, "main", &reg).unwrap();
     // With the same choices (choose `once` once, and it cannot be chosen next), the sequence of stop points is the same
     let trace = |p: &yomi_core::Program| {
-        let mut vm = Vm::new(p, &reg, VmConfig::default().start("main.start")).unwrap();
+        let mut vm = Vm::new(p, &reg, VmConfig::default().start("main::start")).unwrap();
         let mut out = Vec::new();
         for _ in 0..20 {
             match vm.run().unwrap() {
@@ -455,22 +477,22 @@ fn script_with_added_once_ids_has_same_stop_points_and_once_behavior() {
 #[test]
 fn with_require_text_ids_translatable_prompt_lines_get_ids_and_pass() {
     let strict = CompileOptions::default().require_text_ids(true);
-    let src = "label start {\n  あ #a\n  let n = @game.ask(\"名前は？\")\n  @flow.wait(1.0)\n}\n";
+    let src = "label start {\n  あ #a\n  let n = @game::ask(\"名前は？\")\n  @flow::wait(1.0)\n}\n";
     let reg = registry();
-    let err = yomi_core::compile_modules_with_options(&[("main", src)], &reg, &strict)
+    let err = compile_modules_with_options(&[("main", src)], &reg, &strict)
         .map(|_| ())
         .unwrap_err();
     let kinds: Vec<(&str, &str)> = err
         .iter()
         .map(|d| (d.code.as_str(), d.arg_str("kind").unwrap_or("")))
         .collect();
-    // Only the prompt line is an error (`@flow.wait` without `text_param` is not required)
+    // Only the prompt line is an error (`@flow::wait` without `text_param` is not required)
     assert_eq!(kinds, vec![("missing_text_id", "command")]);
     let (ins, out) = run_codes(src, &strict).unwrap();
     // `assign-ids` adds IDs to all stop command lines (even those not covered by `require_text_ids`)
     assert_eq!(ins.len(), 2);
     assert!(
-        yomi_core::compile_modules_with_options(&[("main", &out)], &reg, &strict).is_ok(),
+        compile_modules_with_options(&[("main", &out)], &reg, &strict).is_ok(),
         "{out}"
     );
 }
@@ -481,7 +503,7 @@ fn missing_once_and_body_ids_can_be_added_together_with_require_text_ids() {
     let src = "label start {\n  あ\n  choice {\n    「は」 once => jump start\n    「い」 => jump start\n  }\n}\n";
     // Before adding, both diagnostics are emitted
     let reg = registry();
-    let err = yomi_core::compile_modules_with_options(&[("main", src)], &reg, &strict)
+    let err = compile_modules_with_options(&[("main", src)], &reg, &strict)
         .map(|_| ())
         .unwrap_err();
     let codes: Vec<&str> = err.iter().map(|d| d.code.as_str()).collect();
@@ -490,7 +512,7 @@ fn missing_once_and_body_ids_can_be_added_together_with_require_text_ids() {
     assert_eq!(ins.len(), 3);
     // After adding, `require_text_ids` also passes
     assert!(
-        yomi_core::compile_modules_with_options(&[("main", &out)], &reg, &strict).is_ok(),
+        compile_modules_with_options(&[("main", &out)], &reg, &strict).is_ok(),
         "{out}"
     );
     // If `require_text_ids` is enabled and there are other errors, no plan is made
@@ -501,27 +523,33 @@ fn missing_once_and_body_ids_can_be_added_together_with_require_text_ids() {
 #[test]
 fn once_ids_can_be_assigned_even_with_sugar_ignoring_registry() {
     let mut reg = Registry::new();
-    reg.stop::<(String,), ()>("ui.say").unwrap();
+    reg.stop::<(String,), ()>("ui::say").unwrap();
     reg.ignore(Sugar::Plain).unwrap();
     reg.ignore(Sugar::Quote).unwrap();
     reg.ignore(Sugar::Choice).unwrap();
     let src = "label start {\n  choice {\n    「は」 once => jump start\n  }\n}\n";
     let mut rng = IdRng::new(5);
-    assert!(yomi_core::compile(src, "main", &reg).is_err());
-    let ins = plan_ids(&[("main", src)], &reg, &CompileOptions::default(), &mut rng).unwrap();
+    assert!(compile_script(src, "main", &reg).is_err());
+    let ins = plan_ids(
+        &scripts(&[("main", src)]),
+        &reg,
+        &CompileOptions::default(),
+        &mut rng,
+    )
+    .unwrap();
     assert_eq!(ins.len(), 1);
     let out = apply_insertions(src, &ins);
-    assert!(yomi_core::compile(&out, "main", &reg).is_ok());
+    assert!(compile_script(&out, "main", &reg).is_ok());
 }
 
 #[test]
 fn plans_missing_once_ids_across_modules_at_once() {
     let reg = registry();
-    let a = "import b\nlabel start {\n  choice {\n    「は」 once => jump b.other\n  }\n}\n";
+    let a = "use b\nlabel start {\n  choice {\n    「は」 once => jump b::other\n  }\n}\n";
     let b = "label other {\n  choice {\n    「へ」 once => jump other\n    「ほ」 once => jump other\n  }\n}\n";
     let mut rng = IdRng::new(3);
     let ins = plan_ids(
-        &[("a", a), ("b", b)],
+        &scripts(&[("a", a), ("b", b)]),
         &reg,
         &CompileOptions::default(),
         &mut rng,
@@ -531,5 +559,48 @@ fn plans_missing_once_ids_across_modules_at_once() {
     assert_eq!(mods, ["a", "b", "b"]);
     let out_a = apply_insertions(a, &ins[..1]);
     let out_b = apply_insertions(b, &ins[1..]);
-    assert!(yomi_core::compile_modules(&[("a", &out_a), ("b", &out_b)], &reg).is_ok());
+    assert!(compile_script_modules(&[("a", &out_a), ("b", &out_b)], &reg).is_ok());
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles the modules as scripts.
+fn compile_script_modules(
+    modules: &[(&str, &str)],
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    let sources: Vec<yomi_core::Source<'_>> = modules
+        .iter()
+        .map(|(m, s)| yomi_core::Source::script(*m, s))
+        .collect();
+    yomi_core::compile(&sources, registry, &yomi_core::CompileOptions::default()).map(|(p, _)| p)
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
+}
+
+/// Test helper: compiles the modules as scripts, with options.
+fn compile_modules_with_options(
+    modules: &[(&str, &str)],
+    registry: &yomi_core::Registry,
+    options: &yomi_core::CompileOptions,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(&scripts(modules), registry, options)
 }

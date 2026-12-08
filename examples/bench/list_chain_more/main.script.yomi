@@ -1,0 +1,18 @@
+// 負荷用: 要素数 2 万の list に、filter_map・flat_map・take_while・skip_while を含む連鎖と、position・partition・group_by で終わる連鎖を 20 回繰り返す。
+label start {
+    let xs: list<int> = []
+    for i in range(0, 20000) {
+        xs.push((i * 7919) % 10007)
+    }
+    let total = 0
+    for round in range(0, 20) {
+        total += xs.map(|x| x + round).filter_map(|y| if y % 3 == 0 { Some(y / 3) } else { None }).sum()
+        total += xs.filter(|x| x % 5 == 0).flat_map(|x| [x, x + 1]).fold(0, |a, z| a + z)
+        total += xs.skip_while(|x| x < 9000).take_while(|x| x > 10).map(|x| x * 2).sum()
+        total += xs.map(|x| x + round).position(|y| y == 10006 + round).unwrap_or(0)
+        let (big, small) = xs.map(|x| x * 2).partition(|y| y > 10000)
+        total += big.len() - small.len()
+        total += xs.map(|x| x % 7).group_by(|y| y).len()
+    }
+    結果: ${total}
+}

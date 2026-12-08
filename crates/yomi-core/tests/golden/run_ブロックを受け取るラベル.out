@@ -1,0 +1,8 @@
+停止 ui::say_as(None, "「── 出発 ──」")
+停止 ui::say_as(Some(Identity(案内人, "あんないにん")), "「準備はいい？」")
+停止 ui::say_as(None, "「0: ミナ」")
+停止 ui::say_as(None, "「1: ソラ」")
+停止 ui::say_as(None, "「── おわり ──」")
+停止 ui::say("合計 8")
+停止 ui::say("戻り 3 30")
+終了

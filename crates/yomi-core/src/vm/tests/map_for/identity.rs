@@ -45,11 +45,15 @@ fn identity_cannot_be_constructed_and_only_declared_names_are_constants() {
 #[test]
 fn identity_constants_across_modules() {
     let reg = registry();
-    let a = "import b\nlabel start {\n  ${案内人.name} ${b.門番.id}\n}\n";
+    let a = "use b\nlabel start {\n  ${案内人.name} ${b::門番.id}\n}\n";
     let b = "identity 案内人 = \"あんないにん\"\nidentity 門番 = \"もんばん\"\n";
-    let (prog, _) =
-        crate::compile::compile_modules_with_warnings(&[("a", a), ("b", b)], &reg).unwrap();
-    let mut vm = Vm::new(&prog, &reg, VmConfig::default().start("a.start")).unwrap();
+    let (prog, _) = crate::compile::compile_modules_with_options(
+        &[("a", a), ("b", b)],
+        &reg,
+        &crate::CompileOptions::default().source_kind("a", crate::SourceKind::Script),
+    )
+    .unwrap();
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default().start("a::start")).unwrap();
     assert_eq!(run_all(&mut vm), ["あんないにん 門番", "<end>"]);
 }
 

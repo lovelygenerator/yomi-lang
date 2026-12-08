@@ -13,6 +13,7 @@
 
 use crate::ir::Body;
 
+mod alias;
 mod last_use;
 pub(crate) mod register;
 

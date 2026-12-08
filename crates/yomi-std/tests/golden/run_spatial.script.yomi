@@ -1,0 +1,15 @@
+use std::spatial
+
+fn show(ps: list<spatial::Pair>) -> str {
+    return "${ps.map(|p| "${p.a}-${p.b}")}"
+}
+
+label start {
+    let xs = [0, 3, 10, -4, 0]
+    let ys = [0, 4, 0, -3, 0]
+    ${show(spatial::pairs_within(xs, ys, 5))}
+    ${show(spatial::overlaps(xs, ys, [1, 4, 6, 1, 0]))}
+    ${spatial::within(xs, ys, 1, 1, 5)} ${spatial::nearest(xs, ys, 9, 1, 3)} ${spatial::nearest(xs, ys, 0, 0, 0)} ${spatial::nearest(xs, ys, 50, 50, 5)}
+    ${show(spatial::pairs_within([9223372036854775807, -9223372036854775807 - 1], [0, 0], 9223372036854775807))}
+    ${show(spatial::pairs_within([], [], 0))}
+}

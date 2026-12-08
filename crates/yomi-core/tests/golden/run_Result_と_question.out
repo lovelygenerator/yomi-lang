@@ -1,6 +1,6 @@
-停止 ui.say("big 20 missing bad x Err(LoadError.Missing) Ok(3)")
-停止 ui.say("true 20 Ok(21) Err(失敗) Some(20) Some(LoadError.Missing)")
-停止 ui.say("Err(なし) Ok(1) Err(LoadError.Bad(x))")
-停止 ui.say("true Ok(1)")
-停止 ui.say("LoadError.Bad(x)")
+停止 ui::say("big 20 missing bad x Err(LoadError::Missing) Ok(3)")
+停止 ui::say("true 20 Ok(21) Err(失敗) Some(20) Some(LoadError::Missing)")
+停止 ui::say("Err(なし) Ok(1) Err(LoadError::Bad(x))")
+停止 ui::say("true Ok(1)")
+停止 ui::say("LoadError::Bad(x)")
 終了

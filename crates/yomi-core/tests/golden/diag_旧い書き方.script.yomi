@@ -1,0 +1,26 @@
+import std.math
+
+enum Dir { North, South(int) }
+struct P { hp: int }
+save var hp: int = 0
+
+label start {
+  let a = math.abs(-1)
+  let d = Dir.North
+  let e = Dir.South(2)
+  let p = main.P { hp: 1 }
+  let q: main.P = P { hp: 2 }
+  main.hp = 3
+  @ui.say("x")
+  call main.sub()
+  jump main.done
+}
+
+label sub() {
+  return
+}
+
+label done {
+  終わり
+  end
+}

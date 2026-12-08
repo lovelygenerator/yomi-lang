@@ -15,8 +15,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         bytes: &[u8],
         path: &str,
     ) -> Result<Step, Fatal> {
-        let cfg = VmConfig::default()
-            .start(self.start)
+        let cfg = crate::start_args::config(VmConfig::default(), self.start, self.args)
             .seed(self.seed)
             .load_policy(self.policy)
             .persistent_data(vm.save_persistent());
@@ -43,7 +42,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     }
 
     /// `:reload`. Collects and compiles the scripts again and hands the current stop point over to the new program
-    /// (`spec/host/04-save.md`, 4.10). On any failure, writes the reason to standard error and goes on with the current one.
+    /// (`spec/host/04-save/`, 4.10). On any failure, writes the reason to standard error and goes on with the current one.
     pub(super) fn reload(
         &mut self,
         vm: &mut Vm<'static>,
@@ -53,7 +52,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             self.complain("run-reload-unavailable", None)?;
             return Ok(Step::Stay);
         };
-        let name = entry.display().to_string();
+        let name = crate::modules::shown(entry);
         let files = match modules::collect(entry, self.root) {
             Ok((files, _)) => files,
             Err(errors) => {
@@ -61,7 +60,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                     writeln!(
                         self.err,
                         "{}",
-                        crate::texts::collect_error_line(self.loc, &name, e)
+                        crate::commands::texts::collect_error_line(self.loc, &name, e)
                     )?;
                 }
                 self.complain("run-reload-kept", None)?;
@@ -90,7 +89,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         };
         // The text table is set again on the new VM (the file is read again if it is a `--texts` file).
         let table = match self.texts_path {
-            Some(path) => match self.load_table(&mut next, &path.display().to_string()) {
+            Some(path) => match self.load_table(&mut next, &crate::modules::shown(path)) {
                 Ok(table) => table,
                 Err(Fatal::Texts(lines)) => {
                     for l in lines {
@@ -109,7 +108,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                         writeln!(
                             self.err,
                             "{}",
-                            crate::texts::issue_line(self.loc, ":texts", i)
+                            crate::commands::texts::issue_line(self.loc, ":texts", i)
                         )?;
                     }
                     self.complain("run-reload-kept", None)?;
@@ -144,7 +143,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         let Some(path) = self.texts_path else {
             return Ok(());
         };
-        let table = self.load_table(vm, &path.display().to_string())?;
+        let table = self.load_table(vm, &crate::modules::shown(path))?;
         // It is before stopping, so there is no need to rebuild
         self.texts = table;
         Ok(())
@@ -161,13 +160,13 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             vm.set_texts(None).expect("原文に戻すのは失敗しない");
             return Ok(None);
         }
-        let table = crate::texts::read_table(self.loc, Path::new(path))
+        let table = crate::commands::texts::read_table(self.loc, Path::new(path))
             .map_err(|l| Fatal::Texts(vec![l]))?;
         vm.set_texts(Some(table.clone())).map_err(|issues| {
             Fatal::Texts(
                 issues
                     .iter()
-                    .map(|i| crate::texts::issue_line(self.loc, path, i))
+                    .map(|i| crate::commands::texts::issue_line(self.loc, path, i))
                     .collect(),
             )
         })?;
@@ -233,7 +232,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         let Some(path) = self.persistent else {
             return Ok(());
         };
-        let shown = path.display().to_string();
+        let shown = crate::modules::shown(path);
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -291,7 +290,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             .map_err(|e| {
                 Fatal::Persistent(
                     "run-persistent-write-failed",
-                    path.display().to_string(),
+                    crate::modules::shown(path),
                     e.to_string(),
                 )
             })

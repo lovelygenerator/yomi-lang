@@ -1,0 +1,5 @@
+label start {
+  前
+  let _x = 10.0.powf(400.0)
+  後
+}

@@ -1,15 +1,15 @@
-//! Tests of the REPL core API (sections 7.2 to 7.8 of `spec/host/07-repl.md`).
+//! Tests of the REPL core API (sections 7.2 to 7.8 of `spec/host/07-repl/`).
 
 #[path = "../common/mod.rs"]
 mod common;
 
 use yomi_core::{
     ApplyError, Completeness, DiagCode, Diagnostic, Input, InputKind, Program, Registry, Repl,
-    ReplYield, Severity, Ty, Value, Vm, VmConfig, VmErrorKind, Yield, completeness,
+    ReplYield, Severity, SourceKind, Ty, Value, Vm, VmConfig, VmErrorKind, Yield, completeness,
 };
 
-/// A script (close to `game.yomi` of 7.1; uses a test package instead of `math`).
-const GAME: &str = r#"import counter
+/// A script (close to `game.script.yomi` of 7.1; uses a test package instead of `math`).
+const GAME: &str = r#"use counter
 identity 案内人 = "リオン"
 
 save var favor: int = 3
@@ -21,12 +21,12 @@ struct Prize { name: str, hp: int }
 
 fn mood_of(level: int) -> Mood {
   if level >= 6 {
-    return Mood.Happy
+    return Mood::Happy
   }
   if level >= 3 {
-    return Mood.Normal
+    return Mood::Normal
   }
-  return Mood.Sulky
+  return Mood::Sulky
 }
 
 label start {
@@ -65,13 +65,13 @@ label add(a: int, b: int) -> int {
 
 fn registry() -> Registry {
     let mut r = common::full_registry();
-    r.stop::<(String,), String>("game.ask").unwrap();
+    r.stop::<(String,), String>("game::ask").unwrap();
     r
 }
 
 /// The script's program.
 fn program(reg: &Registry) -> Program {
-    yomi_core::compile_modules(&[("main", GAME)], reg).expect("コンパイルできる")
+    compile_script_modules(&[("main", GAME)], reg).expect("コンパイルできる")
 }
 
 fn config() -> VmConfig {
@@ -125,3 +125,15 @@ mod scope;
 mod script_lines;
 mod startup;
 mod statements;
+
+/// Test helper: compiles the modules as scripts.
+fn compile_script_modules(
+    modules: &[(&str, &str)],
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    let sources: Vec<yomi_core::Source<'_>> = modules
+        .iter()
+        .map(|(m, s)| yomi_core::Source::script(*m, s))
+        .collect();
+    yomi_core::compile(&sources, registry, &yomi_core::CompileOptions::default()).map(|(p, _)| p)
+}

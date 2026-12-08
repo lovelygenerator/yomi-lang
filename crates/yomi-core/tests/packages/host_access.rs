@@ -6,7 +6,7 @@ use super::*;
 fn host_reads_state_slices_and_variables_and_writes_variables_at_stop_points() {
     let reg = full_registry();
     let prog = compile_ok(
-        "import counter\nlabel start {\n  @counter.inc(4)\n  @counter.add_total(2)\n  あ #a\n  ${counter.step}\n}\n",
+        "use counter\nlabel start {\n  @counter::inc(4)\n  @counter::add_total(2)\n  あ #a\n  ${counter::step}\n}\n",
         &reg,
     );
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -25,25 +25,25 @@ fn host_reads_state_slices_and_variables_and_writes_variables_at_stop_points() {
     assert!(vm2.package_persistent::<Counter>().is_none());
 
     // Variables: read, write (the host can also write read_only ones), wrong types, unknown names
-    assert_eq!(vm.get_var("counter.step"), Some(Value::Int(1)));
-    assert_eq!(vm.get_var("counter.nothing"), None);
-    vm.set_var("counter.step", Value::Int(9)).unwrap();
-    vm.set_var("counter.locked", Value::Bool(true)).unwrap();
-    assert_eq!(vm.get_var("counter.locked"), Some(Value::Bool(true)));
+    assert_eq!(vm.get_var("counter::step"), Some(Value::Int(1)));
+    assert_eq!(vm.get_var("counter::nothing"), None);
+    vm.set_var("counter::step", Value::Int(9)).unwrap();
+    vm.set_var("counter::locked", Value::Bool(true)).unwrap();
+    assert_eq!(vm.get_var("counter::locked"), Some(Value::Bool(true)));
     let e = vm
-        .set_var("counter.step", Value::Str("a".into()))
+        .set_var("counter::step", Value::Str("a".into()))
         .unwrap_err();
     assert!(matches!(e.kind, VmErrorKind::BadInput { .. }));
-    let e = vm.set_var("counter.nothing", Value::Int(1)).unwrap_err();
+    let e = vm.set_var("counter::nothing", Value::Int(1)).unwrap_err();
     assert_eq!(
         e.kind,
-        VmErrorKind::UnknownVariable("counter.nothing".into())
+        VmErrorKind::UnknownVariable("counter::nothing".into())
     );
     let e = vm
-        .set_var("counter.step", Value::Float(f64::NAN))
+        .set_var("counter::step", Value::Float(f64::NAN))
         .unwrap_err();
     assert_eq!(e.kind, VmErrorKind::NonFiniteFloat);
-    assert_eq!(vm.get_var("counter.step"), Some(Value::Int(9)));
+    assert_eq!(vm.get_var("counter::step"), Some(Value::Int(9)));
     // Can be read from scripts
     advance(&mut vm);
     match vm.run().unwrap() {
@@ -62,7 +62,7 @@ fn host_reads_state_slices_and_variables_and_writes_variables_at_stop_points() {
 fn command_err_becomes_positioned_runtime_error_and_cannot_continue() {
     let reg = full_registry();
     let prog = compile_ok(
-        "import counter\nlabel start {\n  @counter.fail(\"だめ\")\n  あ\n}\n",
+        "use counter\nlabel start {\n  @counter::fail(\"だめ\")\n  あ\n}\n",
         &reg,
     );
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -87,22 +87,22 @@ fn command_err_becomes_positioned_runtime_error_and_cannot_continue() {
 fn programs_using_commands_not_in_registry_cannot_create_vm() {
     let full = full_registry();
     let prog = compile_ok(
-        "import counter\nlabel start {\n  @counter.inc(1)\n  あ\n}\n",
+        "use counter\nlabel start {\n  @counter::inc(1)\n  あ\n}\n",
         &full,
     );
     let bare = host_registry();
     let e = Vm::new(&prog, &bare, VmConfig::default()).unwrap_err();
     assert_eq!(
         e.kind,
-        VmErrorKind::CommandMissing("counter.inc".to_string())
+        VmErrorKind::CommandMissing("counter::inc".to_string())
     );
     let prog = compile_ok(
-        "import counter\nlabel start {\n  counter.step = 2\n  あ\n}\n",
+        "use counter\nlabel start {\n  counter::step = 2\n  あ\n}\n",
         &full,
     );
     let e = Vm::new(&prog, &bare, VmConfig::default()).unwrap_err();
     assert_eq!(
         e.kind,
-        VmErrorKind::CommandMissing("counter.step".to_string())
+        VmErrorKind::CommandMissing("counter::step".to_string())
     );
 }

@@ -7,6 +7,7 @@ fn input_with_runtime_error_is_discarded_restoring_variables_and_declarations() 
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "let xs = [1, 2]");
     repl.submit("xs[5]").unwrap();
     let e = repl.run().unwrap_err();
@@ -16,11 +17,11 @@ fn input_with_runtime_error_is_discarded_restoring_variables_and_declarations() 
     ));
     assert_eq!(eval(&mut repl, "xs"), "[1, 2]");
     // Changes made partway through execution are also undone
-    repl.submit("favor = 99\nlet ys = 5\n@counter.inc(3)\nxs[7] = 1")
+    repl.submit("favor = 99\nlet ys = 5\n@counter::inc(3)\nxs[7] = 1")
         .unwrap();
     assert!(repl.run().is_err());
     assert_eq!(eval(&mut repl, "favor"), "3");
-    assert_eq!(eval(&mut repl, "counter.get()"), "0");
+    assert_eq!(eval(&mut repl, "counter::get()"), "0");
     assert_eq!(codes(&submit_err(&mut repl, "ys")), ["unknown_name"]);
     // It can still be used after aborting (it does not become `poisoned`)
     exec(&mut repl, "favor += 1");
@@ -32,6 +33,7 @@ fn after_runtime_error_declared_fn_and_let_type_changes_are_reverted() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "let v = 1");
     // An error after replacing `let v` with a string → `v` stays an int
     repl.submit("let v = \"あ\"\nlet e = [1][3]").unwrap();
@@ -45,6 +47,7 @@ fn abort_discards_running_input_and_restores_state_except_shown_stop_points() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "let a = 1");
     repl.submit("favor = 50\nlet b = 2\n\\ここで止まる\nfavor = 60")
         .unwrap();
@@ -68,6 +71,7 @@ fn instruction_limit_is_recounted_per_input_and_endless_loops_are_aborted() {
     let prog = program(&reg);
     let cfg = VmConfig::default().max_cost_per_run(Some(2_000));
     let mut repl = Repl::from_program(&prog, &reg, cfg).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     for _ in 0..5 {
         // Each input is within the limit (the total exceeds the limit)
         exec(&mut repl, "let i = 0\nwhile i < 150 {\n  i += 1\n}");
@@ -84,6 +88,7 @@ fn value_size_limit_applies_as_in_scripts() {
     let prog = program(&reg);
     let cfg = config().max_value_bytes(1000);
     let mut repl = Repl::from_program(&prog, &reg, cfg).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "let s = \"あああああああ\"");
     exec(&mut repl, "let xs: list<str> = []");
     repl.submit("while true {\n  xs.push(s)\n}").unwrap();
@@ -97,6 +102,7 @@ fn repl_variables_count_toward_total_variable_size() {
     let prog = program(&reg);
     let cfg = config().max_total_bytes(Some(4000));
     let mut repl = Repl::from_program(&prog, &reg, cfg).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(
         &mut repl,
         "let a = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",

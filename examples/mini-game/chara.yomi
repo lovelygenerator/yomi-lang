@@ -1,5 +1,4 @@
 // 登場人物と、どのモジュールからも使う型・計算。
-import std::math
 
 identity 相棒 = "リオン"
 identity 店主 = "道具屋の主人"
@@ -18,13 +17,13 @@ enum Mood { Confident, Normal, Uneasy }
 struct Prize { name: str, hp: int }
 
 fn mood_of(level: int) -> Mood {
-    return if level >= 6 { Mood.Confident } else if level >= 3 { Mood.Normal } else { Mood.Uneasy }
+    return if level >= 6 { Mood::Confident } else if level >= 3 { Mood::Normal } else { Mood::Uneasy }
 }
 
 // 矢のダメージ。ねらいの精度（0〜3）と、出目（1〜6）から決める
 fn damage(aim: int, roll: int) -> int {
     let base = roll * 2
-    return if aim >= 3 { base + 3 } else { math.max(base - 2 + aim, 1) }
+    return if aim >= 3 { base + 3 } else { (base - 2 + aim).max(1) }
 }
 
 // 条件に合う最初の要素

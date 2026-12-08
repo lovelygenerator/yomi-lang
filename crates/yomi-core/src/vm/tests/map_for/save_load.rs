@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) const MAP_STATE: &str = "enum D { N, S }\nsave var inv: map<str, int> = map { \"薬\": 1, \"鍵\": 2 }\nsave var seen: map<D, list<str>> = map {}\nlabel start {\n  inv[\"剣\"] = 1\n  inv.remove(\"薬\")\n  inv[\"薬\"] = 7\n  seen[D.S] = [\"a\"]\n  一 #a\n  inv[\"盾\"] = 3\n  inv.remove(\"鍵\")\n  seen[D.N] = []\n  二 #b\n  ${inv} ${seen}\n}\n";
+pub(super) const MAP_STATE: &str = "enum D { N, S }\nsave var inv: map<str, int> = map { \"薬\": 1, \"鍵\": 2 }\nsave var seen: map<D, list<str>> = map {}\nlabel start {\n  inv[\"剣\"] = 1\n  inv.remove(\"薬\")\n  inv[\"薬\"] = 7\n  seen[D::S] = [\"a\"]\n  一 #a\n  inv[\"盾\"] = 3\n  inv.remove(\"鍵\")\n  seen[D::N] = []\n  二 #b\n  ${inv} ${seen}\n}\n";
 
 #[test]
 fn map_variables_continue_in_insertion_order_after_save_and_reload() {
@@ -22,7 +22,7 @@ fn map_variables_continue_in_insertion_order_after_save_and_reload() {
         rest,
         [
             "二",
-            "map { 剣: 1, 薬: 7, 盾: 3 } map { D.S: [a], D.N: [] }",
+            "map { 剣: 1, 薬: 7, 盾: 3 } map { D::S: [a], D::N: [] }",
             "<end>"
         ]
     );
@@ -62,7 +62,7 @@ fn persistent_data_can_hold_maps() {
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let bytes = vm.save_persistent();
-    assert_eq!(&bytes[4..8], &7u32.to_le_bytes());
+    assert_eq!(&bytes[4..8], &9u32.to_le_bytes());
     let mut vm2 = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     let report = vm2.load_persistent(&bytes).unwrap();
     assert!(report.changed_types.is_empty());
@@ -86,7 +86,7 @@ fn variable_whose_type_inside_map_changed_is_reset_to_initial_value() {
         &bytes,
     )
     .unwrap();
-    assert_eq!(report.type_changed_vars, ["main.m"]);
+    assert_eq!(report.type_changed_vars, ["main::m"]);
     assert_eq!(var(&vm2, "m").to_text(), "map { x: y }");
     assert_eq!(var(&vm2, "n").to_text(), "map { a: 1, b: 2 }");
 }
@@ -108,8 +108,8 @@ fn changed_struct_key_or_value_of_map_type_appears_in_changed_types() {
         &bytes,
     )
     .unwrap();
-    assert_eq!(report.changed_types, ["main.K"]);
-    assert_eq!(report.type_changed_vars, ["main.m"]);
+    assert_eq!(report.changed_types, ["main::K"]);
+    assert_eq!(report.type_changed_vars, ["main::m"]);
 }
 
 #[test]

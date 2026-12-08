@@ -1,0 +1,5 @@
+label start {
+  前
+  let _x = 1.0.clamp(5.0, 2.0)
+  後
+}

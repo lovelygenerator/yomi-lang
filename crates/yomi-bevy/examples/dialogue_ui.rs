@@ -1,8 +1,8 @@
-//! Shows `assets/dialogue.yomi` in a window with `bevy_ui`.
+//! Shows `assets/dialogue.script.yomi` in a window with `bevy_ui`.
 //!
 //! `cargo run --example dialogue_ui --features window` (in `crates/yomi-bevy`)
 //!
-//! Lines appear as they arrive. At a choice, press `1` or `2`. Edit and save `assets/dialogue.yomi`
+//! Lines appear as they arrive. At a choice, press `1` or `2`. Edit and save `assets/dialogue.script.yomi`
 //! while it runs: the script is recompiled and swapped in place, and the result is logged on the screen. Japanese text needs a system font
 //! (the list in `FONT_FAMILIES`); edit it if none of them is installed.
 
@@ -76,8 +76,8 @@ fn on_commands(
     }
     for c in commands.read() {
         match (c.command.as_str(), c.args.as_slice()) {
-            ("ui.say", [Value::Str(text)]) => screen.lines.push(text.to_string()),
-            ("game.choose", args) => {
+            ("ui::say", [Value::Str(text)]) => screen.lines.push(text.to_string()),
+            ("game::choose", args) => {
                 screen.choice = Some(Choice {
                     runner: c.runner,
                     options: args.iter().map(Value::to_text).collect(),
@@ -141,13 +141,13 @@ fn main() {
         }))
         .add_plugins(
             YomiPlugin::new(|reg| {
-                reg.stop::<(String,), ()>("ui.say")?;
-                reg.stop::<(String, String), i64>("game.choose")?;
-                reg.bind(Sugar::Plain, "ui.say")?;
+                reg.stop::<(String,), ()>("ui::say")?;
+                reg.stop::<(String, String), i64>("game::choose")?;
+                reg.bind(Sugar::Plain, "ui::say")?;
                 Ok(())
             })
-            .script("dialogue.yomi")
-            .immediate(["ui.say"]),
+            .script("dialogue.script.yomi")
+            .immediate(["ui::say"]),
         )
         .init_resource::<Screen>()
         .add_systems(Startup, setup)

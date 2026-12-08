@@ -1,11 +1,12 @@
-//! Checks that the grammar of the editor extension (`editors/vscode`) matches the table of reserved words.
+//! Checks that the grammar of the editor extension (`editors/vscode`) matches the table of reserved words and the built-in
+//! names.
 //!
 //! If the extension's files are missing (such as a public repository that did not export the extension), it finishes
 //! without checking anything.
 
 use std::path::PathBuf;
 
-use yomi_core::{KEYWORDS, KeywordKind};
+use yomi_core::{BUILTIN_TYPE_NAMES, BUILTIN_VALUE_NAMES, KEYWORDS, KeywordKind};
 
 fn read(rel: &str) -> Option<String> {
     let path: PathBuf = [
@@ -48,15 +49,23 @@ fn grammar_keywords_and_type_names_match_keyword_table() {
         .filter(|k| k.kind != KeywordKind::Type)
         .map(|k| k.word.to_string())
         .collect();
+    // The type words are the reserved type words (`Self`) and the built-in type names
     let mut want_types: Vec<String> = KEYWORDS
         .iter()
         .filter(|k| k.kind == KeywordKind::Type)
-        .map(|k| k.word.to_string())
+        .map(|k| k.word)
+        .chain(BUILTIN_TYPE_NAMES.iter().copied())
+        .map(str::to_string)
         .collect();
     want_keywords.sort();
     want_types.sort();
     assert_eq!(keywords, want_keywords);
     assert_eq!(types, want_types);
+    let mut values = words_of(&grammar, "builtin-value");
+    values.sort();
+    let mut want_values: Vec<String> = BUILTIN_VALUE_NAMES.iter().map(|w| w.to_string()).collect();
+    want_values.sort();
+    assert_eq!(values, want_values);
 }
 
 #[test]

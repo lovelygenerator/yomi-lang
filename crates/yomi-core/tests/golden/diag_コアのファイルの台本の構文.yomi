@@ -1,0 +1,12 @@
+identity 案内人 = "案内人"
+
+label start {
+  素の行
+  案内人「引用」
+  @game::pause() #p
+  choice {
+    「甲」 => end
+    "乙" #b => end
+    "丙" => end
+  }
+}

@@ -1,9 +1,0 @@
-import a
-import b
-
-label start {
-  let s = "hi"
-  ${s.shout()}
-  ${a.shout(s)}
-  end
-}

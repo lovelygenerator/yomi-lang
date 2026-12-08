@@ -1,7 +1,9 @@
 //! Expression parsing: `if` and `match` expressions and value blocks.
 
 use super::*;
-use crate::syntax::ast::{ExprArm, IfCond, IfExpr, MatchExpr, Src, Stmt, ValueBlock};
+use crate::syntax::ast::{
+    BlockArg, CondTerm, ExprArm, IfCond, IfExpr, MatchExpr, Src, Stmt, ValueBlock,
+};
 
 impl<'a> ExprParser<'a> {
     /// Skips whitespace and advances past the word `w` if it is there (not as the start of a longer identifier).
@@ -71,17 +73,48 @@ impl<'a> ExprParser<'a> {
     }
 
     fn if_cond(&mut self) -> PResult<IfCond> {
-        if self.eat_word("let")? {
-            let pattern = self.parse_pattern()?;
+        self.parse_condition()
+    }
+
+    /// Reads the condition of an `if` or `while`: an expression, or terms joined with `&&` of which some are
+    /// `let pattern = expr` (the expression of a `let` has no `&&` or `||` outside parentheses).
+    pub(crate) fn parse_condition(&mut self) -> PResult<IfCond> {
+        let (start, budget, nest) = (self.pos, self.budget, self.nest);
+        let mut terms = Vec::new();
+        let mut has_let = false;
+        loop {
             self.skip_ws()?;
-            if self.rest().starts_with("==") {
-                return unexpected("==", self.here());
+            if self.eat_word("let")? {
+                has_let = true;
+                let pattern = self.parse_pattern()?;
+                self.skip_ws()?;
+                if self.rest().starts_with("==") {
+                    return unexpected("==", self.here());
+                }
+                self.expect_char('=')?;
+                terms.push(CondTerm::Let(pattern, self.parse_eq_level()?));
+            } else {
+                terms.push(CondTerm::Bool(self.parse_eq_level()?));
             }
-            self.expect_char('=')?;
-            Ok(IfCond::Let(pattern, self.parse_expr()?))
-        } else {
-            Ok(IfCond::Expr(self.parse_expr()?))
+            if !self.eat("&&")? {
+                break;
+            }
         }
+        if !has_let {
+            // Without `let`, read it again as one expression (so that `||` and the tree are as before)
+            (self.pos, self.budget, self.nest) = (start, budget, nest);
+            return Ok(IfCond::Expr(self.parse_expr()?));
+        }
+        self.skip_ws()?;
+        if self.rest().starts_with("||") {
+            return err(DiagCode::InvalidLetCondition, vec![], self.here());
+        }
+        if terms.len() == 1
+            && let Some(CondTerm::Let(p, e)) = terms.pop()
+        {
+            return Ok(IfCond::Let(p, e));
+        }
+        Ok(IfCond::Chain(terms))
     }
 
     /// Reads a `match` expression after the word `match` (at `pos`).
@@ -279,5 +312,155 @@ impl<'a> ExprParser<'a> {
             init,
             pos,
         })
+    }
+}
+
+/// The parameters and items of a block argument.
+type BlockParts = (Vec<(String, Pos)>, Vec<Stmt>);
+
+impl ExprParser<'_> {
+    /// After the `)` of a call: reads a block argument if one follows (`{ … }` on this line, or the mark of one read line by
+    /// line) and adds it as the last argument. Not read where `{` opens a block (the heads of `if` and the like).
+    pub(crate) fn block_arg_after(&mut self, callee: String, args: &mut Vec<Expr>) -> PResult<()> {
+        if self.no_struct {
+            if let Some(b) = self.head_block_arg(callee)? {
+                args.push(Expr::Block(Box::new(b)));
+            }
+            return Ok(());
+        }
+        let save = self.pos;
+        self.skip_ws()?;
+        if self.peek() == Some(BLOCK_MARK)
+            && let Some(VBlock::Arg(b)) = self.line.block_at(self.pos)
+        {
+            let mut b = b.clone();
+            b.callee = callee;
+            self.bump();
+            args.push(Expr::Block(Box::new(b)));
+            return Ok(());
+        }
+        if self.peek() != Some('{') {
+            self.pos = save;
+            return Ok(());
+        }
+        let pos = self.here();
+        self.node(pos)?;
+        self.nest_in(pos)?;
+        self.bump();
+        let r = self.inline_block_arg(pos, callee);
+        self.nest -= 1;
+        args.push(Expr::Block(Box::new(r?)));
+        Ok(())
+    }
+
+    /// In a head: a block argument closed on this line and followed by the `{` that opens the body (or by `else` in the
+    /// head of `let … else`). Otherwise nothing is read.
+    fn head_block_arg(&mut self, callee: String) -> PResult<Option<BlockArg>> {
+        let (save, nest, budget) = (self.pos, self.nest, self.budget);
+        self.skip_ws()?;
+        if self.peek() != Some('{') {
+            self.pos = save;
+            return Ok(None);
+        }
+        let pos = self.here();
+        let read = self.node(pos).and_then(|()| {
+            self.nest_in(pos)?;
+            self.bump();
+            let r = self.inline_block_arg(pos, callee);
+            self.nest -= 1;
+            r
+        });
+        if let Ok(b) = read {
+            let after = self.pos;
+            self.skip_ws()?;
+            let follows = if self.head_else {
+                first_word(self.rest()) == "else"
+            } else {
+                self.peek() == Some('{')
+            };
+            self.pos = after;
+            if follows {
+                return Ok(Some(b));
+            }
+        }
+        (self.pos, self.nest, self.budget) = (save, nest, budget);
+        Ok(None)
+    }
+
+    /// The parameters before `=>` of a block argument, if written (otherwise nothing is read).
+    pub(crate) fn block_params(&mut self) -> PResult<Vec<(String, Pos)>> {
+        let start = self.pos;
+        let mut params = Vec::new();
+        loop {
+            self.skip_ws()?;
+            let Some(p) = self.ident()? else {
+                self.pos = start;
+                return Ok(Vec::new());
+            };
+            params.push(p);
+            if !self.eat(",")? {
+                break;
+            }
+        }
+        if self.eat("=>")? {
+            Ok(params)
+        } else {
+            self.pos = start;
+            Ok(Vec::new())
+        }
+    }
+
+    /// A block argument on one line, after `{` and up to and including `}`: `let` statements and expressions separated by
+    /// `;`.
+    fn inline_block_arg(&mut self, pos: Pos, callee: String) -> PResult<BlockArg> {
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        let r = self.inline_block_items();
+        self.no_struct = saved;
+        let (params, body) = r?;
+        Ok(BlockArg {
+            params,
+            body,
+            callee,
+            pos,
+            src: Src::default(),
+            value: false,
+        })
+    }
+
+    fn inline_block_items(&mut self) -> PResult<BlockParts> {
+        let params = self.block_params()?;
+        let mut body = Vec::new();
+        loop {
+            self.skip_ws()?;
+            if self.peek() == Some('}') {
+                self.bump();
+                return Ok((params, body));
+            }
+            let start = self.here();
+            if self.eat_word("let")? {
+                body.push(self.block_let(start)?);
+            } else {
+                let w = first_word(self.rest());
+                if is_reserved(w)
+                    && !matches!(
+                        w,
+                        "if" | "match" | "true" | "false" | "None" | "Some" | "map"
+                    )
+                {
+                    return unexpected(w, start);
+                }
+                let spread = self.eat("..")?;
+                body.push(Stmt::Collect(self.parse_expr()?, spread));
+            }
+            self.skip_ws()?;
+            match self.peek() {
+                Some(';') => {
+                    self.bump();
+                }
+                Some('}') => {}
+                None => return unexpected_eol(self.here()),
+                c => return unexpected_char(c, self.here()),
+            }
+        }
     }
 }

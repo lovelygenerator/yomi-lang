@@ -4,18 +4,18 @@
 use super::util::{self, *};
 use crate::compile::{CompileOptions, compile_modules_with_options};
 use crate::diag::DiagCode;
+use crate::host::registry::{RegistryError, Sugar};
+use crate::host::texts::TextIssueKind;
 use crate::program::Program;
-use crate::registry::{RegistryError, Sugar};
-use crate::texts::TextIssueKind;
 use crate::vm::*;
 
 fn registry() -> Registry {
     ui_registry(&[Sugar::Quote], |r| {
-        r.stop::<(String,), String>("game.ask").unwrap();
-        r.stop::<(String, String), String>("game.ask2").unwrap();
-        r.stop::<(String,), ()>("game.give").unwrap();
-        r.text_param("game.ask", 0).unwrap();
-        r.text_param("game.ask2", 1).unwrap();
+        r.stop::<(String,), String>("game::ask").unwrap();
+        r.stop::<(String, String), String>("game::ask2").unwrap();
+        r.stop::<(String,), ()>("game::give").unwrap();
+        r.text_param("game::ask", 0).unwrap();
+        r.text_param("game::ask2", 1).unwrap();
     })
 }
 
@@ -23,16 +23,16 @@ fn compile_ok(src: &str) -> Program {
     util::compile_ok(src, &registry())
 }
 
-const SRC: &str = "identity 案内人 = \"リオン\"\nidentity 村長 = \"旅の人\"\nsave var n: int = 7\nlabel start {\n  案内人「やあ」 #a\n  村長「ID なし」\n  let a = @game.ask(\"名前は？ ${n}\") #ask\n  let b = @game.ask(\"ID なし\")\n  let c = @game.ask2(\"${n}番\", \"${n}回目\") #ask2\n  let d = \"動的\"\n  let e = @game.ask(d) #dyn\n  @game.give(\"薬\") #give\n}\n";
+const SRC: &str = "identity 案内人 = \"リオン\"\nidentity 村長 = \"旅の人\"\nsave var n: int = 7\nlabel start {\n  案内人「やあ」 #a\n  村長「ID なし」\n  let a = @game::ask(\"名前は？ ${n}\") #ask\n  let b = @game::ask(\"ID なし\")\n  let c = @game::ask2(\"${n}番\", \"${n}回目\") #ask2\n  let d = \"動的\"\n  let e = @game::ask(d) #dyn\n  @game::give(\"薬\") #give\n}\n";
 
 fn full_table() -> TextTable {
     table(&[
-        ("identity:main.案内人", "Rion"),
-        ("identity:main.村長", "Village Chief"),
-        ("main.start#ask", "Your name? ${1}"),
-        ("main.start#ask2", "Take ${1}"),
-        ("main.start#dyn", "訳"),
-        ("main.start#give", "Medicine"),
+        ("identity:main::案内人", "Rion"),
+        ("identity:main::村長", "Village Chief"),
+        ("main::start#ask", "Your name? ${1}"),
+        ("main::start#ask2", "Take ${1}"),
+        ("main::start#dyn", "訳"),
+        ("main::start#give", "Medicine"),
     ])
 }
 
@@ -49,7 +49,7 @@ fn who(name: &str, id: &str) -> Value {
 fn answer(vm: &mut Vm<'_>) {
     let v = match vm.current() {
         Some(Yield::Stop { command, .. }) => match vm.registry.command(*command).name.as_str() {
-            "game.ask" | "game.ask2" => Value::Str("x".into()),
+            "game::ask" | "game::ask2" => Value::Str("x".into()),
             _ => Value::Unit,
         },
         _ => Value::Unit,
@@ -112,7 +112,7 @@ fn without_table_or_key_uses_original() {
     assert_eq!(plain[0], vec![who("リオン", "案内人"), s("「やあ」")]);
     assert_eq!(plain[2], vec![s("名前は？ 7")]);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    vm.set_texts(Some(table(&[("identity:main.案内人", "Rion")])))
+    vm.set_texts(Some(table(&[("identity:main::案内人", "Rion")])))
         .unwrap();
     let got = all_args(&mut vm);
     assert_eq!(got[0], vec![who("Rion", "案内人"), s("「やあ」")]);
@@ -212,19 +212,19 @@ fn table_check_and_template_include_identity_name_and_prompt_keys() {
     assert_eq!(
         keys,
         vec![
-            "identity:main.案内人",
-            "identity:main.村長",
-            "main.start#a",
-            "main.start@32692a0b20919fe5",
-            "main.start#ask",
-            "main.start@43eabaefe7bef264",
-            "main.start#ask2",
+            "identity:main::案内人",
+            "identity:main::村長",
+            "main::start#a",
+            "main::start@95edd33e4bae54c1",
+            "main::start#ask",
+            "main::start@20c5f1855e539b40",
+            "main::start#ask2",
         ]
     );
-    assert_eq!(t.get("identity:main.案内人"), Some("リオン"));
-    assert_eq!(t.get("main.start#ask"), Some("名前は？ ${1}"));
+    assert_eq!(t.get("identity:main::案内人"), Some("リオン"));
+    assert_eq!(t.get("main::start#ask"), Some("名前は？ ${1}"));
     // The original of the second argument (the `${n}` of the first argument is not counted)
-    assert_eq!(t.get("main.start#ask2"), Some("${1}回目"));
+    assert_eq!(t.get("main::start#ask2"), Some("${1}回目"));
     assert!(t.check(&prog).is_empty());
     // Setting it gives the same output as the original
     let reg = registry();
@@ -238,10 +238,10 @@ fn table_check_and_template_include_identity_name_and_prompt_keys() {
 fn table_check_returns_missing_extra_and_bad_indices_for_identity_and_prompts() {
     let prog = compile_ok(SRC);
     let t = table(&[
-        ("identity:main.案内人", "Rion ${1}"),
-        ("main.start#ask", "Name"),
-        ("main.start#ask2", "Take ${2}"),
-        ("identity:main.門番", "余り"),
+        ("identity:main::案内人", "Rion ${1}"),
+        ("main::start#ask", "Name"),
+        ("main::start#ask2", "Take ${2}"),
+        ("identity:main::門番", "余り"),
     ]);
     let shown: Vec<(String, &str)> = t
         .check(&prog)
@@ -251,13 +251,13 @@ fn table_check_returns_missing_extra_and_bad_indices_for_identity_and_prompts() 
     assert_eq!(
         shown,
         vec![
-            ("identity:main.案内人".to_string(), "bad_number"),
-            ("identity:main.村長".to_string(), "missing"),
-            ("main.start#a".to_string(), "missing"),
-            ("main.start@32692a0b20919fe5".to_string(), "missing"),
-            ("main.start@43eabaefe7bef264".to_string(), "missing"),
-            ("main.start#ask2".to_string(), "bad_number"),
-            ("identity:main.門番".to_string(), "unused"),
+            ("identity:main::案内人".to_string(), "bad_number"),
+            ("identity:main::村長".to_string(), "missing"),
+            ("main::start#a".to_string(), "missing"),
+            ("main::start@95edd33e4bae54c1".to_string(), "missing"),
+            ("main::start@20c5f1855e539b40".to_string(), "missing"),
+            ("main::start#ask2".to_string(), "bad_number"),
+            ("identity:main::門番".to_string(), "unused"),
         ]
     );
     assert_eq!(
@@ -277,18 +277,18 @@ fn table_check_returns_missing_extra_and_bad_indices_for_identity_and_prompts() 
 fn identity_of_another_module_is_translated_with_module_qualified_key() {
     let reg = registry();
     let a = "identity 案内人 = \"リオン\"\n";
-    let b = "import chara\nlabel start {\n  案内人「やあ」 #a\n  chara.案内人「やあ」 #b\n}\n";
+    let b = "use chara\nlabel start {\n  案内人「やあ」 #a\n  chara::案内人「やあ」 #b\n}\n";
     let (prog, _) = compile_modules_with_options(
         &[("chara", a), ("main", b)],
         &reg,
-        &CompileOptions::default(),
+        &CompileOptions::default().source_kind("main", crate::SourceKind::Script),
     )
     .unwrap();
-    let t = table(&[("identity:chara.案内人", "Rion")]);
+    let t = table(&[("identity:chara::案内人", "Rion")]);
     // There are no translations yet for the bodies of quote lines (`#a`, `#b`)
     let missing: Vec<String> = t.check(&prog).into_iter().map(|i| i.key).collect();
-    assert_eq!(missing, vec!["main.start#a", "main.start#b"]);
-    let mut vm = Vm::new(&prog, &reg, VmConfig::default().start("main.start")).unwrap();
+    assert_eq!(missing, vec!["main::start#a", "main::start#b"]);
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default().start("main::start")).unwrap();
     vm.set_texts(Some(t)).unwrap();
     let y = vm.run().unwrap();
     assert_eq!(args_of(&y)[0], who("Rion", "案内人"));
@@ -300,7 +300,7 @@ fn identity_of_another_module_is_translated_with_module_qualified_key() {
 #[test]
 fn require_text_ids_requires_ids_on_lines_with_translatable_prompt_literals() {
     let reg = registry();
-    let src = "label start {\n  let a = @game.ask(\"名前は？\")\n  let d = \"x\"\n  let b = @game.ask(d)\n  @game.give(\"薬\")\n  let c = @game.ask2(\"p\", \"q\")\n}\n";
+    let src = "label start {\n  let a = @game::ask(\"名前は？\")\n  let d = \"x\"\n  let b = @game::ask(d)\n  @game::give(\"薬\")\n  let c = @game::ask2(\"p\", \"q\")\n}\n";
     assert!(
         compile_modules_with_options(&[("main", src)], &reg, &CompileOptions::default()).is_ok()
     );
@@ -320,23 +320,23 @@ fn require_text_ids_requires_ids_on_lines_with_translatable_prompt_literals() {
 #[test]
 fn registry_rejects_invalid_text_param_registration() {
     let mut r = Registry::new();
-    r.stop::<(String, i64), ()>("game.a").unwrap();
+    r.stop::<(String, i64), ()>("game::a").unwrap();
     assert!(matches!(
-        r.text_param("game.none", 0),
+        r.text_param("game::none", 0),
         Err(RegistryError::UnknownCommand(_))
     ));
     // Arguments out of range or not `str`
     assert!(matches!(
-        r.text_param("game.a", 2),
+        r.text_param("game::a", 2),
         Err(RegistryError::InvalidParams(_))
     ));
     assert!(matches!(
-        r.text_param("game.a", 1),
+        r.text_param("game::a", 1),
         Err(RegistryError::InvalidParams(_))
     ));
-    r.text_param("game.a", 0).unwrap();
+    r.text_param("game::a", 0).unwrap();
     assert_eq!(
-        r.command(r.command_id("game.a").unwrap()).text_param,
+        r.command(r.command_id("game::a").unwrap()).text_param,
         Some(0)
     );
 }

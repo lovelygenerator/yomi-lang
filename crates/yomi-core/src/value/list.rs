@@ -95,6 +95,31 @@ impl ListData {
         }
     }
 
+    /// Removes and returns the last element (`None` if empty).
+    pub(crate) fn pop(&mut self) -> Option<Value> {
+        if self.0.items.is_empty() {
+            return None;
+        }
+        let inner = self.inner_mut();
+        let v = inner.items.pop()?;
+        inner.bytes = inner.bytes.saturating_sub(v.approx_bytes());
+        inner.debug_check();
+        Some(v)
+    }
+
+    /// Keeps the first `n` elements. Returns the size of the removed elements.
+    pub(crate) fn truncate(&mut self, n: usize) -> usize {
+        if n >= self.0.items.len() {
+            return 0;
+        }
+        let inner = self.inner_mut();
+        let removed: usize = inner.items[n..].iter().map(Value::approx_bytes).sum();
+        inner.items.truncate(n);
+        inner.bytes = inner.bytes.saturating_sub(removed);
+        inner.debug_check();
+        removed
+    }
+
     /// Empties it.
     pub fn clear(&mut self) {
         self.0 = Arc::new(ListInner::default());

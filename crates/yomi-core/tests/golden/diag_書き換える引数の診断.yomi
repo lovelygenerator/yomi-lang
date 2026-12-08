@@ -1,0 +1,50 @@
+struct P {
+    x: int,
+}
+
+const K: int = 3
+
+fn inc(p: &mut int) {
+    p += 1
+}
+
+fn two(a: &mut int, b: &mut int) {
+    a += b
+}
+
+fn plain(a: int) -> int {
+    return a
+}
+
+fn dflt(a: &mut int = 1) {
+    a += 1
+}
+
+fn get(xs: &mut list<int>) -> int {
+    return xs.len()
+}
+
+label l(a: &mut int) {
+    end
+}
+
+fn in_fn(p: &mut P) {
+    @inc(&mut K)
+}
+
+label start {
+    let n = 0
+    let xs = [1, 2]
+    let p = P { x: 0 }
+    @inc(n)
+    let y = plain(&mut n)
+    @inc(&mut (n + 1))
+    @two(&mut n, &mut n)
+    @two(&mut xs[0], &mut xs[1])
+    @two(&mut p.x, &mut n)
+    let f = get
+    let z = get(&mut xs) + get(&mut xs)
+    let w = [1, 2].pop()
+    let u = |a: &mut int| a
+    end
+}

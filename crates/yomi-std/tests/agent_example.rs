@@ -12,8 +12,8 @@ use yomi_core::{InterruptHandle, Vm, VmConfig, VmErrorKind};
 mod agent;
 
 fn transcript(approval: Option<(&str, &str)>) -> Option<agent::Transcript> {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/agent/agent.yomi");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/agent/agent.script.yomi");
     let source = std::fs::read_to_string(path).ok()?;
     let reg = agent::registry().unwrap();
     let program = agent::compile_agent(&source, &reg).unwrap();
@@ -36,7 +36,7 @@ fn approved_message_is_sent() {
     };
     assert_eq!(
         t.tools,
-        ["tool.search: 来週の東京の天気", "tool.calc: 3 * 1200"]
+        ["tool::search: 来週の東京の天気", "tool::calc: 3 * 1200"]
     );
     assert_eq!(t.sent.len(), 1);
     assert_eq!(t.said.len(), 2);

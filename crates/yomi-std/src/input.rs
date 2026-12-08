@@ -11,10 +11,10 @@ use crate::text::grapheme_count;
 
 /// The `input` package. It has no state.
 ///
-/// - `input.text(prompt, default, max_len) -> str`: a string. `max_len` is the maximum number of grapheme clusters
-///   (counted the same as `text.len`).
-/// - `input.integer(prompt, default, min, max) -> int`: an integer.
-/// - `input.confirm(prompt) -> bool`: yes or no.
+/// - `input::text(prompt, default, max_len) -> str`: a string. `max_len` is the maximum number of grapheme clusters
+///   (counted the same as `text::len`).
+/// - `input::integer(prompt, default, min, max) -> int`: an integer.
+/// - `input::confirm(prompt) -> bool`: yes or no.
 pub struct Input;
 
 impl Package for Input {
@@ -22,10 +22,11 @@ impl Package for Input {
     const STD: bool = true;
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.stop_validated::<(String, String, i64), String, _, _>(
-            "input.text",
+            "input::text",
             |(_, _, max_len)| {
                 if *max_len <= 0 {
                     Err(CommandError::with_code(
@@ -54,7 +55,7 @@ impl Package for Input {
         .param_names(&["prompt", "default", "max_len"])
         .text_param(0);
         reg.stop_validated::<(String, i64, i64, i64), i64, _, _>(
-            "input.integer",
+            "input::integer",
             |(_, default, min, max)| {
                 if min > max {
                     Err(CommandError::with_code(
@@ -92,7 +93,7 @@ impl Package for Input {
         .doc("整数を入力させる（min 以上 max 以下。default は範囲の中）")
         .param_names(&["prompt", "default", "min", "max"])
         .text_param(0);
-        reg.stop::<(String,), bool>("input.confirm")
+        reg.stop::<(String,), bool>("input::confirm")
             .doc("はい・いいえを尋ねる")
             .param_names(&["prompt"])
             .text_param(0);

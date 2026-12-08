@@ -11,7 +11,7 @@ pub(super) fn without_ids(reg: &Registry, steps: Vec<Step>) -> Vec<Step> {
                 Yield::Stop {
                     command, mut args, ..
                 } => {
-                    if reg.command(command).name == "ui.choose"
+                    if reg.command(command).name == "ui::choose"
                         && let Some(Value::List(ids)) = args.get_mut(1)
                     {
                         *ids = vec![Value::Option(None); ids.len()].into();
@@ -35,8 +35,13 @@ pub(super) fn assign_all(
     rng: &mut yomi_core::IdRng,
 ) -> (Vec<(String, String)>, usize) {
     let refs = as_refs(sources);
-    let plan = yomi_core::plan_ids(&refs, reg, &Default::default(), rng)
-        .unwrap_or_else(|d| panic!("生成した台本がコンパイルできない: {}", show_diags(&d)));
+    let plan = yomi_core::plan_ids(
+        &super::scripts(&refs),
+        reg,
+        &yomi_core::CompileOptions::default(),
+        rng,
+    )
+    .unwrap_or_else(|d| panic!("生成した台本がコンパイルできない: {}", show_diags(&d)));
     let out = sources
         .iter()
         .map(|(m, s)| {
@@ -142,7 +147,8 @@ fn assign_ids_on_random_scripts_without_once_ids_compiles_keeps_stop_points_and_
         }
         // Removing them gives a compile error of only `once_without_id`
         let refs = as_refs(&stripped);
-        let diags = yomi_core::compile_modules(&refs, &reg).unwrap_err();
+        let diags =
+            yomi_core::compile(&super::scripts(&refs), &reg, &Default::default()).unwrap_err();
         // Scripts that name the removed IDs in `seen` and the like change meaning when IDs are replaced (`unknown_position`), so
         // they are excluded
         if diags.iter().any(|d| d.code.as_str() == "unknown_position") {

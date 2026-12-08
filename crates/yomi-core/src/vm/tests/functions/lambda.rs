@@ -314,7 +314,7 @@ fn function_value_errors() {
     );
     // The body of a lambda does not stop, the same as a fn (commands and label calls cannot be written in the expression)
     assert_eq!(
-        compile_codes("label start {\n  let n = [1].map(|x| @ui.pause())\n}\n"),
+        compile_codes("label start {\n  let n = [1].map(|x| @ui::pause())\n}\n"),
         ["invalid_command_use"]
     );
 }
@@ -618,7 +618,7 @@ fn option_method_errors() {
 
 #[test]
 fn functions_can_be_called_with_the_method_syntax() {
-    let src = "fn double(x: int) -> int {\n  return x * 2\n}\nfn add(x: int, n: int = 1) -> int {\n  return x + n\n}\nfn first(xs: list<int>) -> int {\n  return xs[0]\n}\nstruct P {\n  x: int\n}\nfn px(p: P) -> int {\n  return p.x\n}\nlabel start {\n  let k = 5\n  ${k.double()} ${k.double().add()} ${k.add(n: 10)} ${[7, 8].first()} ${P { x: 3 }.px()} ${[1, 2].map(|x| x.double()).first()}\n}\n";
+    let src = "fn double(x: int) -> int {\n  return x * 2\n}\nfn add(x: int, n: int = 1) -> int {\n  return x + n\n}\nfn head(xs: list<int>) -> int {\n  return xs[0]\n}\nstruct P {\n  x: int\n}\nfn px(p: P) -> int {\n  return p.x\n}\nlabel start {\n  let k = 5\n  ${k.double()} ${k.double().add()} ${k.add(n: 10)} ${[7, 8].head()} ${P { x: 3 }.px()} ${[1, 2].map(|x| x.double()).head()}\n}\n";
     assert_eq!(texts(src), ["10 11 15 7 3 2", "<end>"]);
 }
 
@@ -692,14 +692,14 @@ fn let_else_binds_in_the_enclosing_scope_and_must_diverge() {
 
 #[test]
 fn if_let_on_a_single_variant_enum_has_no_unreachable_warning() {
-    let src = "enum Only { One(int) }\nlabel start {\n  let o = Only.One(3)\n  if let One(n) = o {\n    ${n}\n  } else {\n    none\n  }\n}\n";
+    let src = "enum Only { One(int) }\nlabel start {\n  let o = Only::One(3)\n  if let One(n) = o {\n    ${n}\n  } else {\n    none\n  }\n}\n";
     assert!(
         !warning_codes(src).contains(&"unreachable_pattern"),
         "{:?}",
         warning_codes(src)
     );
     // A `_` arm written by the user is still reported
-    let src = "enum Only { One(int) }\nlabel start {\n  let o = Only.One(3)\n  match o {\n    One(n) => {\n      ${n}\n    }\n    _ => {\n      none\n    }\n  }\n}\n";
+    let src = "enum Only { One(int) }\nlabel start {\n  let o = Only::One(3)\n  match o {\n    One(n) => {\n      ${n}\n    }\n    _ => {\n      none\n    }\n  }\n}\n";
     assert!(
         warning_codes(src).contains(&"unreachable_pattern"),
         "{:?}",

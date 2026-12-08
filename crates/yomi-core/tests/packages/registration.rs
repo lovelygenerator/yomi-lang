@@ -5,11 +5,11 @@ use super::*;
 #[test]
 fn registering_package_exposes_command_kinds_variables_and_dependencies() {
     let reg = full_registry();
-    assert_eq!(reg.command_kind("counter.inc"), Some(CommandKind::Effect));
-    assert_eq!(reg.command_kind("counter.get"), Some(CommandKind::Query));
-    assert_eq!(reg.command_kind("counter.wait"), Some(CommandKind::Stop));
-    assert_eq!(reg.command_kind("ui.say"), Some(CommandKind::Stop));
-    assert_eq!(reg.command_kind("counter.nothing"), None);
+    assert_eq!(reg.command_kind("counter::inc"), Some(CommandKind::Effect));
+    assert_eq!(reg.command_kind("counter::get"), Some(CommandKind::Query));
+    assert_eq!(reg.command_kind("counter::wait"), Some(CommandKind::Stop));
+    assert_eq!(reg.command_kind("ui::say"), Some(CommandKind::Stop));
+    assert_eq!(reg.command_kind("counter::nothing"), None);
     let names: Vec<String> = reg.packages().map(|p| p.name).collect();
     assert_eq!(names, ["counter", "other", "mirror"]);
     let mirror = reg.packages().find(|p| p.name == "mirror").unwrap();
@@ -23,10 +23,10 @@ fn registering_package_exposes_command_kinds_variables_and_dependencies() {
     assert_eq!(
         vars,
         [
-            ("counter.step", Kind::Save, false),
-            ("counter.best", Kind::Persistent, false),
-            ("counter.locked", Kind::Save, true),
-            ("counter.title", Kind::Save, false),
+            ("counter::step", Kind::Save, false),
+            ("counter::best", Kind::Persistent, false),
+            ("counter::locked", Kind::Save, true),
+            ("counter::title", Kind::Save, false),
         ]
     );
 }
@@ -38,10 +38,11 @@ impl Package for Stray {
     const NAME: &'static str = "stray";
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.effect("stray.ok", |_: &mut Ctx<Stray>| {});
-        reg.effect("elsewhere.bad", |_: &mut Ctx<Stray>| {});
+        reg.effect("stray::ok", |_: &mut Ctx<Stray>| {});
+        reg.effect("elsewhere::bad", |_: &mut Ctx<Stray>| {});
     }
 }
 
@@ -50,11 +51,11 @@ fn commands_whose_prefix_differs_from_package_name_are_rejected_and_registry_kep
     let mut reg = host_registry();
     assert_eq!(
         reg.package::<Stray>(),
-        Err(RegistryError::InvalidName("elsewhere.bad".to_string()))
+        Err(RegistryError::InvalidName("elsewhere::bad".to_string()))
     );
     // `stray.ok`, registered partway, does not remain either
     assert_eq!(reg.packages().count(), 0);
-    assert_eq!(reg.command_kind("stray.ok"), None);
+    assert_eq!(reg.command_kind("stray::ok"), None);
     reg.package::<Counter>().unwrap();
 }
 
@@ -64,10 +65,11 @@ impl Package for Twice {
     const NAME: &'static str = "twice";
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.effect("twice.a", |_: &mut Ctx<Twice>| {});
-        reg.effect("twice.a", |_: &mut Ctx<Twice>| {});
+        reg.effect("twice::a", |_: &mut Ctx<Twice>| {});
+        reg.effect("twice::a", |_: &mut Ctx<Twice>| {});
     }
 }
 
@@ -77,9 +79,10 @@ impl Package for QueryNothing {
     const NAME: &'static str = "qn";
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.query("qn.nothing", |_: &Ctx<QueryNothing>| {});
+        reg.query("qn::nothing", |_: &Ctx<QueryNothing>| {});
     }
 }
 
@@ -89,9 +92,10 @@ impl Package for BadVar {
     const NAME: &'static str = "badvar";
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.var::<Vec<()>>("badvar.items", Kind::Save, vec![]);
+        reg.var::<Vec<()>>("badvar::items", Kind::Save, vec![]);
     }
 }
 
@@ -101,9 +105,10 @@ impl Package for BadVarName {
     const NAME: &'static str = "badname";
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.var::<i64>("other.x", Kind::Save, 0).read_only();
+        reg.var::<i64>("other::x", Kind::Save, 0).read_only();
     }
 }
 
@@ -112,21 +117,21 @@ fn duplicate_names_valueless_queries_and_unusable_variables_are_rejected() {
     let mut reg = Registry::new();
     assert_eq!(
         reg.package::<Twice>(),
-        Err(RegistryError::DuplicateCommand("twice.a".to_string()))
+        Err(RegistryError::DuplicateCommand("twice::a".to_string()))
     );
     assert_eq!(
         reg.package::<QueryNothing>(),
-        Err(RegistryError::QueryWithoutValue("qn.nothing".to_string()))
+        Err(RegistryError::QueryWithoutValue("qn::nothing".to_string()))
     );
     assert_eq!(
         reg.package::<BadVar>(),
         Err(RegistryError::UnsupportedVarType(
-            "badvar.items".to_string()
+            "badvar::items".to_string()
         ))
     );
     assert_eq!(
         reg.package::<BadVarName>(),
-        Err(RegistryError::InvalidName("other.x".to_string()))
+        Err(RegistryError::InvalidName("other::x".to_string()))
     );
     reg.package::<Counter>().unwrap();
     assert_eq!(
@@ -138,11 +143,11 @@ fn duplicate_names_valueless_queries_and_unusable_variables_are_rejected() {
 #[test]
 fn command_names_cannot_clash_with_stop_commands_or_variables() {
     let mut reg = Registry::new();
-    reg.stop::<(), ()>("counter.get").unwrap();
+    reg.stop::<(), ()>("counter::get").unwrap();
     // Collides with the name of a stop command
     assert_eq!(
         reg.package::<Counter>(),
-        Err(RegistryError::DuplicateCommand("counter.get".to_string()))
+        Err(RegistryError::DuplicateCommand("counter::get".to_string()))
     );
 }
 
@@ -153,6 +158,7 @@ impl Package for SelfDependent {
     const DEPENDS: &'static [&'static str] = &["selfdep"];
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(_reg: &mut PackageReg<'_, Self>) {}
 }
@@ -165,6 +171,7 @@ impl Package for DepA {
     const DEPENDS: &'static [&'static str] = &["depb"];
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(_reg: &mut PackageReg<'_, Self>) {}
 }
@@ -174,6 +181,7 @@ impl Package for DepB {
     const DEPENDS: &'static [&'static str] = &["depa"];
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(_reg: &mut PackageReg<'_, Self>) {}
 }
@@ -213,9 +221,9 @@ fn unregistered_and_cyclic_dependencies_are_rejected_at_registration() {
 #[test]
 fn host_declared_variables_are_used_by_importing_namespace() {
     let mut reg = host_registry();
-    reg.var::<i64>("ui.text_speed", Kind::Persistent, 3)
+    reg.var::<i64>("ui::text_speed", Kind::Persistent, 3)
         .unwrap();
-    reg.var::<bool>("ui.debug", Kind::Save, false)
+    reg.var::<bool>("ui::debug", Kind::Save, false)
         .unwrap()
         .read_only();
     // Invalid name forms, duplicates, unusable types, unusable values
@@ -224,29 +232,29 @@ fn host_declared_variables_are_used_by_importing_namespace() {
         Err(RegistryError::InvalidName(_))
     ));
     assert!(matches!(
-        reg.var::<i64>("ui.text_speed", Kind::Save, 0),
+        reg.var::<i64>("ui::text_speed", Kind::Save, 0),
         Err(RegistryError::DuplicateCommand(_))
     ));
     assert!(matches!(
-        reg.var::<Vec<()>>("ui.names", Kind::Save, vec![]),
+        reg.var::<Vec<()>>("ui::names", Kind::Save, vec![]),
         Err(RegistryError::UnsupportedVarType(_))
     ));
     assert!(matches!(
-        reg.var::<f64>("ui.ratio", Kind::Save, f64::NAN),
+        reg.var::<f64>("ui::ratio", Kind::Save, f64::NAN),
         Err(RegistryError::InvalidVarValue(_))
     ));
     let prog = compile_ok(
-        "import ui\nlabel start {\n  ui.text_speed += 1\n  速さ ${ui.text_speed} #a\n}\n",
+        "use ui\nlabel start {\n  ui::text_speed += 1\n  速さ ${ui::text_speed} #a\n}\n",
         &reg,
     );
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     to_stop(&mut vm);
-    assert_eq!(vm.get_var("ui.text_speed"), Some(Value::Int(4)));
-    // No `import`, or assignment to read_only, are compile errors
-    assert!(compile("label start {\n  ui.text_speed = 1\n}\n", "main", &reg).is_err());
+    assert_eq!(vm.get_var("ui::text_speed"), Some(Value::Int(4)));
+    // No `use`, or assignment to read_only, are compile_script errors
+    assert!(compile_script("label start {\n  ui::text_speed = 1\n}\n", "main", &reg).is_err());
     assert!(
-        compile(
-            "import ui\nlabel start {\n  ui.debug = true\n}\n",
+        compile_script(
+            "use ui\nlabel start {\n  ui::debug = true\n}\n",
             "main",
             &reg
         )
@@ -267,17 +275,18 @@ impl Package for AttachAfterVar {
     const NAME: &'static str = "attach";
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.var::<i64>("attach.v", Kind::Save, 0);
+        reg.var::<i64>("attach::v", Kind::Save, 0);
         match ATTACH.get() {
-            0 => reg.alias("attach.old"),
+            0 => reg.alias("attach::old"),
             1 => reg.param_names(&["x"]),
             2 => reg.defaults(&[("x", Value::Int(1))]),
             _ => reg.text_param(0),
         };
         // Only the first error remains
-        reg.effect("attach.v", |_: &mut Ctx<AttachAfterVar>| {});
+        reg.effect("attach::v", |_: &mut Ctx<AttachAfterVar>| {});
     }
 }
 
@@ -288,6 +297,7 @@ impl Package for DocFirst {
     const NAME: &'static str = "docfirst";
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.doc("説明");

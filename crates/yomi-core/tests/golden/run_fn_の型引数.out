@@ -1,5 +1,5 @@
-停止 ui.say("Some(3) Some(a) [30, 40] [true, false]")
-停止 ui.say("1/x Some(3)")
-停止 ui.say("Err(5)")
-停止 ui.say("None")
+停止 ui::say("Some(3) Some(a) [30, 40] [true, false]")
+停止 ui::say("1/x Some(3)")
+停止 ui::say("Err(5)")
+停止 ui::say("None")
 終了

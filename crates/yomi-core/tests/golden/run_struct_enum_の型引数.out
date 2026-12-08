@@ -1,6 +1,6 @@
-停止 ui.say("x 1 true 0")
-停止 ui.say("3")
-停止 ui.say("葉 x")
-停止 ui.say("true Some(1) map { a: 2, b: 1 } 剣")
-停止 ui.say("剣:4 7")
+停止 ui::say("x 1 true 0")
+停止 ui::say("3")
+停止 ui::say("葉 x")
+停止 ui::say("true Some(1) map { a: 2, b: 1 } 剣")
+停止 ui::say("剣:4 7")
 終了

@@ -1,0 +1,9 @@
+use std::math
+use std::text
+
+label start {
+  let name = "  ゆみ  "
+  let n = text::len(text::trim(name))
+  文字数 ${n}
+  最大 ${n.max(5)} 小数 ${2.5.round()} 円周率 ${math::pi().round()}
+}

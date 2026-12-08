@@ -1,6 +1,6 @@
 # パッケージ `text`（yomi-std）
 
-文字列の操作。すべて、問い合わせ型コマンド。`import std::text` のあと、`text.len(s)` のように呼ぶ。パッケージ名は、`str`（型名で予約語）を避けて `text` とする。状態スライス・永続スライスは、持たない。
+文字列の操作。すべて、問い合わせ型コマンド。`use std::text` のあと、`text::len(s)` のように呼ぶ。パッケージ名は、`str`（型名で予約語）を避けて `text` とする。状態スライス・永続スライスは、持たない。
 
 ## 「文字」の数え方
 
@@ -44,14 +44,24 @@
 | `pad_right(s: str, width: int, fill: str = " ")` | `str` | 同じく、右に |
 | `upper(s: str)` | `str` | ASCII の英字（`a`〜`z`）だけを大文字にする |
 | `lower(s: str)` | `str` | ASCII の英字（`A`〜`Z`）だけを小文字にする |
+| `format_int(n: int, sep: str = ",", group: int = 3)` | `str` | 整数を 10 進で書き、整数部を右から `group` 桁ごとに `sep` で区切る（`format_int(-1234567)` は `"-1,234,567"`）。`group` が 1 未満なら実行時エラー |
+| `format_float(x: float, digits: int, sep: str = "")` | `str` | 小数を、小数点以下 `digits` 桁に四捨五入して書く（下の「数値の書式」）。`sep` が空でなければ、整数部を右から 3 桁ごとに区切る。`digits` が 0〜20 の外なら実行時エラー |
+| `format_fixed(x: fixed, digits: int, sep: str = "")` | `str` | `fixed` を、`format_float` と同じ規則で書く。`digits` が 0〜16 の外なら実行時エラー |
 
-- `= 値` は、引数の既定値。省いた引数は、既定値になる。名前つきで渡せる（`text.join(xs)`・`text.pad_left(s, 3, fill: "0")`。language/03-statements.md の 3.5）。
+- `= 値` は、引数の既定値。省いた引数は、既定値になる。名前つきで渡せる（`text::join(xs)`・`text::pad_left(s, 3, fill: "0")`。language/03-statements/ の 3.5）。
 
 `contains`・`starts_with`・`ends_with`・`replace`・`split`・`find` は、コードポイントの列として比べる（正規化はしない）。書記素クラスタの途中から始まる一致も、一致とする。`replace` と `split` は、一致の位置でそのまま切るので、結合文字の手前に一致があれば、結合文字は後ろの部分に残る。
 
 `trim` は、Rust の `str::trim` と同じ（Unicode の `White_Space`。U+3000 の全角スペース・U+00A0 は取り除き、U+200B のゼロ幅スペースは取り除かない）。
 
 `upper`・`lower` は、ASCII の英字だけを変え、ほかの文字（全角の英字・`é`・`ß` など）はそのままにする。ロケールにも、Unicode の大文字小文字の規則にも依存しない。
+
+### 数値の書式
+
+- `format_float`・`format_fixed` は、値の**正確な** 10 進の値を、小数点以下 `digits` 桁に四捨五入する（ちょうど半分は 0 から遠いほうへ。`float` の `round` メソッドと同じ。language/03-statements/ の 3.2）。`format_float(2.675, 2)` は、`2.675` の `float` の正確な値が `2.67499999…` なので `"2.67"`。結果は環境によらず同じ。
+- 指数の形は使わない（`format_float(1e20, 0)` は `"100000000000000000000"`）。`digits` が 0 なら小数点を書かない。
+- 丸めた結果が 0 なら、`-` を付けない（`format_float(-0.001, 2)` は `"0.00"`）。
+- 区切り `sep` は、整数部にだけ入れる（`format_float(1234.5, 1, ",")` は `"1,234.5"`）。`sep` は任意の文字列（空でもよい）。
 
 ### 書記素の位置
 
@@ -90,27 +100,27 @@
 ### 例
 
 ```
-import std::text
+use std::text
 
 label start {
-  let names = text.split("ゆみ,ひろ,さく", ",")
-  ${text.join(names, "・")}
-  ${text.pad_left("7", 3, "0")}
-  ${text.slice("あいうえお", 1, 3)}
-  ${text.replace("あいあ", "あ", "ー")}
+  let names = text::split("ゆみ,ひろ,さく", ",")
+  ${text::join(names, "・")}
+  ${text::pad_left("7", 3, "0")}
+  ${text::slice("あいうえお", 1, 3)}
+  ${text::replace("あいあ", "あ", "ー")}
 }
 ```
 
 表示は、順に `ゆみ・ひろ・さく`・`007`・`いう`・`ーいー`。
 
-`import std::text` のあとは、第 1 引数を前に出した、メソッドの形でも呼べる（language/03-statements.md の 3.2）。次の 2 つは同じ意味になる。
+`use std::text` のあとは、第 1 引数を前に出した、メソッドの形でも呼べる（language/03-statements/ の 3.2）。次の 2 つは同じ意味になる。
 
 ```
-import std::text
+use std::text
 
 label start {
   let name = "  ゆみ  "
-  ${text.len(text.trim(name))}
+  ${text::len(text::trim(name))}
   ${name.trim().len()}
 }
 ```
@@ -119,16 +129,17 @@ label start {
 
 ## コスト
 
-すべての関数（`len`・`to_int`・`to_float`・`contains`・`starts_with`・`ends_with`・`trim`・`replace`・`split`・`join`・`slice`・`find`・`repeat`・`pad_left`・`pad_right`・`upper`・`lower`）は、`charge_by_size` の印を持ち、引数と結果の大きさに応じたコスト（文字列のバイト数 ÷ 16 と、`list` の要素の数 ÷ 16 の合計）を、`run` の仕事の量に足す（host/01-execution.md の 1.9、host/02-registry.md の 2.4）。
+すべての関数（`len`・`to_int`・`to_float`・`contains`・`starts_with`・`ends_with`・`trim`・`replace`・`split`・`join`・`slice`・`find`・`repeat`・`pad_left`・`pad_right`・`upper`・`lower`・`format_int`・`format_float`・`format_fixed`）は、`charge_by_size` の印を持ち、引数と結果の大きさに応じたコスト（文字列のバイト数 ÷ 16 と、`list` の要素の数 ÷ 16 の合計）を、`run` の仕事の量に足す（host/01-execution.md の 1.9、host/02-registry.md の 2.4）。
 
 ## エラーコード
 
-コマンドの実行時エラーは、コード（`パッケージ名.エラー名`）と、名前つきの引数を持つ（文面は持たない。表示は、ホストの責務）。VM の実行時エラーとしては、`command_failed`（language/06-diagnostics.md の 6.6）で、`VmErrorKind::CommandFailed { code, args }` からコードと引数を取り出せる。位置は VM が付け、状態は変わらない。引数の `command` は、コマンドの名前（`audio.play` など）、`arg` は引数の名前、小数の値は、文字列で渡す。
+コマンドの実行時エラーは、コード（`パッケージ名.エラー名`）と、名前つきの引数を持つ（文面は持たない。表示は、ホストの責務）。VM の実行時エラーとしては、`command_failed`（language/06-diagnostics/ の 6.6）で、`VmErrorKind::CommandFailed { code, args }` からコードと引数を取り出せる。位置は VM が付け、状態は変わらない。引数の `command` は、コマンドの名前（`audio::play` など）、`arg` は引数の名前、小数の値は、文字列で渡す。
 
 | コード | 引数 | 意味 |
 | --- | --- | --- |
 | `text.empty_arg` | `command`, `arg` | `replace` の `from`、`split` の `sep` が空 |
 | `text.fill_not_grapheme` | `command` | `pad_left`・`pad_right` の `fill` が書記素 1 つでない |
 | `text.negative` | `command`, `arg` | `repeat` の `n`、`pad_left`・`pad_right` の `width` が負 |
+| `text.out_of_range` | `command`, `arg`, `value` | `format_int` の `group` が 1 未満、`format_float`・`format_fixed` の `digits` が範囲の外 |
 | `text.result_too_large` | `command`, `limit` | 結果が大きすぎる。`limit` は上限（バイト） |
 | `text.slice_range` | `start`, `end`, `len` | `slice` の範囲が `0 <= start <= to <= len` にない。`end` は `to` に渡された値、`len` は書記素の数 |

@@ -15,22 +15,25 @@ use lingokit::{FluentArgs, Localizer};
 use yomi_core::{
     CommandId, CompileOptions, Identity, Input, LoadError, LoadReport, Package, PersistentReport,
     Program, Registry, Repl, ResolvedBy, SnapshotLog, Sugar, TextTable, Value, Variable, Vm,
-    VmConfig, VmError, Yield, compile_modules_with_options,
+    VmConfig, VmError, VmErrorKind, Yield,
 };
 
 use yomi_std::audio::{Audio, AudioCue};
 use yomi_std::image::{Image, ImageCue};
+use yomi_std::log::{Attr as LogAttr, Log};
 use yomi_std::screen::{Screen, ScreenCue};
 
 use crate::diag::{diagnostic_line, error_line, load_error_message, vm_error_message};
 use crate::modules::{self, SourceFile};
 
 /// The name of the command that stops at plain lines.
-const SAY: &str = "ui.say";
+const SAY: &str = "ui::say";
+
 /// The name of the command that stops at quote lines (the speaker's identity and the body).
-const SAY_AS: &str = "ui.say_as";
+const SAY_AS: &str = "ui::say_as";
+
 /// The name of the command that stops at `choice` (passes the list of options and returns the chosen number).
-const CHOOSE: &str = "ui.choose";
+const CHOOSE: &str = "ui::choose";
 
 /// The maximum number of stop points that `:back` can go back.
 pub(crate) const ROLLBACK_LIMIT: usize = 200;
@@ -45,7 +48,7 @@ pub struct RunOptions {
     pub seed: Option<u64>,
     /// The file of the text table that replaces bodies (`--texts`). If given, it is read and set at startup.
     pub texts: Option<PathBuf>,
-    /// Automatic play (`--auto`). At bodies and the stop points of `flow.wait` and `flow.wait_input`, proceeds without reading
+    /// Automatic play (`--auto`). At bodies and the stop points of `flow::wait` and `flow::wait_input`, proceeds without reading
     /// input. Only at choices and `input.*` stop points does it read a line from standard input. It also shows option IDs.
     pub auto: bool,
     /// Shows the stable IDs of options on the displayed lines (with `--auto`, shown even without this).
@@ -58,6 +61,8 @@ pub struct RunOptions {
     pub entry: Option<PathBuf>,
     /// The search directory (`--root`), to collect the scripts again on `:reload`.
     pub root: Option<PathBuf>,
+    /// The arguments of the start label, as JSON (`--arg`). With some, the label is started with them.
+    pub args: Vec<String>,
 }
 
 /// A failure that stops the run.
@@ -78,6 +83,8 @@ enum Fatal {
     EventInputEnded,
     /// The text table cannot be read or set (the line to write to standard error).
     Texts(Vec<String>),
+    /// The start label could not be started with the arguments.
+    Start(VmErrorKind),
 }
 
 impl From<VmError> for Fatal {
@@ -103,26 +110,26 @@ impl From<io::Error> for Fatal {
 pub(crate) fn registry() -> Registry {
     let mut r = Registry::new();
     r.stop::<(String,), ()>(SAY)
-        .expect("ui.say は一度だけ登録する");
+        .expect("ui::say は一度だけ登録する");
     r.stop::<(Option<Identity>, String), ()>(SAY_AS)
-        .expect("ui.say_as は一度だけ登録する");
+        .expect("ui::say_as は一度だけ登録する");
     r.stop::<(Vec<String>, Vec<Option<String>>), i64>(CHOOSE)
-        .expect("ui.choose は一度だけ登録する");
+        .expect("ui::choose は一度だけ登録する");
     yomi_std::register_all(&mut r).expect("標準パッケージは一度だけ登録する");
     yomi_sketch::register(&mut r).expect("スケッチのパッケージは一度だけ登録する");
     r.bind(Sugar::Plain, SAY)
-        .expect("ui.say は素の行に束縛できる");
+        .expect("ui::say は素の行に束縛できる");
     r.bind(Sugar::Quote, SAY_AS)
-        .expect("ui.say_as は引用行に束縛できる");
+        .expect("ui::say_as は引用行に束縛できる");
     r.bind(Sugar::Choice, CHOOSE)
-        .expect("ui.choose は選択に束縛できる");
+        .expect("ui::choose は選択に束縛できる");
     r
 }
 
 /// Compiles the collected modules. Warnings are printed to standard error and it continues. If there are errors, prints
 /// the diagnostics to standard error and returns `None`.
 ///
-/// `start` is the start label (`module.label`; not warned about even if it is not called from anywhere). With
+/// `start` is the start label (`module::label`; not warned about even if it is not called from anywhere). With
 /// `keep_variables`, values of variables are not moved out on their last read (for debuggers).
 pub(crate) fn compile_files<E: Write>(
     loc: &Localizer,
@@ -133,12 +140,10 @@ pub(crate) fn compile_files<E: Write>(
     err: &mut E,
 ) -> Option<Program> {
     let sources = modules::sources(files);
-    let options = modules::options(
-        files,
-        CompileOptions::default().keep_variables(keep_variables),
-    )
-    .entry_label(start);
-    match compile_modules_with_options(&sources, reg, &options) {
+    let options = CompileOptions::default()
+        .keep_variables(keep_variables)
+        .entry_label(start);
+    match yomi_core::compile(&sources, reg, &options) {
         Ok((p, warnings)) => {
             for d in &warnings {
                 let _ = writeln!(
@@ -165,7 +170,7 @@ pub(crate) fn compile_files<E: Write>(
 
 /// Runs the scripts. Returns the exit code (0 for success, 1 for failure).
 ///
-/// `files` are the collected modules (including the module of `start`'s `module.label`).
+/// `files` are the collected modules (including the module of `start`'s `module::label`).
 /// Diagnostics and errors are written to `err`, and bodies and responses to interactive commands to `out`.
 pub fn run_script<R: BufRead, O: Write, E: Write>(
     loc: &Localizer,
@@ -206,12 +211,13 @@ pub(crate) fn run_compiled<R: BufRead, O: Write, E: Write>(
     out: &mut O,
     err: &mut E,
 ) -> i32 {
-    let start_module = start.split_once('.').map_or("", |(m, _)| m);
+    let start_module = start.rsplit_once("::").map_or("", |(m, _)| m);
     let mut session = Session {
         loc,
         program,
         reg,
         start,
+        args: &options.args,
         seed: options.seed.unwrap_or_else(time_seed),
         persistent: options.persistent.as_deref(),
         texts_path: options.texts.as_deref(),
@@ -271,6 +277,11 @@ pub(crate) fn run_compiled<R: BufRead, O: Write, E: Write>(
                     &loc.fmt("run-event-input-ended", None),
                 )),
                 Fatal::Texts(_) => None,
+                Fatal::Start(kind) => Some(error_line(
+                    loc,
+                    &modules::path_of(files, start_module),
+                    &crate::diag::vm_kind_message(loc, &kind, (None, None), None),
+                )),
             };
             if let Some(line) = line {
                 let _ = writeln!(err, "{line}");
@@ -304,6 +315,7 @@ struct Session<'a, R, O, E> {
     program: Arc<Program>,
     reg: Arc<Registry>,
     start: &'a str,
+    args: &'a [String],
     seed: u64,
     persistent: Option<&'a Path>,
     /// The table file of `--texts` (read at startup).
@@ -356,13 +368,14 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
 
     /// Runs the script until the end or an interruption. At each stop point, repeats showing, reading input and resuming.
     fn drive(&mut self) -> Result<(), Fatal> {
-        let cfg = VmConfig::default()
-            .start(self.start)
+        let cfg = crate::start_args::config(VmConfig::default(), self.start, self.args)
             .seed(self.seed)
             .load_policy(self.policy);
         let mut vm = Vm::new_shared(self.program.clone(), self.reg.clone(), cfg)?;
         self.read_persistent(&mut vm)?;
         self.read_start_texts(&mut vm)?;
+        let program = self.program.clone();
+        crate::start_args::begin(&mut vm, &program, self.start, self.args).map_err(Fatal::Start)?;
         let mut history = SnapshotLog::new(ROLLBACK_LIMIT);
         let mut current = vm.run()?;
         loop {
@@ -494,7 +507,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         match name {
             "quit" => Ok(Step::Quit),
             "vars" => {
-                // With multiple modules, show module variables as `module.name`
+                // With multiple modules, show module variables as `module::name`
                 let qualify = self.program.module_names().count() > 1;
                 write_vars(self.out, &vm.variables(), qualify)?;
                 Ok(Step::Stay)
@@ -572,7 +585,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         let mut repl = Repl::attach(vm)?;
         let module = vm.module_name().to_string();
         self.say("repl-enter", None)?;
-        let mut driver = crate::repl::Driver {
+        let mut driver = crate::commands::repl::Driver {
             loc: self.loc,
             reg: &self.reg,
             show_ids: self.auto || self.show_ids,
@@ -585,12 +598,12 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         };
         let end = driver.run(&mut repl, Some((vm, history)))?;
         match end {
-            crate::repl::End::Quit => Ok(Step::Quit),
-            crate::repl::End::Exit { applied: true } => {
+            crate::commands::repl::End::Quit => Ok(Step::Quit),
+            crate::commands::repl::End::Exit { applied: true } => {
                 let y = vm.current().cloned().expect("反映した VM は停止している");
                 Ok(Step::Redraw(y))
             }
-            crate::repl::End::Exit { applied: false } => Ok(Step::Stay),
+            crate::commands::repl::End::Exit { applied: false } => Ok(Step::Stay),
         }
     }
 }

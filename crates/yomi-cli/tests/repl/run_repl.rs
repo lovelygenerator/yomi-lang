@@ -67,7 +67,7 @@ fn persistent_var_is_not_applied_but_reported() {
         ":repl\nbest = 5\nfavor = 4\n:apply\n:vars\n:exit\n:vars\n\n",
     );
     assert_eq!(o.code, 0, "{}", o.stderr);
-    assert_eq!(o.stderr, "not applied (persistent): repl_game.best\n");
+    assert_eq!(o.stderr, "not applied (persistent): repl_game::best\n");
     // The script's `best` stays 0
     let vars: Vec<&str> = o
         .stdout

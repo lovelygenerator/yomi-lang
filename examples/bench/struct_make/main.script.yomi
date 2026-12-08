@@ -1,0 +1,35 @@
+// 負荷用: ゲームのルールを純粋な fn で書く形。状態を受け取り、新しい状態を返す fn を 1,000 回呼ぶ。
+// 1 回で物 200 個の struct と、状態の struct を作り直す。
+struct Body { x: int, y: int, vx: int, vy: int }
+struct State { bodies: list<Body>, tick: int }
+
+const W: int = 3200
+const H: int = 2400
+
+fn step(b: Body) -> Body {
+    let x = b.x + b.vx
+    let y = b.y + b.vy
+    let vx = if x < 0 || x > W { -b.vx } else { b.vx }
+    let vy = if y < 0 || y > H { -b.vy } else { b.vy }
+    return Body { x: x, y: y, vx: vx, vy: vy }
+}
+
+fn tick(s: State) -> State {
+    let bodies: list<Body> = []
+    for b in s.bodies {
+        bodies.push(step(b))
+    }
+    return State { bodies: bodies, tick: s.tick + 1 }
+}
+
+label start {
+    let bodies: list<Body> = []
+    for i in range(0, 200) {
+        bodies.push(Body { x: i * 7919 % W, y: i * 104729 % H, vx: i % 13 - 6, vy: i % 11 - 5 })
+    }
+    let s = State { bodies: bodies, tick: 0 }
+    for _ in range(0, 1000) {
+        s = tick(s)
+    }
+    ティック: ${s.tick}、先頭: ${s.bodies[0].x},${s.bodies[0].y}
+}

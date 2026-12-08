@@ -36,7 +36,7 @@ impl Dap {
 
     fn start_with(test: &str, source: &str) -> Dap {
         let dir = scratch(test);
-        let script = dir.join("a.yomi");
+        let script = dir.join("a.script.yomi");
         std::fs::write(&script, source).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_yomi"))
             .args(["--lang", "en", "dap"])
@@ -664,7 +664,10 @@ fn without_the_error_filter_a_runtime_error_ends_the_script() {
 
 /// The text of a section of the CLI spec (from its heading to the next `## `), or `None` when the spec is not there.
 fn cli_spec_section(heading: &str) -> Option<String> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/host/06-cli.md");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/host/06-cli/19-dap.md"
+    );
     let text = std::fs::read_to_string(path).ok()?;
     let start = text.find(heading)?;
     let rest = &text[start + heading.len()..];
@@ -709,4 +712,36 @@ fn the_capabilities_of_initialize_are_those_in_the_spec() {
         );
     }
     assert_eq!(d.finish(), 0);
+}
+
+#[test]
+fn launch_starts_the_label_with_args() {
+    let mut d = Dap::start_with(
+        "dap_args",
+        "label greet(n: int, m: int = 5) {\n    let s = n + m\n    end\n}\n",
+    );
+    d.request("initialize", json!({}));
+    let ok = d.request(
+        "launch",
+        json!({ "program": "$PATH", "start": "greet", "args": [2] }),
+    );
+    assert_eq!(ok["success"], true, "{ok}");
+    d.request("configurationDone", json!({}));
+    assert_eq!(d.event("stopped")["body"]["reason"], "entry");
+    let frame = &d.request("stackTrace", json!({ "threadId": 1 }))["body"]["stackFrames"][0];
+    assert_eq!(frame["name"], "greet");
+    assert_eq!(d.finish(), 0);
+
+    let mut d = Dap::start_with("dap_args_bad", "label greet(n: int) {\n    end\n}\n");
+    d.request("initialize", json!({}));
+    let bad = d.request(
+        "launch",
+        json!({ "program": "$PATH", "start": "greet", "args": ["x"] }),
+    );
+    assert_eq!(bad["success"], false, "{bad}");
+    let bad = d.request(
+        "launch",
+        json!({ "program": "$PATH", "start": "greet", "args": 3 }),
+    );
+    assert_eq!(bad["success"], false, "{bad}");
 }

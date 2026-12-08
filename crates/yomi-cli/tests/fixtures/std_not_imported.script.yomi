@@ -1,0 +1,4 @@
+label start {
+  let x = math::pi()
+  ${x}
+}

@@ -9,7 +9,7 @@
 //! - Lines `// @name: value` at the start of a script are headers. `// @registry: none` runs with a registry without sugar
 //!   bindings. `// @registry: ignore` makes quote lines and choices "ignored". `// @registry: no-quote` / `no-choice`
 //!   leave only that sugar unbound.
-//! - `// @choose: 1 0 2` chooses, at choices (`ui.choose`), those numbers in order (numbers in the given list; 0 when they
+//! - `// @choose: 1 0 2` chooses, at choices (`ui::choose`), those numbers in order (numbers in the given list; 0 when they
 //!   run out). Out-of-range numbers are passed as they are (resulting in a resume error).
 //! - `// @seen: module.label#id ...` starts with those stop points already passed.
 //! - `// @seed: number` is the random seed (the default is a fixed value).
@@ -21,7 +21,7 @@
 //! - `// @rollback: K` runs to the end, goes back to the snapshot of the K-th (0-based) stop point, and runs again
 //!   (`persistent var`s and passed stop points do not go back).
 //! - `// @second-run: yes` runs to the end, then runs a second round from the start, carrying over the persistent data.
-//! - `// @require-text-ids: yes` makes text lines without stable IDs compile errors (`CompileOptions::require_text_ids`).
+//! - `// @require-text-ids: yes` makes text lines without stable IDs compile_script errors (`CompileOptions::require_text_ids`).
 //! - Text tables: if there is an `X.texts` with the same name as the script `X.yomi` (`table.texts` for directory cases),
 //!   it is read with `TextTable::from_file` and set from the start with `Vm::set_texts`. If the table cannot be read or
 //!   set, the error is written as `表の誤り ...` and it runs without a table (the original). `// @lang-at: K` sets the
@@ -31,7 +31,7 @@
 //!   re-rendered with the current table as `描画 ...`) can be added to `// @show:`.
 //! - A directory is a script of multiple modules (each `<name>/*.yomi` file is a module, named by the file name without
 //!   the extension, or by `// @module: name` on the first line if present). The expectation is `<name>/expected.out`. It
-//!   runs from `main.start`. Diagnostics and runtime errors are prefixed with the module name (`main:3:5 code ...`).
+//!   runs from `main::start`. Diagnostics and runtime errors are prefixed with the module name (`main:3:5 code ...`).
 //!
 //! To rewrite the expectations: `BLESS=1 cargo test -p yomi-core --test golden` (after checking the output by eye).
 
@@ -44,8 +44,7 @@ use std::path::{Path, PathBuf};
 
 use yomi_core::{
     CompileOptions, DiagArg, DiagCode, Diagnostic, Identity, Input, Program, Registry, Severity,
-    Sugar, TextIssue, TextIssueKind, TextTable, Value, Vm, VmConfig, Yield,
-    compile_modules_with_options,
+    Source, SourceKind, Sugar, TextIssue, TextIssueKind, TextTable, Value, Vm, VmConfig, Yield,
 };
 
 fn golden_dir() -> PathBuf {
@@ -58,14 +57,17 @@ struct Case {
     name: String,
     /// `(module name, source)`.
     sources: Vec<(String, String)>,
+    /// The modules read from `name.script.yomi` files.
+    scripts: Vec<String>,
     /// Whether it is a directory case.
     multi: bool,
     /// The file of expectations.
     out_path: PathBuf,
     /// The contents of the text table file (if any).
     texts: Option<String>,
-    /// `migrations.yomi` in a directory case.
-    migrations: Option<String>,
+    /// The save migration files (`*.migrations.yomi`, `migrations.yomi`, and those in `sub/`) of a directory case: path
+    /// and content.
+    migrations: Vec<(String, String)>,
     /// `(path, content)` of the files under `schema/` in a directory case.
     schemas: Vec<(String, String)>,
 }
@@ -75,14 +77,28 @@ fn all_cases() -> Vec<Case> {
     let mut cases = Vec::new();
     for e in fs::read_dir(golden_dir()).expect("golden ディレクトリを読める") {
         let p = e.expect("読める").path();
-        let name = p.file_stem().and_then(|n| n.to_str()).unwrap().to_string();
         if p.is_dir() {
             let mut files: Vec<PathBuf> = fs::read_dir(&p)
                 .expect("ケースのディレクトリを読める")
                 .map(|e| e.expect("読める").path())
                 .filter(|f| f.extension().is_some_and(|x| x == "yomi"))
-                .filter(|f| f.file_name().is_some_and(|n| n != "migrations.yomi"))
+                .filter(|f| !is_migrations_file(f))
                 .collect();
+            let mut migrations: Vec<(String, String)> = [p.clone(), p.join("sub")]
+                .iter()
+                .flat_map(|d| fs::read_dir(d).into_iter().flatten())
+                .map(|e| e.expect("読める").path())
+                .filter(|f| is_migrations_file(f))
+                .map(|f| {
+                    let rel = f
+                        .strip_prefix(&p)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    (rel, fs::read_to_string(&f).unwrap())
+                })
+                .collect();
+            migrations.sort();
             let mut schemas: Vec<(String, String)> = fs::read_dir(p.join("schema"))
                 .into_iter()
                 .flatten()
@@ -94,45 +110,73 @@ fn all_cases() -> Vec<Case> {
                 .collect();
             schemas.sort();
             files.sort();
+            let mut scripts = Vec::new();
             let sources = files
                 .iter()
                 .map(|f| {
                     let src = fs::read_to_string(f).unwrap();
+                    let (stem, kind) = file_kind(f);
                     // `// @module: name` on the first line can give a name different from the file name
                     let name = src
                         .lines()
                         .next()
                         .and_then(|l| l.strip_prefix("// @module: "))
                         .map(|n| n.trim().to_string())
-                        .unwrap_or_else(|| {
-                            f.file_stem().and_then(|n| n.to_str()).unwrap().to_string()
-                        });
+                        .unwrap_or(stem);
+                    if kind == SourceKind::Script {
+                        scripts.push(name.clone());
+                    }
                     (name, src)
                 })
                 .collect();
             cases.push(Case {
                 name: p.file_name().and_then(|n| n.to_str()).unwrap().to_string(),
                 sources,
+                scripts,
                 multi: true,
                 out_path: p.join("expected.out"),
                 texts: fs::read_to_string(p.join("table.texts")).ok(),
-                migrations: fs::read_to_string(p.join("migrations.yomi")).ok(),
+                migrations,
                 schemas,
             });
         } else if p.extension().is_some_and(|x| x == "yomi") {
+            let (name, kind) = file_kind(&p);
+            let dir = p.parent().unwrap();
             cases.push(Case {
-                name,
                 sources: vec![("main".to_string(), fs::read_to_string(&p).unwrap())],
+                scripts: if kind == SourceKind::Script {
+                    vec!["main".to_string()]
+                } else {
+                    Vec::new()
+                },
                 multi: false,
-                out_path: p.with_extension("out"),
-                texts: fs::read_to_string(p.with_extension("texts")).ok(),
-                migrations: None,
+                out_path: dir.join(format!("{name}.out")),
+                texts: fs::read_to_string(dir.join(format!("{name}.texts"))).ok(),
+                name,
+                migrations: Vec::new(),
                 schemas: Vec::new(),
             });
         }
     }
     cases.sort_by(|a, b| a.name.cmp(&b.name));
     cases
+}
+
+/// The name of a case file without `.yomi` and `.script`, and its file kind (`name.script.yomi` is a script).
+/// Whether the file is a save migration file (`name.migrations.yomi`, or the old name `migrations.yomi`).
+fn is_migrations_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "migrations.yomi" || n.ends_with(".migrations.yomi"))
+}
+
+fn file_kind(path: &Path) -> (String, SourceKind) {
+    let file = path.file_name().and_then(|n| n.to_str()).unwrap();
+    let stem = file.strip_suffix(".yomi").unwrap();
+    match stem.strip_suffix(".script") {
+        Some(base) => (base.to_string(), SourceKind::Script),
+        None => (stem.to_string(), SourceKind::Core),
+    }
 }
 
 /// The value of `// @name: value` at the start.
@@ -151,20 +195,20 @@ fn header<'a>(sources: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 fn registry(sources: &[(String, String)]) -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.stop::<(Option<Identity>, String), ()>("ui.say_as")
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.stop::<(Option<Identity>, String), ()>("ui::say_as")
         .unwrap();
-    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")
+    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
         .unwrap();
-    r.stop::<(String, i64), ()>("game.give").unwrap();
-    r.stop::<(i64,), i64>("game.roll").unwrap();
-    r.stop::<(String,), String>("game.ask").unwrap();
-    r.stop::<(String,), bool>("game.yes").unwrap();
-    r.stop::<(), ()>("game.pause").unwrap();
-    r.alias("game.old_give", "game.give").unwrap();
+    r.stop::<(String, i64), ()>("game::give").unwrap();
+    r.stop::<(i64,), i64>("game::roll").unwrap();
+    r.stop::<(String,), String>("game::ask").unwrap();
+    r.stop::<(String,), bool>("game::yes").unwrap();
+    r.stop::<(), ()>("game::pause").unwrap();
+    r.alias("game::old_give", "game::give").unwrap();
     // Named parameters and default values
-    r.param_names("game.give", &["item", "count"]).unwrap();
-    r.param_defaults("game.give", &[("count", Value::Int(1))])
+    r.param_names("game::give", &["item", "count"]).unwrap();
+    r.param_defaults("game::give", &[("count", Value::Int(1))])
         .unwrap();
     if let Some(names) = header(sources, "packages") {
         let names: Vec<&str> = names.split_whitespace().collect();
@@ -173,22 +217,22 @@ fn registry(sources: &[(String, String)]) -> Registry {
     match header(sources, "registry") {
         Some("none") => {}
         Some("ignore") => {
-            r.bind(Sugar::Plain, "ui.say").unwrap();
+            r.bind(Sugar::Plain, "ui::say").unwrap();
             r.ignore(Sugar::Quote).unwrap();
             r.ignore(Sugar::Choice).unwrap();
         }
         Some("no-quote") => {
-            r.bind(Sugar::Plain, "ui.say").unwrap();
-            r.bind(Sugar::Choice, "ui.choose").unwrap();
+            r.bind(Sugar::Plain, "ui::say").unwrap();
+            r.bind(Sugar::Choice, "ui::choose").unwrap();
         }
         Some("no-choice") => {
-            r.bind(Sugar::Plain, "ui.say").unwrap();
-            r.bind(Sugar::Quote, "ui.say_as").unwrap();
+            r.bind(Sugar::Plain, "ui::say").unwrap();
+            r.bind(Sugar::Quote, "ui::say_as").unwrap();
         }
         _ => {
-            r.bind(Sugar::Plain, "ui.say").unwrap();
-            r.bind(Sugar::Quote, "ui.say_as").unwrap();
-            r.bind(Sugar::Choice, "ui.choose").unwrap();
+            r.bind(Sugar::Plain, "ui::say").unwrap();
+            r.bind(Sugar::Quote, "ui::say_as").unwrap();
+            r.bind(Sugar::Choice, "ui::choose").unwrap();
         }
     }
     r
@@ -199,20 +243,27 @@ fn compile_case(
     case: &Case,
     reg: &Registry,
 ) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let sources: Vec<(&str, &str)> = case
+    let mut sources: Vec<Source<'_>> = case
         .sources
         .iter()
-        .map(|(n, s)| (n.as_str(), s.as_str()))
+        .map(|(n, s)| {
+            let kind = if case.scripts.contains(n) {
+                SourceKind::Script
+            } else {
+                SourceKind::Core
+            };
+            Source::new(kind, n.as_str(), s.as_str())
+        })
         .collect();
-    let mut options = CompileOptions::default()
-        .require_text_ids(header(&case.sources, "require-text-ids").is_some());
-    if let Some(m) = &case.migrations {
-        options = options.migrations(m);
+    for (path, src) in &case.migrations {
+        sources.push(Source::new(SourceKind::Migrations, path.as_str(), src));
     }
     for (path, src) in &case.schemas {
-        options = options.frozen_schema_file(path, src);
+        sources.push(Source::new(SourceKind::Schema, path.as_str(), src));
     }
-    compile_modules_with_options(&sources, reg, &options)
+    let options = CompileOptions::default()
+        .require_text_ids(header(&case.sources, "require-text-ids").is_some());
+    yomi_core::compile(&sources, reg, &options)
 }
 
 /// One line of the result of checking the text table.
@@ -288,7 +339,7 @@ fn render(case: &Case) -> String {
             return out;
         }
     };
-    let start = if multi { "main.start" } else { "start" };
+    let start = if multi { "main::start" } else { "start" };
     let choices: Vec<i64> = header(&case.sources, "choose")
         .map(|v| {
             v.split_whitespace()
@@ -459,22 +510,22 @@ impl Player<'_> {
                     stops += 1;
                     let ret = match name.as_str() {
                         // Returns twice the argument
-                        "game.roll" => match &shown[0].parse::<i64>() {
+                        "game::roll" => match &shown[0].parse::<i64>() {
                             Ok(n) => Value::Int(n.wrapping_mul(2)),
                             Err(_) => Value::Int(0),
                         },
                         // Returns the argument with "答:" prepended
-                        "game.ask" => match args.first() {
+                        "game::ask" => match args.first() {
                             Some(Value::Str(t)) => Value::Str(format!("答:{t}").into()),
                             _ => Value::Str("".into()),
                         },
                         // True if the number of characters of the argument is even
-                        "game.yes" => match args.first() {
+                        "game::yes" => match args.first() {
                             Some(Value::Str(t)) => Value::Bool(t.chars().count() % 2 == 0),
                             _ => Value::Bool(false),
                         },
                         // Take the numbers to choose in order from the header
-                        "ui.choose" => {
+                        "ui::choose" => {
                             let k = chosen.pop_front().unwrap_or(0);
                             writeln!(out, "選択 {k}").unwrap();
                             Value::Int(k)
@@ -667,7 +718,22 @@ fn every_diagnostic_code_appears_in_at_least_one_script() {
         .map(|c| c.as_str())
         // `repl_not_allowed` occurs only with REPL input (not when compiling scripts; `tests/repl/` checks it).
         // `too_many_registers` occurs only with very large labels (unit tests check it)
-        .filter(|c| !matches!(*c, "repl_not_allowed" | "too_many_registers"))
+        // `unknown_dsl` comes from `module_from_path`, not from compiling (`tests/source_kind.rs` checks it)
+        // `internal_command` and `invalid_package_source` need a package with a source (`tests/package_source.rs`)
+        // `value_not_allowed`, `literal_required` and `key_not_allowed` need a parameter with allowed values (`tests/allowed_values.rs`)
+        .filter(|c| {
+            !matches!(
+                *c,
+                "repl_not_allowed"
+                    | "too_many_registers"
+                    | "unknown_dsl"
+                    | "internal_command"
+                    | "invalid_package_source"
+                    | "value_not_allowed"
+                    | "literal_required"
+                    | "key_not_allowed"
+            )
+        })
         .filter(|c| !seen.contains(c))
         .collect();
     assert!(

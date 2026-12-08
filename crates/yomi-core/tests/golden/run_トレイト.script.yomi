@@ -1,0 +1,81 @@
+trait Describe {
+    fn name(self) -> str
+    fn title_text(self) -> str {
+        return "[${self.name()}]"
+    }
+}
+
+struct Item {
+    title: str,
+    price: int,
+}
+
+enum Monster {
+    Slime,
+    Dragon(int),
+}
+
+impl Describe for Item {
+    fn name(self) -> str {
+        return self.title
+    }
+}
+
+impl Describe for Monster {
+    fn name(self) -> str {
+        return match self { Slime => "スライム", Dragon(lv) => "ドラゴン Lv${lv}" }
+    }
+    fn title_text(self) -> str {
+        return "<${self.name()}>"
+    }
+}
+
+impl Describe for int {
+    fn name(self) -> str {
+        return "${self} ゴールド"
+    }
+}
+
+struct Box<T> {
+    inner: T,
+}
+
+impl<T: Describe> Describe for Box<T> {
+    fn name(self) -> str {
+        return "箱（${self.inner.name()}）"
+    }
+}
+
+fn show<T: Describe>(x: T) -> str {
+    return x.title_text()
+}
+
+label start {
+    let sword = Item { title: "剣", price: 100 }
+    ${sword.name()} ${sword.title_text()} ${Describe::title_text(sword)}
+    ${show(Monster::Dragon(3))} ${show(Monster::Slime)} ${show(50)}
+    ${show(Box { inner: sword })}
+    jump more
+}
+
+fn describe_all(xs: list<dyn Describe>) -> str {
+    let out = ""
+    for x in xs {
+        out = "${out}${x.title_text()}"
+    }
+    return out
+}
+
+fn kind_of(d: dyn Describe) -> str {
+    return match d { i: Item => "道具 ${i.price}", n: int => "数 ${n + 1}", _ => "ほか" }
+}
+
+save var shelf: list<dyn Describe> = []
+
+label more {
+    let sword = Item { title: "剣", price: 100 }
+    shelf = [sword, 7, Monster::Slime]
+    ${describe_all(shelf)}
+    ${kind_of(sword)} ${kind_of(7)} ${kind_of(Monster::Slime)} ${shelf[0]}
+    end
+}

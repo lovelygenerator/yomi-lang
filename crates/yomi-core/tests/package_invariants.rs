@@ -18,9 +18,7 @@ use common::{
     Counter, CounterPersistent, CounterState, Cued, Mirror, MirrorState, Other, cued_registry,
     full_registry,
 };
-use yomi_core::{
-    Input, PackageItem, Program, Registry, RegistryError, Value, Vm, VmConfig, Yield, compile,
-};
+use yomi_core::{Input, PackageItem, Program, Registry, RegistryError, Value, Vm, VmConfig, Yield};
 
 fn case_count() -> usize {
     rng::case_count_or(200)
@@ -32,7 +30,7 @@ fn base_seed() -> u64 {
 
 /// Makes a script that calls package commands.
 fn gen_script(rng: &mut Rng) -> String {
-    let mut out = String::from("import counter\nimport mirror\n\nlabel start {\n");
+    let mut out = String::from("use counter\nuse mirror\n\nlabel start {\n");
     let mut next_id = 0;
     let lines = 4 + rng.below(14);
     gen_block(rng, &mut out, lines, 1, &mut next_id);
@@ -44,18 +42,18 @@ fn gen_block(rng: &mut Rng, out: &mut String, lines: usize, depth: usize, next_i
     let pad = "  ".repeat(depth);
     for _ in 0..lines {
         let line = match rng.below(17) {
-            0 => format!("@counter.inc({})", rng.range(-5, 9)),
-            1 => format!("@counter.add_total({})", rng.range(0, 9)),
-            2 => format!("@counter.roll({})", rng.range(1, 1000)),
-            3 => format!("@counter.note(\"メモ{}\")", rng.below(100)),
-            4 => "@mirror.copy()".to_string(),
-            5 => format!("counter.step += {}", rng.range(0, 5)),
-            6 => format!("counter.best += {}", rng.range(0, 5)),
-            7 => format!("counter.title = \"題{}\"", rng.below(10)),
+            0 => format!("@counter::inc({})", rng.range(-5, 9)),
+            1 => format!("@counter::add_total({})", rng.range(0, 9)),
+            2 => format!("@counter::roll({})", rng.range(1, 1000)),
+            3 => format!("@counter::note(\"メモ{}\")", rng.below(100)),
+            4 => "@mirror::copy()".to_string(),
+            5 => format!("counter::step += {}", rng.range(0, 5)),
+            6 => format!("counter::best += {}", rng.range(0, 5)),
+            7 => format!("counter::title = \"題{}\"", rng.below(10)),
             8 | 9 => {
                 *next_id += 1;
                 format!(
-                    "値 ${{counter.get()}} ${{mirror.double()}} ${{counter.total()}} ${{counter.step}} ${{counter.best}} ${{counter.title}} #id{next_id}"
+                    "値 ${{counter::get()}} ${{mirror::double()}} ${{counter::total()}} ${{counter::step}} ${{counter::best}} ${{counter::title}} #id{next_id}"
                 )
             }
             10 if depth < 3 => {
@@ -63,7 +61,7 @@ fn gen_block(rng: &mut Rng, out: &mut String, lines: usize, depth: usize, next_i
                 let count = 1 + rng.below(3);
                 gen_block(rng, &mut inner, count, depth + 1, next_id);
                 format!(
-                    "if counter.get() > {} {{\n{inner}{pad}}} else {{\n  {pad}@counter.inc(1)\n{pad}}}",
+                    "if counter::get() > {} {{\n{inner}{pad}}} else {{\n  {pad}@counter::inc(1)\n{pad}}}",
                     rng.range(-3, 20)
                 )
             }
@@ -76,21 +74,21 @@ fn gen_block(rng: &mut Rng, out: &mut String, lines: usize, depth: usize, next_i
                 let v = format!("i{next_id}");
                 format!("let {v} = 0\n{pad}while {v} < {n} {{\n{inner}{pad}  {v} += 1\n{pad}}}")
             }
-            12 => format!("@counter.wait({})", rng.below(4)),
+            12 => format!("@counter::wait({})", rng.below(4)),
             // Receive the return values of effect commands. Put the received values into host-declared variables, a memo and the
             // state
             13 => {
                 *next_id += 1;
                 format!(
-                    "let r{next_id} = @counter.roll({})\n{pad}counter.step = r{next_id}",
+                    "let r{next_id} = @counter::roll({})\n{pad}counter::step = r{next_id}",
                     rng.range(1, 50)
                 )
             }
-            14 => format!("counter.step = @counter.roll({})", rng.range(1, 50)),
+            14 => format!("counter::step = @counter::roll({})", rng.range(1, 50)),
             15 => {
                 *next_id += 1;
                 format!(
-                    "let q{next_id}: int = @counter.roll({})\n{pad}@counter.note(\"出目${{q{next_id}}}\")",
+                    "let q{next_id}: int = @counter::roll({})\n{pad}@counter::note(\"出目${{q{next_id}}}\")",
                     rng.range(1, 50)
                 )
             }
@@ -148,11 +146,11 @@ fn config(seed: u64) -> VmConfig {
     VmConfig::default()
         .max_cost_per_run(Some(100_000))
         .seed(seed)
-        .start("main.start")
+        .start("main::start")
 }
 
-fn compile_script(src: &str, reg: &Registry) -> Program {
-    match yomi_core::compile_modules(&[("main", src)], reg) {
+fn compile_main(src: &str, reg: &Registry) -> Program {
+    match compile_script_modules(&[("main", src)], reg) {
         Ok(p) => p,
         Err(d) => panic!("コンパイルできない: {d:?}\n{src}"),
     }
@@ -197,7 +195,7 @@ fn saving_and_loading_at_any_stop_point_gives_same_continuation_and_final_state(
     for i in 0..case_count() {
         let mut rng = Rng::new(base_seed() + i as u64);
         let src = gen_script(&mut rng);
-        let prog = compile_script(&src, &reg);
+        let prog = compile_main(&src, &reg);
         let seed = rng.next();
         let whole = record(&prog, &reg, seed);
         for (k, (save, persistent, at_stop)) in whole.saves.iter().enumerate() {
@@ -233,7 +231,7 @@ fn same_script_and_seed_give_same_stop_points_and_state() {
     for i in 0..case_count() {
         let mut rng = Rng::new(base_seed() ^ (0xABCD + i as u64));
         let src = gen_script(&mut rng);
-        let prog = compile_script(&src, &reg);
+        let prog = compile_main(&src, &reg);
         let seed = rng.next();
         let a = record(&prog, &reg, seed);
         let b = record(&prog, &reg, seed);
@@ -252,7 +250,7 @@ fn rollback_restores_state_slices_and_variables_but_not_persistent_ones() {
     for i in 0..case_count() {
         let mut rng = Rng::new(base_seed() ^ (0x1357 + i as u64));
         let src = gen_script(&mut rng);
-        let prog = compile_script(&src, &reg);
+        let prog = compile_main(&src, &reg);
         let seed = rng.next();
         // Take a snapshot at the k-th stop point. After running to the end, go back
         let probe = record(&prog, &reg, seed);
@@ -347,7 +345,7 @@ fn loading_broken_saves_or_persistent_data_does_not_panic() {
     for i in 0..case_count() {
         let mut rng = Rng::new(base_seed() ^ (0x2468 + i as u64));
         let src = gen_script(&mut rng);
-        let prog = compile_script(&src, &reg);
+        let prog = compile_main(&src, &reg);
         let seed = rng.next();
         let whole = record(&prog, &reg, seed);
         if whole.saves.is_empty() {
@@ -396,12 +394,12 @@ fn generated_scripts_call_package_commands_and_stop_at_checked_stop_commands() {
     for i in 0..case_count() {
         let mut rng = Rng::new(base_seed() + i as u64);
         let src = gen_script(&mut rng);
-        let prog = compile_script(&src, &reg);
+        let prog = compile_main(&src, &reg);
         let rec = record(&prog, &reg, 1);
         for s in &rec.stops {
             if let Ok(Yield::Stop { command, .. }) = s {
                 saw_stop += 1;
-                if reg.command(*command).name == "counter.wait" {
+                if reg.command(*command).name == "counter::wait" {
                     saw_wait += 1;
                 }
             }
@@ -414,7 +412,7 @@ fn generated_scripts_call_package_commands_and_stop_at_checked_stop_commands() {
         );
     }
     assert!(saw_stop > 0 && saw_wait > 0, "{saw_stop} {saw_wait}");
-    let _ = compile("", "main", &reg);
+    let _ = compile_script("", "main", &reg);
 }
 
 // ---------------------------------------------------------------------------
@@ -424,13 +422,13 @@ fn generated_scripts_call_package_commands_and_stop_at_checked_stop_commands() {
 /// Makes a script with only statements that add cues and stop points, and also returns the cues that should be visible at
 /// each stop point (those added after the previous stop point).
 fn gen_cued_script(rng: &mut Rng) -> (String, Vec<Vec<String>>) {
-    let mut src = String::from("import cued\n\nlabel start {\n");
+    let mut src = String::from("use cued\n\nlabel start {\n");
     let mut expected = Vec::new();
     let mut pending: Vec<String> = Vec::new();
     for k in 0..(3 + rng.below(12)) {
         for _ in 0..rng.below(4) {
             let name = format!("c{}", rng.below(50));
-            src.push_str(&format!("  @cued.cue(\"{name}\")\n"));
+            src.push_str(&format!("  @cued::cue(\"{name}\")\n"));
             pending.push(name);
         }
         src.push_str(&format!("  行{k} #s{k}\n"));
@@ -450,7 +448,7 @@ fn cues_hold_only_previous_interval_per_stop_point_and_empty_after_resume_load_a
     for i in 0..case_count() {
         let mut rng = Rng::new(base_seed() ^ (0xC0E5 + i as u64));
         let (src, expected) = gen_cued_script(&mut rng);
-        let prog = compile_script(&src, &reg);
+        let prog = compile_main(&src, &reg);
         let seed = rng.next();
         let mut vm = Vm::new(&prog, &reg, config(seed)).unwrap();
         let mut total = 0;
@@ -459,19 +457,29 @@ fn cues_hold_only_previous_interval_per_stop_point_and_empty_after_resume_load_a
             let y = vm.run().unwrap();
             assert!(matches!(y, Yield::Stop { .. }), "{src}");
             let at = cued_of(&vm);
-            assert_eq!(&at.cues, want, "停止点 {k} の合図\n{src}");
+            assert_eq!(
+                vm.package_cues::<Cued>().unwrap(),
+                want,
+                "停止点 {k} の合図\n{src}"
+            );
             total += want.len() as i64;
             assert_eq!(at.count, total, "足した回数は空にならない\n{src}");
             // Load: only the cues become empty; the rest is the same
             let (loaded, _) = Vm::load(&prog, &reg, config(seed), &vm.save().unwrap()).unwrap();
             let l = cued_of(&loaded);
-            assert!(l.cues.is_empty(), "ロード直後は空（停止点 {k}）\n{src}");
+            assert!(
+                loaded.package_cues::<Cued>().unwrap().is_empty(),
+                "ロード直後は空（停止点 {k}）\n{src}"
+            );
             assert_eq!(l.count, at.count, "{src}");
             snaps.push((vm.snapshot().unwrap(), at.count));
             // Empty right after resume
             vm.resume(Input::Return(Value::Unit)).unwrap();
             let after = cued_of(&vm);
-            assert!(after.cues.is_empty(), "resume 直後は空\n{src}");
+            assert!(
+                vm.package_cues::<Cued>().unwrap().is_empty(),
+                "resume 直後は空\n{src}"
+            );
             assert_eq!(after.count, at.count, "{src}");
         }
         assert!(matches!(vm.run().unwrap(), Yield::End), "{src}");
@@ -480,7 +488,7 @@ fn cues_hold_only_previous_interval_per_stop_point_and_empty_after_resume_load_a
             vm.restore(snap).unwrap();
             let r = cued_of(&vm);
             assert!(
-                r.cues.is_empty(),
+                vm.package_cues::<Cued>().unwrap().is_empty(),
                 "ロールバック直後は空（停止点 {k}）\n{src}"
             );
             assert_eq!(r.count, *count, "足した回数が戻る\n{src}");
@@ -533,8 +541,42 @@ fn package_set_puts_dependencies_first_in_any_order_and_unsatisfiable_set_keeps_
             }
             // The registered commands can be looked up
             if picks.contains(&2) {
-                assert!(reg.command_kind("mirror.copy").is_some());
+                assert!(reg.command_kind("mirror::copy").is_some());
             }
         }
     }
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles the modules as scripts.
+fn compile_script_modules(
+    modules: &[(&str, &str)],
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    let sources: Vec<yomi_core::Source<'_>> = modules
+        .iter()
+        .map(|(m, s)| yomi_core::Source::script(*m, s))
+        .collect();
+    yomi_core::compile(&sources, registry, &yomi_core::CompileOptions::default()).map(|(p, _)| p)
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

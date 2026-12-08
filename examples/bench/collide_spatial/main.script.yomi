@@ -1,0 +1,23 @@
+// 負荷用: collide_struct と同じ当たり判定を、spatial::overlaps で行う（200 体の組を 20 回）。
+use std::spatial
+
+struct Body { x: int, y: int, r: int }
+
+fn hits(bodies: list<Body>) -> int {
+    let xs = bodies.map(|b| b.x)
+    let ys = bodies.map(|b| b.y)
+    let rs = bodies.map(|b| b.r)
+    return spatial::overlaps(xs, ys, rs).len()
+}
+
+label start {
+    let bodies: list<Body> = []
+    for i in range(0, 200) {
+        bodies.push(Body { x: i * 7919 % 3200, y: i * 104729 % 2400, r: 40 + i % 20 })
+    }
+    let t = 0
+    for _ in range(0, 20) {
+        t += hits(bodies)
+    }
+    当たり: ${t}
+}

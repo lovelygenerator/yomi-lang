@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) const SCRIPT_COUNTER: &str =
-    "import counter\nlabel start {\n  @counter.inc(5)\n  @counter.add_total(2)\n  あ #a\n}\n";
+    "use counter\nlabel start {\n  @counter::inc(5)\n  @counter::add_total(2)\n  あ #a\n}\n";
 pub(super) const SCRIPT_PLAIN: &str = "label start {\n  あ #a\n}\n";
 
 pub(super) fn save_of(src: &str, reg: &Registry) -> (Vec<u8>, Vec<u8>) {
@@ -70,7 +70,7 @@ fn slices_saved_but_unregistered_are_ignored_and_registered_but_unsaved_get_defa
 }
 
 pub(super) const SCRIPT_VER: &str =
-    "import ver\nlabel start {\n  @ver.bump()\n  @ver.bump()\n  @ver.visit()\n  あ #a\n}\n";
+    "use ver\nlabel start {\n  @ver::bump()\n  @ver::bump()\n  @ver::visit()\n  あ #a\n}\n";
 
 #[test]
 fn slices_with_different_version_load_via_migrate_and_are_reported() {
@@ -112,6 +112,7 @@ impl Package for RulesV1 {
     const NAME: &'static str = "rules";
     type State = ();
     type Persistent = ();
+    type Cues = ();
     fn register(_: &mut PackageReg<'_, Self>) {}
 }
 
@@ -122,6 +123,7 @@ impl Package for RulesV2 {
     const RULES_VERSION: u32 = 2;
     type State = ();
     type Persistent = ();
+    type Cues = ();
     fn register(_: &mut PackageReg<'_, Self>) {}
 }
 
@@ -245,9 +247,10 @@ impl Package for Odd {
     const NAME: &'static str = "odd";
     type State = Unserializable;
     type Persistent = Unserializable;
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.effect("odd.touch", |_: &mut Ctx<Odd>| {});
+        reg.effect("odd::touch", |_: &mut Ctx<Odd>| {});
     }
 }
 
@@ -256,7 +259,7 @@ fn unserializable_state_errors_on_save_and_is_skipped_in_persistent_data() {
     let mut reg = host_registry();
     reg.package::<Odd>().unwrap();
     let prog = compile_ok(
-        "import odd\nlabel start {\n  @odd.touch()\n  あ #a\n}\n",
+        "use odd\nlabel start {\n  @odd::touch()\n  あ #a\n}\n",
         &reg,
     );
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -271,7 +274,7 @@ fn unserializable_state_errors_on_save_and_is_skipped_in_persistent_data() {
 #[test]
 fn host_declared_variables_go_into_save_and_persistent_data_like_script_variables() {
     let reg = full_registry();
-    let src = "import counter\nlabel start {\n  counter.step = 4\n  counter.best = 6\n  counter.title = \"題\"\n  あ #a\n}\n";
+    let src = "use counter\nlabel start {\n  counter::step = 4\n  counter::best = 6\n  counter::title = \"題\"\n  あ #a\n}\n";
     let prog = compile_ok(src, &reg);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     to_stop(&mut vm);
@@ -279,56 +282,59 @@ fn host_declared_variables_go_into_save_and_persistent_data_like_script_variable
     let persistent = vm.save_persistent();
     let cfg = VmConfig::default().persistent_data(persistent.clone());
     let (loaded, report) = Vm::load(&prog, &reg, cfg, &save).unwrap();
-    assert_eq!(loaded.get_var("counter.step"), Some(Value::Int(4)));
-    assert_eq!(loaded.get_var("counter.best"), Some(Value::Int(6)));
+    assert_eq!(loaded.get_var("counter::step"), Some(Value::Int(4)));
+    assert_eq!(loaded.get_var("counter::best"), Some(Value::Int(6)));
     assert_eq!(
-        loaded.get_var("counter.title"),
+        loaded.get_var("counter::title"),
         Some(Value::Str("題".into()))
     );
     assert!(report.added_vars.is_empty() && report.removed_vars.is_empty());
 
     // A registry with more variables: added ones are filled with initial values and reported
     let mut more = full_registry();
-    more.var::<i64>("counter.extra", Kind::Save, 42).unwrap();
-    more.var::<i64>("counter.extra_p", Kind::Persistent, 43)
+    more.var::<i64>("counter::extra", Kind::Save, 42).unwrap();
+    more.var::<i64>("counter::extra_p", Kind::Persistent, 43)
         .unwrap();
     let prog2 = compile_ok(src, &more);
     let cfg = VmConfig::default().persistent_data(persistent);
     let (loaded, report) = Vm::load(&prog2, &more, cfg, &save).unwrap();
-    assert_eq!(loaded.get_var("counter.extra"), Some(Value::Int(42)));
-    assert_eq!(loaded.get_var("counter.extra_p"), Some(Value::Int(43)));
-    assert_eq!(report.added_vars, ["counter.extra"]);
-    assert_eq!(report.persistent.unwrap().added_vars, ["counter.extra_p"]);
+    assert_eq!(loaded.get_var("counter::extra"), Some(Value::Int(42)));
+    assert_eq!(loaded.get_var("counter::extra_p"), Some(Value::Int(43)));
+    assert_eq!(report.added_vars, ["counter::extra"]);
+    assert_eq!(report.persistent.unwrap().added_vars, ["counter::extra_p"]);
 
     // A registry with variables removed: they are discarded and reported
     let (save2, persistent2) = save_of(src, &more);
     let cfg = VmConfig::default().persistent_data(persistent2);
     let (_, report) = Vm::load(&prog, &reg, cfg, &save2).unwrap();
-    assert_eq!(report.removed_vars, ["counter.extra"]);
-    assert_eq!(report.persistent.unwrap().removed_vars, ["counter.extra_p"]);
+    assert_eq!(report.removed_vars, ["counter::extra"]);
+    assert_eq!(
+        report.persistent.unwrap().removed_vars,
+        ["counter::extra_p"]
+    );
 }
 
 #[test]
 fn changed_host_variable_type_is_reported_and_returns_to_label_start() {
-    let src = "import ui\nlabel start {\n  あ #a\n  い #b\n}\n";
+    let src = "use ui\nlabel start {\n  あ #a\n  い #b\n}\n";
     let mut old = host_registry();
-    old.var::<i64>("ui.x", Kind::Save, 1).unwrap();
-    old.var::<i64>("ui.y", Kind::Persistent, 2).unwrap();
+    old.var::<i64>("ui::x", Kind::Save, 1).unwrap();
+    old.var::<i64>("ui::y", Kind::Persistent, 2).unwrap();
     let (save, persistent) = save_of(src, &old);
     let mut changed = host_registry();
     changed
-        .var::<String>("ui.x", Kind::Save, "初期".to_string())
+        .var::<String>("ui::x", Kind::Save, "初期".to_string())
         .unwrap();
     changed
-        .var::<String>("ui.y", Kind::Persistent, "永続".to_string())
+        .var::<String>("ui::y", Kind::Persistent, "永続".to_string())
         .unwrap();
     let prog = compile_ok(src, &changed);
     let cfg = VmConfig::default().persistent_data(persistent);
     let (vm, report) = Vm::load(&prog, &changed, cfg, &save).unwrap();
-    assert_eq!(report.type_changed_vars, ["ui.x"]);
-    assert_eq!(report.persistent.unwrap().type_changed_vars, ["ui.y"]);
-    assert_eq!(vm.get_var("ui.x"), Some(Value::Str("初期".into())));
-    assert_eq!(vm.get_var("ui.y"), Some(Value::Str("永続".into())));
+    assert_eq!(report.type_changed_vars, ["ui::x"]);
+    assert_eq!(report.persistent.unwrap().type_changed_vars, ["ui::y"]);
+    assert_eq!(vm.get_var("ui::x"), Some(Value::Str("初期".into())));
+    assert_eq!(vm.get_var("ui::y"), Some(Value::Str("永続".into())));
     // Same as script variables, it goes back to the start of the label (not stopped)
     assert!(!vm.is_stopped());
 }

@@ -21,8 +21,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use yomi_core::{
-    DiagArg, Identity, Input, Registry, Severity, Sugar, Value, Vm, VmConfig, VmError, Yield,
-    compile_modules_with_warnings,
+    CompileOptions, DiagArg, Identity, Input, Registry, Severity, SourceKind, Sugar, Value, Vm,
+    VmConfig, VmError, Yield,
 };
 use yomi_std::audio::Audio;
 use yomi_std::image::Image;
@@ -34,15 +34,15 @@ fn golden_dir() -> PathBuf {
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.stop::<(Option<Identity>, String), ()>("ui.say_as")
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.stop::<(Option<Identity>, String), ()>("ui::say_as")
         .unwrap();
-    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")
+    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
         .unwrap();
     yomi_std::register_all(&mut r).unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
-    r.bind(Sugar::Quote, "ui.say_as").unwrap();
-    r.bind(Sugar::Choice, "ui.choose").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
+    r.bind(Sugar::Quote, "ui::say_as").unwrap();
+    r.bind(Sugar::Choice, "ui::choose").unwrap();
     r
 }
 
@@ -78,25 +78,27 @@ fn return_value(name: &str, args: &[Value], inputs: &mut std::vec::IntoIter<Valu
         return v;
     }
     match (name, args) {
-        ("input.text", [_, default, _]) | ("input.integer", [_, default, _, _]) => default.clone(),
+        ("input::text", [_, default, _]) | ("input::integer", [_, default, _, _]) => {
+            default.clone()
+        }
         _ => Value::Bool(true),
     }
 }
 
 /// Adds the sound and image cues as lines.
 fn write_cues(out: &mut String, vm: &Vm<'_>) {
-    if let Some(a) = vm.package_state::<Audio>() {
-        for c in &a.cues {
+    if let Some(cues) = vm.package_cues::<Audio>() {
+        for c in cues {
             writeln!(out, "  合図 音 {c:?}").unwrap();
         }
     }
-    if let Some(i) = vm.package_state::<Image>() {
-        for c in &i.cues {
+    if let Some(cues) = vm.package_cues::<Image>() {
+        for c in cues {
             writeln!(out, "  合図 画像 {c:?}").unwrap();
         }
     }
-    if let Some(s) = vm.package_state::<Screen>() {
-        for c in &s.cues {
+    if let Some(cues) = vm.package_cues::<Screen>() {
+        for c in cues {
             writeln!(out, "  合図 画面 {c:?}").unwrap();
         }
     }
@@ -132,11 +134,12 @@ fn write_error(out: &mut String, e: &VmError) {
     out.push('\n');
 }
 
-fn render(src: &str, inputs: Vec<Value>) -> String {
+fn render(src: &str, kind: SourceKind, inputs: Vec<Value>) -> String {
     let mut inputs = inputs.into_iter();
     let reg = registry();
     let mut out = String::new();
-    let prog = match compile_modules_with_warnings(&[("main", src)], &reg) {
+    let sources = [yomi_core::Source::new(kind, "main", src)];
+    let prog = match yomi_core::compile(&sources, &reg, &CompileOptions::default()) {
         Ok((p, warnings)) => {
             for d in &warnings {
                 writeln!(out, "警告 {}:{} {}", d.line, d.col, d.code.as_str()).unwrap();
@@ -165,7 +168,7 @@ fn render(src: &str, inputs: Vec<Value>) -> String {
     };
     let cfg = VmConfig::default()
         .max_cost_per_run(Some(10_000_000))
-        .start("main.start");
+        .start("main::start");
     let mut vm = Vm::new(&prog, &reg, cfg).expect("VM を作れる");
     for _ in 0..1_000 {
         match vm.run() {
@@ -220,11 +223,18 @@ fn golden_output_matches_expectations() {
     let mut failures = Vec::new();
     for f in files {
         let src = fs::read_to_string(&f).unwrap();
-        let inputs = fs::read_to_string(f.with_extension("in"))
+        // `name.script.yomi` is a script, and its expectations are `name.in` and `name.out`
+        let file = f.file_name().unwrap().to_string_lossy().into_owned();
+        let stem = file.strip_suffix(".yomi").unwrap();
+        let (name, kind) = match stem.strip_suffix(".script") {
+            Some(n) => (n.to_string(), SourceKind::Script),
+            None => (stem.to_string(), SourceKind::Core),
+        };
+        let inputs = fs::read_to_string(f.with_file_name(format!("{name}.in")))
             .map(|t| t.lines().map(parse_input).collect())
             .unwrap_or_default();
-        let got = render(&src, inputs);
-        let out_path = f.with_extension("out");
+        let got = render(&src, kind, inputs);
+        let out_path = f.with_file_name(format!("{name}.out"));
         if bless {
             fs::write(&out_path, &got).unwrap();
             continue;

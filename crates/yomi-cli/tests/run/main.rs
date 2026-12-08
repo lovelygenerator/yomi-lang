@@ -2,7 +2,7 @@
 
 #[path = "../common/scratch.rs"]
 mod common;
-use common::{fixture, scratch};
+use common::{fixture, scratch, shown};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -57,6 +57,7 @@ mod multi_module;
 mod persistence;
 mod reload;
 mod sketch;
+mod start_args;
 mod test_cmd;
 mod texts;
 

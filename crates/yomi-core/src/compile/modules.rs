@@ -3,33 +3,62 @@
 use super::*;
 
 /// The body of [`compile_modules_impl`]. When `repl` is given, compiles with the REPL module (`<repl>`; the syntax trees
-/// of declarations and input are held by `repl`) added after `modules` (the script's modules) (`spec/host/07-repl.md`).
+/// of declarations and input are held by `repl`) added after `modules` (the script's modules) (`spec/host/07-repl/`).
 pub(super) fn compile_modules_core(
     modules: &[(&str, &str)],
     registry: &Registry,
     options: &CompileOptions,
     failed_sites: &mut Vec<IdSite>,
-    local_types: &mut Vec<LocalType>,
+    facts: &mut Inference,
     repl: Option<&repl::ReplCompile<'_>>,
     outcome: &mut Option<repl::ReplOutcome>,
 ) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
     // Module names are handled after normalizing to NFC (because file systems normalize file names differently)
+    let incremental = repl.and_then(|r| r.incremental.as_ref());
+    // Package sources (`spec/host/03-packages.md` 3.1a): (path written in `use`, package name, source). The modules given
+    // with these names (taken back from a program's sources) are dropped and added again for the packages that are used.
+    // The REPL keeps the modules of its base program, whose indices it relies on.
+    let pkg_sources: Vec<(String, &str, &str)> = registry.package_sources().collect();
+    let is_pkg_path = |n: &str| pkg_sources.iter().any(|(p, _, _)| p == n);
     let normalized: Vec<(String, &str)> = modules
         .iter()
-        .map(|(n, src)| (crate::ident::normalize_name(n), *src))
+        .map(|(n, src)| (crate::base::ident::normalize_name(n), *src))
+        .filter(|(n, _)| repl.is_some() || !is_pkg_path(n))
         .collect();
     let mut modules: Vec<(&str, &str)> = normalized.iter().map(|(n, s)| (n.as_str(), *s)).collect();
+    let (mut parsed, mut diags) = match incremental {
+        Some(_) => (Vec::new(), Vec::new()),
+        None => parse_modules(&modules),
+    };
+    if repl.is_none() {
+        for (path, _, src) in &pkg_sources {
+            let used = parsed
+                .iter()
+                .any(|m| m.imports.iter().any(|i| i.path == *path));
+            if used {
+                let (ast, mut d) = parse_with(src, path, &IdentMap::new());
+                diags.append(&mut d);
+                modules.push((path.as_str(), src));
+                parsed.push(ast);
+            }
+        }
+    }
+    let pkg_modules: HashMap<String, usize> = modules
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (n, _))| {
+            pkg_sources
+                .iter()
+                .find(|(p, _, _)| p == n)
+                .map(|(_, name, _)| ((*name).to_string(), i))
+        })
+        .collect();
     let n_base = modules.len();
     let repl_idx = repl.map(|_| n_base);
     if repl.is_some() {
         modules.push((repl::REPL_MODULE, ""));
     }
     let modules = &modules[..];
-    let incremental = repl.and_then(|r| r.incremental.as_ref());
-    let (parsed, mut diags) = match incremental {
-        Some(_) => (Vec::new(), Vec::new()),
-        None => parse_modules(&modules[..n_base]),
-    };
     let mut asts: Vec<&Module> = match incremental {
         Some(inc) => inc.asts.iter().collect(),
         None => parsed.iter().collect(),
@@ -43,7 +72,16 @@ pub(super) fn compile_modules_core(
         repl_ast = repl::build_ast(rc, &asts, repl_cur);
         asts.push(&repl_ast);
     }
-    let (module_index, decls) = declare_modules(modules, repl_idx, registry, &asts, &mut diags);
+    for (name, &m) in &pkg_modules {
+        check_package_source(name, modules[m].0, asts[m], &mut diags);
+    }
+    let (module_index, decls) = declare_modules(
+        modules,
+        (repl_idx, &pkg_modules),
+        registry,
+        &asts,
+        &mut diags,
+    );
     let mut migrate_diags: Vec<Diagnostic> = Vec::new();
     let migrate_info = if repl.is_some() {
         migrate::MigrateInfo::none()
@@ -68,6 +106,7 @@ pub(super) fn compile_modules_core(
         module_index,
         (total_labels, total_fns),
     );
+    c.pkg_modules = pkg_modules;
     if let (Some(rc), Some(idx)) = (repl, repl_idx) {
         c.repl = Some(repl::ReplState::new(rc, idx, repl_cur));
     }
@@ -146,14 +185,22 @@ pub(super) fn compile_modules_core(
         c.warn_unused_imports();
         c.warn_unused_variables();
     }
+    let pkg_idx: HashSet<usize> = c.pkg_modules.values().copied().collect();
     if !quiet && incremental.is_none() {
         c.warn_falling_labels(
             (&labels, &refs, &falls, &label_pos),
             modules,
             options,
-            |m| Some(m) == repl_idx,
+            |m| Some(m) == repl_idx || pkg_idx.contains(&m),
         );
     }
+    // A package's source is the package's own: its warnings are not shown to the scripts' authors
+    c.diags.retain(|d| {
+        d.severity == Severity::Error
+            || !pkg_idx
+                .iter()
+                .any(|&m| modules.get(m).is_some_and(|(n, _)| *n == d.module))
+    });
     diags.append(&mut c.diags);
     diags.append(&mut migrate_diags);
     sort_diagnostics(&mut diags, modules);
@@ -168,7 +215,7 @@ pub(super) fn compile_modules_core(
         }
     }
     labels.extend(migrate_labels.into_iter().map(Arc::new));
-    *local_types = c
+    facts.locals = c
         .local_types
         .iter()
         .filter(|(m, _, _)| *m < modules.len())
@@ -179,6 +226,49 @@ pub(super) fn compile_modules_core(
             ty: ty.clone(),
         })
         .collect();
+    let mut blocks: Vec<BlockModule> = c
+        .block_modules
+        .iter()
+        .filter(|(m, _, _)| *m < modules.len())
+        .map(|(m, pos, omit)| BlockModule {
+            module: modules[*m].0.to_string(),
+            line: pos.line,
+            col: pos.col,
+            omit: omit.clone(),
+        })
+        .collect();
+    let mut hints: Vec<VariantHint> = c
+        .variant_hints
+        .iter()
+        .filter(|(m, _, _)| *m < modules.len())
+        .map(|(m, pos, ty)| VariantHint {
+            module: modules[*m].0.to_string(),
+            line: pos.line,
+            col: pos.col,
+            ty: ty.clone(),
+        })
+        .collect();
+    hints.sort_by(|a, b| (&a.module, a.line, a.col).cmp(&(&b.module, b.line, b.col)));
+    hints.dedup();
+    facts.variant_hints = hints;
+    let mut fixed: Vec<FixedLiteral> = c
+        .fixed_literals
+        .iter()
+        .filter(|(m, _, _, _)| *m < modules.len())
+        .map(|(m, pos, value, exact)| FixedLiteral {
+            module: modules[*m].0.to_string(),
+            line: pos.line,
+            col: pos.col,
+            value: *value,
+            exact: *exact,
+        })
+        .collect();
+    fixed.sort_by(|a, b| (&a.module, a.line, a.col).cmp(&(&b.module, b.line, b.col)));
+    fixed.dedup();
+    facts.fixed_literals = fixed;
+    blocks.sort_by(|a, b| (&a.module, a.line, a.col).cmp(&(&b.module, b.line, b.col)));
+    blocks.dedup();
+    facts.blocks = blocks;
     if diags.iter().any(|d| d.severity == Severity::Error) {
         *failed_sites = c.id_sites;
         return Err(diags);
@@ -191,7 +281,15 @@ pub(super) fn compile_modules_core(
     let dyn_impls = c.dyn_impls();
     let (eq_impls, ord_impls) = c.builtin_impls();
     let command_calls = sorted_calls(c.calls, &module_names);
-    let program = Program {
+    let label_entries = c.sigs.iter().map(|sig| sig.entry()).collect();
+    let fn_entries = c.fn_sigs.iter().map(|sig| sig.entry()).collect();
+    let value_names = crate::value::ValueNames::of(&c.types, &mut c.names);
+    let mut package_modules: Vec<u32> = c.pkg_modules.values().map(|&m| m as u32).collect();
+    package_modules.sort_unstable();
+    let mut program = Program {
+        package_modules,
+        fn_defaults: Vec::new(),
+        value_names,
         modules: module_names,
         globals: c.globals,
         labels,
@@ -210,6 +308,10 @@ pub(super) fn compile_modules_core(
                 .map(|(_, src)| (*src).to_string())
                 .collect(),
         },
+        source_kinds: match incremental {
+            Some(inc) => inc.base.source_kinds.clone(),
+            None => options.source_kinds.clone(),
+        },
         schema_version: migrate_info.schema_version,
         min_save_version: migrate_info.min_save_version,
         migrate: migrate_code,
@@ -217,12 +319,25 @@ pub(super) fn compile_modules_core(
         dyn_impls,
         eq_impls,
         ord_impls,
+        label_entries,
+        fn_entries,
         shared_fns: crate::program::SharedFns {
             hofs: c.hofs,
             options: c.opt_fns,
             results: c.res_fns,
         },
     };
+    program.fn_defaults = program
+        .fns
+        .iter()
+        .map(|f| {
+            f.locals[f.params as usize..]
+                .iter()
+                .map(|l| program.default_value(&l.ty))
+                .collect()
+        })
+        .collect();
+    crate::compile::lower::inline::expand(&mut program);
     Ok((program, diags))
 }
 
@@ -267,12 +382,15 @@ impl<'a> Compiler<'a> {
         }
         Compiler {
             registry,
+            ref_log: Vec::new(),
+            names: Default::default(),
             diags: Vec::new(),
             modules: decls,
             module_index,
             used_imports: std::cell::RefCell::new(HashSet::new()),
             import_sites: Vec::new(),
             module_last,
+            pkg_modules: HashMap::new(),
             cur_mod: 0,
             globals: Vec::new(),
             sigs: vec![Sig::default(); total_labels],
@@ -290,11 +408,22 @@ impl<'a> Compiler<'a> {
             traits: Vec::new(),
             impls: Vec::new(),
             impl_index: HashMap::new(),
+            op_impls: Vec::new(),
+            infix_fns: HashSet::new(),
             trait_slots: 0,
             require_text_ids: options.require_text_ids,
+            script_modules: options
+                .source_kinds
+                .iter()
+                .filter(|(_, k)| *k == SourceKind::Script)
+                .map(|(m, _)| crate::base::ident::normalize_name(m))
+                .collect(),
             keep_variables: options.keep_variables,
             id_sites: Vec::new(),
             local_types: Vec::new(),
+            variant_hints: Vec::new(),
+            fixed_literals: Vec::new(),
+            block_modules: Vec::new(),
             repl: None,
             reg_overflow: Vec::new(),
             unused_vars: Vec::new(),
@@ -308,6 +437,8 @@ impl<'a> Compiler<'a> {
             const_quiet: false,
             const_trace: None,
             value_depth: 0,
+            value_kinds: Vec::new(),
+            omit: Vec::new(),
             type_params: Vec::new(),
             unit: None,
             calls: Vec::new(),
@@ -337,6 +468,7 @@ impl<'a> Compiler<'a> {
             self.declare_imports(ast);
         }
         self.declare_builtin_traits();
+        self.declare_host_operators();
         for (m, ast) in asts.iter().enumerate() {
             self.cur_mod = m;
             self.repl_seed(repl::Seed::Traits);
@@ -401,6 +533,7 @@ impl<'a> Compiler<'a> {
         for (m, ast) in asts.iter().enumerate() {
             self.cur_mod = m;
             self.check_impls(ast, fn_base[m], &impl_slots[m]);
+            self.check_op_impls(ast, fn_base[m]);
         }
     }
 
@@ -416,7 +549,7 @@ impl<'a> Compiler<'a> {
         for r in refs {
             referenced.extend(&r.targets);
         }
-        let single_module = modules.len() == 1;
+        let single_module = modules.len() - self.pkg_modules.len() == 1;
         let is_entry = |m: usize, name: &str| {
             if options.entry_labels.is_empty() {
                 return name == "start";
@@ -424,7 +557,7 @@ impl<'a> Compiler<'a> {
             options
                 .entry_labels
                 .iter()
-                .any(|e| match e.split_once('.') {
+                .any(|e| match e.rsplit_once("::") {
                     Some((em, el)) => el == name && modules[m].0 == em,
                     None => single_module && e == name,
                 })
@@ -433,6 +566,24 @@ impl<'a> Compiler<'a> {
             let (m, pos) = label_pos[flat];
             if skip(m) {
                 continue;
+            }
+            if labels[flat].name == "start" && is_entry(m, "start") {
+                let entry = self.sigs[flat].entry();
+                let reason = if entry.blocked == Some("yields") {
+                    Some("yields")
+                } else if entry.defaults.iter().any(Option::is_none) {
+                    Some("arguments")
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    self.cur_mod = m;
+                    self.warn(
+                        pos,
+                        DiagCode::StartLabelNotStartable,
+                        vec![("name", s(&labels[flat].name)), ("reason", s(reason))],
+                    );
+                }
             }
             // When a label with a return type may reach the end, it is already an error (`missing_return`)
             if matches!(self.sigs[flat].ret, RetTy::None)
@@ -474,11 +625,34 @@ fn parse_modules(modules: &[(&str, &str)]) -> (Vec<Module>, Vec<Diagnostic>) {
     (asts, diags)
 }
 
+/// Reports what a package's source cannot declare (`spec/host/03-packages.md` 3.1a): only `use`, labels and `fn`s.
+fn check_package_source(package: &str, module: &str, ast: &Module, diags: &mut Vec<Diagnostic>) {
+    let found = ast
+        .vars
+        .iter()
+        .map(|d| ("variable", d.pos))
+        .chain(ast.consts.iter().map(|d| ("const", d.pos)))
+        .chain(ast.types.iter().map(|d| ("type", d.pos)))
+        .chain(ast.traits.iter().map(|d| ("type", d.pos)))
+        .chain(ast.impls.iter().map(|d| ("type", d.pos)))
+        .chain(ast.identities.iter().map(|d| ("identity", d.pos)));
+    for (what, pos) in found {
+        diags.push(Diagnostic {
+            module: module.to_string(),
+            line: pos.line,
+            col: pos.col,
+            severity: Severity::Error,
+            code: DiagCode::InvalidPackageSource,
+            args: vec![("package", s(package)), ("what", s(what))],
+        });
+    }
+}
+
 /// Checks module names, and makes a table to look them up by name and the containers for declarations. Only the first
 /// module with a valid name can be looked up by name.
 fn declare_modules(
     modules: &[(&str, &str)],
-    repl_idx: Option<usize>,
+    (repl_idx, pkg_modules): (Option<usize>, &HashMap<String, usize>),
     registry: &Registry,
     asts: &[&Module],
     diags: &mut Vec<Diagnostic>,
@@ -486,7 +660,7 @@ fn declare_modules(
     let mut module_index: HashMap<String, usize> = HashMap::new();
     let mut decls: Vec<ModDecl> = Vec::new();
     for (i, (name, _)) in modules.iter().enumerate() {
-        let problem = if Some(i) == repl_idx {
+        let problem = if Some(i) == repl_idx || pkg_modules.values().any(|&m| m == i) {
             None
         } else if !is_module_name(name) {
             Some(DiagCode::InvalidModuleName)
@@ -572,8 +746,8 @@ fn collect_identities(asts: &[&Module]) -> Vec<IdentityInfo> {
                     name: d.name.clone(),
                     display: d.display.clone(),
                     parts: vec![TextPart::Lit(d.display.clone())],
-                    name_at: text::src_pos(d.pos),
-                    map: text::body_map(
+                    name_at: crate::compile::stmt::text::src_pos(d.pos),
+                    map: crate::compile::stmt::text::body_map(
                         &d.display_parts,
                         Pos {
                             line: d.display_at.line,
@@ -605,26 +779,72 @@ pub(super) fn is_module_name(name: &str) -> bool {
     // standard packages, so it cannot be used
     let first = name.split("::").next().unwrap_or("");
     name.split("::")
-        .all(|seg| crate::ident::is_identifier(seg) && !is_reserved(seg))
+        .all(|seg| crate::base::ident::is_identifier(seg) && !is_reserved(seg))
         && first != STD_NAMESPACE
         && first != "schema"
         && first != "migrations"
         && !crate::syntax::expr::is_version_name(first)
 }
 
-/// The namespace of standard packages (`import std::audio`).
+/// The module name and the file kind of a path relative to the search directory (separated by `/`; `story/ch1.script.yomi`
+/// is `story::ch1`, a script). `None` if the path does not end with `.yomi`. A name that is not an identifier gives the
+/// diagnostic `invalid_module_name`, and an unknown DSL name gives `unknown_dsl` (`spec/language/04-labels-modules.md`
+/// 4.1 and 4.1a). The name is normalized to NFC. `migrations.yomi` and the files under `schema/` are not told apart (they
+/// give names that are not module names); the host decides how to treat them.
+pub fn module_from_path(path: &str) -> Option<Result<(String, SourceKind), Diagnostic>> {
+    let stem = path.strip_suffix(".yomi")?;
+    let (dir, file) = match stem.rsplit_once('/') {
+        Some((d, f)) => (Some(d), f),
+        None => (None, stem),
+    };
+    let (base, dsl) = match file.split_once('.') {
+        Some((b, d)) => (b, Some(d)),
+        None => (file, None),
+    };
+    let mut words: Vec<&str> = dir.map_or_else(Vec::new, |d| {
+        d.split('/').filter(|w| !w.is_empty()).collect()
+    });
+    words.push(base);
+    let name = crate::base::ident::normalize_name(&words.join("::"));
+    let fail = |code: DiagCode, arg: &str| Diagnostic {
+        module: name.clone(),
+        line: 1,
+        col: 1,
+        severity: Severity::Error,
+        code,
+        args: vec![("name", DiagArg::Str(arg.to_string()))],
+    };
+    let kind = match dsl {
+        None => SourceKind::Core,
+        Some(d) => match SourceKind::from_dsl_name(d) {
+            Some(k) => k,
+            None => return Some(Err(fail(DiagCode::UnknownDsl, d))),
+        },
+    };
+    if kind.is_module() && !is_module_name(&name) && !is_reserved_path(&name) {
+        return Some(Err(fail(DiagCode::InvalidModuleName, &name)));
+    }
+    Some(Ok((name, kind)))
+}
+
+/// `migrations` and `schema::…` are not module names, but they are the names of the inputs of save migration.
+fn is_reserved_path(name: &str) -> bool {
+    name == "migrations" || name.starts_with("schema::")
+}
+
+/// The namespace of standard packages (`use std::audio`).
 pub(super) const STD_NAMESPACE: &str = "std";
 
-/// The last word of a module path (`story::ch1`) (the name used in the script when the `import` has no alias).
+/// The last word of a module path (`story::ch1`) (the name used in the script when the `use` has no alias).
 pub(super) fn last_segment(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
 /// The command calls in module order, then source order. A body compiled twice records its calls twice; they are kept once.
 fn sorted_calls(
-    mut calls: Vec<crate::source_map::CommandCall>,
+    mut calls: Vec<crate::tools::source_map::CommandCall>,
     modules: &[String],
-) -> Vec<crate::source_map::CommandCall> {
+) -> Vec<crate::tools::source_map::CommandCall> {
     let order = |m: &str| modules.iter().position(|n| n == m).unwrap_or(usize::MAX);
     calls.sort_by_key(|c| (order(&c.module), c.range.start));
     calls.dedup_by(|a, b| a.module == b.module && a.range == b.range);

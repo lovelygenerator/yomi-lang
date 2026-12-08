@@ -1,4 +1,4 @@
-//! Internal VM operations for the REPL (section 7.8 of `spec/host/07-repl.md`).
+//! Internal VM operations for the REPL (section 7.8 of `spec/host/07-repl/`).
 //!
 //! The REPL runs an extended program with added declarations on a copy of the `Vm` ([`Vm::fork`]). This has copying,
 //! swapping the program, starting input, and `apply` (writing values of the copy back to the stopped VM). It does not
@@ -9,8 +9,8 @@ use super::{
     ChoiceBuild, Inner, NEXT_UID, State, Variable, Vm, VmError, VmErrorKind, default_locals,
     resolve_ids,
 };
+use crate::host::registry::Kind;
 use crate::program::{ProgRef, Program};
-use crate::registry::Kind;
 use crate::value::Value;
 
 /// Where `apply` writes back to.
@@ -42,6 +42,8 @@ impl<'a> Vm<'a> {
             program: self.program.clone(),
             registry: self.registry.clone(),
             cfg: self.cfg.clone(),
+            host_entry: self.host_entry,
+            fresh: self.fresh,
             interrupt: self.interrupt.clone(),
             cmd_ids: self.cmd_ids.clone(),
             native_ids: self.native_ids.clone(),
@@ -49,11 +51,14 @@ impl<'a> Vm<'a> {
             globals: self.globals.clone(),
             host_vars: self.host_vars.clone(),
             states: self.states.clone(),
+            cues: self.cues.clone(),
             cue_order: self.cue_order.clone(),
             persist: self.persist.clone(),
             label: self.label,
             pc: self.pc,
             locals: self.locals.clone(),
+            in_block: self.in_block,
+            yielded: Vec::new(),
             frames: self.frames.clone(),
             fn_frames: self.fn_frames.clone(),
             dbg_single: false,
@@ -62,6 +67,12 @@ impl<'a> Vm<'a> {
             dbg_last: None,
             spare_locals: Vec::new(),
             scratch_idxs: Vec::new(),
+            taken: Value::Unit,
+            refs: Vec::new(),
+            pending_refs: Vec::new(),
+            spare_refs: Vec::new(),
+            ref_path: Vec::new(),
+            ref_idxs: Vec::new(),
             cur_fn: self.cur_fn,
             total: self.total,
             total_valid: self.total_valid,
@@ -98,7 +109,7 @@ impl<'a> Vm<'a> {
     }
 
     /// The registry.
-    pub(crate) fn registry(&self) -> &crate::registry::RegRef<'a> {
+    pub(crate) fn registry(&self) -> &crate::host::registry::RegRef<'a> {
         &self.registry
     }
 
@@ -165,6 +176,8 @@ impl<'a> Vm<'a> {
         self.locals = default_locals(&program, &program.labels[label]);
         self.frames.clear();
         self.fn_frames.clear();
+        self.refs.clear();
+        self.pending_refs.clear();
         self.cur_fn = None;
         self.stack.clear();
         self.state = State::Ready;
@@ -200,7 +213,8 @@ impl<'a> Vm<'a> {
             }
             ApplyTarget::Host(i) => {
                 let d = &self.registry.vars()[i];
-                let (ns, name) = d.name.split_once('.').unwrap_or(("", d.name.as_str()));
+                let (ns, name) =
+                    crate::base::ident::split_last(&d.name).unwrap_or(("", d.name.as_str()));
                 Variable {
                     module: Some(ns.to_string()),
                     name: name.to_string(),
@@ -342,7 +356,7 @@ impl<'a> Vm<'a> {
 }
 
 /// The current module when the REPL starts (an index into `Program::modules`). The start label's module if there is one;
-/// otherwise the first module (section 7.1 of `spec/host/07-repl.md`).
+/// otherwise the first module (section 7.1 of `spec/host/07-repl/`).
 pub(crate) fn start_module(program: &Program, start: &str) -> Option<usize> {
     match super::find_label(program, start) {
         Some(i) => Some(program.labels[i].module as usize),

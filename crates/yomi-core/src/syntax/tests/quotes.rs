@@ -8,23 +8,11 @@ fn identity_declarations_and_quote_lines_can_be_parsed() {
     let (m, d) = parse(src, "m");
     assert!(d.is_empty(), "{d:?}");
     assert_eq!(m.identities.len(), 1);
-    match &m.labels[0].body[0] {
-        Stmt::Quote {
-            identity,
-            parts,
-            id,
-            ..
-        } => {
-            assert_eq!(identity.as_ref().map(|i| i.name.as_str()), Some("案内人"));
-            assert_eq!(crate::syntax::canon::body(parts), "「やあ」");
-            assert_eq!(id.as_ref().map(|i| i.id.as_str()), Some("hi"));
-        }
-        other => panic!("{other:?}"),
-    }
-    assert!(matches!(
-        &m.labels[0].body[1],
-        Stmt::Quote { identity: None, .. }
-    ));
+    let (identity, parts, id) = as_quote(&m.labels[0].body[0]).expect("a quote line");
+    assert_eq!(identity.as_ref().map(|i| i.name.as_str()), Some("案内人"));
+    assert_eq!(crate::syntax::canon::body(parts), "「やあ」");
+    assert_eq!(id.as_ref().map(|i| i.id.as_str()), Some("hi"));
+    assert!(matches!(as_quote(&m.labels[0].body[1]), Some((None, ..))));
 }
 
 #[test]
@@ -33,13 +21,9 @@ fn multiline_quotes_join_by_removing_newlines_and_leading_whitespace_and_tabs() 
         "identity 案内人 = \"案内人\"\nlabel start {\n  案内人「あ\n     い\n\tう」\n  次\n}\n";
     let (m, d) = parse(src, "m");
     assert!(d.is_empty(), "{d:?}");
-    match &m.labels[0].body[0] {
-        Stmt::Quote { parts, .. } => {
-            assert_eq!(crate::syntax::canon::body(parts), "「あいう」")
-        }
-        other => panic!("{other:?}"),
-    }
-    assert!(matches!(&m.labels[0].body[1], Stmt::Plain { .. }));
+    let (_, parts, _) = as_quote(&m.labels[0].body[0]).expect("a quote line");
+    assert_eq!(crate::syntax::canon::body(parts), "「あいう」");
+    assert!(as_plain(&m.labels[0].body[1]).is_some());
 }
 
 #[test]
@@ -49,9 +33,9 @@ fn line_starting_with_unclosed_bracket_is_plain_line() {
     let (m, d) = parse(src, "m");
     assert!(d.is_empty(), "{d:?}");
     let body = &m.labels[0].body;
-    assert!(matches!(&body[0], Stmt::Plain { .. }));
-    assert!(matches!(&body[1], Stmt::Plain { .. }));
-    assert!(matches!(&body[2], Stmt::Quote { .. }));
+    assert!(as_plain(&body[0]).is_some());
+    assert!(as_plain(&body[1]).is_some());
+    assert!(as_quote(&body[2]).is_some());
 }
 
 #[test]

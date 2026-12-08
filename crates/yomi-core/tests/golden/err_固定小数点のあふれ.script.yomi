@@ -1,0 +1,6 @@
+label start {
+    let big: fixed = 100000000000000
+    前
+    big *= 4
+    後
+}

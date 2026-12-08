@@ -1,0 +1,5 @@
+use std::spatial
+
+label start {
+    ${spatial::overlaps([1], [1], [-1])}
+}

@@ -4,13 +4,13 @@ use super::*;
 
 /// The path of a sample file (copied into a directory separate from other samples).
 pub(super) fn path_of(name: &str) -> String {
-    fixture(name).to_str().unwrap().to_string()
+    shown(&fixture(name))
 }
 
 #[test]
 fn texts_table_prints_translated_bodies_and_options() {
     let table = path_of("texts_en.texts");
-    let o = run("ja", "texts.yomi", &["--texts", &table], "\n\n\n\n");
+    let o = run("ja", "texts.script.yomi", &["--texts", &table], "\n\n\n\n");
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(
         o.stdout,
@@ -20,7 +20,7 @@ fn texts_table_prints_translated_bodies_and_options() {
 
 #[test]
 fn without_table_prints_original() {
-    let o = run("ja", "texts.yomi", &[], "\n\n\n\n");
+    let o = run("ja", "texts.script.yomi", &[], "\n\n\n\n");
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(
         o.stdout,
@@ -33,16 +33,21 @@ fn unreadable_or_unsettable_texts_table_exits_1_without_running() {
     for (name, expect) in [
         ("texts_bad_syntax.texts", "texts_bad_syntax.texts:2: error:"),
         ("texts_no_tab.texts", "texts_no_tab.texts:2: error:"),
-        ("texts_bad_number.texts", "texts.start#a"),
+        ("texts_bad_number.texts", "texts::start#a"),
     ] {
         let table = path_of(name);
         // It ends before running, so standard input is empty
-        let o = run("en", "texts.yomi", &["--texts", &table], "");
+        let o = run("en", "texts.script.yomi", &["--texts", &table], "");
         assert_eq!(o.code, 1, "{name}");
         assert_eq!(o.stdout, "", "{name}");
         assert!(o.stderr.contains(expect), "{name}: {}", o.stderr);
     }
-    let o = run("en", "texts.yomi", &["--texts", "/no/such/table"], "");
+    let o = run(
+        "en",
+        "texts.script.yomi",
+        &["--texts", "/no/such/table"],
+        "",
+    );
     assert_eq!(o.code, 1);
     assert!(o.stderr.contains("/no/such/table"), "{}", o.stderr);
 }
@@ -51,7 +56,7 @@ fn unreadable_or_unsettable_texts_table_exits_1_without_running() {
 fn texts_switches_language_while_stopped_and_rebuilds_current_stop_point() {
     let table = path_of("texts_en.texts");
     let input = format!(":texts {table}\n:texts off\n:texts {table}\n:quit\n");
-    let o = run("ja", "texts.yomi", &[], &input);
+    let o = run("ja", "texts.script.yomi", &[], &input);
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(
         o.stdout,
@@ -71,7 +76,7 @@ fn texts_is_consistent_with_back_and_load_and_translates_from_next_stop_point() 
     let input = format!(
         "\n:save {save}\n:texts {table}\n:back\n\n:load {save}\n:texts off\n:load {save}\n:quit\n"
     );
-    let o = run("ja", "texts.yomi", &[], &input);
+    let o = run("ja", "texts.script.yomi", &[], &input);
     assert_eq!(o.code, 0, "{}", o.stderr);
     let lines: Vec<&str> = o.stdout.lines().collect();
     assert_eq!(
@@ -101,17 +106,22 @@ fn unreadable_or_unsettable_texts_table_reports_to_stderr_and_waits_at_same_stop
     for name in ["texts_bad_number.texts", "texts_no_tab.texts"] {
         let table = path_of(name);
         let input = format!(":texts {table}\n\n:quit\n");
-        let o = run("en", "texts.yomi", &[], &input);
+        let o = run("en", "texts.script.yomi", &[], &input);
         assert_eq!(o.code, 0, "{name}");
         // The table is not set, and it goes on to the next with the original
         assert_eq!(o.stdout, "朝 3 日目\n案内人「やあ、3 回目」\n", "{name}");
         assert!(
-            o.stderr.contains("texts.start#a") || o.stderr.contains(name),
+            o.stderr.contains("texts::start#a") || o.stderr.contains(name),
             "{}",
             o.stderr
         );
     }
-    let o = run("ja", "texts.yomi", &[], ":texts\n:texts /no/such\n:quit\n");
+    let o = run(
+        "ja",
+        "texts.script.yomi",
+        &[],
+        ":texts\n:texts /no/such\n:quit\n",
+    );
     assert_eq!(o.code, 0);
     assert!(o.stderr.contains(":texts"), "{}", o.stderr);
     assert!(o.stderr.contains("/no/such"), "{}", o.stderr);
@@ -119,7 +129,7 @@ fn unreadable_or_unsettable_texts_table_reports_to_stderr_and_waits_at_same_stop
 
 #[test]
 fn texts_check_warns_missing_and_extra_translations_and_exits_0() {
-    let script = path_of("texts.yomi");
+    let script = path_of("texts.script.yomi");
     let table = path_of("texts_partial.texts");
     let o = yomi(&["--lang", "en", "texts", "check", &script, &table], "");
     assert_eq!(o.code, 0, "{}", o.stderr);
@@ -127,15 +137,15 @@ fn texts_check_warns_missing_and_extra_translations_and_exits_0() {
     assert_eq!(
         e,
         vec![
-            format!("{table}: warning: no translation for identity:texts.案内人"),
-            format!("{table}: warning: no translation for texts.start#b"),
-            format!("{table}: warning: no translation for texts.start#yes"),
-            format!("{table}: warning: no translation for texts.start#no"),
-            format!("{table}: warning: no translation for texts.start#r1"),
-            format!("{table}: warning: no translation for texts.start#r2"),
-            format!("{table}: warning: no translation for texts.start#z"),
+            format!("{table}: warning: no translation for identity:texts::案内人"),
+            format!("{table}: warning: no translation for texts::start#b"),
+            format!("{table}: warning: no translation for texts::start#yes"),
+            format!("{table}: warning: no translation for texts::start#no"),
+            format!("{table}: warning: no translation for texts::start#r1"),
+            format!("{table}: warning: no translation for texts::start#r2"),
+            format!("{table}: warning: no translation for texts::start#z"),
             format!(
-                "{table}: warning: the translation for texts.start#gone is not used (the script has no such line)"
+                "{table}: warning: the translation for texts::start#gone is not used (the script has no such line)"
             ),
         ]
     );
@@ -144,13 +154,13 @@ fn texts_check_warns_missing_and_extra_translations_and_exits_0() {
 
 #[test]
 fn texts_check_makes_number_errors_errors_and_exits_1_ja() {
-    let script = path_of("texts.yomi");
+    let script = path_of("texts.script.yomi");
     let table = path_of("texts_bad_number.texts");
     let o = yomi(&["--lang", "ja", "texts", "check", &script, &table], "");
     assert_eq!(o.code, 1);
     assert!(
         o.stderr.contains(&format!(
-            "{table}: エラー: texts.start#a の訳が ${{2}} を使っていますが、原文の埋め込みは 1 個です"
+            "{table}: エラー: texts::start#a の訳が ${{2}} を使っていますが、原文の埋め込みは 1 個です"
         )),
         "{}",
         o.stderr
@@ -160,7 +170,7 @@ fn texts_check_makes_number_errors_errors_and_exits_1_ja() {
 
 #[test]
 fn texts_check_reports_0_without_problems_and_1_with_line_for_table_errors() {
-    let script = path_of("texts.yomi");
+    let script = path_of("texts.script.yomi");
     let table = path_of("texts_en.texts");
     let o = yomi(&["--lang", "en", "texts", "check", &script, &table], "");
     assert_eq!(o.code, 0, "{}", o.stderr);
@@ -170,7 +180,7 @@ fn texts_check_reports_0_without_problems_and_1_with_line_for_table_errors() {
         ("texts_no_tab.texts", ":2: error: the line has no TAB"),
         (
             "texts_bad_syntax.texts",
-            ":2: error: the translation of texts.start#a has an embed that is not ${n}",
+            ":2: error: the translation of texts::start#a has an embed that is not ${n}",
         ),
     ] {
         let table = path_of(name);
@@ -184,11 +194,11 @@ fn texts_check_reports_0_without_problems_and_1_with_line_for_table_errors() {
 #[test]
 fn texts_check_reports_compile_errors_and_unreadable_tables_with_1() {
     let table = path_of("texts_en.texts");
-    let broken = path_of("broken.yomi");
+    let broken = path_of("broken.script.yomi");
     let o = yomi(&["--lang", "en", "texts", "check", &broken, &table], "");
     assert_eq!(o.code, 1);
-    assert!(o.stderr.contains("broken.yomi:"), "{}", o.stderr);
-    let script = path_of("texts.yomi");
+    assert!(o.stderr.contains("broken.script.yomi:"), "{}", o.stderr);
+    let script = path_of("texts.script.yomi");
     let o = yomi(&["--lang", "en", "texts", "check", &script, "/no/such"], "");
     assert_eq!(o.code, 1);
     assert!(o.stderr.contains("/no/such"), "{}", o.stderr);
@@ -196,7 +206,7 @@ fn texts_check_reports_compile_errors_and_unreadable_tables_with_1() {
 
 #[test]
 fn texts_template_prints_table_of_original_id_bodies_that_passes_check() {
-    let script = path_of("texts.yomi");
+    let script = path_of("texts.script.yomi");
     let o = yomi(
         &[
             "--lang",
@@ -214,14 +224,14 @@ fn texts_template_prints_table_of_original_id_bodies_that_passes_check() {
         o.stdout,
         concat!(
             "@lang en\n",
-            "identity:texts.案内人\t案内人\t@072da4849877c303\n",
-            "texts.start#a\t朝 ${1} 日目\t@43b22e65c12e52ee\n",
-            "texts.start#b\t「やあ、${1} 回目」\t@4addd00498d9517d\n",
-            "texts.start#yes\t「はい」\t@f2702c60f3d0360e\n",
-            "texts.start#no\t「いいえ」\t@8bdfb43a0fd73f9d\n",
-            "texts.start#r1\tはい返事\t@f952fba4130c1f39\n",
-            "texts.start#r2\tいいえ返事\t@697a71b4480031ce\n",
-            "texts.start#z\tおわり\t@8aea41203fc272a7\n",
+            "identity:texts::案内人\t案内人\t@072da4849877c303\n",
+            "texts::start#a\t朝 ${1} 日目\t@43b22e65c12e52ee\n",
+            "texts::start#b\t「やあ、${1} 回目」\t@4addd00498d9517d\n",
+            "texts::start#yes\t「はい」\t@f2702c60f3d0360e\n",
+            "texts::start#no\t「いいえ」\t@8bdfb43a0fd73f9d\n",
+            "texts::start#r1\tはい返事\t@f952fba4130c1f39\n",
+            "texts::start#r2\tいいえ返事\t@697a71b4480031ce\n",
+            "texts::start#z\tおわり\t@8aea41203fc272a7\n",
         )
     );
     // Write it out and pass it through the check
@@ -244,7 +254,7 @@ fn texts_template_prints_table_of_original_id_bodies_that_passes_check() {
     // If the language name is omitted, no @lang line is printed
     let o = yomi(&["--lang", "en", "texts", "template", &script], "");
     assert!(
-        o.stdout.starts_with("identity:texts.案内人\t"),
+        o.stdout.starts_with("identity:texts::案内人\t"),
         "{}",
         o.stdout
     );
@@ -252,7 +262,7 @@ fn texts_template_prints_table_of_original_id_bodies_that_passes_check() {
 
 #[test]
 fn texts_template_keys_only_leaves_values_empty_and_keeps_fingerprints() {
-    let script = path_of("texts.yomi");
+    let script = path_of("texts.script.yomi");
     let full = yomi(&["--lang", "en", "texts", "template", &script], "");
     let keys = yomi(
         &["--lang", "en", "texts", "template", &script, "--keys-only"],

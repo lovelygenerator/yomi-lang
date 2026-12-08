@@ -111,7 +111,7 @@ mod tests {
                 message(&loc, "host.unknown", &args),
                 "host.unknown (a=1, b=x y)"
             );
-            assert_eq!(message(&loc, "host.plain", &[]), "host.plain");
+            assert_eq!(message(&loc, "host::plain", &[]), "host::plain");
         }
     }
 
@@ -129,19 +129,19 @@ mod tests {
         );
         assert_eq!(
             text,
-            "text.slice の範囲 2..1 は 0 <= start <= end <= 3 でなければなりません"
+            "text::slice の範囲 2..1 は 0 <= start <= end <= 3 でなければなりません"
         );
         let text = message(
             &loc,
             "text.result_too_large",
             &[
-                ("command", DiagArg::Str("text.repeat".into())),
+                ("command", DiagArg::Str("text::repeat".into())),
                 ("limit", DiagArg::Int(16_777_216)),
             ],
         );
         assert_eq!(
             text,
-            "text.repeat の結果が大きすぎます（上限は 16777216 バイト）"
+            "text::repeat の結果が大きすぎます（上限は 16777216 バイト）"
         );
     }
 }

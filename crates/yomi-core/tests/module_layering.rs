@@ -1,17 +1,35 @@
-//! Checks that the modules of `yomi-core` do not depend on each other in a cycle, except for the pairs listed in
-//! `ALLOWED`. It reads `use crate::…` paths in `src` (code under `#[cfg(test)]` and comments are skipped).
+//! Checks that the modules of `yomi-core` do not depend on each other in a cycle, except for the groups listed in
+//! `ALLOWED`. It reads `crate::…` paths in `src` (code under `#[cfg(test)]` and comments are skipped).
+//! A unit is a top-level module, or the child of a module listed in `GROUPS` (such as `host::registry`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 /// Groups of modules that use each other on purpose.
-const ALLOWED: &[&[&str]] = &[&["package", "registry"]];
+const ALLOWED: &[&[&str]] = &[&["host::package", "host::registry"]];
 
-fn top_module(rel: &Path) -> Option<String> {
-    let first = rel.components().next()?.as_os_str().to_str()?;
-    let name = first.strip_suffix(".rs").unwrap_or(first);
-    (!matches!(name, "lib" | "tests")).then(|| name.to_string())
+/// Top-level modules that only group other modules; their children are checked as separate units.
+const GROUPS: &[&str] = &["base", "host", "tools"];
+
+fn unit_of(segments: &[&str]) -> Option<String> {
+    let first = *segments.first()?;
+    if matches!(first, "lib" | "tests") {
+        return None;
+    }
+    match segments.get(1) {
+        Some(second) if GROUPS.contains(&first) => Some(format!("{first}::{second}")),
+        _ => Some(first.to_string()),
+    }
+}
+
+fn unit_of_file(rel: &Path) -> Option<String> {
+    let segments: Vec<&str> = rel
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .map(|c| c.strip_suffix(".rs").unwrap_or(c))
+        .collect();
+    unit_of(&segments)
 }
 
 fn is_test_file(rel: &Path) -> bool {
@@ -29,7 +47,7 @@ fn collect(dir: &Path, base: &Path, out: &mut Vec<(String, String)>) {
             }
         } else if path.extension().is_some_and(|e| e == "rs")
             && !is_test_file(rel)
-            && let Some(top) = top_module(rel)
+            && let Some(top) = unit_of_file(rel)
         {
             out.push((top, fs::read_to_string(&path).unwrap()));
         }
@@ -57,8 +75,14 @@ fn code_of(source: &str) -> String {
     code
 }
 
-/// The first identifier of each item of `crate::{a, b::c, d}` or of `crate::a::b`.
-fn crate_targets(code: &str) -> BTreeSet<String> {
+/// The leading segments (up to two) of each path after `crate::`: `crate::a::b::c` gives `[a, b]`, and each
+/// item of `crate::{a, b::c}` gives its first segment.
+fn crate_targets(code: &str) -> BTreeSet<Vec<String>> {
+    fn ident(s: &str) -> String {
+        s.chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect()
+    }
     let mut found = BTreeSet::new();
     let mut rest = code;
     while let Some(at) = rest.find("crate::") {
@@ -75,7 +99,7 @@ fn crate_targets(code: &str) -> BTreeSet<String> {
                     continue;
                 }
                 if item_start && !word.is_empty() {
-                    found.insert(std::mem::take(&mut word));
+                    found.insert(vec![std::mem::take(&mut word)]);
                 }
                 item_start = false;
                 match c {
@@ -91,13 +115,18 @@ fn crate_targets(code: &str) -> BTreeSet<String> {
                 }
             }
         } else {
-            let word: String = rest
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            if !word.is_empty() {
-                found.insert(word);
+            let first = ident(rest);
+            if first.is_empty() {
+                continue;
             }
+            let mut path = vec![first.clone()];
+            if let Some(after) = rest[first.len()..].strip_prefix("::") {
+                let second = ident(after);
+                if !second.is_empty() {
+                    path.push(second);
+                }
+            }
+            found.insert(path);
         }
     }
     found
@@ -173,7 +202,14 @@ fn modules_do_not_depend_on_each_other_in_a_cycle() {
         .map(|m| (m.clone(), BTreeSet::new()))
         .collect();
     for (module, source) in &files {
-        for target in crate_targets(&code_of(source)) {
+        for path in crate_targets(&code_of(source)) {
+            let segments: Vec<&str> = path.iter().map(String::as_str).collect();
+            let Some(target) = unit_of(&segments)
+                .filter(|u| modules.contains(u))
+                .or_else(|| unit_of(&segments[..1]))
+            else {
+                continue;
+            };
             if &target != module && modules.contains(&target) {
                 edges.get_mut(module).unwrap().insert(target);
             }

@@ -33,11 +33,33 @@ fn vm_and_repl_are_send_and_sync() {
 #[test]
 fn vm_runs_on_another_thread() {
     let reg = Registry::new();
-    let program = yomi_core::compile("label start {\n  end\n}\n", "main", &reg).unwrap();
+    let program = compile_script("label start {\n  end\n}\n", "main", &reg).unwrap();
     std::thread::scope(|s| {
         s.spawn(|| {
             let mut vm = Vm::new(&program, &reg, VmConfig::default()).unwrap();
             assert_eq!(vm.run().unwrap(), yomi_core::Yield::End);
         });
     });
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

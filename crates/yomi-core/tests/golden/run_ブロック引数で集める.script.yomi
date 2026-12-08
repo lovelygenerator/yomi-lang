@@ -1,0 +1,40 @@
+struct Item {
+    name: str,
+    count: int,
+}
+
+fn bag(items: list<Item>) -> list<Item> {
+    return items
+}
+
+fn total(name: str, xs: list<int> = []) -> str {
+    return "${name}=${xs.sum()}"
+}
+
+fn wrap<T>(xs: list<T>) -> list<T> {
+    return xs
+}
+
+label start {
+    let rare = true
+    let items = bag() {
+        Item { name: "薬草", count: 3 }
+        for k in range(0, 2) {
+            Item { name: "石${k}", count: k }
+        }
+        if rare {
+            Item { name: "宝石", count: 1 }
+        }
+        let n = 5
+        Item { name: "矢", count: n }
+    }
+    持ち物は ${items.len()} 種類、最後は ${items[4].name}
+    合計 ${total("数") { 1; 2; 3 }}
+    名前つき ${total("空")}
+    型引数 ${wrap() { "a"; "b" }}
+    空 ${bag() {}.len()}
+    let names = bag() {
+        Item { name: "盾", count: 1 }
+    }.map(|i| i.name)
+    続き ${names}
+}

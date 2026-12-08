@@ -1,9 +1,9 @@
 //! Tests of text replacement for bodies without stable IDs (derived keys) and of the fingerprints of originals.
 
 use super::util::{self, *};
+use crate::host::registry::Sugar;
+use crate::host::texts::TextIssueKind;
 use crate::program::Program;
-use crate::registry::Sugar;
-use crate::texts::TextIssueKind;
 use crate::vm::*;
 
 fn registry() -> Registry {
@@ -35,7 +35,7 @@ fn lines_without_ids_are_replaced_by_derived_keys_and_repeats_get_a_suffix() {
     let t = TextTable::template(&prog, "xx");
     let keys: Vec<&str> = t.iter().map(|(k, _)| k).collect();
     assert_eq!(keys.len(), 3);
-    assert!(keys.iter().all(|k| k.starts_with("main.start@")));
+    assert!(keys.iter().all(|k| k.starts_with("main::start@")));
     assert!(
         keys[1].len() == keys[0].len() && keys[2].ends_with("~2"),
         "{keys:?}"
@@ -78,7 +78,7 @@ fn an_explicit_key_wins_and_a_derived_key_also_finds_a_line_with_an_id() {
     };
     assert_eq!(run(&[(&derived, "by derived")]), "by derived");
     assert_eq!(
-        run(&[(&derived, "by derived"), ("main.start#a", "by id")]),
+        run(&[(&derived, "by derived"), ("main::start#a", "by id")]),
         "by id"
     );
 }

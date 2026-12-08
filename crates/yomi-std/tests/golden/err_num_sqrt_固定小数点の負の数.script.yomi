@@ -1,0 +1,6 @@
+label start {
+  前
+  let x: fixed = -1
+  let _y = x.sqrt()
+  後
+}

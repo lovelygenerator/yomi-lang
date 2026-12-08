@@ -1,7 +1,7 @@
-//! Compiling REPL input (`spec/host/07-repl.md`).
+//! Compiling REPL input (`spec/host/07-repl/`).
 //!
 //! Compiles with a `<repl>` module added after the script's modules. The `<repl>` module inherits the name table of the
-//! current module (for `:repl`, the module of the stop point's label), and adds to it the `fn`s, types, `import`s and
+//! current module (for `:repl`, the module of the stop point's label), and adds to it the `fn`s, types, `use`s and
 //! identities declared in the REPL, plus the input as an `<input>` label. REPL variables (`let` and the local variables of
 //! the stop point) become variables of the `<repl>` module (`Variable::module` is `<repl>`).
 
@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 use super::Compiler;
 use crate::diag::{DiagCode, Diagnostic};
+use crate::host::registry::Registry;
 use crate::ir::ExprId;
 use crate::program::Program;
-use crate::registry::Registry;
 use crate::syntax::ast::{
     Expr, IdentityDecl, ImplDecl, Import, LabelDecl, MethodAst, Module, Pos, Stmt, TraitDecl,
     TypeDeclAst,
@@ -92,6 +92,8 @@ pub(crate) struct ReplCompile<'r> {
     pub quiet: bool,
     /// Compiles only the `<repl>` module on top of the base program's code.
     pub incremental: Option<Incremental<'r>>,
+    /// The file kind the input is read as.
+    pub kind: crate::base::ops::SourceKind,
 }
 
 /// What lets the compiler take the script's modules from the base program instead of compiling them again. Usable when
@@ -190,7 +192,7 @@ impl ReplState {
 }
 
 /// Builds the syntax tree of the `<repl>` module from the REPL declarations and input. `cur` is the index of the current
-/// module. `import`s of modules that the current module already `import`s are not added (writing them again does
+/// module. `use`s of modules that the current module already `use`s are not added (writing them again does
 /// nothing).
 pub(super) fn build_ast(rc: &ReplCompile<'_>, base: &[&Module], cur: Option<usize>) -> Module {
     let mut m = Module::default();
@@ -241,8 +243,10 @@ pub(super) fn build_ast(rc: &ReplCompile<'_>, base: &[&Module], cur: Option<usiz
         type_params: Vec::new(),
         params: Vec::new(),
         ret: None,
+        yields: None,
         body,
         pos: Pos { line: 1, col: 1 },
+        infix: None,
     });
     if let Some(i) = cur {
         m.poisoned = base[i].poisoned.clone();
@@ -274,15 +278,20 @@ pub(crate) fn compile_repl(
         .zip(base.sources.iter())
         .map(|(m, src)| (m.as_str(), src.as_str()))
         .collect();
+    let mut options = super::CompileOptions::default();
+    for (m, k) in &base.source_kinds {
+        options = options.source_kind(m, *k);
+    }
+    let options = options.source_kind(REPL_MODULE, rc.kind);
     let mut outcome = None;
     let mut sites = Vec::new();
     if let Some(inc) = &rc.incremental {
         let result = super::compile_modules_core(
             &modules,
             registry,
-            &super::CompileOptions::default(),
+            &options,
             &mut sites,
-            &mut Vec::new(),
+            &mut super::Inference::default(),
             Some(rc),
             &mut outcome,
         );
@@ -298,13 +307,14 @@ pub(crate) fn compile_repl(
             input: rc.input,
             quiet: rc.quiet,
             incremental: None,
+            kind: rc.kind,
         };
         return super::compile_modules_core(
             &modules,
             registry,
-            &super::CompileOptions::default(),
+            &options,
             &mut sites,
-            &mut Vec::new(),
+            &mut super::Inference::default(),
             Some(&full),
             &mut outcome,
         )
@@ -313,9 +323,9 @@ pub(crate) fn compile_repl(
     let result = super::compile_modules_core(
         &modules,
         registry,
-        &super::CompileOptions::default(),
+        &options,
         &mut sites,
-        &mut Vec::new(),
+        &mut super::Inference::default(),
         Some(rc),
         &mut outcome,
     );

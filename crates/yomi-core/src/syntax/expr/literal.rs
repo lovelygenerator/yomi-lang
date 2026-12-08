@@ -3,16 +3,24 @@
 use super::*;
 
 impl<'a> ExprParser<'a> {
-    /// Reads the fields of a struct literal and `}` from after `{`.
-    pub(super) fn parse_struct_fields(&mut self) -> PResult<Vec<FieldInit>> {
+    /// Reads the fields of a struct literal (and the `..base` at its end) and `}` from after `{`.
+    pub(super) fn parse_struct_fields(&mut self) -> PResult<(Vec<FieldInit>, Option<Box<Expr>>)> {
         let mut fields = Vec::new();
+        let mut base = None;
         self.skip_ws()?;
         if self.peek() == Some('}') {
             self.bump();
-            return Ok(fields);
+            return Ok((fields, base));
         }
         loop {
-            let (name, pos) = self.expect_name()?;
+            if self.rest().starts_with("..") {
+                self.pos += 2;
+                base = Some(Box::new(self.parse_expr()?));
+                // `..base` is the last part (a `,` may follow it)
+                self.eat(",")?;
+                break;
+            }
+            let (name, pos) = self.expect_field_name()?;
             self.expect_char(':')?;
             let value = self.parse_expr()?;
             fields.push(FieldInit { name, pos, value });
@@ -29,7 +37,7 @@ impl<'a> ExprParser<'a> {
             }
         }
         self.expect_char('}')?;
-        Ok(fields)
+        Ok((fields, base))
     }
 
     /// If `{` follows a type name, reads a struct literal (not inside header expressions).
@@ -45,10 +53,11 @@ impl<'a> ExprParser<'a> {
         self.nest_in(start)?;
         self.bump();
         let saved = std::mem::replace(&mut self.no_struct, false);
-        let fields = self.parse_struct_fields();
+        let parsed = self.parse_struct_fields();
         self.no_struct = saved;
         self.nest -= 1;
-        Ok(Some(Expr::StructLit(ty, fields?, start)))
+        let (fields, base) = parsed?;
+        Ok(Some(Expr::StructLit(ty, fields, base, start)))
     }
 
     /// Reads the `key: value` entries of a `map` literal and `}` from after `{` (a trailing `,` is allowed).
@@ -108,6 +117,14 @@ impl<'a> ExprParser<'a> {
     pub(super) fn parse_number(&mut self) -> PResult<Expr> {
         let start = self.pos;
         let pos = self.here();
+        if let Some(radix) = match self.rest().get(..2) {
+            Some("0x") => Some(16),
+            Some("0o") => Some(8),
+            Some("0b") => Some(2),
+            _ => None,
+        } {
+            return self.parse_radix_number(start, pos, radix);
+        }
         while let Some(c) = self.peek() {
             if c.is_ascii_digit() || c == '_' {
                 self.bump();
@@ -145,7 +162,12 @@ impl<'a> ExprParser<'a> {
             }
             let digits: String = text.chars().filter(|c| *c != '_').collect();
             return match digits.parse::<f64>().ok().and_then(finite_float) {
-                Some(x) => Ok(Expr::Float(x, pos)),
+                Some(x) => Ok(Expr::Float(
+                    x,
+                    crate::value::fixed::decimal_bits(&digits)
+                        .map(|b| (b, crate::value::fixed::decimal_exact(&digits))),
+                    pos,
+                )),
                 None => invalid(),
             };
         }
@@ -161,8 +183,50 @@ impl<'a> ExprParser<'a> {
         }
         let digits: String = text.chars().filter(|c| *c != '_').collect();
         match digits.parse::<i64>() {
-            Ok(n) => Ok(Expr::Int(n, pos)),
+            Ok(n) => {
+                // The standard form drops the leading `0`s (and the `_`s among them)
+                let shown = text.trim_start_matches(['0', '_']);
+                let shown = if shown.is_empty() { "0" } else { shown };
+                Ok(Expr::Int(
+                    n,
+                    pos,
+                    crate::syntax::ast::IntText(Some(shown.into())),
+                ))
+            }
             Err(_) => invalid(),
+        }
+    }
+
+    /// Reads `0x…`, `0o…` or `0b…` (from `start`, at `0`).
+    fn parse_radix_number(&mut self, start: usize, pos: Pos, radix: u32) -> PResult<Expr> {
+        self.pos += 2;
+        while let Some(c) = self.peek() {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        let text = &self.line.text[start..self.pos];
+        let body = &text[2..];
+        let digits: String = body.chars().filter(|c| *c != '_').collect();
+        let n = (!digits.is_empty() && !body.ends_with('_'))
+            .then(|| i64::from_str_radix(&digits, radix).ok())
+            .flatten();
+        match n {
+            Some(n) => {
+                let shown = format!("{}{}", &text[..2], body.to_ascii_uppercase());
+                Ok(Expr::Int(
+                    n,
+                    pos,
+                    crate::syntax::ast::IntText(Some(shown.into())),
+                ))
+            }
+            None => err(
+                DiagCode::InvalidNumber,
+                vec![("text", DiagArg::Str(text.to_string()))],
+                pos,
+            ),
         }
     }
 

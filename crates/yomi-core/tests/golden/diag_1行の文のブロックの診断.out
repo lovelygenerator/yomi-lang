@@ -1,0 +1,5 @@
+1:7 unterminated_block
+3:16 unexpected_token found="if"
+4:28 unexpected_token found="else"
+5:20 unexpected_token found="x"
+6:25 unexpected_token found="then"

@@ -1,0 +1,5 @@
+label start {
+  切り下げ ${2.7.floor()} ${(-2.1).floor()} ${3.0.floor()}
+  切り上げ ${2.1.ceil()} ${(-2.7).ceil()} ${3.0.ceil()}
+  四捨五入 ${2.5.round()} ${(-2.5).round()} ${2.4.round()} ${(-2.4).round()} ${0.5.round()} ${(-0.5).round()}
+}

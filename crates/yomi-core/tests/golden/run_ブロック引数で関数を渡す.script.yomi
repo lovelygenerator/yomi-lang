@@ -1,0 +1,20 @@
+fn twice(x: int, f: fn(int) -> int) -> int {
+    return f(f(x))
+}
+
+fn pick<T>(xs: list<T>, keep: fn(T) -> bool) -> list<T> {
+    return xs.filter(keep)
+}
+
+label start {
+    let base = 10
+    let sum = [1, 2, 3].fold(0) { acc, x => acc + x }
+    合計 ${sum}
+    let n = twice(3) { x =>
+        let y = x * 2
+        y + base
+    }
+    二回 ${n}
+    選ぶ ${pick([1, 5, 8]) { x => x > 3 }}
+    倍 ${[1, 2].map() { x => x * base }}
+}

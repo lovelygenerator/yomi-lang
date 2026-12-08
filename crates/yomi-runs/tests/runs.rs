@@ -2,20 +2,20 @@
 
 use std::sync::{Arc, Mutex};
 
-use yomi_core::{Program, Registry, Sugar, Value, VmConfig, compile};
+use yomi_core::{Program, Registry, Sugar, Value, Vm, VmConfig, Yield};
 use yomi_runs::{
-    DirStore, Group, ManualClock, MemoryStore, Reply, RunId, RunKey, RunState, Runs, RunsError,
-    Store, Wait,
+    DirStore, Group, ManualClock, MemoryStore, Reply, RunId, RunKey, RunMeta, RunState, Runs,
+    RunsError, Store, Wait,
 };
 
-const FLOW: &str = r#"import std::event
-import std::flow
+const FLOW: &str = r#"use std::event
+use std::flow
 
 persistent var finished: int = 0
 
 label start {
     受付 #hello
-    let r = @event.wait(["approved", "rejected"], Some(60.0)) #wait
+    let r = @event::wait(["approved", "rejected"], Some(60.0)) #wait
     match r {
         Arrived(name, data) => {
             結果 ${name} ${data}
@@ -28,38 +28,38 @@ label start {
 }
 
 label timer {
-    @flow.wait(1.5)
+    @flow::wait(1.5)
     鳴った
 }
 
 label host {
-    let v = @api.call("lookup") #call
+    let v = @api::call("lookup") #call
     答え ${v}
 }
 "#;
 
 fn registry() -> Arc<Registry> {
     let mut reg = Registry::new();
-    reg.stop::<(String,), ()>("ui.say").unwrap();
-    reg.stop::<(String,), i64>("api.call").unwrap();
+    reg.stop::<(String,), ()>("ui::say").unwrap();
+    reg.stop::<(String,), i64>("api::call").unwrap();
     yomi_std::register_all(&mut reg).unwrap();
-    reg.bind(Sugar::Plain, "ui.say").unwrap();
+    reg.bind(Sugar::Plain, "ui::say").unwrap();
     Arc::new(reg)
 }
 
 fn program(reg: &Registry, source: &str) -> Arc<Program> {
-    Arc::new(compile(source, "main", reg).unwrap())
+    Arc::new(compile_script(source, "main", reg).unwrap())
 }
 
 type Said = Arc<Mutex<Vec<String>>>;
 
-/// A handler that records `ui.say`, answers `api.call` with what `answer` holds (or suspends when it holds `None`).
+/// A handler that records `ui::say`, answers `api::call` with what `answer` holds (or suspends when it holds `None`).
 type BoxedHandler = Box<dyn FnMut(&RunId, &str, &[Value], Option<&str>) -> Reply + Send>;
 
 fn handler(said: Said, answer: Arc<Mutex<Option<Reply>>>) -> BoxedHandler {
     Box::new(
         move |_: &RunId, command: &str, args: &[Value], _: Option<&str>| match command {
-            "ui.say" => {
+            "ui::say" => {
                 if let Some(Value::Str(s)) = args.first() {
                     said.lock().unwrap().push(s.to_string());
                 }
@@ -131,7 +131,7 @@ fn start_waits_and_deliver_ends() {
     assert_eq!(f.runs.waiting_for("rejected"), vec![&id("a")]);
     assert_eq!(f.runs.next_deadline(), Some(1_060_000));
     let pending = f.runs.pending(&id("a")).unwrap().unwrap();
-    assert_eq!(pending.command, "event.wait");
+    assert_eq!(pending.command, "event::wait");
     let steps = f.runs.deliver("approved", "ok", None).unwrap();
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].state, RunState::Ended);
@@ -186,7 +186,7 @@ fn tick_times_out_in_deadline_order() {
 #[test]
 fn zero_timeout_waits_for_the_next_tick() {
     let reg = registry();
-    let src = "import std::event\nlabel start {\n    let r = @event.wait([\"x\"], Some(0.0))\n}\n";
+    let src = "use std::event\nlabel start {\n    let r = @event::wait([\"x\"], Some(0.0))\n}\n";
     let clock = ManualClock::new(5);
     let mut runs = Runs::new(
         program(&reg, src),
@@ -215,7 +215,7 @@ fn host_command_suspends_and_resumes() {
     assert_eq!(
         step.state,
         RunState::Waiting(Wait::Host {
-            command: "api.call".into()
+            command: "api::call".into()
         })
     );
     let pending = f.runs.pending(&id("a")).unwrap().unwrap();
@@ -256,7 +256,7 @@ fn failed_run_keeps_its_save_and_revives() {
     assert_eq!(
         *wait,
         Some(Wait::Host {
-            command: "api.call".into()
+            command: "api::call".into()
         })
     );
     assert!(f.runs.store().load(&step.key).unwrap().is_some());
@@ -268,7 +268,7 @@ fn failed_run_keeps_its_save_and_revives() {
     assert_eq!(
         step.state,
         RunState::Waiting(Wait::Host {
-            command: "api.call".into()
+            command: "api::call".into()
         })
     );
     assert_eq!(
@@ -509,7 +509,7 @@ fn quarantined_host_wait_is_retried() {
     assert_eq!(
         step.state,
         RunState::Waiting(Wait::Host {
-            command: "api.call".into()
+            command: "api::call".into()
         })
     );
     assert_eq!(
@@ -524,4 +524,261 @@ fn runs_and_stores_are_send() {
     fn send<T: Send>() {}
     send::<Runs<MemoryStore, BoxedHandler>>();
     send::<Runs<DirStore, BoxedHandler>>();
+}
+
+#[test]
+fn a_label_started_by_the_host_ends_the_run_at_its_end() {
+    // A save taken while a label the host started with `start_label` waits
+    let reg = registry();
+    let program = program(&reg, FLOW);
+    let mut vm = Vm::new(&program, &reg, VmConfig::default().start("")).unwrap();
+    vm.start_label("main::timer", vec![]).unwrap();
+    assert!(matches!(vm.run().unwrap(), Yield::Stop { .. }));
+    let save = vm.save().unwrap();
+    let mut store = MemoryStore::with_group(group("g"));
+    let key = RunKey {
+        group: group("g"),
+        seq: store.next_seq(&group("g")).unwrap(),
+    };
+    let state = RunState::Waiting(Wait::Timer {
+        deadline: 1_001_500,
+    });
+    store
+        .save(
+            &RunMeta::new(id("hosted"), key, state, 1_000_000),
+            Some(&save),
+        )
+        .unwrap();
+    let mut f = fixture(store);
+    f.clock.advance(2_000);
+    let steps = f.runs.tick().unwrap();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(f.runs.get(&id("hosted")).unwrap().state, RunState::Ended);
+    assert_eq!(*f.said.lock().unwrap(), ["鳴った"]);
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
+}
+
+type Events = Arc<Mutex<Vec<String>>>;
+
+/// Records the calls; `trace` gives `tp-<n>` after the n-th step when the run had no trace yet.
+struct Recorder {
+    events: Events,
+    started: usize,
+    fresh: bool,
+}
+
+impl yomi_runs::Observer for Recorder {
+    fn step_started(&mut self, s: &yomi_runs::StepStart<'_>) {
+        self.started += 1;
+        self.fresh = s.trace.is_none();
+        self.events.lock().unwrap().push(format!(
+            "started {} {} {} {:?}",
+            s.id.as_str(),
+            s.key.seq,
+            s.kind.name(),
+            s.trace
+        ));
+    }
+
+    fn trace(&mut self, _: &RunId) -> Option<String> {
+        // Keeps the context of the first step, as an observer of traces does
+        self.fresh.then(|| format!("tp-{}", self.started))
+    }
+
+    fn on_yield(&mut self, id: &RunId, _: &Vm<'_>, result: &Result<Yield, yomi_core::VmError>) {
+        let what = match result {
+            Ok(Yield::Stop { .. }) => "stop",
+            Ok(_) => "end",
+            Err(_) => "error",
+        };
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("yield {} {what}", id.as_str()));
+    }
+
+    fn step_finished(&mut self, meta: &RunMeta) {
+        let state = match meta.state {
+            RunState::Waiting(_) => "waiting",
+            RunState::Ended => "ended",
+            RunState::Failed { .. } => "failed",
+            _ => "other",
+        };
+        self.events.lock().unwrap().push(format!(
+            "finished {} {state} {:?}",
+            meta.id.as_str(),
+            meta.trace
+        ));
+    }
+
+    fn step_aborted(&mut self, id: &RunId, _: &RunsError) {
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("aborted {}", id.as_str()));
+    }
+}
+
+#[test]
+fn observer_sees_steps_and_the_first_trace_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let events = Events::default();
+    {
+        let f = fixture(DirStore::open_with_group(dir.path(), group("g")).unwrap());
+        let mut runs = f.runs.with_observer(Recorder {
+            events: events.clone(),
+            started: 0,
+            fresh: false,
+        });
+        runs.start(id("a"), None).unwrap();
+        runs.deliver("approved", "ok", None).unwrap();
+        runs.start(id("b"), Some("host")).unwrap();
+        assert_eq!(runs.get(&id("b")).unwrap().trace.as_deref(), Some("tp-3"));
+        assert!(matches!(
+            runs.start(id("b"), None),
+            Err(RunsError::DuplicateId(_))
+        ));
+    }
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            "started a 1 start None",
+            "yield a stop",
+            "yield a stop",
+            "finished a waiting Some(\"tp-1\")",
+            "started a 1 deliver Some(\"tp-1\")",
+            "yield a stop",
+            "yield a end",
+            "finished a ended Some(\"tp-1\")",
+            "started b 2 start None",
+            "yield b stop",
+            "finished b waiting Some(\"tp-3\")",
+        ]
+    );
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("runs/g/2.json")).unwrap()).unwrap();
+    assert_eq!(json["trace"], "tp-3");
+
+    events.lock().unwrap().clear();
+    let f = fixture(DirStore::open(dir.path()).unwrap());
+    let mut runs = f.runs.with_observer(Recorder {
+        events: events.clone(),
+        started: 10,
+        fresh: false,
+    });
+    assert_eq!(runs.get(&id("b")).unwrap().trace.as_deref(), Some("tp-3"));
+    runs.resume(&id("b"), Value::Int(7)).unwrap();
+    assert_eq!(runs.get(&id("b")).unwrap().trace.as_deref(), Some("tp-3"));
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            "started b 2 resume Some(\"tp-3\")",
+            "yield b stop",
+            "yield b end",
+            "finished b ended Some(\"tp-3\")",
+        ]
+    );
+}
+
+#[test]
+fn without_an_observer_no_trace_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut f = fixture(DirStore::open_with_group(dir.path(), group("g")).unwrap());
+    f.runs.start(id("a"), None).unwrap();
+    assert_eq!(f.runs.get(&id("a")).unwrap().trace, None);
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("runs/g/1.json")).unwrap()).unwrap();
+    assert!(json.get("trace").is_none());
+}
+
+/// Records the waits and the counts it is told.
+#[derive(Clone, Default)]
+struct Counter {
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl yomi_runs::Observer for Counter {
+    fn step_started(&mut self, s: &yomi_runs::StepStart<'_>) {
+        let wait = s.wait.map(|w| match w {
+            Wait::Event { .. } => "event",
+            Wait::Timer { .. } => "timer",
+            _ => "host",
+        });
+        self.seen.lock().unwrap().push(format!(
+            "{} {:?} {:?}",
+            s.kind.name(),
+            wait,
+            s.waited.map(|d| d.as_millis())
+        ));
+    }
+
+    fn counts(&mut self, counts: &std::collections::BTreeMap<Group, yomi_runs::RunCounts>) {
+        let text: Vec<String> = counts
+            .iter()
+            .map(|(g, c)| {
+                format!(
+                    "{}:{}/{}/{}/{}",
+                    g.as_str(),
+                    c.waiting,
+                    c.ended,
+                    c.failed,
+                    c.quarantined
+                )
+            })
+            .collect();
+        self.seen.lock().unwrap().push(text.join(" "));
+    }
+}
+
+#[test]
+fn observer_is_told_the_waits_and_the_counts() {
+    let f = fixture(MemoryStore::new().unwrap());
+    let clock = f.clock.clone();
+    let counter = Counter::default();
+    let mut runs = f.runs.with_observer(counter.clone());
+    runs.start(id("a"), None).unwrap();
+    runs.start(id("b"), Some("host")).unwrap();
+    clock.advance(2_500);
+    runs.deliver("approved", "ok", None).unwrap();
+    runs.resume(&id("b"), Value::Int(1)).unwrap();
+    runs.remove(&id("a")).unwrap();
+    assert_eq!(runs.counts().values().next().unwrap().ended, 1);
+    let seen = counter.seen.lock().unwrap().clone();
+    let g = runs.default_group().as_str().to_string();
+    assert_eq!(
+        seen,
+        [
+            String::new(),
+            "start None None".to_string(),
+            format!("{g}:1/0/0/0"),
+            "start None None".to_string(),
+            format!("{g}:2/0/0/0"),
+            "deliver Some(\"event\") Some(2500)".to_string(),
+            format!("{g}:1/1/0/0"),
+            "resume Some(\"host\") Some(2500)".to_string(),
+            format!("{g}:0/2/0/0"),
+            format!("{g}:0/1/0/0"),
+        ]
+    );
 }

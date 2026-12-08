@@ -120,9 +120,9 @@ fn multi_module_scripts_are_deterministic_and_run_across_modules() {
         let a = trace_of(&compile_modules_ok(&sources, &reg), &reg, 3_000);
         let b = trace_of(&compile_modules_ok(&sources, &reg), &reg, 3_000);
         assert_eq!(a, b, "seed={seed}\n{}", all_sources(&sources));
-        // A fair share of scripts contain references across modules (`module.name` and `call module.`)
+        // A fair share of scripts contain references across modules (`module::name` and `call module::`)
         let text: String = sources.iter().map(|(_, s)| s.as_str()).collect();
-        crossed += usize::from(text.contains("call alpha.") || text.contains("call ベータ."));
+        crossed += usize::from(text.contains("call alpha::") || text.contains("call ベータ::"));
         ended += usize::from(matches!(a.last(), Some(Ok(Yield::End))));
     }
     if n >= 100 {

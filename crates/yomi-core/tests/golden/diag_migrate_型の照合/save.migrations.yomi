@@ -1,0 +1,7 @@
+migrate 2 {
+    convert v1::main::bag: list<v1::main::Item> -> list<main::Item> = |xs| xs.map(|it| main::Item { id: it.id, tags: [], count: 0 })
+    rename v1::main::box -> main::crate
+    rename v1::main::tags -> main::labels
+    convert v1::main::kept: map<str, main::Item> -> map<str, main::Item> = |m| m
+}
+

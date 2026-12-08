@@ -1,7 +1,7 @@
 //! The `frame` package: the stop points of a sketch (`spec/packages/frame.md`).
 //!
-//! - `frame.size(width: int, height: int)`: tells the host the size of the drawing area (logical pixels).
-//! - `frame.next(shapes: list<gfx.Shape>) -> frame.Tick`: the host draws `shapes` and resumes with the seconds since the
+//! - `frame::size(width: int, height: int)`: tells the host the size of the drawing area (logical pixels).
+//! - `frame::next(shapes: list<gfx::Shape>) -> frame::Tick`: the host draws `shapes` and resumes with the seconds since the
 //!   last frame and the input of the frame ([`Tick`]). It is not kept in the history once resumed.
 //!
 //! Neither has state. A script keeps the total time or the frame count in local variables if it needs them.
@@ -33,7 +33,7 @@ pub struct Input {
     pub wheel: f64,
 }
 
-/// What `frame.next` returns: the seconds since the last frame and the input of this frame.
+/// What `frame::next` returns: the seconds since the last frame and the input of this frame.
 #[derive(Debug, Clone, Default, PartialEq, YomiType)]
 #[yomi(namespace = "frame")]
 pub struct Tick {
@@ -56,7 +56,7 @@ impl Tick {
 /// The `frame` package. Register [`crate::gfx::Gfx`] first ([`crate::register`] does both).
 pub struct Frame;
 
-/// The shapes of a `frame.next` stop (`args` of `Yield::Stop`). `None` if the arguments are not those of `frame.next`.
+/// The shapes of a `frame::next` stop (`args` of `Yield::Stop`). `None` if the arguments are not those of `frame::next`.
 pub fn shapes(args: &[Value]) -> Option<Vec<Shape>> {
     match args {
         [v] => Vec::<Shape>::from_value(v),
@@ -64,7 +64,7 @@ pub fn shapes(args: &[Value]) -> Option<Vec<Shape>> {
     }
 }
 
-/// The size of a `frame.size` stop (`args` of `Yield::Stop`). `None` if the arguments are not those of `frame.size`.
+/// The size of a `frame::size` stop (`args` of `Yield::Stop`). `None` if the arguments are not those of `frame::size`.
 pub fn size(args: &[Value]) -> Option<(i64, i64)> {
     match args {
         [Value::Int(w), Value::Int(h)] => Some((*w, *h)),
@@ -77,9 +77,10 @@ impl Package for Frame {
     const NAMESPACE: Option<&'static str> = Some("sketch");
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.stop_checked::<(i64, i64), (), _>("frame.size", |(width, height)| {
+        reg.stop_checked::<(i64, i64), (), _>("frame::size", |(width, height)| {
             if width >= 1 && height >= 1 {
                 Ok(())
             } else {
@@ -93,7 +94,7 @@ impl Package for Frame {
         .param_names(&["width", "height"]);
         reg.ty::<Input>().ty::<Tick>();
         reg.stop_validated::<(Vec<Shape>,), Tick, _, _>(
-            "frame.next",
+            "frame::next",
             |_| Ok(()),
             |_, tick| {
                 if tick.dt >= 0.0 {

@@ -12,8 +12,10 @@ pub enum KeywordKind {
     Modifier,
     /// Type names.
     Type,
-    /// Words that make values (`true`, `false`, `Some`, `None`).
+    /// Words that make values (`true`, `false`, `self`).
     Value,
+    /// Words kept for future syntax (`script`, `spawn`). No syntax uses them yet.
+    Reserved,
 }
 
 /// One reserved word.
@@ -32,9 +34,9 @@ pub struct Keyword {
 pub enum ContextualPosition {
     /// The start of an option in `choice { }`.
     ChoiceOption,
-    /// Before the alias of an `import`.
+    /// Before the alias of a `use`.
     ImportAlias,
-    /// The start of the path of an `import` (the namespace of standard packages).
+    /// The start of the path of a `use` (the namespace of standard packages).
     ImportNamespace,
     /// After the `.` in the statement `expr.each { name =>`.
     EachStatement,
@@ -42,8 +44,12 @@ pub enum ContextualPosition {
     ConstDeclaration,
     /// The start of a line outside labels, followed by a declaration word (`private fn …`).
     PrivateDeclaration,
-    /// Where a type is written (`Result<T, E>`).
-    TypeName,
+    /// After the parameters (and return type) of a label (`label f() yields {`).
+    LabelYields,
+    /// Before `{` where an expression is written (a `map` literal).
+    MapLiteral,
+    /// The start of a line outside labels, followed by `fn` (an `infix fn` declaration).
+    InfixDeclaration,
 }
 
 /// A contextual word. Not a reserved word; it has meaning only in certain positions.
@@ -82,10 +88,25 @@ pub const CONTEXTUAL_KEYWORDS: &[ContextualKeyword] = &[
         position: ContextualPosition::PrivateDeclaration,
     },
     ContextualKeyword {
-        word: "Result",
-        position: ContextualPosition::TypeName,
+        word: "yields",
+        position: ContextualPosition::LabelYields,
+    },
+    ContextualKeyword {
+        word: "map",
+        position: ContextualPosition::MapLiteral,
+    },
+    ContextualKeyword {
+        word: "infix",
+        position: ContextualPosition::InfixDeclaration,
     },
 ];
+
+/// Whether a word has meaning in some position without being reserved: the contextual words, the built-in constraints and
+/// operator traits written after `:` / `impl`, and `type Output`. It cannot be the name of an infix call.
+pub(crate) fn is_contextual(word: &str) -> bool {
+    CONTEXTUAL_KEYWORDS.iter().any(|c| c.word == word)
+        || matches!(word, "Eq" | "Ord" | "Key" | "type" | "Output")
+}
 
 const fn kw(word: &'static str, kind: KeywordKind, opens_block: bool) -> Keyword {
     Keyword {
@@ -95,7 +116,7 @@ const fn kw(word: &'static str, kind: KeywordKind, opens_block: bool) -> Keyword
     }
 }
 
-use KeywordKind::{Declaration, Modifier, Statement, Type, Value};
+use KeywordKind::{Declaration, Modifier, Reserved, Statement, Type, Value};
 
 /// The list of reserved words. In the same order as section 1.6 of the spec.
 pub const KEYWORDS: &[Keyword] = &[
@@ -104,7 +125,7 @@ pub const KEYWORDS: &[Keyword] = &[
     kw("jump", Statement, false),
     kw("call", Statement, false),
     kw("choice", Statement, true),
-    kw("import", Declaration, false),
+    kw("use", Declaration, false),
     kw("end", Statement, false),
     kw("save", Declaration, false),
     kw("persistent", Declaration, false),
@@ -128,18 +149,32 @@ pub const KEYWORDS: &[Keyword] = &[
     kw("self", Value, false),
     kw("Self", Type, false),
     kw("dyn", Modifier, false),
+    kw("mut", Modifier, false),
     kw("return", Statement, false),
-    kw("Some", Value, false),
-    kw("None", Value, false),
-    kw("int", Type, false),
-    kw("float", Type, false),
-    kw("bool", Type, false),
-    kw("str", Type, false),
-    kw("list", Type, false),
-    kw("map", Type, false),
-    kw("Option", Type, false),
-    kw("Identity", Type, false),
+    kw("yield", Statement, false),
+    kw("script", Reserved, false),
+    kw("spawn", Reserved, false),
 ];
+
+/// Built-in type names (section 1.6). Not reserved: they can name variables, labels, `fn`s and fields, but no type can be
+/// declared with them, and in type positions they always mean the built-in type.
+pub const BUILTIN_TYPE_NAMES: &[&str] = &[
+    "int", "float", "fixed", "bool", "str", "list", "map", "Option", "Result", "Identity",
+    "Ordering",
+];
+
+/// Built-in names that make values (section 1.6). Not reserved, but they cannot name variables, labels, `fn`s or variants.
+pub const BUILTIN_VALUE_NAMES: &[&str] = &["Some", "None", "Ok", "Err"];
+
+/// Whether it is a built-in type name.
+pub fn is_builtin_type_name(word: &str) -> bool {
+    BUILTIN_TYPE_NAMES.contains(&word)
+}
+
+/// Whether it is a built-in name that makes values.
+pub fn is_builtin_value_name(word: &str) -> bool {
+    BUILTIN_VALUE_NAMES.contains(&word)
+}
 
 /// The entry for the word (`None` if not a reserved word).
 pub fn keyword(word: &str) -> Option<&'static Keyword> {

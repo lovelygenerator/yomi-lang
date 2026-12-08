@@ -1,0 +1,56 @@
+// 負荷用: ゲームのルールがイベントを enum で返す形。状態とイベントの list を返す fn を 1,000 回呼ぶ。
+// 1 回で物 200 個を動かし、物ごとに Move、壁に当たると Bounce、隣と近いと Near のイベントを出す。
+struct Body { x: int, y: int, vx: int, vy: int }
+enum Ev { Move(int, int, int), Bounce(int), Near(int, int) }
+struct Out { bodies: list<Body>, events: list<Ev> }
+
+const W: int = 3200
+const H: int = 2400
+const R: int = 400
+
+fn tick(bodies: list<Body>) -> Out {
+    let next: list<Body> = []
+    let events: list<Ev> = []
+    for i, b in bodies {
+        let x = b.x + b.vx
+        let y = b.y + b.vy
+        let vx = b.vx
+        let vy = b.vy
+        if x < 0 || x > W || y < 0 || y > H {
+            vx = -vx
+            vy = -vy
+            events.push(Bounce(i))
+        }
+        events.push(Move(i, x, y))
+        if i > 0 {
+            let a = next[i - 1]
+            if (a.x - x) * (a.x - x) + (a.y - y) * (a.y - y) < R * R {
+                events.push(Near(i - 1, i))
+            }
+        }
+        next.push(Body { x: x, y: y, vx: vx, vy: vy })
+    }
+    return Out { bodies: next, events: events }
+}
+
+label start {
+    let bodies: list<Body> = []
+    for i in range(0, 200) {
+        bodies.push(Body { x: i * 7919 % W, y: i * 104729 % H, vx: i % 13 - 6, vy: i % 11 - 5 })
+    }
+    let moves = 0
+    let bounces = 0
+    let nears = 0
+    for _ in range(0, 1000) {
+        let out = tick(bodies)
+        bodies = out.bodies
+        for e in out.events {
+            match e {
+                Move(_, _, _) => moves += 1,
+                Bounce(_) => bounces += 1,
+                Near(_, _) => nears += 1,
+            }
+        }
+    }
+    移動: ${moves}、跳ね返り: ${bounces}、近い: ${nears}
+}

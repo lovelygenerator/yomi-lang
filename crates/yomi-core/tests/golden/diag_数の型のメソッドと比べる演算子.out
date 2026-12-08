@@ -1,0 +1,6 @@
+2:15 legacy_math_function name="math::abs_f" suggestion="x.abs()"
+3:17 type_mismatch expected="int" found="float"
+4:13 unknown_method name="sqrt" type="int"
+5:13 arg_count name="abs" expected=0 found=1
+6:15 invalid_operation op="<" type="list<int>"
+7:17 type_mismatch expected="str" found="bool"

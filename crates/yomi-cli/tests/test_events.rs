@@ -1,4 +1,4 @@
-//! Checks `yomi test --event` (the data of events tried at `event.wait`).
+//! Checks `yomi test --event` (the data of events tried at `event::wait`).
 
 use std::process::Command;
 
@@ -6,7 +6,7 @@ use serde_json::Value;
 
 fn approval() -> String {
     format!(
-        "{}/../../examples/approval/approval.yomi",
+        "{}/../../examples/approval/approval.script.yomi",
         env!("CARGO_MANIFEST_DIR")
     )
 }
@@ -32,7 +32,7 @@ fn without_event_the_waits_get_empty_data_and_the_flow_is_not_reached() {
         r["unreached_labels"]
             .as_array()
             .unwrap()
-            .contains(&Value::from("approval.wait_approval")),
+            .contains(&Value::from("approval::wait_approval")),
         "{r}"
     );
 }

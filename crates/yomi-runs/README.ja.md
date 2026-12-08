@@ -11,12 +11,13 @@ runs.deliver("approved", "{}", None)?;           // "approved" を待ってい�
 runs.tick()?;                                    // 期限が来た実行を再開する
 ```
 
-- `event.wait`・`flow.wait`（`yomi-std`）は `Runs` が扱います。ほかの停止型コマンドは、ホストの `Handler` が、すぐに答えるか、休眠させるか（あとで `Runs::resume`）、失敗にするかを選びます。
+- `event::wait`・`flow::wait`（`yomi-std`）は `Runs` が扱います。ほかの停止型コマンドは、ホストの `Handler` が、すぐに答えるか、休眠させるか（あとで `Runs::resume`）、失敗にするかを選びます。
 - 期限は、索引に持つ絶対時刻です。セーブと台本は変わりません。時計は替えられます（テストには `ManualClock`）。
 - 実行は、ホストが付ける名前（`RunId`。自由な文字列）と、番号（`RunKey`。グループと連番）を持ちます。保存先を移したりまとめたりしても、番号は衝突しません。
 - 台本を変えてロードできなくなったセーブは隔離します（`retry`）。失敗した実行は、前の待ちに戻せます（`revive`）。ほかの実行は続きます。
 - 台本の永続データは、すべての実行で共有します。
 - 保存先は、`MemoryStore`・`DirStore`、または自分で実装する `Store`（データベース）です。
+- `Observer`（`Runs::with_observer`）で、実行の 1 歩ごとの様子を見て、索引に文脈を覚えられます。`yomi-otel` は、これで 1 つの実行を 1 つの OpenTelemetry のトレースにします。
 
 実行は、1 つのスレッドで 1 つずつ進めます。配達は「少なくとも 1 回」で、保存の前にプロセスが止まると、実行は前の待ちのまま残り、同じイベントを配り直せます。仕様は、[リポジトリ](https://github.com/lovelygenerator/yomi-lang)の `spec/host/12-runs.md` にあります。
 

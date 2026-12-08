@@ -1,7 +1,0 @@
-import std::text
-
-label start {
-  前
-  ${text.replace("abc", "", "x")}
-  後
-}

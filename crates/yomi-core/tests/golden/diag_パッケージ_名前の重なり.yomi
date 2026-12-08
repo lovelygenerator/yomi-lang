@@ -1,6 +1,6 @@
 // @packages: counter
-import counter
-import counter
+use counter
+use counter
 
 save var counter: int = 0
 

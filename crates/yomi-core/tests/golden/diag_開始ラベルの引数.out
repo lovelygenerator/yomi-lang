@@ -1,0 +1,2 @@
+警告 1:7 start_label_not_startable name="start" reason="arguments"
+実行時エラー arg_count (VM を作れない)

@@ -175,6 +175,13 @@ struct ImageStateV2 {
     cues: Vec<OldImageCue>,
 }
 
+/// The state slice of version 3 (the cues were in the state).
+#[derive(Serialize, Deserialize)]
+struct ImageStateV3 {
+    items: Vec<Item>,
+    cues: Vec<ImageCue>,
+}
+
 /// The error when a slot is empty.
 fn slot_empty(command: &'static str, slot: String) -> CommandError {
     CommandError::with_code(
@@ -189,8 +196,6 @@ pub struct ImageState {
     /// What is being shown (in the order the slots were added). The drawing order is by `layer`, smallest first, and for
     /// equal values, this order (later ones in front).
     pub items: Vec<Item>,
-    /// Cues (those added after the last `resume`).
-    pub cues: Vec<ImageCue>,
 }
 
 impl Package for Image {
@@ -198,9 +203,10 @@ impl Package for Image {
     const STD: bool = true;
     /// Version 2 added the stacking value and transforms (`layer`, `scale`, `flip`, `alpha`) to `Item`. Version 3 added the
     /// values to the cues.
-    const VERSION: u32 = 3;
+    const VERSION: u32 = 4;
     type State = ImageState;
     type Persistent = ();
+    type Cues = Vec<ImageCue>;
 
     fn migrate(old_version: u32, raw: &[u8]) -> Result<ImageState, MigrateError> {
         match old_version {
@@ -212,36 +218,28 @@ impl Package for Image {
                         .into_iter()
                         .map(|i| Item::new(i.slot, i.name, i.x, i.y))
                         .collect(),
-                    cues: Vec::new(),
                 })
             }
             2 => {
                 let old: ImageStateV2 = decode_slice(raw)?;
-                Ok(ImageState {
-                    items: old.items,
-                    cues: Vec::new(),
-                })
+                Ok(ImageState { items: old.items })
+            }
+            3 => {
+                let old: ImageStateV3 = decode_slice(raw)?;
+                Ok(ImageState { items: old.items })
             }
             v => Err(MigrateError::unsupported_version(v)),
         }
     }
 
-    fn clear_cues(state: &mut ImageState) {
-        state.cues.clear();
-    }
-
-    fn cue_len(state: &ImageState) -> usize {
-        state.cues.len()
-    }
-
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.effect(
-            "image.show",
+            "image::show",
             |ctx: &mut Ctx<Image>, slot: String, name: String, x: f64, y: f64, fade: f64| {
-                finite("image.show", "x", x)?;
-                finite("image.show", "y", y)?;
-                non_negative("image.show", "fade", fade)?;
-                let s = ctx.state_mut();
+                finite("image::show", "x", x)?;
+                finite("image::show", "y", y)?;
+                non_negative("image::show", "fade", fade)?;
+                let (s, cues) = ctx.state_and_cues_mut();
                 // If the slot already has one, replace the image and position (the stacking order and transforms do not change)
                 let item = match s.items.iter().position(|i| i.slot == slot) {
                     Some(at) => {
@@ -257,7 +255,7 @@ impl Package for Image {
                         item
                     }
                 };
-                s.cues.push(ImageCue::Show {
+                cues.push(ImageCue::Show {
                     slot: item.slot,
                     name: item.name,
                     x: item.x,
@@ -279,18 +277,18 @@ impl Package for Image {
             ("fade", Value::Float(0.0)),
         ]);
         reg.effect(
-            "image.move",
+            "image::move",
             |ctx: &mut Ctx<Image>, slot: String, x: f64, y: f64, seconds: f64| {
-                finite("image.move", "x", x)?;
-                finite("image.move", "y", y)?;
-                non_negative("image.move", "seconds", seconds)?;
-                let s = ctx.state_mut();
+                finite("image::move", "x", x)?;
+                finite("image::move", "y", y)?;
+                non_negative("image::move", "seconds", seconds)?;
+                let (s, cues) = ctx.state_and_cues_mut();
                 let Some(item) = s.items.iter_mut().find(|i| i.slot == slot) else {
-                    return Err(slot_empty("image.move", slot));
+                    return Err(slot_empty("image::move", slot));
                 };
                 item.x = x;
                 item.y = y;
-                s.cues.push(ImageCue::Move {
+                cues.push(ImageCue::Move {
                     slot,
                     x,
                     y,
@@ -303,14 +301,14 @@ impl Package for Image {
         .param_names(&["slot", "x", "y", "seconds"])
         .defaults(&[("seconds", Value::Float(0.0))]);
         reg.effect(
-            "image.hide",
+            "image::hide",
             |ctx: &mut Ctx<Image>, slot: String, fade: f64| {
-                non_negative("image.hide", "fade", fade)?;
-                let s = ctx.state_mut();
+                non_negative("image::hide", "fade", fade)?;
+                let (s, cues) = ctx.state_and_cues_mut();
                 // If the slot is empty, do nothing
                 if let Some(i) = s.items.iter().position(|i| i.slot == slot) {
                     s.items.remove(i);
-                    s.cues.push(ImageCue::Hide { slot, fade });
+                    cues.push(ImageCue::Hide { slot, fade });
                 }
                 Ok::<(), CommandError>(())
             },
@@ -318,13 +316,13 @@ impl Package for Image {
         .doc("枠の画像を消す（枠が空なら何もしない）")
         .param_names(&["slot", "fade"])
         .defaults(&[("fade", Value::Float(0.0))]);
-        reg.effect("image.clear", |ctx: &mut Ctx<Image>, fade: f64| {
-            non_negative("image.clear", "fade", fade)?;
-            let s = ctx.state_mut();
+        reg.effect("image::clear", |ctx: &mut Ctx<Image>, fade: f64| {
+            non_negative("image::clear", "fade", fade)?;
+            let (s, cues) = ctx.state_and_cues_mut();
             // If already empty, do nothing
             if !s.items.is_empty() {
                 s.items.clear();
-                s.cues.push(ImageCue::Clear { fade });
+                cues.push(ImageCue::Clear { fade });
             }
             Ok::<(), CommandError>(())
         })
@@ -332,30 +330,30 @@ impl Package for Image {
         .param_names(&["fade"])
         .defaults(&[("fade", Value::Float(0.0))]);
         reg.effect(
-            "image.layer",
+            "image::layer",
             |ctx: &mut Ctx<Image>, slot: String, layer: i64| {
-                let s = ctx.state_mut();
+                let (s, cues) = ctx.state_and_cues_mut();
                 let Some(item) = s.items.iter_mut().find(|i| i.slot == slot) else {
-                    return Err(slot_empty("image.layer", slot));
+                    return Err(slot_empty("image::layer", slot));
                 };
                 item.layer = layer;
-                s.cues.push(ImageCue::Layer { slot, layer });
+                cues.push(ImageCue::Layer { slot, layer });
                 Ok(())
             },
         )
         .doc("枠の重なりの値を変える（小さいほど奥。同じ値なら足した順。枠が空なら実行時エラー）")
         .param_names(&["slot", "layer"]);
         reg.effect(
-            "image.scale",
+            "image::scale",
             |ctx: &mut Ctx<Image>, slot: String, scale: f64, seconds: f64| {
-                positive("image.scale", "scale", scale)?;
-                non_negative("image.scale", "seconds", seconds)?;
-                let s = ctx.state_mut();
+                positive("image::scale", "scale", scale)?;
+                non_negative("image::scale", "seconds", seconds)?;
+                let (s, cues) = ctx.state_and_cues_mut();
                 let Some(item) = s.items.iter_mut().find(|i| i.slot == slot) else {
-                    return Err(slot_empty("image.scale", slot));
+                    return Err(slot_empty("image::scale", slot));
                 };
                 item.scale = scale;
-                s.cues.push(ImageCue::Scale {
+                cues.push(ImageCue::Scale {
                     slot,
                     scale,
                     seconds,
@@ -367,30 +365,30 @@ impl Package for Image {
         .param_names(&["slot", "scale", "seconds"])
         .defaults(&[("seconds", Value::Float(0.0))]);
         reg.effect(
-            "image.flip",
+            "image::flip",
             |ctx: &mut Ctx<Image>, slot: String, flip: bool| {
-                let s = ctx.state_mut();
+                let (s, cues) = ctx.state_and_cues_mut();
                 let Some(item) = s.items.iter_mut().find(|i| i.slot == slot) else {
-                    return Err(slot_empty("image.flip", slot));
+                    return Err(slot_empty("image::flip", slot));
                 };
                 item.flip = flip;
-                s.cues.push(ImageCue::Flip { slot, flip });
+                cues.push(ImageCue::Flip { slot, flip });
                 Ok(())
             },
         )
         .doc("枠の画像を、左右に反転するかを変える（枠が空なら実行時エラー）")
         .param_names(&["slot", "flip"]);
         reg.effect(
-            "image.alpha",
+            "image::alpha",
             |ctx: &mut Ctx<Image>, slot: String, alpha: f64, seconds: f64| {
-                unit_range("image.alpha", "alpha", alpha)?;
-                non_negative("image.alpha", "seconds", seconds)?;
-                let s = ctx.state_mut();
+                unit_range("image::alpha", "alpha", alpha)?;
+                non_negative("image::alpha", "seconds", seconds)?;
+                let (s, cues) = ctx.state_and_cues_mut();
                 let Some(item) = s.items.iter_mut().find(|i| i.slot == slot) else {
-                    return Err(slot_empty("image.alpha", slot));
+                    return Err(slot_empty("image::alpha", slot));
                 };
                 item.alpha = alpha;
-                s.cues.push(ImageCue::Alpha {
+                cues.push(ImageCue::Alpha {
                     slot,
                     alpha,
                     seconds,
@@ -401,13 +399,13 @@ impl Package for Image {
         .doc("枠の画像の不透明度（0.0〜1.0）を、seconds 秒かけて変える（枠が空なら実行時エラー）")
         .param_names(&["slot", "alpha", "seconds"])
         .defaults(&[("seconds", Value::Float(0.0))]);
-        reg.query("image.shown", |ctx: &Ctx<Image>, slot: String| -> bool {
+        reg.query("image::shown", |ctx: &Ctx<Image>, slot: String| -> bool {
             ctx.state().items.iter().any(|i| i.slot == slot)
         })
         .doc("枠に画像があるか")
         .param_names(&["slot"]);
         reg.query(
-            "image.name",
+            "image::name",
             |ctx: &Ctx<Image>, slot: String| -> Option<String> {
                 ctx.state()
                     .items
@@ -448,8 +446,7 @@ mod tests {
         );
         assert_eq!(state.items[0].scale, 1.0);
         assert_eq!(state.items[0].alpha, 1.0);
-        assert!(state.cues.is_empty());
-        assert!(Image::migrate(4, &raw).is_err());
+        assert!(Image::migrate(5, &raw).is_err());
     }
 
     #[test]
@@ -471,6 +468,5 @@ mod tests {
         let raw = encode_slice(&old).unwrap();
         let state = Image::migrate(2, &raw).unwrap();
         assert_eq!(state.items, vec![item]);
-        assert!(state.cues.is_empty());
     }
 }

@@ -40,7 +40,7 @@ JSON の文字列から値を取り出す・書き換える。JSON は `str` の
 
 ### `set` と `remove` の規則
 
-- `value` は、正しい JSON の値でなければならない（`valid` と同じ）。違えば `None`。文字列を入れるときは、`json.quote` で包む：`json.set(doc, "name", json.quote("太郎"))`。
+- `value` は、正しい JSON の値でなければならない（`valid` と同じ）。違えば `None`。文字列を入れるときは、`json::quote` で包む：`json::set(doc, "name", json::quote("太郎"))`。
 - パスの最後の要素が、オブジェクトのキーなら、なければ足す。配列の添字なら、`0 <= 添字 < 長さ` の既存の要素を置き換え、`添字 == 長さ` なら末尾に足す（それより大きい添字は `None`）。途中の要素は、すでにある値でなければならない（途中を自動では作らない）。当てはまらなければ `None`。
 - パスが `""` の `set` は、文書の全体を `value` に置き換える。`remove` は `None`。
 - `remove` は、キーまたは添字の要素を取り除く（配列では、後ろの要素が前へ詰まる）。なければ `None`。
@@ -52,16 +52,16 @@ JSON の文字列から値を取り出す・書き換える。JSON は `str` の
 ## 使い方
 
 ```
-import std::event
-import std::json
+use std::event
+use std::json
 
 identity 受付 = "受付"
 
 label start {
-    let r = @event.wait(["order"], None) #wait_order
+    let r = @event::wait(["order"], None) #wait_order
     match r {
         Arrived(name, data) => {
-            match json.get_str(data, "items[0].name") {
+            match json::get_str(data, "items[0].name") {
                 Some(n) => 受付「${n} を受け付けました。」 #accepted
                 None => 受付「注文の形式が正しくありません。」 #invalid
             }
@@ -72,7 +72,7 @@ label start {
 }
 ```
 
-- 戻り値の `Option` は、`match` で分ける（language/03-statements.md の 3.6）。
+- 戻り値の `Option` は、`match` で分ける（language/03-statements/ の 3.6）。
 
 ## コスト
 

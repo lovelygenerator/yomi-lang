@@ -2,13 +2,13 @@
 
 use super::*;
 
-const BRANCHES: &str = "import std::input\nimport std::event\n\nsave var n: int = 0\n\nlabel start {\n  どうする？\n  choice {\n    「話す」 #talk => {\n      if n < 1 {\n        n += 1\n      }\n      話した\n    }\n    「聞く」 #ask => jump 聞く\n    「帰る」 #leave => end\n  }\n  jump start\n}\n\nlabel 聞く {\n  let ok = @input.confirm(\"本当に？\") #sure\n  if ok {\n    let r = @event.wait([\"approved\", \"rejected\"], Some(10.0)) #w\n    match r {\n      Arrived(name, data) => {\n        届いた ${name}:${data}\n      }\n      TimedOut => 期限切れ\n    }\n  }\n  end\n}\n";
+const BRANCHES: &str = "use std::input\nuse std::event\n\nsave var n: int = 0\n\nlabel start {\n  どうする？\n  choice {\n    「話す」 #talk => {\n      if n < 1 {\n        n += 1\n      }\n      話した\n    }\n    「聞く」 #ask => jump 聞く\n    「帰る」 #leave => end\n  }\n  jump start\n}\n\nlabel 聞く {\n  let ok = @input::confirm(\"本当に？\") #sure\n  if ok {\n    let r = @event::wait([\"approved\", \"rejected\"], Some(10.0)) #w\n    match r {\n      Arrived(name, data) => {\n        届いた ${name}:${data}\n      }\n      TimedOut => 期限切れ\n    }\n  }\n  end\n}\n";
 
 /// A script in its own directory; returns the script path and the directory.
 fn project(test: &str, source: &str) -> (String, PathBuf) {
     let dir = scratch(test);
     let _ = std::fs::remove_dir_all(dir.join("tests"));
-    let path = write_file(&dir, "a.yomi", source);
+    let path = write_file(&dir, "a.script.yomi", source);
     (path.to_str().unwrap().to_string(), dir)
 }
 
@@ -78,7 +78,11 @@ fn update_writes_a_golden_per_path_and_then_the_comparison_passes() {
 fn a_changed_output_is_a_mismatch_with_the_differing_lines() {
     let (script, dir) = project("test_mismatch", BRANCHES);
     test_cmd(&script, &["--update"]);
-    let path = write_file(&dir, "a.yomi", &BRANCHES.replace("話した\n", "話したよ\n"));
+    let path = write_file(
+        &dir,
+        "a.script.yomi",
+        &BRANCHES.replace("話した\n", "話したよ\n"),
+    );
     let o = test_cmd(path.to_str().unwrap(), &[]);
     assert_eq!(o.code, 1, "{}", o.stdout);
     assert!(o.stdout.contains("Golden mismatch:"), "{}", o.stdout);
@@ -158,7 +162,7 @@ fn require_coverage_fails_on_labels_and_stops_never_reached() {
     let o = test_cmd(&script, &[]);
     assert_eq!(o.code, 0);
     assert!(
-        o.stdout.contains("Labels never entered:\n  a.never\n"),
+        o.stdout.contains("Labels never entered:\n  a::never\n"),
         "{}",
         o.stdout
     );
@@ -201,7 +205,7 @@ fn seeds_prefix_the_path_names_and_are_recorded_in_the_goldens() {
 
 #[test]
 fn input_text_does_not_try_the_empty_string_when_the_default_is_not_empty() {
-    let src = "import std::input\nlabel start {\n  let s = @input.text(\"名前\", \"ゆみ\", 2) #name\n  ${s}\n}\n";
+    let src = "use std::input\nlabel start {\n  let s = @input::text(\"名前\", \"ゆみ\", 2) #name\n  ${s}\n}\n";
     let (script, _) = project("test_text", src);
     let o = test_cmd(&script, &["--json"]);
     assert_eq!(o.code, 0, "{}", o.stderr);

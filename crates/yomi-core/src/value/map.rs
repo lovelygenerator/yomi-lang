@@ -349,15 +349,15 @@ fn hash_key<H: std::hash::Hasher>(v: &Value, h: &mut H) {
         Value::Bool(b) => (1u8, b).hash(h),
         Value::Str(t) => (2u8, &**t).hash(h),
         Value::Identity(i) => (3u8, &i.id, &i.name).hash(h),
-        Value::Struct(st) => {
-            (4u8, &*st.ty, st.fields.len()).hash(h);
-            for (_, f) in st.fields.iter() {
+        Value::Struct(st) | Value::Tuple(st) => {
+            (4u8, st.ty(), st.values().len()).hash(h);
+            for f in st.values() {
                 hash_key(f, h);
             }
         }
         Value::Enum(e) => {
-            (5u8, &*e.ty, &*e.variant, e.args.len()).hash(h);
-            for a in e.args.iter() {
+            (5u8, e.ty(), e.variant(), e.args().len()).hash(h);
+            for a in e.args() {
                 hash_key(a, h);
             }
         }
@@ -373,24 +373,20 @@ fn key_eq(a: &Value, b: &Value) -> bool {
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Identity(x), Value::Identity(y)) => x.id == y.id && x.name == y.name,
-        (Value::Struct(s1), Value::Struct(s2)) => {
-            s1.ty == s2.ty
-                && s1.fields.len() == s2.fields.len()
+        (Value::Struct(s1), Value::Struct(s2)) | (Value::Tuple(s1), Value::Tuple(s2)) => {
+            s1.ty() == s2.ty()
+                && s1.values().len() == s2.values().len()
                 && s1
-                    .fields
+                    .values()
                     .iter()
-                    .zip(s2.fields.iter())
-                    .all(|((_, x), (_, y))| key_eq(x, y))
+                    .zip(s2.values())
+                    .all(|(x, y)| key_eq(x, y))
         }
         (Value::Enum(e1), Value::Enum(e2)) => {
-            e1.ty == e2.ty
-                && e1.variant == e2.variant
-                && e1.args.len() == e2.args.len()
-                && e1
-                    .args
-                    .iter()
-                    .zip(e2.args.iter())
-                    .all(|(x, y)| key_eq(x, y))
+            e1.ty() == e2.ty()
+                && e1.variant() == e2.variant()
+                && e1.args().len() == e2.args().len()
+                && e1.args().iter().zip(e2.args()).all(|(x, y)| key_eq(x, y))
         }
         (
             Value::Int(_)
@@ -398,6 +394,7 @@ fn key_eq(a: &Value, b: &Value) -> bool {
             | Value::Str(_)
             | Value::Identity(_)
             | Value::Struct(_)
+            | Value::Tuple(_)
             | Value::Enum(_),
             _,
         )
@@ -408,6 +405,7 @@ fn key_eq(a: &Value, b: &Value) -> bool {
             | Value::Str(_)
             | Value::Identity(_)
             | Value::Struct(_)
+            | Value::Tuple(_)
             | Value::Enum(_),
         ) => false,
         _ => a.key_repr() == b.key_repr(),
@@ -518,10 +516,10 @@ mod tests {
     fn key_equality_matches_string_representation() {
         let s = |t: &str| Value::Str(t.into());
         let st = |name: &str, v: i64| {
-            Value::Struct(std::sync::Arc::new(StructValue {
-                ty: "点".into(),
-                fields: vec![(name.into(), Value::Int(v))],
-            }))
+            Value::Struct(std::sync::Arc::new(StructValue::from_pairs(
+                "点",
+                [(name, Value::Int(v))],
+            )))
         };
         let vals = [
             Value::Int(1),

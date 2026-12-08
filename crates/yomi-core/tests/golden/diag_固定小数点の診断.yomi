@@ -1,0 +1,14 @@
+label start {
+    let a: fixed = 1
+    let b: float = 1.5
+    let c = a + b
+    let d: fixed = 200000000000000
+    let e: fixed = a + 1
+    let f = a + 1
+    let n = 2
+    let g = a * n
+    let h = to_int(b) + to_int(a)
+    let i = to_fixed("x")
+    let j = b % 1.0
+    end
+}

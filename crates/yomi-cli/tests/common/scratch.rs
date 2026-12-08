@@ -75,3 +75,10 @@ pub fn fixture(name: &str) -> PathBuf {
     }
     to
 }
+
+/// How the CLI shows `path` in diagnostics and reports: `/` as the separator on every OS.
+pub fn shown(path: &Path) -> String {
+    path.display()
+        .to_string()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}

@@ -2,16 +2,16 @@
 //! rollback, limits.
 
 use super::util::{self, *};
+use crate::host::registry::{Sugar, YomiMap};
 use crate::program::Program;
-use crate::registry::{Sugar, YomiMap};
 use crate::value::Identity;
 use crate::vm::*;
 
 fn registry() -> Registry {
     ui_registry(&[Sugar::Choice], |r| {
-        r.stop::<(), YomiMap<String, i64>>("game.scores").unwrap();
-        r.stop::<(), Identity>("game.who").unwrap();
-        r.stop::<(YomiMap<String, i64>,), ()>("game.show").unwrap();
+        r.stop::<(), YomiMap<String, i64>>("game::scores").unwrap();
+        r.stop::<(), Identity>("game::who").unwrap();
+        r.stop::<(YomiMap<String, i64>,), ()>("game::show").unwrap();
     })
 }
 

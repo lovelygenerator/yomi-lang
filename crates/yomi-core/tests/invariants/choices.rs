@@ -31,7 +31,7 @@ fn generated_choices_stop_at_choice_stop_point_when_run() {
         let src = gen_script(&mut Rng::new(base_seed() + case as u64));
         for s in trace_of(&compile_ok(&src, &reg), &reg, 2_000) {
             if let Ok(Yield::Stop { command, args, .. }) = s
-                && reg.command(command).name == "ui.choose"
+                && reg.command(command).name == "ui::choose"
             {
                 // The list is not empty and has the same length as the list of stable IDs
                 let [Value::List(items), Value::List(ids)] = args.as_slice() else {
@@ -68,7 +68,7 @@ fn saving_at_choice_restores_chosen_once_and_visited_labels_as_before_choosing()
             let Yield::Stop { command, .. } = &y else {
                 break;
             };
-            if reg.command(*command).name == "ui.choose" {
+            if reg.command(*command).name == "ui::choose" {
                 let bytes = vm.save().unwrap();
                 let cfg = config().seen_points(vm.seen_points());
                 let (vm2, _) = Vm::load(&prog, &reg, cfg, &bytes).unwrap();
@@ -114,7 +114,7 @@ label start {
     vm.resume(Input::Return(Value::Int(0))).unwrap();
     let after = step(&mut vm).unwrap();
     assert!(matches!(&after, Yield::Stop { args, .. } if args == &[Value::Str("見た".into())]));
-    assert_eq!(vm.chosen_once(), vec!["main.start#look".to_string()]);
+    assert_eq!(vm.chosen_once(), vec!["main::start#look".to_string()]);
     // Go back
     let (vm2, _) = Vm::load(&prog, &reg, config(), &bytes).unwrap();
     assert!(vm2.chosen_once().is_empty());

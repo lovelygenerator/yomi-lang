@@ -1,12 +1,12 @@
 //! Checks that the specs (`spec/packages/gfx.md`, `frame.md`) match the registry and the error codes, and that their
-//! script examples compile.
+//! script examples compile_script.
 //!
 //! The spec files are relative to the workspace root. If they are missing (such as a crate downloaded on its own), it
 //! finishes without checking anything.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use yomi_core::{Registry, compile};
+use yomi_core::Registry;
 
 fn spec_text(package: &str) -> Option<String> {
     let path: PathBuf = [
@@ -65,7 +65,7 @@ fn command_tables_match_the_registry() {
             .into_iter()
             .chain(table(&text, "# パッケージ"))
             .map(|(name, _)| name)
-            .filter(|n| n.starts_with(&format!("{package}.")))
+            .filter(|n| n.starts_with(&format!("{package}::")))
             .collect();
         let registered: BTreeSet<String> = reg
             .commands()
@@ -125,7 +125,7 @@ fn script_examples_compile() {
         let mut examples = Vec::new();
         for line in text.lines() {
             if line.starts_with("```") {
-                if in_code && code.contains("import sketch::gfx") {
+                if in_code && code.contains("use sketch::gfx") {
                     examples.push(std::mem::take(&mut code));
                 }
                 code.clear();
@@ -142,7 +142,7 @@ fn script_examples_compile() {
             } else {
                 format!("{src}\nlabel start {{\n  end\n}}\n")
             };
-            if let Err(d) = compile(&src, "main", &reg) {
+            if let Err(d) = compile_script(&src, "main", &reg) {
                 panic!("{package}.md の例がコンパイルできない: {d:?}\n{src}");
             }
         }
@@ -157,11 +157,33 @@ fn readme_scripts_compile() {
         let text = std::fs::read_to_string(&path).unwrap();
         let src: String = text
             .split("```\n")
-            .find(|block| block.starts_with("import sketch::gfx"))
+            .find(|block| block.starts_with("use sketch::gfx"))
             .unwrap_or_else(|| panic!("{file} に台本の例がない"))
             .to_string();
-        if let Err(d) = compile(&src, "main", &reg) {
+        if let Err(d) = compile_script(&src, "main", &reg) {
             panic!("{file} の例がコンパイルできない: {d:?}");
         }
     }
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

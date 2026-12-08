@@ -1,0 +1,2 @@
+migrations:3:5 migrate_type_mismatch name="main::crate" expected="Option<v1::main::Item struct { id: str, tags: list<v1::main::Tag enum { Plain, Nested(list<v1::main::Tag>) }> }>" found="Option<main::Item struct { id: str, tags: list<main::Tag enum { Plain, Nested(list<main::Tag>) }>, count: int }>"
+migrations:5:5 migrate_type_mismatch name="v1::main::kept" expected="map<str, v1::main::Item>" found="map<str, main::Item>"

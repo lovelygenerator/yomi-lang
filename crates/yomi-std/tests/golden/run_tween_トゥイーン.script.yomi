@@ -1,0 +1,14 @@
+use std::tween
+
+label start {
+    let x = tween::from(0).to(100, 2).hold(1).by(-50, 1)
+    線形 ${x.at(-1)} ${x.at(0)} ${x.at(1)} ${x.at(2.5)} ${x.at(3.5)} ${x.at(9)} 長さ ${x.length()}
+    let e = tween::from(0).to(1, 1, ease: tween::Ease::InQuad)
+    二乗 ${e.at(0.5)} ${tween::ease(tween::Ease::OutQuad, 0.5)} ${tween::ease(tween::Ease::OutBounce, 1)}
+    let y = tween::from(0).to(10, 1).yoyo().repeat(2)
+    往復 ${y.at(0.5)} ${y.at(1.5)} ${y.at(2.5)} ${y.at(4)} 長さ ${y.length()} ${y.done(3.9)} ${y.done(4)}
+    let z = tween::from(0).to(10, 1).forever()
+    繰り返し ${z.at(2.5)} ${z.done(100)}
+    let fast = tween::from(5).to(9, 0)
+    すぐ ${fast.at(0)}
+}

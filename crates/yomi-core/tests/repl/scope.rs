@@ -7,6 +7,7 @@ fn name_collisions_follow_script_rules_as_duplicate_name() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     // The same name as a script variable, fn, type or identity
     for input in [
         "let favor = 1",
@@ -29,6 +30,7 @@ fn repl_let_is_replaced_by_same_named_let_even_with_new_type() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "let x = 1");
     assert_eq!(eval(&mut repl, "x"), "1");
     exec(&mut repl, "let x = \"あ\"");
@@ -47,6 +49,7 @@ fn repl_fn_replaces_body_only_with_same_types_otherwise_duplicate_name() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "fn f(n: int) -> int {\n  return n + 1\n}");
     assert_eq!(eval(&mut repl, "f(1)"), "2");
     exec(&mut repl, "fn f(n: int) -> int {\n  return n + 10\n}");
@@ -70,6 +73,7 @@ fn struct_enum_identity_cannot_be_replaced() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "struct Pt { x: int }");
     exec(&mut repl, "enum E { A }");
     exec(&mut repl, "identity 村長 = \"a\"");
@@ -92,13 +96,14 @@ fn repl_type_diagnostics_show_repl_type_names() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "struct Prize2 { name: str }");
     let d = submit_err(&mut repl, "let p: int = Prize2 { name: \"a\" }");
     assert_eq!(codes(&d), ["type_mismatch"]);
-    assert_eq!(d[0].arg_str("found"), Some("<repl>.Prize2"));
+    assert_eq!(d[0].arg_str("found"), Some("<repl>::Prize2"));
     assert_eq!(
         repl.type_of("Prize2 { name: \"a\" }").unwrap(),
-        Ty::Struct("<repl>.Prize2".into(), Vec::new())
+        Ty::Struct("<repl>::Prize2".into(), Vec::new())
     );
 }
 
@@ -107,6 +112,7 @@ fn repl_fn_bodies_cannot_see_repl_let_but_can_read_module_variables() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "let z = 10");
     let d = submit_err(&mut repl, "fn g() -> int {\n  return z\n}");
     assert_eq!(codes(&d), ["unknown_name"]);
@@ -126,6 +132,7 @@ fn repl_declarations_are_valid_only_in_repl_and_do_not_change_script_compilation
     let prog = program(&reg);
     let before = prog.clone();
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(&mut repl, "let a = 1");
     exec(&mut repl, "fn f() -> int {\n  return 2\n}");
     exec(&mut repl, "struct Pt { x: int }");
@@ -134,6 +141,7 @@ fn repl_declarations_are_valid_only_in_repl_and_do_not_change_script_compilation
     assert_eq!(prog.module_names().collect::<Vec<_>>(), ["main"]);
     // Not visible in a new REPL
     let mut other = Repl::from_program(&prog, &reg, config()).unwrap();
+    other.set_source_kind(SourceKind::Script);
     assert_eq!(codes(&submit_err(&mut other, "a")), ["unknown_name"]);
     assert_eq!(codes(&submit_err(&mut other, "f()")), ["unknown_function"]);
 }
@@ -143,6 +151,7 @@ fn declaring_identity_enables_quote_lines_with_that_name() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     // Identities declared in the script can be used from the start
     repl.submit("案内人「こんにちは」").unwrap();
     match repl.run().unwrap() {
@@ -170,6 +179,7 @@ fn repl_traits_and_impls_work_and_a_second_impl_of_the_same_pair_replaces_it() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     exec(
         &mut repl,
         "trait Describe {\n  fn name(self) -> str\n  fn tag(self) -> str {\n    return \"[${self.name()}]\"\n  }\n}",
@@ -201,8 +211,9 @@ fn repl_traits_and_impls_work_and_a_second_impl_of_the_same_pair_replaces_it() {
 fn repl_can_use_and_implement_the_traits_of_the_script() {
     let reg = registry();
     let src = "trait Score {\n  fn score(self) -> int\n}\nstruct Gem { v: int }\nimpl Score for Gem {\n  fn score(self) -> int {\n    return self.v\n  }\n}\nlabel start {\n  end\n}\n";
-    let prog = yomi_core::compile_modules(&[("main", src)], &reg).unwrap();
+    let prog = compile_script_modules(&[("main", src)], &reg).unwrap();
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
     assert_eq!(eval(&mut repl, "Gem { v: 4 }.score()"), "4");
     exec(
         &mut repl,

@@ -32,7 +32,7 @@ pub(super) fn random_table(prog: &Program, rng: &mut Rng) -> yomi_core::TextTabl
     }
     for i in 0..rng.below(3) {
         table
-            .insert(format!("nothing.nowhere#z{i}"), random_translation(rng, 3))
+            .insert(format!("nothing::nowhere#z{i}"), random_translation(rng, 3))
             .unwrap();
     }
     // Translations with number errors are replaced with translations without numbers

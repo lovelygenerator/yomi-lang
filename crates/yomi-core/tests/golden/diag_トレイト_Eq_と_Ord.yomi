@@ -14,7 +14,7 @@ struct Holder {
 }
 impl Ord for Holder {
     fn cmp(self, other: Self) -> Ordering {
-        return Ordering.Equal
+        return Ordering::Equal
     }
 }
 impl Eq for int {

@@ -6,10 +6,17 @@
 //! 1. Register stop commands in a [`Registry`] and bind the sugar. Register packages ([`Package`]) with
 //!    [`Registry::package`] (or [`Registry::package_set`] and [`packages!`] to register a set in any order): effect and
 //!    query commands, state slices, and host-declared variables.
-//! 2. Turn the source into a [`Program`] with [`compile()`](compile()) (diagnostics are [`Diagnostic`]). To receive
-//!    warnings as well, use [`compile_with_warnings`]. For multiple modules (files that refer to each other with
-//!    `import`), the host collects the sources and calls [`compile_modules`] (with warnings: [`compile_modules_with_warnings`]).
-//! 3. Create a VM with [`Vm::new`] and repeat [`Vm::run`] and [`Vm::resume`].
+//! 2. Turn the sources into a [`Program`] with [`compile`] (diagnostics are [`Diagnostic`]). Each [`Source`] has a name, a
+//!    kind ([`SourceKind`]) and the text: a module of the core language (`name.yomi`, [`Source::core`]), a script
+//!    (`name.script.yomi`, with plain lines, quote lines, stable IDs and `「text」` options; [`Source::script`]), the save
+//!    migration file or a frozen schema. The host collects the files (the core does not read files);
+//!    [`Source::from_path`] gives the name and the kind from a path (`spec/language/04-labels-modules.md` 4.1a).
+//! 3. Create a VM with [`Vm::new`] and repeat [`Vm::run`] and [`Vm::resume`]. A host that drives scripts itself (once per
+//!    frame, for example) starts labels with arguments with [`Vm::start_label`] (their end gives [`Yield::Returned`])
+//!    and calls `fn`s for their values with [`Vm::call_fn`], also while stopped (wrong arguments are the runtime errors
+//!    `arg_count` and `arg_mismatch`). [`Program::label_entry`] and
+//!    [`Program::fn_entry`] resolve the names once for [`Vm::start_label_entry`] and [`Vm::call_fn_entry`]
+//!    (`spec/host/01-execution.md` 1.4b).
 //! 4. At a stop point, make a save with [`Vm::save`] and restore it with [`Vm::load`]. `persistent var`s and passed stop
 //!    points are persistent data in a separate byte string ([`Vm::save_persistent`], [`Vm::load_persistent`]).
 //! 5. For rollback, store [`Vm::snapshot`]s in a [`SnapshotLog`] at each stop point and go back with [`Vm::restore`].
@@ -24,8 +31,8 @@
 //!
 //! More for hosts:
 //!
-//! - **Compiling**: [`compile_modules_with_options`] takes [`CompileOptions`] (entry labels, migrations, frozen schemas,
-//!   keeping variables for debuggers). [`ProgramCache`] reuses compiled programs in memory while the sources and the
+//! - **Compiling**: [`compile`] takes the [`Source`]s and [`CompileOptions`] (entry labels, required text IDs, keeping
+//!   variables for debuggers). [`ProgramCache`] reuses compiled programs in memory while the sources and the
 //!   registry ([`Registry::revision`]) stay the same.
 //! - **Waiting and limits**: the core never reads the clock; waits are measured by the host. [`VmConfig`] limits the
 //!   steps of one run, the call depth and the size of values. [`InterruptHandle`] ([`Vm::interrupt_handle`]) stops a run
@@ -53,88 +60,76 @@
 
 extern crate self as yomi_core;
 
-mod analysis;
-mod assign_ids;
 mod backend;
-mod codes;
+mod base;
 mod compile;
-mod decls;
 mod diag;
-mod explore;
 mod format;
-mod ident;
-mod interrupt;
+mod host;
 mod ir;
-mod ops;
-mod package;
-mod pool;
 mod program;
-mod registry;
-mod repl;
-mod rng;
-mod schema_file;
-mod source_map;
-mod source_pos;
-mod suggest;
 mod syntax;
-mod texts;
-mod type_expand;
+mod tools;
 mod value;
 mod vm;
 
-pub use analysis::{Analysis, Reference, Span, Symbol, SymbolKind, analyze, is_name_char};
-pub use assign_ids::{
+#[cfg(test)]
+pub(crate) use compile::test_support::*;
+pub use compile::{
+    BlockModule, CachedCompile, CompileOptions, FixedLiteral, Inference, LocalType, ProgramCache,
+    Source, SourceKind, VariantHint, compile, infer, infer_local_types, module_from_path,
+};
+pub use diag::codes::{CodeGroup, CodeInfo, ErrorCodeInfo, all_codes, core_command_error_codes};
+pub use diag::{DiagArg, DiagCode, Diagnostic, Severity};
+pub use format::{FormatError, format_source};
+pub use host::decls::{DeclError, DeclErrorKind, MAX_DECLS_BYTES, MAX_JSON_DEPTH};
+pub use host::package::{
+    Caller, CommandError, CommandErrorKind, Ctx, Cues, EffectFn, IntoReturn, MigrateError, Package,
+    PackageReg, QueryFn, RandomQueryFn, Rngs, decode_slice, encode_slice,
+};
+pub use host::registry::{
+    AllowedKeys, AllowedValues, ArgOf, BinaryOp, CommandDecl, CommandId, CommandKind, FromArgs,
+    FromValue, IntoValue, Kind, Mut, PackageDecl, PackageItem, Registry, RegistryError, StopDecl,
+    Str, Sugar, UnaryOp, VarDecl, VarHandle, YomiArgs, YomiDecl, YomiMap, YomiType,
+};
+pub use host::texts::{TextError, TextErrorKind, TextIssue, TextIssueKind, TextTable, TextUpdate};
+pub use program::{Program, StopKind};
+pub use syntax::keywords::{
+    BUILTIN_TYPE_NAMES, BUILTIN_VALUE_NAMES, CONTEXTUAL_KEYWORDS, ContextualKeyword,
+    ContextualPosition, KEYWORDS, Keyword, KeywordKind, is_builtin_type_name,
+    is_builtin_value_name, is_reserved, keyword,
+};
+pub use tools::analysis::{
+    Analysis, BlockRegion, Reference, Span, Symbol, SymbolKind, analyze, is_name_char,
+};
+pub use tools::assign_ids::{
     AUTO_ID_LEN, IdRng, Insertion, MissingId, apply as apply_insertions, plan as plan_ids,
     plan_program as plan_ids_program,
 };
-pub use codes::{CodeGroup, CodeInfo, ErrorCodeInfo, all_codes, core_command_error_codes};
-pub use compile::{
-    CachedCompile, CompileOptions, LocalType, ProgramCache, compile, compile_modules,
-    compile_modules_with_options, compile_modules_with_warnings, compile_with_warnings,
-    infer_local_types,
-};
-pub use decls::{DeclError, DeclErrorKind, MAX_DECLS_BYTES, MAX_JSON_DEPTH};
-pub use diag::{DiagArg, DiagCode, Diagnostic, Severity};
-pub use explore::{
+pub use tools::explore::{
     DEFAULT_MAX_STATES, ErrorPath, ExploreConfig, ExploreReport, ExploreStep, StuckPath, TestPath,
     explore,
 };
-pub use format::{FormatError, format_source};
-pub use package::{
-    CommandError, CommandErrorKind, Ctx, EffectFn, IntoReturn, MigrateError, Package, PackageReg,
-    QueryFn, decode_slice, encode_slice,
-};
-pub use program::{Program, StopKind};
-pub use registry::{
-    CommandDecl, CommandId, CommandKind, FromArgs, FromValue, IntoValue, Kind, PackageDecl,
-    PackageItem, Registry, RegistryError, StopDecl, Str, Sugar, VarDecl, VarHandle, YomiArgs,
-    YomiDecl, YomiMap, YomiType,
-};
-pub use repl::{
+pub use tools::repl::{
     Applied, ApplyError, ApplyInvalid, Completeness, Declared, Def, EvalCache, EvalError,
     Evaluated, InputKind, Name, Repl, ReplYield, Submitted, completeness,
 };
-pub use schema_file::{ExtractError, extract_schema, frozen_schema, migrate_template};
-pub use source_map::{
+pub use tools::schema_file::{ExtractError, extract_schema, frozen_schema, migrate_template};
+pub use tools::source_map::{
     Body, BodyKind, BodyPart, CallArg, CommandCall, IdentityDecl, OriginKind, SourcePos,
     SourceRange, StopPosition, TextSpan, ValueOrigin,
 };
-pub use syntax::keywords::{
-    CONTEXTUAL_KEYWORDS, ContextualKeyword, ContextualPosition, KEYWORDS, Keyword, KeywordKind,
-    is_reserved, keyword,
-};
-pub use texts::{TextError, TextErrorKind, TextIssue, TextIssueKind, TextTable, TextUpdate};
 pub use value::{
-    Constraint, EnumValue, FnValue, Identity, ListData, MAX_TYPE_DEPTH, MAX_VALUE_DEPTH, MapData,
-    MapEntries, StrValue, StructValue, Ty, TypeDecl, TypeKind, TypeParam, Value, VariantDecl,
-    find_type,
+    Constraint, EnumValue, Fixed, FnValue, Identity, ListData, MAX_TYPE_DEPTH, MAX_VALUE_DEPTH,
+    MapData, MapEntries, StrValue, StructShape, StructValue, Ty, TypeDecl, TypeKind, TypeParam,
+    Value, VariantDecl, find_type,
 };
 pub use vm::{
-    CueRef, DEFAULT_HISTORY_LIMIT, DEFAULT_SEED, DebugHook, DebugYield, Debugger, FrameInfo,
-    HookAction, Input, InterruptHandle, LineEvent, LoadError, LoadErrorKind, LoadPolicy,
-    LoadReport, PauseHandle, PendingStop, PersistentReport, ReloadError, ResolvedBy, Rng, Snapshot,
-    SnapshotLog, StepMode, StopRecord, UnitKind, Variable, Vm, VmConfig, VmError, VmErrorKind,
-    Yield, pending_stop,
+    ArgCount, ArgMismatch, Clock, CueRef, DEFAULT_HISTORY_LIMIT, DEFAULT_SEED, DebugHook,
+    DebugYield, Debugger, FnEntry, FrameInfo, HookAction, Input, InterruptHandle, LabelEntry,
+    LineEvent, LoadError, LoadErrorKind, LoadPolicy, LoadReport, PauseHandle, PendingStop,
+    PersistentReport, ReloadError, ResolvedBy, Rng, Snapshot, SnapshotLog, StepMode, StopRecord,
+    UnitKind, Variable, Vm, VmConfig, VmError, VmErrorKind, Yield, pending_stop,
 };
 pub use yomi_derive::YomiType;
 
@@ -143,5 +138,7 @@ pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+#[cfg(test)]
+mod compat_tests;
 #[cfg(test)]
 mod tests;

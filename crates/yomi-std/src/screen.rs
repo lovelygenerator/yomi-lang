@@ -7,7 +7,7 @@
 //! the state.
 
 use serde::{Deserialize, Serialize};
-use yomi_core::{CommandError, Ctx, Package, PackageReg, Value};
+use yomi_core::{CommandError, Ctx, MigrateError, Package, PackageReg, Value, decode_slice};
 
 use crate::check::non_negative;
 
@@ -57,8 +57,6 @@ pub enum ScreenCue {
 pub struct ScreenState {
     /// The color covering the screen (`None` if not covered).
     pub cover: Option<Cover>,
-    /// Cues (those added after the last `resume`).
-    pub cues: Vec<ScreenCue>,
 }
 
 impl Package for Screen {
@@ -66,38 +64,50 @@ impl Package for Screen {
     const STD: bool = true;
     type State = ScreenState;
     type Persistent = ();
+    type Cues = Vec<ScreenCue>;
+    /// Version 2 moved the cues out of the state.
+    const VERSION: u32 = 2;
 
-    fn clear_cues(state: &mut ScreenState) {
-        state.cues.clear();
-    }
-
-    fn cue_len(state: &ScreenState) -> usize {
-        state.cues.len()
+    fn migrate(old_version: u32, raw: &[u8]) -> Result<ScreenState, MigrateError> {
+        // The cues of version 1 are read and dropped
+        #[derive(Deserialize)]
+        struct V1 {
+            cover: Option<Cover>,
+            #[expect(dead_code, reason = "旧い版のバイト列を読むために、形だけが要る")]
+            cues: Vec<ScreenCue>,
+        }
+        match old_version {
+            1 => {
+                let old: V1 = decode_slice(raw)?;
+                Ok(ScreenState { cover: old.cover })
+            }
+            v => Err(MigrateError::unsupported_version(v)),
+        }
     }
 
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.effect(
-            "screen.fade_out",
+            "screen::fade_out",
             |ctx: &mut Ctx<Screen>, color: String, seconds: f64| {
-                non_negative("screen.fade_out", "seconds", seconds)?;
-                let s = ctx.state_mut();
+                non_negative("screen::fade_out", "seconds", seconds)?;
+                let (s, cues) = ctx.state_and_cues_mut();
                 // If already covered, replace the color
                 s.cover = Some(Cover {
                     color: color.clone(),
                 });
-                s.cues.push(ScreenCue::FadeOut { color, seconds });
+                cues.push(ScreenCue::FadeOut { color, seconds });
                 Ok::<(), CommandError>(())
             },
         )
         .doc("画面を、seconds 秒かけて色で覆う（暗転など。覆っていれば色を入れ替える）")
         .param_names(&["color", "seconds"])
         .defaults(&[("seconds", Value::Float(0.0))]);
-        reg.effect("screen.fade_in", |ctx: &mut Ctx<Screen>, seconds: f64| {
-            non_negative("screen.fade_in", "seconds", seconds)?;
-            let s = ctx.state_mut();
+        reg.effect("screen::fade_in", |ctx: &mut Ctx<Screen>, seconds: f64| {
+            non_negative("screen::fade_in", "seconds", seconds)?;
+            let (s, cues) = ctx.state_and_cues_mut();
             // If not covered, do nothing
             if s.cover.take().is_some() {
-                s.cues.push(ScreenCue::FadeIn { seconds });
+                cues.push(ScreenCue::FadeIn { seconds });
             }
             Ok::<(), CommandError>(())
         })
@@ -105,32 +115,28 @@ impl Package for Screen {
         .param_names(&["seconds"])
         .defaults(&[("seconds", Value::Float(0.0))]);
         reg.effect(
-            "screen.shake",
+            "screen::shake",
             |ctx: &mut Ctx<Screen>, strength: f64, seconds: f64| {
-                non_negative("screen.shake", "strength", strength)?;
-                non_negative("screen.shake", "seconds", seconds)?;
-                ctx.state_mut()
-                    .cues
-                    .push(ScreenCue::Shake { strength, seconds });
+                non_negative("screen::shake", "strength", strength)?;
+                non_negative("screen::shake", "seconds", seconds)?;
+                ctx.cues_mut().push(ScreenCue::Shake { strength, seconds });
                 Ok::<(), CommandError>(())
             },
         )
         .doc("画面を、seconds 秒、揺らす（合図だけ。strength はホストが解釈する）")
         .param_names(&["strength", "seconds"]);
         reg.effect(
-            "screen.flash",
+            "screen::flash",
             |ctx: &mut Ctx<Screen>, color: String, seconds: f64| {
-                non_negative("screen.flash", "seconds", seconds)?;
-                ctx.state_mut()
-                    .cues
-                    .push(ScreenCue::Flash { color, seconds });
+                non_negative("screen::flash", "seconds", seconds)?;
+                ctx.cues_mut().push(ScreenCue::Flash { color, seconds });
                 Ok::<(), CommandError>(())
             },
         )
         .doc("画面を、色で一瞬光らせる（合図だけ。seconds 秒で消える）")
         .param_names(&["color", "seconds"]);
         reg.query(
-            "screen.cover_color",
+            "screen::cover_color",
             |ctx: &Ctx<Screen>| -> Option<String> {
                 ctx.state().cover.as_ref().map(|c| c.color.clone())
             },

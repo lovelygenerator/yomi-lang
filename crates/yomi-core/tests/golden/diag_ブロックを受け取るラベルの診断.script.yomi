@@ -1,0 +1,38 @@
+label frame() yields(int) {
+    yield("文字")
+    yield(1, 2)
+    call plain() {
+        「ブロック」
+    }
+}
+
+label plain() {
+    yield
+}
+
+fn helper() -> int {
+    yield
+    return 1
+}
+
+label start {
+    call frame()
+    call frame() { n =>
+        jump start
+    }
+    call frame() { n =>
+        return
+    }
+    while true {
+        call frame() { a, b =>
+            break
+        }
+    }
+    call frame() { n =>
+        while n > 0 {
+            break
+        }
+        yield
+    }
+    jump frame
+}

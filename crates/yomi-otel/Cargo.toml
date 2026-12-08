@@ -1,0 +1,37 @@
+[package]
+name = "yomi-otel"
+description = "Passes the log records and the run steps of yomi scripts to OpenTelemetry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["scripting", "opentelemetry", "logging", "embedded"]
+categories = ["development-tools::debugging"]
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+default = []
+## Adds the spans of the steps of a run and of the scripts' spans (`StepTracer`, `IdGenerator`), with the OpenTelemetry SDK.
+trace = ["dep:opentelemetry_sdk"]
+## Adds the metrics of steps, waits and runs (`StepMeter`), with the OpenTelemetry Metrics API.
+metrics = ["opentelemetry/metrics"]
+## Adds `LogBridge::emit_for_run` and `RunsObserver` for runs of `yomi-runs`.
+runs = ["trace", "dep:yomi-runs"]
+
+[dependencies]
+yomi-core.workspace = true
+yomi-std.workspace = true
+yomi-runs = { workspace = true, optional = true }
+opentelemetry = { version = "0.32", default-features = false, features = ["logs", "trace"] }
+opentelemetry_sdk = { version = "0.32", default-features = false, features = ["trace"], optional = true }
+
+[dev-dependencies]
+opentelemetry_sdk = { version = "0.32", default-features = false, features = ["logs", "trace", "metrics", "testing"] }

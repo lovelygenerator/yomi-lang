@@ -14,9 +14,9 @@ pub(crate) fn finite(command: &'static str, arg: &'static str, x: f64) -> Result
     }
 }
 
-/// The package name part of a command name (`audio.play`) (the first half of error codes).
+/// The package name part of a command name (`audio::play`) (the first half of error codes).
 fn package_of(command: &str) -> &str {
-    command.split_once('.').map_or(command, |(p, _)| p)
+    command.split_once("::").map_or(command, |(p, _)| p)
 }
 
 /// Must be finite and 0 or more (`fade`, `seconds`).

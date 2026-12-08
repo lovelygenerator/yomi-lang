@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 
 use yomi_core::{
     CompileOptions, Identity, Input, Registry, Sugar, TextTable, Value, Vm, VmConfig, Yield,
-    compile_modules_with_options,
 };
 
 struct Rng(u64);
@@ -50,15 +49,15 @@ fn iters(default: usize) -> usize {
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.stop::<(Option<Identity>, String), ()>("ui.say_as")
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.stop::<(Option<Identity>, String), ()>("ui::say_as")
         .unwrap();
-    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui.choose")
+    r.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
         .unwrap();
     yomi_std::register_all(&mut r).unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
-    r.bind(Sugar::Quote, "ui.say_as").unwrap();
-    r.bind(Sugar::Choice, "ui.choose").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
+    r.bind(Sugar::Quote, "ui::say_as").unwrap();
+    r.bind(Sugar::Choice, "ui::choose").unwrap();
     r
 }
 
@@ -67,6 +66,27 @@ fn mini_game_dir() -> PathBuf {
 }
 
 /// All modules of the mini game `(name, source)`.
+/// The mini-game as sources: the modules of `name.script.yomi` files are scripts.
+fn game_sources(modules: &[(String, String)]) -> Vec<yomi_core::Source<'_>> {
+    let scripts: Vec<String> = fs::read_dir(mini_game_dir())
+        .unwrap()
+        .filter_map(|e| {
+            let name = e.unwrap().file_name().to_string_lossy().into_owned();
+            name.strip_suffix(".script.yomi").map(str::to_string)
+        })
+        .collect();
+    modules
+        .iter()
+        .map(|(m, s)| {
+            if scripts.contains(m) {
+                yomi_core::Source::script(m.as_str(), s)
+            } else {
+                yomi_core::Source::core(m.as_str(), s)
+            }
+        })
+        .collect()
+}
+
 fn mini_game() -> Vec<(String, String)> {
     let mut v: Vec<(String, String)> = fs::read_dir(mini_game_dir())
         .unwrap()
@@ -74,7 +94,14 @@ fn mini_game() -> Vec<(String, String)> {
             let p = e.unwrap().path();
             (p.extension()? == "yomi").then(|| {
                 (
-                    p.file_stem().unwrap().to_string_lossy().into_owned(),
+                    // `shop.script.yomi` is the module `shop`
+                    p.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .split('.')
+                        .next()
+                        .unwrap()
+                        .to_string(),
                     fs::read_to_string(&p).unwrap(),
                 )
             })
@@ -123,7 +150,7 @@ const TOKENS: &[&str] = &[
     "=>",
     "${",
     "#id",
-    "import ",
+    "use ",
     "return ",
     "break",
     "continue",
@@ -291,10 +318,10 @@ fn drive(vm: &mut Vm<'_>, reg: &Registry, steps: usize, with_save: bool) {
                 }
                 let name = reg.command(command).name.clone();
                 let v = match name.as_str() {
-                    "ui.choose" => Value::Int(0),
-                    "input.text" => Value::Str("a".into()),
-                    "input.integer" => Value::Int(1),
-                    "input.confirm" => Value::Bool(true),
+                    "ui::choose" => Value::Int(0),
+                    "input::text" => Value::Str("a".into()),
+                    "input::integer" => Value::Int(1),
+                    "input::confirm" => Value::Bool(true),
                     _ => Value::Unit,
                 };
                 if vm.resume(Input::Return(v)).is_err() {
@@ -347,18 +374,19 @@ fn broken_scripts_never_panic_on_compile_or_run() {
                 let s = mutate_text(&mut rng, &goldens[k]);
                 (vec!["main".to_string()], vec![s])
             };
-            let modules: Vec<(&str, &str)> = names
+            // Read as scripts, so that the mutated text may use every kind of line
+            let sources: Vec<yomi_core::Source<'_>> = names
                 .iter()
-                .map(String::as_str)
-                .zip(srcs.iter().map(String::as_str))
+                .zip(&srcs)
+                .map(|(n, s)| yomi_core::Source::script(n.as_str(), s))
                 .collect();
             let r = catch_unwind(AssertUnwindSafe(|| {
                 if let Ok((prog, _)) =
-                    compile_modules_with_options(&modules, &reg, &CompileOptions::default())
+                    yomi_core::compile(&sources, &reg, &CompileOptions::default())
                 {
                     let cfg = VmConfig::default()
                         .max_cost_per_run(Some(50_000))
-                        .start("main.start");
+                        .start("main::start");
                     if let Ok(mut vm) = Vm::new(&prog, &reg, cfg) {
                         drive(&mut vm, &reg, 80, i % 5 == 0);
                     }
@@ -381,10 +409,9 @@ fn broken_scripts_never_panic_on_compile_or_run() {
 /// Advances the mini game a few moves and makes the bytes of a save and persistent data.
 fn sample_saves(reg: &Registry) -> (Vec<Vec<u8>>, Vec<u8>) {
     let game = mini_game();
-    let modules: Vec<(&str, &str)> = game.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
     let (prog, _) =
-        compile_modules_with_options(&modules, reg, &CompileOptions::default()).expect("通る");
-    let cfg = VmConfig::default().start("main.start");
+        yomi_core::compile(&game_sources(&game), reg, &CompileOptions::default()).expect("通る");
+    let cfg = VmConfig::default().start("main::start");
     let mut vm = Vm::new(&prog, reg, cfg).unwrap();
     let mut saves = Vec::new();
     for step in 0..60 {
@@ -395,10 +422,10 @@ fn sample_saves(reg: &Registry) -> (Vec<Vec<u8>>, Vec<u8>) {
                 }
                 let name = reg.command(command).name.clone();
                 let v = match name.as_str() {
-                    "ui.choose" => Value::Int(step % 2),
-                    "input.text" => Value::Str("a".into()),
-                    "input.integer" => Value::Int(1),
-                    "input.confirm" => Value::Bool(true),
+                    "ui::choose" => Value::Int(step % 2),
+                    "input::text" => Value::Str("a".into()),
+                    "input::integer" => Value::Int(1),
+                    "input::confirm" => Value::Bool(true),
                     _ => Value::Unit,
                 };
                 vm.resume(Input::Return(v)).expect("再開できる");
@@ -414,10 +441,8 @@ fn broken_saves_and_persistent_data_never_panic_on_load_or_continue() {
     on_big_stack(|| {
         let reg = registry();
         let game = mini_game();
-        let modules: Vec<(&str, &str)> =
-            game.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
         let (prog, _) =
-            compile_modules_with_options(&modules, &reg, &CompileOptions::default()).unwrap();
+            yomi_core::compile(&game_sources(&game), &reg, &CompileOptions::default()).unwrap();
         let (saves, persistent) = sample_saves(&reg);
         assert!(!saves.is_empty());
         let n = iters(400);
@@ -445,7 +470,7 @@ fn broken_saves_and_persistent_data_never_panic_on_load_or_continue() {
             let pbytes = mutate_container(&mut rng, &persistent);
             let r = catch_unwind(AssertUnwindSafe(|| {
                 let cfg = VmConfig::default()
-                    .start("main.start")
+                    .start("main::start")
                     .persistent_data(pbytes.clone());
                 if let Ok(mut vm) = Vm::new(&prog, &reg, cfg) {
                     drive(&mut vm, &reg, 20, false);
@@ -476,10 +501,8 @@ fn broken_declaration_files_and_text_tables_do_not_panic() {
         let decls = reg.export_decls();
         let table = fs::read_to_string(mini_game_dir().join("en.texts")).unwrap();
         let game = mini_game();
-        let modules: Vec<(&str, &str)> =
-            game.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
         let (prog, _) =
-            compile_modules_with_options(&modules, &reg, &CompileOptions::default()).unwrap();
+            yomi_core::compile(&game_sources(&game), &reg, &CompileOptions::default()).unwrap();
         let n = iters(300);
         let mut rng = Rng(0x2545_F491_4F6C_DD1D ^ seed());
         let mut panics = Vec::new();

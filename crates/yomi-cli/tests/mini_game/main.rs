@@ -78,7 +78,11 @@ fn game_dir() -> PathBuf {
 }
 
 fn main_yomi() -> String {
-    game_dir().join("main.yomi").to_str().unwrap().to_string()
+    game_dir()
+        .join("main.script.yomi")
+        .to_str()
+        .unwrap()
+        .to_string()
 }
 
 fn texts_en() -> String {

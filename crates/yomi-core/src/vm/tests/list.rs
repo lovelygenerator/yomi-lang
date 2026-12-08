@@ -2,8 +2,8 @@
 //! restoring and snapshots, and the performance of large `list`s and `map`s (only loose limits).
 
 use super::util::{self, *};
+use crate::host::registry::Sugar;
 use crate::program::Program;
-use crate::registry::Sugar;
 use crate::value::ListData;
 use crate::vm::*;
 
@@ -28,7 +28,7 @@ fn texts(src: &str) -> Vec<String> {
 fn deep_consistent(v: &Value) -> bool {
     fn naive(v: &Value) -> usize {
         match v {
-            Value::Unit | Value::Int(_) | Value::Float(_) | Value::Bool(_) => 8,
+            Value::Unit | Value::Int(_) | Value::Float(_) | Value::Fixed(_) | Value::Bool(_) => 8,
             Value::Str(s) => 24 + s.len(),
             Value::Identity(i) => 48 + i.id.len() + i.name.len(),
             Value::List(items) => 24 + items.iter().map(naive).sum::<usize>(),
@@ -43,11 +43,10 @@ fn deep_consistent(v: &Value) -> bool {
             Value::Result(r) => match &**r {
                 Ok(v) | Err(v) => 8 + naive(v),
             },
-            Value::Struct(st) => {
-                let fields = &st.fields;
-                24 + fields.iter().map(|(_, v)| naive(v)).sum::<usize>()
+            Value::Struct(st) | Value::Tuple(st) => {
+                24 + st.values().iter().map(naive).sum::<usize>()
             }
-            Value::Enum(e) => 24 + e.args.iter().map(naive).sum::<usize>(),
+            Value::Enum(e) => 24 + e.args().iter().map(naive).sum::<usize>(),
             Value::Fn(fv) => 24 + fv.captures.iter().map(naive).sum::<usize>(),
         }
     }
@@ -70,8 +69,8 @@ fn deep_consistent(v: &Value) -> bool {
                 stack.extend(entries.iter().flat_map(|(k, v)| [k, v]));
             }
             Value::Option(Some(v)) => stack.push(v),
-            Value::Struct(st) => stack.extend(st.fields.iter().map(|(_, v)| v)),
-            Value::Enum(e) => stack.extend(e.args.iter()),
+            Value::Struct(st) => stack.extend(st.values()),
+            Value::Enum(e) => stack.extend(e.args()),
             _ => {}
         }
     }
@@ -530,7 +529,7 @@ fn shuffle_unavailable_in_expressions_and_on_map() {
         "label start {\n  let xs = [1]\n  let n = xs.shuffle()\n}\n",
         &registry(),
     );
-    assert_eq!(codes, ["statement_method_in_expression"]);
+    assert_eq!(codes, ["call_without_value"]);
     let codes = util::error_codes(
         "label start {\n  let m: map<str, int> = map {}\n  m.shuffle()\n}\n",
         &registry(),
@@ -551,4 +550,32 @@ fn shuffle_and_random_float_go_back_with_rollback() {
     vm.restore(&snap).unwrap();
     resume(&mut vm);
     assert_eq!(text_of(&vm.run().unwrap()), first);
+}
+
+#[test]
+fn choose_picks_like_random_over_the_indices() {
+    let picked = "label start {\n  let xs = [\"a\", \"b\", \"c\", \"d\"]\n  ${xs.choose()} ${random(1, 100)}\n}\n";
+    let indexed = "label start {\n  let xs = [\"a\", \"b\", \"c\", \"d\"]\n  Some(${xs[random(0, 3)]}) ${random(1, 100)}\n}\n";
+    for seed in 0..5 {
+        assert_eq!(texts_seeded(picked, seed), texts_seeded(indexed, seed));
+    }
+}
+
+#[test]
+fn choose_of_empty_list_is_none_and_draws_nothing() {
+    let empty =
+        "label start {\n  let xs: list<int> = []\n  ${xs.choose()} ${random(1, 1000000)}\n}\n";
+    let plain = "label start {\n  None ${random(1, 1000000)}\n}\n";
+    assert_eq!(texts_seeded(empty, 3), texts_seeded(plain, 3));
+}
+
+#[test]
+fn choose_works_in_fn_and_not_as_statement_target() {
+    let src = "fn pick(xs: list<int>) -> int {\n  if let Some(x) = xs.choose() {\n    return x\n  }\n  return 0\n}\nlabel start {\n  ${pick([7])} ${pick([])}\n}\n";
+    assert_eq!(texts(src), ["7 0", "<end>"]);
+    let codes = util::error_codes(
+        "label start {\n  let m: map<str, int> = map {}\n  let x = m.choose()\n}\n",
+        &registry(),
+    );
+    assert_eq!(codes, ["unknown_method"]);
 }

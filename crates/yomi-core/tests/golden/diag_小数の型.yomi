@@ -26,6 +26,6 @@ label start {
   let t = 1.5 && true
   if 1.5 {
   }
-  @game.give("a", 1.5)
-  @game.roll(2.5)
+  @game::give("a", 1.5)
+  @game::roll(2.5)
 }

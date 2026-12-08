@@ -1,5 +1,5 @@
 use super::util::{self, *};
-use crate::compile::compile;
+use crate::compile::compile_script;
 use crate::program::Program;
 use crate::vm::*;
 
@@ -9,7 +9,7 @@ fn registry() -> Registry {
 
 fn texts(src: &str) -> Vec<String> {
     let reg = registry();
-    let prog = compile(src, "main", &reg).expect("コンパイルできる");
+    let prog = compile_script(src, "main", &reg).expect("コンパイルできる");
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     let mut out = Vec::new();
     loop {
@@ -18,7 +18,7 @@ fn texts(src: &str) -> Vec<String> {
                 out.push(args[0].to_text());
                 vm.resume(Input::Return(Value::Unit)).unwrap();
             }
-            Yield::End => return out,
+            Yield::End | Yield::Returned(_) => return out,
         }
     }
 }

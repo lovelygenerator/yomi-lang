@@ -1,0 +1,18 @@
+struct Item {
+    id: str,
+    tags: list<Tag>,
+    count: int,
+}
+
+enum Tag {
+    Plain,
+    Nested(list<Tag>),
+}
+
+save var bag: list<Item> = []
+save var crate: Option<Item> = None
+save var kept: map<str, Item> = map {}
+save var labels: list<Tag> = []
+label start {
+    end
+}

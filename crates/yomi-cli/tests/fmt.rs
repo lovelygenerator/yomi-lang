@@ -1,4 +1,4 @@
-//! `yomi fmt` (section 6.13 of `spec/host/06-cli.md`).
+//! `yomi fmt` (section 6.13 of `spec/host/06-cli/`).
 
 use std::io::Write;
 use std::path::Path;

@@ -12,7 +12,14 @@
 //! #[derive(YomiType)]
 //! #[yomi(namespace = "game", name = "気分")]
 //! enum Mood { Happy, Angry(i64) }
+//!
+//! #[derive(YomiType)]
+//! #[yomi(namespace = "game")]
+//! struct Layer { end: i64, #[yomi(rename = "tiles")] map: Vec<i64> }
 //! ```
+//!
+//! Field and variant names are the Rust names; `#[yomi(rename = "…")]` on a field or variant changes the name in scripts.
+//! Field names may be reserved words of yomi (`end`, `label`, `map`); variant names may not.
 //!
 //! It generates the implementations of `YomiType`, `YomiDecl`, `IntoValue` and `FromValue` (with absolute paths
 //! `::yomi_core::…`).
@@ -30,7 +37,8 @@ use parse::{Tok, parse};
 use proc_macro::{Delimiter, Spacing, TokenStream, TokenTree};
 
 /// Makes it a `struct` / `enum` usable from scripts. Requires `#[yomi(namespace = "namespace")]`
-/// (`name = "TypeName"` changes the type name in scripts).
+/// (`name = "TypeName"` changes the type name in scripts). `#[yomi(rename = "name")]` on a field or variant changes its name
+/// in scripts.
 #[proc_macro_derive(YomiType, attributes(yomi))]
 pub fn derive_yomi_type(input: TokenStream) -> TokenStream {
     let toks: Vec<Tok> = input.into_iter().map(convert).collect();

@@ -1,0 +1,6 @@
+label start {
+  前
+  let m = -9223372036854775807 - 1
+  let _x = m.abs()
+  後
+}

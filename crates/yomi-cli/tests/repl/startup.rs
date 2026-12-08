@@ -1,4 +1,4 @@
-//! Startup and exit codes (section 7.1 of `spec/host/07-repl.md`)
+//! Startup and exit codes (section 7.1 of `spec/host/07-repl/`)
 
 use super::*;
 
@@ -30,7 +30,7 @@ fn argument_errors_exit_2() {
 #[test]
 fn repl_can_start_with_script_without_start_label() {
     let dir = scratch("no_start");
-    let file = dir.join("nostart.yomi");
+    let file = dir.join("nostart.script.yomi");
     std::fs::write(&file, "save var n: int = 4\nlabel other {\n  あ\n}\n").unwrap();
     let o = yomi(
         &["--lang", "en", "repl", file.to_str().unwrap()],
@@ -53,7 +53,7 @@ fn persistent_is_read_only_and_does_not_rewrite_file() {
     let dir = scratch("persistent");
     let persist = dir.join("persist.bin");
     // Play one round and make persistent data
-    let script = fixture("persist.yomi");
+    let script = fixture("persist.script.yomi");
     let o = yomi(
         &[
             "--lang",
@@ -86,7 +86,7 @@ fn persistent_is_read_only_and_does_not_rewrite_file() {
 #[test]
 fn missing_persistent_file_starts_new_and_broken_one_exits_1() {
     let dir = scratch("persistent_bad");
-    let script = fixture("persist.yomi");
+    let script = fixture("persist.script.yomi");
     let missing = dir.join("missing.bin");
     let o = yomi(
         &[
@@ -126,7 +126,7 @@ fn missing_persistent_file_starts_new_and_broken_one_exits_1() {
 
 #[test]
 fn audio_and_image_cues_come_before_stop_points_and_end_of_input() {
-    let o = repl_empty("import std::audio\n@audio.se(\"door\")\n\\あ\n\n");
+    let o = repl_empty(":dsl script\nuse std::audio\n@audio::se(\"door\")\n\\あ\n\n");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "[audio] se door\nあ\n");
 }

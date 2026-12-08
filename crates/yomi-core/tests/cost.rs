@@ -3,7 +3,6 @@
 
 use yomi_core::{
     CommandError, Ctx, Package, PackageReg, Registry, Sugar, Vm, VmConfig, VmErrorKind, Yield,
-    compile,
 };
 
 struct Work;
@@ -12,33 +11,34 @@ impl Package for Work {
     const NAME: &'static str = "work";
     type State = ();
     type Persistent = ();
+    type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.query(
-            "work.heavy",
+            "work::heavy",
             |ctx: &Ctx<Work>, n: i64| -> Result<i64, CommandError> {
                 ctx.charge(n as u64)?;
                 Ok(n)
             },
         );
-        reg.query("work.echo", |_: &Ctx<Work>, s: String| s)
+        reg.query("work::echo", |_: &Ctx<Work>, s: String| s)
             .charge_by_size();
-        reg.query("work.plain", |_: &Ctx<Work>, s: String| s);
+        reg.query("work::plain", |_: &Ctx<Work>, s: String| s);
     }
 }
 
 fn registry() -> Registry {
     let mut r = Registry::new();
-    r.stop::<(String,), ()>("ui.say").unwrap();
+    r.stop::<(String,), ()>("ui::say").unwrap();
     r.package::<Work>().unwrap();
-    r.bind(Sugar::Plain, "ui.say").unwrap();
+    r.bind(Sugar::Plain, "ui::say").unwrap();
     r
 }
 
 /// Whether the script reaches its first stop within `limit`.
 fn fits(src: &str, limit: u64) -> bool {
     let reg = registry();
-    let program = compile(src, "main", &reg).unwrap();
+    let program = compile_script(src, "main", &reg).unwrap();
     let cfg = VmConfig::default().max_cost_per_run(Some(limit));
     let mut vm = Vm::new(&program, &reg, cfg).unwrap();
     match vm.run() {
@@ -117,7 +117,7 @@ fn strings_add_bytes_over_64() {
 #[test]
 fn commands_add_what_they_charge() {
     let src = |n: i64| {
-        format!("import work\nlabel start {{\n    let r = work.heavy({n})\n    できた\n}}\n")
+        format!("use work\nlabel start {{\n    let r = work::heavy({n})\n    できた\n}}\n")
     };
     assert_eq!(cost(&src(1000)) - cost(&src(0)), 1000);
     // A charge over the limit stops the run in the command
@@ -128,11 +128,33 @@ fn commands_add_what_they_charge() {
 fn sized_commands_add_their_input_and_output() {
     let src = |f: &str, n: usize| {
         format!(
-            "import work\nlabel start {{\n    let r = work.{f}(\"{}\")\n    できた\n}}\n",
+            "use work\nlabel start {{\n    let r = work::{f}(\"{}\")\n    できた\n}}\n",
             "a".repeat(n)
         )
     };
     // 1600 bytes in, 1600 bytes out: 100 + 100
     assert_eq!(cost(&src("echo", 1600)) - cost(&src("echo", 0)), 200);
     assert_eq!(cost(&src("plain", 1600)), cost(&src("plain", 0)));
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

@@ -1,0 +1,78 @@
+enum Tree { Leaf, Node(int, Tree, Tree) }
+enum Dir { North, South, East, West }
+struct Ball { x: float, hp: int, dir: Dir }
+
+fn sum(t: Tree) -> int {
+  match t {
+      Leaf => {
+      return 0
+      }
+      Node(v, l, r) => {
+      return v + sum(l) + sum(r)
+      }
+  }
+}
+
+fn depth_hint(t: Tree) -> str {
+  match t {
+      Node(_, Node(_, _, _), _) => {
+      return "deep-left"
+      }
+      Node(n, Leaf, Leaf) if n > 10 => {
+      return "big leaf"
+      }
+      Node(_, Leaf, _) => {
+      return "shallow"
+      }
+      Leaf => {
+      return "empty"
+      }
+  }
+}
+
+fn kind(b: Ball) -> str {
+  match b {
+      { hp: 0 } => {
+      return "dead"
+      }
+      Ball { dir: North | South, hp } if hp > 5 => {
+      return "strong vertical ${hp}"
+      }
+      { dir: East | West, x as pos } => {
+      return "horizontal at ${pos}"
+      }
+      _ => {
+      return "other"
+      }
+  }
+}
+
+fn classify(n: int) -> str {
+  match n {
+      0 | 1 => {
+      return "small"
+      }
+      k if k < 0 => {
+      return "negative"
+      }
+      k => {
+      return "n=${k}"
+      }
+  }
+}
+
+label start {
+  let t = Tree::Node(1, Tree::Node(2, Tree::Leaf, Tree::Leaf), Tree::Node(30, Tree::Leaf, Tree::Leaf))
+  ${sum(t)} ${depth_hint(t)} ${depth_hint(Tree::Node(30, Tree::Leaf, Tree::Leaf))} ${depth_hint(Tree::Node(3, Tree::Leaf, Tree::Leaf))}
+  ${kind(Ball { x: 1.0, hp: 0, dir: Dir::East })} ${kind(Ball { x: 1.0, hp: 9, dir: Dir::South })} ${kind(Ball { x: 2.5, hp: 1, dir: Dir::West })} ${kind(Ball { x: 1.0, hp: 1, dir: Dir::North })}
+  ${classify(1)} ${classify(-4)} ${classify(7)}
+  let o: Option<Tree> = Some(t)
+  if let Some(Node(v, _, Node(w, _, _))) = o {
+      値 ${v} ${w}
+  }
+  let Some(Node(top, _, _)) = o else {
+      end
+  }
+  先頭 ${top}
+  end
+}

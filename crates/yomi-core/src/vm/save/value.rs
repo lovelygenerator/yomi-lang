@@ -2,7 +2,7 @@
 //! limit).
 
 use super::*;
-use crate::value::{EnumValue, StructValue};
+use crate::value::{EnumValue, StructShape, StructValue};
 
 /// One node of a value put into saves. A value is held as a sequence of nodes (in postfix order: children first, then the
 /// parent). It is not a recursive type so that reading a broken save does not exhaust the stack with deep nesting (reading
@@ -41,6 +41,10 @@ pub(in crate::vm) enum SavedNode {
     Ok,
     /// An `Err` wrapping the previous value.
     Err,
+    /// A `fixed` (its internal integer). After the older nodes, so that they keep their numbers.
+    Fixed(i64),
+    /// A tuple whose elements are the previous `n` values (save format 19).
+    Tuple(u32),
 }
 
 /// A value put into saves.
@@ -54,6 +58,7 @@ pub(super) fn encode(v: &Value, out: &mut Vec<SavedNode>) {
         Value::Unit | Value::Fn(_) => out.push(SavedNode::Unit),
         Value::Int(n) => out.push(SavedNode::Int(*n)),
         Value::Float(x) => out.push(SavedNode::Float(*x)),
+        Value::Fixed(x) => out.push(SavedNode::Fixed(x.to_bits())),
         Value::Bool(b) => out.push(SavedNode::Bool(*b)),
         Value::Str(t) => out.push(SavedNode::Str(t.to_string())),
         Value::Identity(i) => out.push(SavedNode::Identity {
@@ -87,20 +92,22 @@ pub(super) fn encode(v: &Value, out: &mut Vec<SavedNode>) {
             }
         },
         Value::Struct(st) => {
-            let StructValue { ty, fields } = &**st;
-            fields.iter().for_each(|(_, v)| encode(v, out));
+            st.values().iter().for_each(|v| encode(v, out));
             out.push(SavedNode::Struct {
-                ty: ty.to_string(),
-                names: fields.iter().map(|(n, _)| n.clone()).collect(),
+                ty: st.ty().to_string(),
+                names: st.shape().fields().to_vec(),
             });
         }
+        Value::Tuple(st) => {
+            st.values().iter().for_each(|v| encode(v, out));
+            out.push(SavedNode::Tuple(st.values().len() as u32));
+        }
         Value::Enum(e) => {
-            let EnumValue { ty, variant, args } = &**e;
-            args.iter().for_each(|a| encode(a, out));
+            e.args().iter().for_each(|a| encode(a, out));
             out.push(SavedNode::Enum {
-                ty: ty.to_string(),
-                variant: variant.to_string(),
-                n: args.len() as u32,
+                ty: e.ty().to_string(),
+                variant: e.variant().to_string(),
+                n: e.args().len() as u32,
             });
         }
     }
@@ -119,11 +126,14 @@ impl SavedValue {
     pub(in crate::vm) fn decode(&self) -> Option<Value> {
         // (value, nesting depth)
         let mut stack: Vec<(Value, u32)> = Vec::new();
+        // Values of the same type share one shape
+        let mut shapes: Vec<Arc<StructShape>> = Vec::new();
         for node in &self.0 {
             let (v, depth) = match node {
                 SavedNode::Unit => (Value::Unit, 1),
                 SavedNode::Int(n) => (Value::Int(*n), 1),
                 SavedNode::Float(x) => (Value::Float(finite_float(*x)?), 1),
+                SavedNode::Fixed(x) => (Value::Fixed(crate::value::Fixed::from_bits(*x)), 1),
                 SavedNode::Bool(b) => (Value::Bool(*b), 1),
                 SavedNode::Str(t) => (Value::Str(t.clone().into()), 1),
                 SavedNode::Identity { id, name } => (
@@ -165,22 +175,38 @@ impl SavedValue {
                 }
                 SavedNode::Struct { ty, names } => {
                     let (vals, d) = take_children(&mut stack, names.len())?;
+                    let shape = match shapes
+                        .iter()
+                        .find(|s| s.name() == ty && s.fields() == &names[..])
+                    {
+                        Some(s) => s.clone(),
+                        None => {
+                            let s = StructShape::new(ty.as_str(), names.iter().map(String::as_str));
+                            shapes.push(s.clone());
+                            s
+                        }
+                    };
                     (
-                        Value::Struct(Arc::new(StructValue {
-                            ty: ty.clone().into(),
-                            fields: names.iter().cloned().zip(vals).collect::<Vec<_>>(),
-                        })),
+                        Value::Struct(Arc::new(StructValue::new(shape, vals))),
                         d + 1,
                     )
+                }
+                SavedNode::Tuple(n) => {
+                    let n = *n as usize;
+                    if !(crate::value::MIN_TUPLE..=crate::value::MAX_TUPLE).contains(&n) {
+                        return None;
+                    }
+                    let (vals, d) = take_children(&mut stack, n)?;
+                    (Value::tuple(vals), d + 1)
                 }
                 SavedNode::Enum { ty, variant, n } => {
                     let (args, d) = take_children(&mut stack, *n as usize)?;
                     (
-                        Value::Enum(Arc::new(EnumValue {
-                            ty: ty.clone().into(),
-                            variant: variant.clone().into(),
+                        Value::Enum(Arc::new(EnumValue::new(
+                            ty.as_str(),
+                            variant.as_str(),
                             args,
-                        })),
+                        ))),
                         d + 1,
                     )
                 }

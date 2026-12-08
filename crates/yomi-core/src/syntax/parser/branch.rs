@@ -253,19 +253,31 @@ impl<'a> Parser<'a> {
     ) -> PResult<(Joined, usize)> {
         let t = &line.text[off..];
         let pos = line.pos(off);
-        if !t.starts_with('「') {
-            return Err(ExprParser::new(line, off)
-                .expect_end()
-                .expect_err("空でない行"));
-        }
-        let following = &self.lines[self.i.min(self.lines.len())..];
-        let Some(joined) = join_quote(line, off, following, self.i as u32 + 1) else {
-            return err(DiagCode::UnterminatedQuote, vec![], pos);
+        let expr_text = !t.starts_with('「');
+        let (joined, text) = if expr_text {
+            let joined = Joined {
+                text: line.text.to_string(),
+                segs: line.segments(),
+                end: off,
+                consumed: 0,
+            };
+            (joined, None)
+        } else {
+            let dsl = self.dsl;
+            let (joined, parts) = dsl.option_text(self, line, off)?;
+            (joined, Some(parts))
         };
         self.i += joined.consumed;
         let jl = Line::joined(&joined.text, line.no, joined.segs.clone());
-        let parts = parse_body(&jl, off, joined.end)?;
         let mut ep = ExprParser::new(&jl, joined.end);
+        let parts = match text {
+            Some(parts) => parts,
+            None => {
+                let e = ep.parse_expr()?;
+                let end = ep.here();
+                vec![StrPart::Interp(e, InterpLoc(pos, end))]
+            }
+        };
         ep.skip_ws()?;
         let once = if first_word(ep.rest()) == "once" {
             let p = ep.here();
@@ -295,6 +307,7 @@ impl<'a> Parser<'a> {
         let body_at = ep.pos;
         *out = ChoiceOpt {
             parts,
+            expr_text,
             once,
             cond,
             id,

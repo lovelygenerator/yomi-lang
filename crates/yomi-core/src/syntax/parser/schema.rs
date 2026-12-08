@@ -89,7 +89,7 @@ pub(crate) fn fnv1a_bytes(bytes: &[u8]) -> u64 {
     h
 }
 
-pub(super) fn split_lines(source: &str) -> Vec<&str> {
+pub(crate) fn split_lines(source: &str) -> Vec<&str> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     source
         .split('\n')
@@ -129,6 +129,35 @@ fn parse_module_path(ep: &mut ExprParser<'_>) -> PResult<(String, Pos)> {
         path.push_str(&seg);
     }
     Ok((path, pos))
+}
+
+/// A DSL whose files have a grammar of their own (save migration and frozen schemas): a whole file is read into a syntax
+/// tree, which the compiler lowers to core modules (`vN::path` for a frozen schema) and to the tables of `migrate` blocks.
+/// The line DSLs (scripts) are the parser's `Dsl`.
+pub(crate) trait FileDsl {
+    type Ast;
+    /// Reads a whole file. `module` is the name shown in diagnostics, `path` the file path.
+    fn read(&self, source: &str, module: &str, path: &str) -> (Self::Ast, Vec<Diagnostic>);
+}
+
+/// `name.migrations.yomi`.
+pub(crate) struct MigrationsDsl;
+
+/// `schema/vN.schema.yomi`.
+pub(crate) struct SchemaDsl;
+
+impl FileDsl for MigrationsDsl {
+    type Ast = MigrationsAst;
+    fn read(&self, source: &str, module: &str, _path: &str) -> (MigrationsAst, Vec<Diagnostic>) {
+        parse_migrations(source, module)
+    }
+}
+
+impl FileDsl for SchemaDsl {
+    type Ast = SchemaFileAst;
+    fn read(&self, source: &str, module: &str, path: &str) -> (SchemaFileAst, Vec<Diagnostic>) {
+        parse_schema_file(source, module, path)
+    }
 }
 
 /// Parses a frozen schema file. `module` is the name shown in diagnostics (`schema/v2`), `path` the file path.
@@ -262,7 +291,7 @@ pub(crate) fn parse_schema_file(
     (out, diags)
 }
 
-/// Reads a variable name in a `migrate` block: `[v2::][a::b.]name`.
+/// Reads a variable name in a `migrate` block: `[v2::][a::b::]name`.
 pub(super) fn parse_var_ref(ep: &mut ExprParser<'_>) -> PResult<VarRef> {
     let (first, pos) = ep.expect_name()?;
     let mut version = None;
@@ -281,29 +310,24 @@ pub(super) fn parse_var_ref(ep: &mut ExprParser<'_>) -> PResult<VarRef> {
         ep.pos += 2;
         segs.push(ep.expect_name()?.0);
     }
-    if ep.peek() == Some('.') {
-        ep.bump();
-        let (name, _) = ep.expect_name()?;
-        Ok(VarRef {
-            version,
-            module: segs.join("::"),
-            name,
-            pos,
-        })
-    } else if segs.len() == 1 {
-        Ok(VarRef {
-            version,
-            module: String::new(),
-            name: segs.remove(0),
-            pos,
-        })
-    } else {
-        unexpected_char(ep.peek(), ep.here())
+    if ep.at_dot_ident() {
+        let written = match version {
+            Some(v) => format!("v{v}::{}", segs.join("::")),
+            None => segs.join("::"),
+        };
+        return ep.reject_dot_path(&written, pos).map(|()| unreachable!());
     }
+    let name = segs.pop().expect("1 つ以上の名前");
+    Ok(VarRef {
+        version,
+        module: segs.join("::"),
+        name,
+        pos,
+    })
 }
 
 /// The net count of opening brackets in the code part of a line.
-pub(super) fn bracket_balance(s: &str) -> i32 {
+pub(crate) fn bracket_balance(s: &str) -> i32 {
     let mut n = 0;
     let mut in_str = false;
     let mut esc = false;

@@ -26,3 +26,4 @@ hashbrown = { version = "0.17", default-features = false, features = ["inline-mo
 rustc-hash = "2"
 rand_core = { version = "0.10", default-features = false }
 rand_xoshiro = "0.8"
+libm = "0.2.16"

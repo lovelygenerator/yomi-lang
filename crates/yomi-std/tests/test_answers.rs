@@ -1,13 +1,13 @@
 //! The answers tried by the exploration for the standard packages (`spec/host/08-test.md`, 8.4).
 
-use yomi_core::{ExploreConfig, Registry, Value, Yield, compile, explore};
+use yomi_core::{ExploreConfig, Registry, Value, Yield, explore};
 use yomi_std::event::Outcome;
 
 fn registry() -> Registry {
     let mut r = Registry::new();
     yomi_std::register_all(&mut r).unwrap();
-    r.stop::<(String,), ()>("ui.say").unwrap();
-    r.bind(yomi_core::Sugar::Plain, "ui.say").unwrap();
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.bind(yomi_core::Sugar::Plain, "ui::say").unwrap();
     r
 }
 
@@ -18,7 +18,7 @@ fn candidates(src: &str) -> Vec<Vec<Value>> {
 
 fn candidates_with(src: &str, events: &[(String, String)]) -> Vec<Vec<Value>> {
     let reg = registry();
-    let program = compile(src, "main", &reg).unwrap();
+    let program = compile_script(src, "main", &reg).unwrap();
     let mut asked: Vec<Vec<Value>> = Vec::new();
     let report = explore(
         &program,
@@ -47,21 +47,20 @@ fn s(text: &str) -> Value {
 #[test]
 fn input_text_tries_the_default_empty_and_the_longest() {
     let asked =
-        candidates("import std::input\nlabel start {\n  @input.text(\"名前\", \"ゆみ\", 3)\n}\n");
+        candidates("use std::input\nlabel start {\n  @input::text(\"名前\", \"ゆみ\", 3)\n}\n");
     assert_eq!(asked, [vec![s("ゆみ"), s(""), s("aaa")]]);
 }
 
 #[test]
 fn input_text_does_not_repeat_candidates() {
-    let asked =
-        candidates("import std::input\nlabel start {\n  @input.text(\"名前\", \"\", 1)\n}\n");
+    let asked = candidates("use std::input\nlabel start {\n  @input::text(\"名前\", \"\", 1)\n}\n");
     assert_eq!(asked, [vec![s(""), s("a")]]);
 }
 
 #[test]
 fn input_integer_tries_the_default_min_and_max() {
     let asked =
-        candidates("import std::input\nlabel start {\n  @input.integer(\"年\", 10, 0, 120)\n}\n");
+        candidates("use std::input\nlabel start {\n  @input::integer(\"年\", 10, 0, 120)\n}\n");
     assert_eq!(
         asked,
         [vec![Value::Int(10), Value::Int(0), Value::Int(120)]]
@@ -70,7 +69,7 @@ fn input_integer_tries_the_default_min_and_max() {
 
 #[test]
 fn input_confirm_tries_both() {
-    let asked = candidates("import std::input\nlabel start {\n  @input.confirm(\"よい？\")\n}\n");
+    let asked = candidates("use std::input\nlabel start {\n  @input::confirm(\"よい？\")\n}\n");
     assert_eq!(asked, [vec![Value::Bool(true), Value::Bool(false)]]);
 }
 
@@ -79,7 +78,7 @@ fn event_wait_tries_each_name_and_the_time_out_only_when_timed() {
     use yomi_core::IntoValue;
     let arrived = |n: &str| Outcome::Arrived(n.to_string(), String::new()).into_value();
     let timed = candidates(
-        "import std::event\nlabel start {\n  let r = @event.wait([\"a\", \"b\"], Some(5.0))\n  ${r}\n}\n",
+        "use std::event\nlabel start {\n  let r = @event::wait([\"a\", \"b\"], Some(5.0))\n  ${r}\n}\n",
     );
     assert_eq!(
         timed,
@@ -90,14 +89,14 @@ fn event_wait_tries_each_name_and_the_time_out_only_when_timed() {
         ]]
     );
     let untimed =
-        candidates("import std::event\nlabel start {\n  let r = @event.wait([\"a\"])\n  ${r}\n}\n");
+        candidates("use std::event\nlabel start {\n  let r = @event::wait([\"a\"])\n  ${r}\n}\n");
     assert_eq!(untimed, [vec![arrived("a")]]);
 }
 
 #[test]
 fn other_commands_get_no_candidates() {
     let reg = registry();
-    let program = compile("label start {\n  行\n}\n", "main", &reg).unwrap();
+    let program = compile_script("label start {\n  行\n}\n", "main", &reg).unwrap();
     let mut vm = yomi_core::Vm::new(&program, &reg, yomi_core::VmConfig::default()).unwrap();
     let y = vm.run().unwrap();
     assert_eq!(yomi_std::test_answers(&reg, &y), None);
@@ -107,8 +106,8 @@ fn other_commands_get_no_candidates() {
 #[test]
 fn explore_runs_every_branch_of_an_input_script() {
     let reg = registry();
-    let src = "import std::input\nlabel start {\n  let ok = @input.confirm(\"よい？\") #ok\n  if ok {\n    はい\n  } else {\n    いいえ\n  }\n}\n";
-    let program = compile(src, "main", &reg).unwrap();
+    let src = "use std::input\nlabel start {\n  let ok = @input::confirm(\"よい？\") #ok\n  if ok {\n    はい\n  } else {\n    いいえ\n  }\n}\n";
+    let program = compile_script(src, "main", &reg).unwrap();
     let r = explore(
         &program,
         &reg,
@@ -125,7 +124,7 @@ fn event_data_replaces_the_empty_data_of_its_name_only() {
     use yomi_core::IntoValue;
     let arrived = |n: &str, d: &str| Outcome::Arrived(n.to_string(), d.to_string()).into_value();
     let pair = |n: &str, d: &str| (n.to_string(), d.to_string());
-    let src = "import std::event\nlabel start {\n  let r = @event.wait([\"a\", \"b\"], Some(5.0))\n  ${r}\n}\n";
+    let src = "use std::event\nlabel start {\n  let r = @event::wait([\"a\", \"b\"], Some(5.0))\n  ${r}\n}\n";
     let got = candidates_with(
         src,
         &[
@@ -149,4 +148,26 @@ fn event_data_replaces_the_empty_data_of_its_name_only() {
         got[0][..3],
         [arrived("a", ""), arrived("a", "z"), arrived("b", "")]
     );
+}
+
+/// Test helper: compiles one script module, with the warnings.
+fn compile_script_with_warnings(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
+    yomi_core::compile(
+        &[yomi_core::Source::script(module, source)],
+        registry,
+        &yomi_core::CompileOptions::default(),
+    )
+}
+
+/// Test helper: compiles one script module.
+fn compile_script(
+    source: &str,
+    module: &str,
+    registry: &yomi_core::Registry,
+) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
+    compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }

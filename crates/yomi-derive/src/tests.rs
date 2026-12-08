@@ -64,14 +64,14 @@ fn structs_with_named_fields_can_be_parsed() {
     let item = ok(
         "#[yomi(namespace = \"game\")] pub struct Chara { pub name: String, hp: Vec<i64>, m: YomiMap<String, i64> }",
     );
-    assert_eq!(item.full_name, "game.Chara");
+    assert_eq!(item.full_name, "game::Chara");
     let ItemKind::Struct(fields) = item.kind else {
         panic!()
     };
     assert_eq!(fields.len(), 3);
-    assert_eq!(fields[0].0, "name");
+    assert_eq!(fields[0].name, "name");
     // Commas inside types do not split fields
-    assert_eq!(fields[2].0, "m");
+    assert_eq!(fields[2].name, "m");
 }
 
 #[test]
@@ -80,20 +80,20 @@ fn enums_with_unit_and_tuple_variants_can_be_parsed() {
         "#[yomi(namespace = \"n\", name = \"気分\")] enum Mood { Happy, Angry(i64), Pair(String, Option<i64>,), }",
     );
     assert_eq!(item.rust_name, "Mood");
-    assert_eq!(item.full_name, "n.気分");
+    assert_eq!(item.full_name, "n::気分");
     let ItemKind::Enum(v) = item.kind else {
         panic!()
     };
     assert_eq!(v.len(), 3);
-    assert!(v[0].1.is_empty());
-    assert_eq!(v[2].1.len(), 2);
+    assert!(v[0].args.is_empty());
+    assert_eq!(v[2].args.len(), 2);
 }
 
 #[test]
 fn names_can_include_namespace() {
-    let item = ok("#[yomi(name = \"n.T\")] struct A {}");
-    assert_eq!(item.full_name, "n.T");
-    assert!(ng("#[yomi(name = \"n.T\", namespace = \"m\")] struct A {}").contains("併記"));
+    let item = ok("#[yomi(name = \"n::T\")] struct A {}");
+    assert_eq!(item.full_name, "n::T");
+    assert!(ng("#[yomi(name = \"n::T\", namespace = \"m\")] struct A {}").contains("併記"));
 }
 
 #[test]
@@ -119,19 +119,51 @@ fn unparseable_forms_are_rejected_with_japanese_message() {
         ng("#[yomi(namespace = \"n\")] struct A { #[yomi(name = \"x\")] a: i64 }")
             .contains("型にだけ")
     );
+    assert!(ng("#[yomi(namespace = \"n\", rename = \"x\")] struct A {}").contains("rename"));
+    assert!(
+        ng("#[yomi(namespace = \"n\")] struct A { #[yomi(color = \"x\")] a: i64 }")
+            .contains("rename だけ")
+    );
     assert!(ng("#[yomi(namespace = \"n\")] union U { a: i64 }").contains("union"));
     assert!(ng("#[yomi(namespace = \"n\")] fn f() {}").contains("struct と enum"));
     assert!(ng("#[yomi(namespace = \"n\")] struct A { a }").contains("名前: 型"));
-    assert!(ng("#[yomi(namespace = \"a.b\")] struct A {}").contains("`.`"));
+    assert!(ng("#[yomi(namespace = \"a::b\")] struct A {}").contains("`::`"));
 }
 
 #[test]
 fn generated_code_uses_absolute_paths_and_includes_type_names() {
     let code = generate(&ok("#[yomi(namespace = \"n\")] struct A { a: i64 }"));
     assert!(code.contains("::yomi_core::YomiDecl for A"));
-    assert!(code.contains("\"n.A\""));
+    assert!(code.contains("\"n::A\""));
     assert!(code.contains("self.a"));
     let code = generate(&ok("#[yomi(namespace = \"n\")] enum E { U, T(i64) }"));
     assert!(code.contains("Self::T(a0)"));
     assert!(!code.contains(" yomi_core::"), "絶対パスだけ");
+}
+
+#[test]
+fn rename_changes_the_script_names_of_fields_and_variants() {
+    let item = ok(
+        "#[yomi(namespace = \"n\")] struct L { #[yomi(rename = \"tilemap\")] map: String, end: i64 }",
+    );
+    let ItemKind::Struct(fields) = &item.kind else {
+        panic!()
+    };
+    assert_eq!(
+        (fields[0].rust.as_str(), fields[0].name.as_str()),
+        ("map", "tilemap")
+    );
+    assert_eq!(
+        (fields[1].rust.as_str(), fields[1].name.as_str()),
+        ("end", "end")
+    );
+    let code = generate(&item);
+    assert!(code.contains("\"tilemap\"") && code.contains("self.map") && code.contains("self.end"));
+    let item = ok("#[yomi(namespace = \"n\")] enum E { #[yomi(rename = \"Jump\")] Hop, Run(i64) }");
+    let ItemKind::Enum(v) = &item.kind else {
+        panic!()
+    };
+    assert_eq!((v[0].rust.as_str(), v[0].name.as_str()), ("Hop", "Jump"));
+    let code = generate(&item);
+    assert!(code.contains("Self::Hop =>") && code.contains("\"Jump\""));
 }

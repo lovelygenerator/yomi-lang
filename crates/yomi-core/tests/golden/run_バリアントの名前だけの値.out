@@ -1,0 +1,4 @@
+停止 ui::say("左 右 跳 1 跳 3")
+停止 ui::say("跳 2")
+停止 ui::say("1 右 Some(Button::Right)")
+終了

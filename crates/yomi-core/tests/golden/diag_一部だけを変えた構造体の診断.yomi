@@ -1,0 +1,12 @@
+struct A { x: int, y: int }
+struct B { x: int }
+
+label start {
+    let a = A { x: 1, y: 2 }
+    let b = B { x: 1 }
+    let c = A { x: 3, ..b }
+    let d = A { x: 3, ..a, y: 1 }
+    let e = A { z: 1, ..a }
+    let f = A { x: 1 }
+    end
+}

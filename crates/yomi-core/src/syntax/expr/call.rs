@@ -53,19 +53,27 @@ impl<'a> ExprParser<'a> {
         let start = self.pos;
         if let Some((name, pos)) = self.ident()? {
             self.skip_ws()?;
-            if self.peek() == Some(':') {
+            if self.peek() == Some(':') && !self.rest().starts_with("::") {
                 self.bump();
                 self.skip_ws()?;
                 let from = self.here();
-                let value = self.parse_expr()?;
+                let value = self.parse_arg_value()?;
                 let to = self.here();
                 return Ok((Expr::Named(name, Box::new(value), pos), (from, to)));
             }
         }
         self.pos = start;
         let from = self.here();
-        let value = self.parse_expr()?;
+        let value = self.parse_arg_value()?;
         Ok((value, (from, self.here())))
+    }
+
+    /// Reads the value of a call argument: an expression, or `&mut place`.
+    fn parse_arg_value(&mut self) -> PResult<Expr> {
+        match self.mut_ref_prefix()? {
+            Some(at) => Ok(Expr::MutRef(Box::new(self.parse_expr()?), at)),
+            None => self.parse_expr(),
+        }
     }
 
     /// Reads `@name(expr, ...)` (from the position of `@`; the stable ID is not read).
@@ -73,22 +81,15 @@ impl<'a> ExprParser<'a> {
         self.skip_ws()?;
         let pos = self.here();
         self.bump();
-        let mut name = match self.ident()? {
-            Some((n, _)) => n,
+        let (mut name, npos) = match self.ident()? {
+            Some(n) => n,
             None => return unexpected("@", pos),
         };
-        while self.peek() == Some('.') {
-            self.bump();
-            match self.ident()? {
-                Some((n, _)) => {
-                    name.push('.');
-                    name.push_str(&n);
-                }
-                None => return unexpected(".", self.here()),
-            }
-        }
+        self.path_tail(&mut name)?;
+        self.reject_dot_path(&name, npos)?;
         self.expect_char('(')?;
-        let (args, spans) = self.parse_call_args_spanned()?;
+        let (mut args, spans) = self.parse_call_args_spanned()?;
+        self.block_arg_after(name.clone(), &mut args)?;
         Ok(CommandCall {
             name,
             args,

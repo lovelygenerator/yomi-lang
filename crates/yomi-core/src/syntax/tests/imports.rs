@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Parses an `import` line into a list of (path, name used in the script, whether there is an alias).
+/// Parses an `use` line into a list of (path, name used in the script, whether there is an alias).
 pub(super) fn imports_of(src: &str) -> (Vec<(String, String, bool)>, Vec<DiagCode>) {
     let (m, d) = parse(src, "m");
     (
@@ -20,7 +20,7 @@ pub(super) fn t(path: &str, local: &str, aliased: bool) -> (String, String, bool
 
 #[test]
 fn import_can_list_multiple_names_on_one_line() {
-    let (v, d) = imports_of("import {audio, sprite, textbox}\n");
+    let (v, d) = imports_of("use {audio, sprite, textbox}\n");
     assert!(d.is_empty(), "{d:?}");
     assert_eq!(
         v,
@@ -34,7 +34,7 @@ fn import_can_list_multiple_names_on_one_line() {
 
 #[test]
 fn import_can_write_hierarchical_paths_and_name_groups() {
-    let (v, d) = imports_of("import story::ch1\nimport story::{ch2, part::a, part::b}\n");
+    let (v, d) = imports_of("use story::ch1\nuse story::{ch2, part::a, part::b}\n");
     assert!(d.is_empty(), "{d:?}");
     assert_eq!(
         v,
@@ -49,7 +49,7 @@ fn import_can_write_hierarchical_paths_and_name_groups() {
 
 #[test]
 fn import_braces_nest_and_allow_trailing_comma_and_spaces() {
-    let (v, d) = imports_of("import  a :: { b ,  c::{ d, e, },\t}\n");
+    let (v, d) = imports_of("use  a :: { b ,  c::{ d, e, },\t}\n");
     assert!(d.is_empty(), "{d:?}");
     assert_eq!(
         v,
@@ -63,8 +63,7 @@ fn import_braces_nest_and_allow_trailing_comma_and_spaces() {
 
 #[test]
 fn import_can_alias_with_as() {
-    let (v, d) =
-        imports_of("import a::util as autil\nimport b::{util as butil, x}\nimport audio as a\n");
+    let (v, d) = imports_of("use a::util as autil\nuse b::{util as butil, x}\nuse audio as a\n");
     assert!(d.is_empty(), "{d:?}");
     assert_eq!(
         v,
@@ -79,7 +78,7 @@ fn import_can_alias_with_as() {
 
 #[test]
 fn import_name_starting_with_as_is_not_mistaken_for_alias() {
-    let (v, d) = imports_of("import assets::{asset_a}\nimport assets2\n");
+    let (v, d) = imports_of("use assets::{asset_a}\nuse assets2\n");
     assert!(d.is_empty(), "{d:?}");
     assert_eq!(
         v,
@@ -93,17 +92,17 @@ fn import_name_starting_with_as_is_not_mistaken_for_alias() {
 #[test]
 fn misspelled_import_is_syntax_error() {
     for src in [
-        "import\n",
-        "import {}\n",
-        "import {a b}\n",
-        "import a::\n",
-        "import a::{b\n",
-        "import a::{b}}\n",
-        "import a as\n",
-        "import a as b as c\n",
-        "import a::{b} as c\n",
-        "import {,a}\n",
-        "import end\n",
+        "use\n",
+        "use {}\n",
+        "use {a b}\n",
+        "use a::\n",
+        "use a::{b\n",
+        "use a::{b}}\n",
+        "use a as\n",
+        "use a as b as c\n",
+        "use a::{b} as c\n",
+        "use {,a}\n",
+        "use end\n",
     ] {
         let (_, d) = imports_of(src);
         assert!(
@@ -118,14 +117,14 @@ fn misspelled_import_is_syntax_error() {
 
 #[test]
 fn too_deep_import_braces_are_error() {
-    let src = format!("import {}a{}\n", "{".repeat(40), "}".repeat(40));
+    let src = format!("use {}a{}\n", "{".repeat(40), "}".repeat(40));
     let (_, d) = imports_of(&src);
     assert!(!d.is_empty());
 }
 
 #[test]
 fn scan_imports_expands_braces_and_paths_and_skips_aliases() {
-    let src = "import audio\nimport story::{ch1, ch2 as c, part::{a, b,},}\n  import x::y as z\nimport\nimportant\n";
+    let src = "use audio\nuse story::{ch1, ch2 as c, part::{a, b,},}\n  use x::y as z\nimport\nimportant\n";
     assert_eq!(
         crate::syntax::parser::scan_imports(src),
         vec![
@@ -138,7 +137,7 @@ fn scan_imports_expands_braces_and_paths_and_skips_aliases() {
         ]
     );
     assert_eq!(
-        crate::syntax::parser::scan_imports("import {a, b}\n"),
+        crate::syntax::parser::scan_imports("use {a, b}\n"),
         vec!["a", "b"]
     );
 }

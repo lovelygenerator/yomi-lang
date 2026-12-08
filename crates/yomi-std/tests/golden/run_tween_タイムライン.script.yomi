@@ -1,0 +1,29 @@
+use std::tween
+
+fn intro() -> tween::Timeline {
+    return tween::seq() {
+        par() {
+            track("x", from(0).to(100, 1))
+            track("a", from(0).to(1, 2))
+        }
+        wait(1)
+        track("x", from(100).to(0, 1))
+    }
+}
+
+label start {
+    let tl = intro()
+    並べる ${tl.get("x", -1)} ${tl.get("x", 0.5)} ${tl.get("a", 1)} ${tl.get("x", 2.5)} ${tl.get("x", 3.5)} ${tl.get("x", 9)}
+    長さ ${tl.span()} ${tl.finished(3.9)} ${tl.finished(4)}
+    let st = tween::stagger(0.5) {
+        track("p", tween::from(0).to(1, 1))
+        track("q", tween::from(0).to(1, 1))
+    }
+    ずらす ${st.get("q", 0.25)} ${st.get("q", 1)} ${st.span()}
+    let both = tween::track("x", tween::from(0).to(1, 1)).then(tween::track("y", tween::from(5).to(6, 1))).with(tween::wait(3))
+    つなぐ ${both.get("y", 0)} ${both.get("y", 1.5)} ${both.span()}
+    let looped = tween::track("x", tween::from(0).to(10, 1)).cycle(2)
+    回数 ${looped.get("x", 1.5)} ${looped.span()}
+    let ever = tween::track("x", tween::from(0).to(10, 2)).cycle_forever()
+    ずっと ${ever.get("x", 5)} ${ever.finished(100)}
+}

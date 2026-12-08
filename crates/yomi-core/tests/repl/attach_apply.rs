@@ -20,7 +20,7 @@ fn attach_runs_on_copy_of_stopped_vm_and_leaves_vm() {
     exec(&mut repl, "gold += 5");
     exec(&mut repl, "favor += 1");
     exec(&mut repl, "best = 9");
-    exec(&mut repl, "@counter.inc(4)");
+    exec(&mut repl, "@counter::inc(4)");
     exec(&mut repl, "let x = random(1, 100)");
     repl.submit("call greet(1)").unwrap();
     assert!(matches!(repl.run().unwrap(), ReplYield::Stop { .. }));
@@ -66,7 +66,7 @@ fn attach_rejects_let_with_same_name_as_stop_point_local() {
         ["duplicate_name"]
     );
     // Names of the current module (the script's module) can be written as they are (labels can also be `call`ed)
-    assert_eq!(eval(&mut repl, "mood_of(1)"), "Mood.Sulky");
+    assert_eq!(eval(&mut repl, "mood_of(1)"), "Mood::Sulky");
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn apply_writes_back_save_vars_and_locals_and_rebuilds_stop_point() {
     exec(&mut repl, "gold = 1");
     exec(&mut repl, "best = 5");
     exec(&mut repl, "let junk = 1");
-    exec(&mut repl, "@counter.inc(3)");
+    exec(&mut repl, "@counter::inc(3)");
     // The script does not change until `apply`
     assert_eq!(vm.current().cloned().unwrap(), old);
     let applied = repl.apply(&mut vm).unwrap();
@@ -92,7 +92,7 @@ fn apply_writes_back_save_vars_and_locals_and_rebuilds_stop_point() {
     assert_eq!(applied.variables[0].module.as_deref(), Some("main"));
     assert!(applied.variables[1].local);
     assert_eq!(applied.skipped.len(), 1);
-    assert_eq!(applied.skipped[0].to_string(), "main.best");
+    assert_eq!(applied.skipped[0].to_string(), "main::best");
     // Script variables, and the arguments of the stop point
     let get = |vm: &Vm<'_>, n: &str| vm.variables().into_iter().find(|v| v.name == n).unwrap();
     assert_eq!(get(&vm, "favor").value, Value::Int(7));
@@ -184,8 +184,10 @@ fn apply_fails_for_advanced_or_other_vm_and_without_script() {
     assert_eq!(repl.apply(&mut vm).unwrap_err(), ApplyError::VmChanged);
     // A REPL without a script
     let mut solo = Repl::from_program(&prog, &reg, config()).unwrap();
+    solo.set_source_kind(SourceKind::Script);
     assert_eq!(solo.apply(&mut vm).unwrap_err(), ApplyError::NotAttached);
     let mut empty = Repl::empty(&reg, config()).unwrap();
+    empty.set_source_kind(SourceKind::Script);
     assert_eq!(empty.apply(&mut vm).unwrap_err(), ApplyError::NotAttached);
 }
 
