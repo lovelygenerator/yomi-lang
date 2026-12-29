@@ -1,0 +1,59 @@
+// @spec: receiver-block.fields receiver-block.no-stop
+struct Pen {
+    x: int,
+}
+
+impl Pen {
+    fn step(&mut self) {
+        self.x += 1
+    }
+
+    fn get(self) -> int {
+        self.x
+    }
+}
+
+fn path(draw: fn(&mut Pen)) -> int {
+    let mut pen = Pen { x: 0 }
+    draw(&mut pen)
+    pen.x
+}
+
+fn pair(draw: fn(&mut Pen, int)) -> int {
+    let mut pen = Pen { x: 0 }
+    draw(&mut pen, 1)
+    pen.x
+}
+
+fn get(n: int) -> int {
+    n
+}
+
+fn take(f: fn(Pen)) -> int {
+    0
+}
+
+fn uses() -> int {
+    let a = path {
+        let n = get(1)
+        step()
+    }
+    let b = path {
+        let n = x
+        step()
+    }
+    let c = path {
+        let f = |k: int| step()
+        step()
+    }
+    let d = pair { a, b, c =>
+        step()
+    }
+    let e = take(Pen::step)
+    let get = 5
+    let g = path {
+        let n = get()
+        step()
+    }
+    a + b + c + d + e + g
+}

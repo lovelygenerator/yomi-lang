@@ -1,8 +1,8 @@
-//! Runs yomi scripts in a Bevy app.
+//! Runs Yomi scripts in a Bevy app.
 //!
 //! A script runs in a [`YomiRunner`] component. The script talks to the game with messages: a stop command comes as
 //! [`YomiCommand`], and the game answers with [`YomiResume`]. Scripts are Bevy assets (`.yomi` files), and a change of a file
-//! replaces the program of the running scripts. Named programs can also be added while the app runs ([`YomiAddProgram`]).
+//! replaces the program of the running scripts. Named programs can also be added while the app runs ([`YomiAddProgram`]). A library compiled into the app is added with [`YomiPlugin::module`].
 //!
 //! ```ignore
 //! App::new()
@@ -26,7 +26,8 @@
 //! end gives [`YomiReturned`]) and calls `fn`s for their values with [`YomiRunner::call_fn`]. With
 //! [`YomiRunner::every_frame`], the plugin starts a label in every frame with the arguments in [`YomiArgs`].
 //!
-//! The [`sketch`] module draws sketches (the `gfx` and `frame` packages of `yomi-sketch`) with [`sketch::SketchPlugin`].
+//! The [`sketch`] module draws sketches (the `gfx` and `frame` packages of `yomi-sketch`) with [`sketch::SketchPlugin`],
+//! and the screens and HUDs of the package `ui` of `yomi-ui`.
 
 mod asset;
 mod messages;
@@ -41,15 +42,15 @@ use bevy_asset::{AssetApp, AssetEvent, AssetServer, Assets, Handle};
 use bevy_ecs::prelude::*;
 use bevy_time::{Time, Virtual};
 use yomi_core::{
-    CompileOptions, Diagnostic, LoadPolicy, Registry, RegistryError, Source, SourceKind, Ty,
-    VmConfig, compile, module_from_path,
+    CompileOptions, Diagnostic, LoadPolicy, Registry, RegistryError, Source, StepRate, Ty,
+    VmConfig, compile,
 };
 
 pub use asset::{YomiScript, YomiScriptLoader, YomiTexts, YomiTextsLoader};
 pub use messages::{
-    YomiAddProgram, YomiAudioCue, YomiCommand, YomiDiagnostics, YomiEnded, YomiEvent, YomiFailed,
-    YomiImageCue, YomiLoaded, YomiProgramAdded, YomiReloaded, YomiResume, YomiReturned,
-    YomiScreenCue, YomiSetTexts, YomiTextsApplied,
+    YomiAddProgram, YomiAudioCue, YomiCommand, YomiCommandWarning, YomiDiagnostics, YomiEmitted,
+    YomiEnded, YomiEvent, YomiFailed, YomiFiberFailed, YomiImageCue, YomiLoaded, YomiProgramAdded,
+    YomiReloaded, YomiResume, YomiReturned, YomiScreenCue, YomiSetTexts, YomiTextsApplied,
 };
 use runner::{Inbox, Out, Shared, Slot};
 pub use runner::{SaveError, YomiArgs, YomiRunner};
@@ -67,9 +68,14 @@ pub struct YomiPlugin {
     programs: Vec<(String, Vec<String>)>,
     immediate: Vec<String>,
     with_std: bool,
+    with_present: bool,
     policy: Option<LoadPolicy>,
     config: VmConfig,
     max_steps_per_frame: usize,
+    step_rate: Option<StepRate>,
+    modules: Vec<(String, String)>,
+    #[cfg(feature = "unstable-dialect")]
+    dialects: Vec<(String, String)>,
 }
 
 impl YomiPlugin {
@@ -84,9 +90,14 @@ impl YomiPlugin {
             programs: Vec::new(),
             immediate: Vec::new(),
             with_std: true,
+            with_present: true,
             policy: None,
             config: VmConfig::default(),
             max_steps_per_frame: 1000,
+            step_rate: None,
+            modules: Vec::new(),
+            #[cfg(feature = "unstable-dialect")]
+            dialects: Vec::new(),
         }
     }
 
@@ -126,6 +137,29 @@ impl YomiPlugin {
         &mut self.programs[at].1
     }
 
+    /// Adds a module of the core language from its text to every program, also to the ones of [`YomiAddProgram`]: a
+    /// library compiled into the app, for example. The name may have parts (`"tables::field"` is used in the scripts as
+    /// `use tables::field`). It is not a file, so hot reload does not see it.
+    ///
+    /// Panics if `name` is already added.
+    pub fn module(mut self, name: &str, source: &str) -> Self {
+        assert!(
+            !self.modules.iter().any(|(n, _)| n == name),
+            "the module `{name}` is added twice"
+        );
+        self.modules.push((name.to_string(), source.to_string()));
+        self
+    }
+
+    /// Reads the files `*.<name>.yomi` of the programs with the converter in the module `module`, which comes from
+    /// [`module`](Self::module) or from a script file of the program (`CompileOptions::dialect`). Unstable: it may change
+    /// in a minor version.
+    #[cfg(feature = "unstable-dialect")]
+    pub fn dialect(mut self, name: &str, module: &str) -> Self {
+        self.dialects.push((name.to_string(), module.to_string()));
+        self
+    }
+
     /// Names the stop commands that resume at once with `()` instead of waiting for [`YomiResume`].
     ///
     /// A command that returns a value cannot be named; building the plugin panics.
@@ -137,6 +171,12 @@ impl YomiPlugin {
     /// Leaves the standard packages (`yomi-std`) out of the registry.
     pub fn without_std(mut self) -> Self {
         self.with_std = false;
+        self
+    }
+
+    /// Leaves the packages for presenting scenes (`yomi-present`: `audio`, `image` and `screen`) out of the registry.
+    pub fn without_present(mut self) -> Self {
+        self.with_present = false;
         self
     }
 
@@ -160,16 +200,31 @@ impl YomiPlugin {
         self.max_steps_per_frame = steps.max(1);
         self
     }
+
+    /// Counts `flow::wait` and the time limit of `event::wait` in fixed steps, `steps` in one second of virtual time
+    /// (`Time<Virtual>`), instead of taking the time of each frame off. A wait then always ends after the same number of
+    /// steps (its seconds times `steps`, rounded up), whatever the frame rate, and waits in a row do not drift. Time shorter
+    /// than a step is carried over to the next frame, and a frame longer than a step takes several.
+    ///
+    /// This replaces [`VmConfig::step_rate`] of every config. Building the plugin panics if `steps` is 0. Use the same number as `[time] steps-per-second` in `yomi.toml`, so that
+    /// `yomi run` and `yomi test` count alike.
+    pub fn steps_per_second(mut self, steps: u32) -> Self {
+        self.step_rate = Some(StepRate::new(steps).expect("the steps in a second are 0"));
+        self
+    }
 }
 
 /// The registry and the program, shared by every runner.
 #[derive(Resource)]
-struct YomiShared(Shared);
+pub(crate) struct YomiShared(pub(crate) Shared);
 
 /// The script files of the programs and their sources.
 #[derive(Resource, Default)]
 struct YomiProject {
     programs: Vec<ProjectProgram>,
+    /// The modules of `YomiPlugin::module`.
+    modules: Vec<(String, String)>,
+    options: CompileOptions,
 }
 
 #[derive(Default)]
@@ -192,6 +247,22 @@ impl Plugin for YomiPlugin {
         if self.with_std {
             yomi_std::register_all(&mut registry).expect("the standard packages register");
         }
+        if self.with_present {
+            yomi_present::register(&mut registry)
+                .expect("the packages for presenting scenes register");
+        }
+        #[cfg(feature = "unstable-dialect")]
+        if !self.dialects.is_empty() {
+            registry
+                .package::<yomi_core::tools::dialect::Dialect>()
+                .expect("the package of the converters registers");
+        }
+        let options = CompileOptions::default();
+        #[cfg(feature = "unstable-dialect")]
+        let options = self
+            .dialects
+            .iter()
+            .fold(options, |o, (name, module)| o.dialect(name, module));
         let setup = self.setup.lock().expect("the setup is not poisoned").take();
         if let Some(setup) = setup {
             setup(&mut registry).expect("the setup of yomi commands failed");
@@ -222,8 +293,11 @@ impl Plugin for YomiPlugin {
             policy: self.policy,
             config: self.config.clone(),
             max_steps_per_frame: self.max_steps_per_frame,
+            step_rate: self.step_rate,
         }))
         .insert_resource(YomiProject {
+            modules: self.modules.clone(),
+            options,
             programs: self
                 .programs
                 .iter()
@@ -247,6 +321,8 @@ impl Plugin for YomiPlugin {
         .add_message::<YomiEnded>()
         .add_message::<YomiReturned>()
         .add_message::<YomiFailed>()
+        .add_message::<YomiFiberFailed>()
+        .add_message::<YomiCommandWarning>()
         .add_message::<YomiDiagnostics>()
         .add_message::<YomiAddProgram>()
         .add_message::<YomiProgramAdded>()
@@ -255,6 +331,7 @@ impl Plugin for YomiPlugin {
         .add_message::<YomiAudioCue>()
         .add_message::<YomiImageCue>()
         .add_message::<YomiScreenCue>()
+        .add_message::<YomiEmitted>()
         .add_systems(Startup, load_scripts)
         .add_systems(
             Update,
@@ -279,23 +356,29 @@ fn module_name(path: &str) -> String {
         .to_string()
 }
 
-/// The kinds of the modules of a program, from the file names of its paths (`name.yomi` is the core language,
-/// `name.script.yomi` a script). A file name with an unknown DSL gives a diagnostic.
-fn module_kinds(paths: &[String]) -> Result<HashMap<String, SourceKind>, Vec<Diagnostic>> {
-    let mut kinds = HashMap::new();
+/// The sources of a program: its files and the modules of `YomiPlugin::module`. The file names give the kinds (`name.yomi`
+/// is the core language, `name.script.yomi` a script, `name.<dialect>.yomi` a dialect). A file name with an unknown DSL gives a diagnostic.
+fn sources_of<'a>(
+    program: &'a ProjectProgram,
+    shared: &'a [(String, String)],
+) -> Result<Vec<Source<'a>>, Vec<Diagnostic>> {
     let mut errors = Vec::new();
-    for p in paths {
+    let mut sources = Vec::new();
+    for p in &program.paths {
         let file = p.rsplit(['/', '\\']).next().unwrap_or(p);
-        match module_from_path(file) {
-            Some(Ok((_, kind))) => {
-                kinds.insert(module_name(p), kind);
-            }
+        let name = module_name(p);
+        let Some((_, text)) = program.modules.iter().find(|(n, _)| *n == name) else {
+            continue;
+        };
+        match Source::from_path(file, text) {
+            Some(Ok(s)) => sources.push(s),
             Some(Err(d)) => errors.push(d),
-            None => {}
+            None => sources.push(Source::core(name, text)),
         }
     }
+    sources.extend(shared.iter().map(|(n, s)| Source::core(n.as_str(), s)));
     if errors.is_empty() {
-        Ok(kinds)
+        Ok(sources)
     } else {
         Err(errors)
     }
@@ -384,22 +467,18 @@ fn compile_project(
     mut diagnostics: MessageWriter<YomiDiagnostics>,
     mut added: MessageWriter<YomiProgramAdded>,
 ) {
-    for program in &mut project.programs {
+    let YomiProject {
+        programs,
+        modules,
+        options,
+    } = &mut *project;
+    for program in programs {
         if !program.dirty {
             continue;
         }
         program.dirty = false;
-        let compiled = module_kinds(&program.paths).and_then(|kinds| {
-            let sources: Vec<Source<'_>> = program
-                .modules
-                .iter()
-                .map(|(n, s)| {
-                    let kind = kinds.get(n).copied().unwrap_or_default();
-                    Source::new(kind, n.as_str(), s.as_str())
-                })
-                .collect();
-            compile(&sources, &shared.0.registry, &CompileOptions::default()).map(|(p, _)| p)
-        });
+        let compiled = sources_of(program, modules)
+            .and_then(|sources| compile(&sources, &shared.0.registry, options).map(|(p, _)| p));
         let result = match compiled {
             Ok(compiled) => {
                 if let Some(slot) = shared.0.programs.get_mut(&program.name) {
@@ -457,7 +536,7 @@ fn update_texts(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn run_runners(
     shared: Res<YomiShared>,
     time: Res<Time<Virtual>>,
@@ -467,17 +546,22 @@ fn run_runners(
     mut commands: MessageWriter<YomiCommand>,
     mut ended: MessageWriter<YomiEnded>,
     mut returned: MessageWriter<YomiReturned>,
-    mut failed: MessageWriter<YomiFailed>,
+    (mut failed, mut fiber_failed, mut warned): (
+        MessageWriter<YomiFailed>,
+        MessageWriter<YomiFiberFailed>,
+        MessageWriter<YomiCommandWarning>,
+    ),
     mut reloaded: MessageWriter<YomiReloaded>,
     mut loaded: MessageWriter<YomiLoaded>,
     mut applied: MessageWriter<YomiTextsApplied>,
     mut audio: MessageWriter<YomiAudioCue>,
     mut image: MessageWriter<YomiImageCue>,
     mut screen: MessageWriter<YomiScreenCue>,
+    mut emitted: MessageWriter<YomiEmitted>,
 ) {
     let resumes: Vec<YomiResume> = resumes.read().cloned().collect();
     let events: Vec<YomiEvent> = events.read().cloned().collect();
-    let dt = time.delta_secs_f64();
+    let dt = time.delta();
     let mut out = Vec::new();
     for (entity, mut runner, args) in &mut runners {
         let inbox = Inbox {
@@ -485,7 +569,7 @@ fn run_runners(
             resumes: resumes
                 .iter()
                 .filter(|r| r.runner == entity)
-                .map(|r| r.input.clone())
+                .map(|r| (r.fiber, r.input.clone()))
                 .collect(),
             events: events
                 .iter()
@@ -509,6 +593,12 @@ fn run_runners(
             Out::Failed(m) => {
                 failed.write(m);
             }
+            Out::FiberFailed(m) => {
+                fiber_failed.write(m);
+            }
+            Out::Warned(m) => {
+                warned.write(m);
+            }
             Out::Reloaded(m) => {
                 reloaded.write(m);
             }
@@ -526,6 +616,9 @@ fn run_runners(
             }
             Out::Screen(m) => {
                 screen.write(m);
+            }
+            Out::Emitted(m) => {
+                emitted.write(m);
             }
         }
     }

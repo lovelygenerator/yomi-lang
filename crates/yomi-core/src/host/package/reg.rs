@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// The name of the type parameter of generic queries.
+const GENERIC_PARAM: &str = "T";
+
+/// The name of the second type parameter of generic commands: decided when scripts are compiled, like `T`, but only to
+/// check the call (it is not passed to the command). `store::sum(table: store::Table<U>, …) -> T` uses it for the rows.
+pub(crate) const INFERRED_PARAM: &str = "U";
+
 /// A typed registration entry passed to [`Package::register`].
 ///
 /// Registration failures (the first half of a name is not `P::NAME`, double registration of the same name, and so on) are
@@ -78,6 +85,12 @@ impl<'r, P: Package> PackageReg<'r, P> {
         self.with_last_command(|reg, name| reg.alias(old, name))
     }
 
+    /// Marks the command registered just before as deprecated ([`Registry::deprecate`]); `instead` is what to write
+    /// instead.
+    pub fn deprecated(&mut self, instead: &str) -> &mut Self {
+        self.with_last_command(|reg, name| reg.deprecate(name, instead))
+    }
+
     /// Adds a description to the command, variable or type registered just before.
     pub fn doc(&mut self, text: &str) -> &mut Self {
         match self.last.clone() {
@@ -115,6 +128,18 @@ impl<'r, P: Package> PackageReg<'r, P> {
         self.with_last_command(|reg, name| reg.allowed_values(name, param))
     }
 
+    /// Gives the `int` parameter `param` of the command registered just before a range ([`Registry::param_range`]).
+    pub fn param_range(&mut self, param: &str, range: impl Into<crate::IntRange>) -> &mut Self {
+        let range = range.into();
+        self.with_last_command(|reg, name| reg.param_range(name, param, range))
+    }
+
+    /// Gives the `int` return value of the command registered just before a range ([`Registry::returns_range`]).
+    pub fn returns_range(&mut self, range: impl Into<crate::IntRange>) -> &mut Self {
+        let range = range.into();
+        self.with_last_command(|reg, name| reg.returns_range(name, range))
+    }
+
     /// Marks parameter `param` (`map<str, T>`) of the command registered just before as one whose keys are decided by the
     /// value of the parameter `by` (which has allowed values; [`Registry::allowed_keys`]). The host adds the keys with
     /// [`Registry::allow_keys`].
@@ -140,6 +165,12 @@ impl<'r, P: Package> PackageReg<'r, P> {
         self.with_last_command(|reg, name| reg.infix(name))
     }
 
+    /// Makes the effect command registered just before one that the replay of a load does not call again
+    /// ([`Registry::skip_on_replay`]).
+    pub fn skip_on_replay(&mut self) -> &mut Self {
+        self.with_last_command(|reg, name| reg.skip_on_replay(name))
+    }
+
     /// Makes the effect or query command registered just before one that only the source of this package
     /// ([`PackageReg::source`]) can call. Calling it from elsewhere is the diagnostic `internal_command`.
     pub fn internal(&mut self) -> &mut Self {
@@ -156,6 +187,17 @@ impl<'r, P: Package> PackageReg<'r, P> {
         self
     }
 
+    /// Gives the package the source of a module under it: `reg.module("widgets", …)` is the module `ui::widgets` of the
+    /// package `ui` (`gamekit::ui::widgets` with the namespace `gamekit`). `path` is one or more identifiers joined by
+    /// `::` (`InvalidName` otherwise), at most once per path (`DuplicateSource`). The same rules as for
+    /// [`Self::source`] apply, and all the sources of a package are one crate (`pub(crate)` reaches all of them).
+    pub fn module(&mut self, path: &str, text: &str) -> &mut Self {
+        if let Err(e) = self.reg.package_module(P::NAME, path, text) {
+            self.fail(e);
+        }
+        self
+    }
+
     /// Registers a `struct` or `enum` (a type with `#[derive(YomiType)]`). The namespace must be the package's name
     /// (`InvalidName` otherwise). Register the types it uses first.
     pub fn ty<T: crate::host::registry::YomiDecl>(&mut self) -> &mut Self {
@@ -163,10 +205,48 @@ impl<'r, P: Package> PackageReg<'r, P> {
         let name = decl.name.clone();
         match self.reg.add_type(Some(P::NAME), decl) {
             Ok(()) => {
-                self.last = Some(name);
+                self.reg.set_private_fields::<T>();
+                self.last = Some(name.to_string());
                 self.last_is_command = false;
             }
             Err(e) => self.fail(e),
+        }
+        self
+    }
+
+    /// Registers a type with type parameters that its fields do not use (like `PhantomData` in Rust: `store::Table<T>`
+    /// holds only a name, and `T` is the type of its rows). Scripts write the type with as many type arguments as
+    /// `params`; the values do not hold them. Fields that use a type parameter are an error, as for [`Self::ty`].
+    pub fn ty_with_params<T: crate::host::registry::YomiDecl>(
+        &mut self,
+        params: &[&str],
+    ) -> &mut Self {
+        let mut decl = T::decl();
+        decl.params = params
+            .iter()
+            .map(|p| crate::value::TypeParam {
+                name: (*p).to_string().into(),
+                constraints: Vec::new(),
+            })
+            .collect();
+        let name = decl.name.clone();
+        match self.reg.add_type(Some(P::NAME), decl) {
+            Ok(()) => {
+                self.reg.set_private_fields::<T>();
+                self.last = Some(name.to_string());
+                self.last_is_command = false;
+            }
+            Err(e) => self.fail(e),
+        }
+        self
+    }
+
+    /// Checks the type arguments of the type registered last with [`Self::ty_with_params`] wherever a script writes the
+    /// type or a call decides it (`store::Table<T>` checks that `T` can be a row). A problem is the compile error
+    /// `invalid_type_arg`.
+    pub fn check_type_args(&mut self, check: crate::host::registry::TypeArgCheck) -> &mut Self {
+        if let Some(name) = self.last.clone().filter(|_| !self.last_is_command) {
+            self.reg.type_arg_checks.insert(name, check);
         }
         self
     }
@@ -185,7 +265,7 @@ impl<'r, P: Package> PackageReg<'r, P> {
             crate::host::registry::NativeKind::Effect,
             (F::arg_types(), F::muts()),
             F::ret_ty(),
-            std::sync::Arc::new(move |env: Env<'_>, args: &[Value]| {
+            alloc::sync::Arc::new(move |env: Env<'_>, args: &[Value]| {
                 let mut ctx = Ctx::<P>::new(env)?;
                 f.call(&mut ctx, args)
             }),
@@ -206,11 +286,97 @@ impl<'r, P: Package> PackageReg<'r, P> {
             crate::host::registry::NativeKind::Query,
             (F::arg_types(), F::muts()),
             F::ret_ty(),
-            std::sync::Arc::new(move |env: Env<'_>, args: &[Value]| {
+            alloc::sync::Arc::new(move |env: Env<'_>, args: &[Value]| {
                 let ctx = Ctx::<P>::new(env)?;
                 f.call(&ctx, args)
             }),
         );
+        self.done_command(name, result)
+    }
+
+    /// Registers a constant query command (`spec/host/02-registry.md`, 2.4). The function is `Fn(args...) -> R`: it takes no
+    /// [`Ctx`], so its value depends only on its arguments. Scripts call it as a query, and constant expressions (`const`,
+    /// initial values, default values, and the bodies of `const fn`) can call it too: the compiler calls the function while
+    /// compiling. The return value cannot be `()`, and no argument can be [`crate::Mut`] (`InvalidParams`). The function is
+    /// `Send + Sync` and must not panic or loop for long (calls while compiling are not counted as cost).
+    pub fn query_const<
+        Args,
+        R,
+        F: crate::host::package::ConstQueryFn<Args, R> + Send + Sync + 'static,
+    >(
+        &mut self,
+        name: &str,
+        f: F,
+    ) -> &mut Self {
+        let f = alloc::sync::Arc::new(f);
+        let g = f.clone();
+        let result = self.reg.add_native(
+            self.package,
+            name,
+            crate::host::registry::NativeKind::Query,
+            (F::arg_types(), F::muts()),
+            F::ret_ty(),
+            alloc::sync::Arc::new(move |_: Env<'_>, args: &[Value]| g.call(args)),
+        );
+        let result = result.and_then(|()| {
+            self.reg.set_pure(
+                name,
+                alloc::sync::Arc::new(move |args: &[Value]| f.call(args)),
+            )
+        });
+        self.done_command(name, result)
+    }
+
+    /// Registers a generic query command `fn<T: bound>(args) -> ret` (`spec/host/02-registry.md`, 2.4b). `args` and `ret`
+    /// write the type parameter as `Ty::Param("T")`; `bound` is a built-in constraint (`Eq`, `Ord`, `Key` or
+    /// `Serializable` of [`Constraint`](crate::Constraint)) or `None`. Each call decides `T` when the script is compiled
+    /// (from the arguments and the type expected where the call is), and the function gets it as a [`TypeArg`] with the
+    /// argument values. Scripts call it as `package::name(...)` only, not as a method. The continuations (`.doc`,
+    /// `.param_names`, `.charge_by_size`, …) apply as with [`PackageReg::query`].
+    pub fn query_generic<F>(
+        &mut self,
+        name: &str,
+        bound: Option<crate::value::Constraint>,
+        (args, ret): (Vec<Ty>, Ty),
+        f: F,
+    ) -> &mut Self
+    where
+        F: Fn(&Ctx<'_, P>, &TypeArg, &[Value]) -> Result<Value, CommandError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        if let Err(e) = check_generic(name, bound.as_ref(), &args, &ret) {
+            self.fail(e);
+            return self;
+        }
+        let n = args.len();
+        let command = name.to_string();
+        let result = self.reg.add_native(
+            self.package,
+            name,
+            crate::host::registry::NativeKind::Query,
+            (args, vec![false; n]),
+            ret,
+            alloc::sync::Arc::new(move |env: Env<'_>, args: &[Value]| {
+                let Some((ty, rest)) = args
+                    .split_last()
+                    .and_then(|(last, rest)| Some((TypeArg::decode(last)?, rest)))
+                else {
+                    return Err(bad_args(&command));
+                };
+                let ctx = Ctx::<P>::new(env)?;
+                f(&ctx, &ty, rest)
+            }),
+        );
+        if result.is_ok()
+            && let Some(d) = self.reg.natives.last_mut().map(alloc::sync::Arc::make_mut)
+        {
+            d.type_param = Some(crate::value::TypeParam {
+                name: GENERIC_PARAM.into(),
+                constraints: bound.into_iter().collect(),
+            });
+        }
         self.done_command(name, result)
     }
 
@@ -246,7 +412,7 @@ impl<'r, P: Package> PackageReg<'r, P> {
             F::muts().contains(&true),
             F::arg_types(),
             F::ret_ty(),
-            std::sync::Arc::new(move |env: Env<'_>, args: &[Value]| {
+            alloc::sync::Arc::new(move |env: Env<'_>, args: &[Value]| {
                 let ctx = Ctx::<P>::new(env)?;
                 f.call(&ctx, args)
             }),
@@ -276,7 +442,7 @@ impl<'r, P: Package> PackageReg<'r, P> {
             crate::host::registry::NativeKind::Query,
             (F::arg_types(), F::muts()),
             F::ret_ty(),
-            std::sync::Arc::new(move |env: Env<'_>, args: &[Value]| {
+            alloc::sync::Arc::new(move |env: Env<'_>, args: &[Value]| {
                 let (ctx, mut rngs) = Ctx::<P>::with_rngs(env)?;
                 f.call(&ctx, &mut rngs, args)
             }),
@@ -313,6 +479,35 @@ impl<'r, P: Package> PackageReg<'r, P> {
         self.done_command(name, result)
     }
 
+    /// Registers a generic stop command `fn<T: bound>(args) -> ret` (`spec/host/02-registry.md`, 2.4c), declaring only its
+    /// types like [`PackageReg::stop`]. `args` and `ret` write the type parameter as `Ty::Param("T")`, and `bound` is as for
+    /// [`PackageReg::query_generic`]. Each call decides `T` when the script is compiled, and the stop notification carries it
+    /// (the `type_arg` of [`Yield::Stop`](crate::Yield::Stop)); `resume` checks the returned value against `ret` with `T`
+    /// put in.
+    pub fn stop_generic(
+        &mut self,
+        name: &str,
+        bound: Option<crate::value::Constraint>,
+        (args, ret): (Vec<Ty>, Ty),
+    ) -> &mut Self {
+        if let Err(e) = check_generic(name, bound.as_ref(), &args, &ret) {
+            self.fail(e);
+            return self;
+        }
+        let result = self
+            .reg
+            .add_stop(name, args, ret, Some(P::NAME), None, None);
+        if result.is_ok()
+            && let Some(d) = self.reg.stops.last_mut()
+        {
+            d.type_param = Some(crate::value::TypeParam {
+                name: GENERIC_PARAM.into(),
+                constraints: bound.into_iter().collect(),
+            });
+        }
+        self.done_command(name, result)
+    }
+
     /// Registers a stop command with checks of arguments and return values.
     ///
     /// - `check_args` is the same as `check` of `stop_checked` (called with the evaluated arguments before stopping; if `Err`,
@@ -330,7 +525,7 @@ impl<'r, P: Package> PackageReg<'r, P> {
     ) -> &mut Self
     where
         A: FromArgs + 'static,
-        R: FromValue + 'static,
+        R: FromValue + YomiType + 'static,
         F: Fn(&A) -> Result<(), CommandError> + Send + Sync + 'static,
         G: Fn(&A, &R) -> Result<(), CommandError> + Send + Sync + 'static,
     {
@@ -381,4 +576,43 @@ impl<'r, P: Package> PackageReg<'r, P> {
             }
         }
     }
+}
+
+/// The checks of the signature of a generic command: no type parameter but `T`, and a built-in constraint usable there.
+fn check_generic(
+    name: &str,
+    bound: Option<&crate::value::Constraint>,
+    args: &[Ty],
+    ret: &Ty,
+) -> Result<(), RegistryError> {
+    fn other_param(t: &Ty) -> Option<String> {
+        match t {
+            Ty::Param(p) if &p[..] != GENERIC_PARAM && &p[..] != INFERRED_PARAM => {
+                Some(p.to_string())
+            }
+            _ => t.inner().find_map(other_param),
+        }
+    }
+    if let Some(p) = args
+        .iter()
+        .chain(core::iter::once(ret))
+        .find_map(other_param)
+    {
+        return Err(RegistryError::UnknownType {
+            name: p,
+            used_by: name.to_string(),
+        });
+    }
+    if bound.is_some_and(|c| {
+        !matches!(
+            c,
+            crate::value::Constraint::Eq
+                | crate::value::Constraint::Ord
+                | crate::value::Constraint::Key
+                | crate::value::Constraint::Serializable
+        )
+    }) {
+        return Err(RegistryError::InvalidName(name.to_string()));
+    }
+    Ok(())
 }

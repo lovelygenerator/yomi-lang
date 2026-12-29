@@ -1,0 +1,50 @@
+struct Npc { name: str, talk: label(int) -> int }
+
+// ラベルも値として持てます。型は label(引数の型) -> 戻り値の型 です
+label elder(favor: int) -> int {
+    @ui::say("長老「よく来た」")
+    if favor > 2 {
+        @ui::say("長老「これを持っていけ」")
+    }
+    return favor + 2
+}
+
+label smith(favor: int) -> int {
+    @ui::say("鍛冶屋「いらっしゃい」")
+    return favor + 1
+}
+
+// 人物と会話の表。match で書き分けずに、call で呼べます
+const NPCS: list<Npc> = [
+    Npc { name: "長老", talk: elder },
+    Npc { name: "鍛冶屋", talk: smith },
+]
+
+label day {
+    @ui::say("村に朝が来た")
+    return
+}
+
+label night {
+    @ui::say("村に夜が来た")
+    return
+}
+
+// save var に置くと、次に進む場面がセーブに入ります
+save var next: label() = day
+
+label start {
+    let mut favor = 1
+    loop {
+        call next()
+        for npc in NPCS {
+            favor = call npc.talk(favor)
+        }
+        @ui::say("なかよし度 ${favor}")
+        choice {
+            "夜まで待つ" => { next = night }
+            "次の朝へ"   => { next = day }
+            "旅に出る"   => { end }
+        }
+    }
+}

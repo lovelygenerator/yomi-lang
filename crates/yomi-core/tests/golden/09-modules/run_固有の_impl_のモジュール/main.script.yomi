@@ -1,0 +1,12 @@
+// @spec: impl.visibility path.assoc-fn
+use 店
+
+label start {
+    let mut it = 店::Item::new("薬草")
+    案内人「${it.show()}」
+    let g = 店::Item::show
+    案内人「${g(it)}」
+    @店::Item::rename(&mut it, "毒消し")
+    案内人「${店::Item::show(it)}」
+    end
+}

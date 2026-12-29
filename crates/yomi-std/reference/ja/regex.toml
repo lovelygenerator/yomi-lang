@@ -1,0 +1,23 @@
+[commands."regex::captures"]
+doc = "最初の一致の、グループごとの文字列（0 番目は一致の全体）。"
+
+[commands."regex::escape"]
+doc = "`s` にそのまま一致するパターン。"
+
+[commands."regex::find"]
+doc = "最初の一致の文字列。"
+
+[commands."regex::find_all"]
+doc = "すべての一致の文字列（前から順）。"
+
+[commands."regex::is_match"]
+doc = "どこかで一致するか。"
+
+[commands."regex::named"]
+doc = "最初の一致の、名前つきグループの文字列。"
+
+[commands."regex::replace"]
+doc = "一致を前から `limit` 個（0 ならすべて）置き換える。`to` の `$1`・`${名前}` はグループの文字列になる（`$$` は `$`）。"
+
+[commands."regex::split"]
+doc = "一致で区切る。"

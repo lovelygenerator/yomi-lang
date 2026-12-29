@@ -1,0 +1,39 @@
+// @spec: mut.lost-update mut-bind.not-in-for mut-bind.not-in-value mut-bind.after-write
+struct E { hp: int, at: (int, int) }
+enum S { A { t: float }, B(int) }
+save var st: S = S::B(1)
+label start {
+    let mut es = [E { hp: 1, at: (0, 0) }]
+    let mut o = Some(1)
+    for e in &mut es { es.push(E { hp: 2, at: (0, 0) }); e.hp += 1 }
+    for e in &mut es { es[0].hp = 1; e.hp += 1 }
+    for e in &mut es { @ui::say("a"); e.hp += 1 }
+    for e in &mut es { call x(); e.hp += 1 }
+    if let Some(n) = &mut o { o = None; n += 1 }
+    if let Some(n) = &mut o { n += 1; o = None }
+    if let Some(n) = &mut o { if n > 1 { o = None; return }; n += 1 }
+    if let Some(n) = &mut o { if n > 1 { o = None } else { n += 1 } }
+    if let Some(n) = &mut o { if n > 1 { o = None }; n += 1 }
+    while let Some(n) = &mut o { while n < 9 { n += 1; if n > 5 { o = None } } }
+    for mut e in es { e.hp -= 1 }
+    for mut e in es { e.hp -= 1; @ui::say("${e.hp}") }
+    if let Some(mut n) = o { n += 1 }
+    let mut e = es[0]
+    e.hp -= 1
+    let mut g = es[0]
+    g.hp -= 1
+    es[0] = g
+    for x in &mut 3 { }
+    for x in &mut es.len() { }
+    for x in &mut (1..3) { }
+    let q = if let Some(n) = &mut o { n } else { 0 }
+    match &mut st { S::A { mut t } => { t += 1.0 }, S::B(n) => { @ui::say("${n}") } }
+    if let Some(n) = &mut o { n += 1 } else { @ui::say("else can stop") }
+    for (a, b) in &mut es { }
+    let mut ls = [1, 2, 3]
+    if let [_, .., b] = &mut ls { ls[0] = 5; b += 1 }
+    if let [_, .., b] = &mut ls { ls[1] = 5; b += 1 }
+    if let [.., b, 9] | [.., b] = &mut ls { b += 1 }
+    end
+}
+label x { return }

@@ -1,0 +1,185 @@
+use std::tween
+
+pub struct Track<T: Lerp> {
+    pub start: T,
+    pub ends: list<T>,
+    pub timing: tween::Timing,
+}
+
+pub struct Timeline<T: Lerp> {
+    pub tracks: list<Track<T>>,
+    pub layout: tween::Layout,
+}
+
+pub fn from<T: Lerp>(value: T) -> Track<T> {
+    return Track { start: value, ends: [], timing: tween::Timing { secs: [], eases: [], delay: 0.0, plays: 1, yoyo: false, reverse: false } }
+}
+
+fn end_of<T: Lerp>(track: Track<T>) -> T {
+    if track.ends.len() == 0 {
+        return track.start
+    }
+    return track.ends[track.ends.len() - 1]
+}
+
+fn push<T: Lerp>(command: str, track: Track<T>, value: T, secs: float, ease: tween::Ease) -> Track<T> {
+    let timing = tween::timing_to(command, track.timing, secs, ease)
+    let mut ends = track.ends
+    ends.push(value)
+    return Track { start: track.start, ends: ends, timing: timing }
+}
+
+pub fn to<T: Lerp>(track: Track<T>, value: T, secs: float, ease: tween::Ease = tween::Ease::Linear) -> Track<T> {
+    return push("tween::to", track, value, secs, ease)
+}
+
+pub fn by<T: Lerp + Add<Output = T>>(track: Track<T>, delta: T, secs: float, ease: tween::Ease = tween::Ease::Linear) -> Track<T> {
+    return push("tween::by", track, end_of(track) + delta, secs, ease)
+}
+
+pub fn hold<T: Lerp>(track: Track<T>, secs: float) -> Track<T> {
+    return push("tween::hold", track, end_of(track), secs, tween::Ease::Linear)
+}
+
+pub fn delay<T: Lerp>(track: Track<T>, secs: float) -> Track<T> {
+    return Track { start: track.start, ends: track.ends, timing: tween::timing_delay(track.timing, secs) }
+}
+
+pub fn repeat<T: Lerp>(track: Track<T>, n: int) -> Track<T> {
+    return Track { start: track.start, ends: track.ends, timing: tween::timing_repeat(track.timing, n) }
+}
+
+pub fn forever<T: Lerp>(track: Track<T>) -> Track<T> {
+    return Track { start: track.start, ends: track.ends, timing: tween::Timing { plays: 0, ..track.timing } }
+}
+
+pub fn yoyo<T: Lerp>(track: Track<T>) -> Track<T> {
+    return Track { start: track.start, ends: track.ends, timing: tween::Timing { yoyo: true, ..track.timing } }
+}
+
+fn value_of<T: Lerp>(track: Track<T>, i: int) -> T {
+    if i == 0 {
+        return track.start
+    }
+    return track.ends[i - 1]
+}
+
+fn sample<T: Lerp>(track: Track<T>, t: float, flip: bool) -> T {
+    let (i, j, x) = tween::locate(track.timing, t, flip)
+    if i == j {
+        return value_of(track, i)
+    }
+    return value_of(track, i).lerp(value_of(track, j), x)
+}
+
+pub fn at<T: Lerp>(track: Track<T>, t: float) -> T {
+    return sample(track, t, false)
+}
+
+pub fn length<T: Lerp>(track: Track<T>) -> float {
+    return tween::timing_total(track.timing)
+}
+
+pub fn done<T: Lerp>(track: Track<T>, t: float) -> bool {
+    if let Some(l) = tween::timing_length(track.timing) {
+        return t >= l
+    }
+    return false
+}
+
+pub fn track<T: Lerp>(name: str, track: Track<T>) -> Timeline<T> {
+    return Timeline { tracks: [track], layout: tween::layout_track(name, track.timing) }
+}
+
+pub fn wait<T: Lerp>(secs: float) -> Timeline<T> {
+    return Timeline { tracks: [], layout: tween::layout_wait(secs) }
+}
+
+pub fn mark<T: Lerp>(name: str) -> Timeline<T> {
+    return Timeline { tracks: [], layout: tween::layout_mark(name) }
+}
+
+fn all_tracks<T: Lerp>(items: list<Timeline<T>>) -> list<Track<T>> {
+    let mut out: list<Track<T>> = []
+    for tl in items {
+        out.extend(tl.tracks)
+    }
+    return out
+}
+
+fn layouts<T: Lerp>(items: list<Timeline<T>>) -> list<tween::Layout> {
+    return items.map(|tl| tl.layout)
+}
+
+pub fn seq<T: Lerp>(items: list<Timeline<T>>) -> Timeline<T> {
+    return Timeline { tracks: all_tracks(items), layout: tween::layout_seq("tween::seq", layouts(items)) }
+}
+
+pub fn par<T: Lerp>(items: list<Timeline<T>>) -> Timeline<T> {
+    return Timeline { tracks: all_tracks(items), layout: tween::layout_par("tween::par", layouts(items)) }
+}
+
+pub fn stagger<T: Lerp>(step: float, items: list<Timeline<T>>) -> Timeline<T> {
+    return Timeline { tracks: all_tracks(items), layout: tween::layout_stagger(step, layouts(items)) }
+}
+
+pub fn then<T: Lerp>(a: Timeline<T>, b: Timeline<T>) -> Timeline<T> {
+    return Timeline { tracks: all_tracks([a, b]), layout: tween::layout_seq("tween::then", [a.layout, b.layout]) }
+}
+
+pub fn with<T: Lerp>(a: Timeline<T>, b: Timeline<T>) -> Timeline<T> {
+    return Timeline { tracks: all_tracks([a, b]), layout: tween::layout_par("tween::with", [a.layout, b.layout]) }
+}
+
+pub fn cycle<T: Lerp>(tl: Timeline<T>, n: int) -> Timeline<T> {
+    return Timeline { tracks: tl.tracks, layout: tween::layout_cycle(tl.layout, n) }
+}
+
+pub fn cycle_forever<T: Lerp>(tl: Timeline<T>) -> Timeline<T> {
+    return Timeline { tracks: tl.tracks, layout: tween::layout_cycle_forever(tl.layout) }
+}
+
+pub fn mirror<T: Lerp>(tl: Timeline<T>) -> Timeline<T> {
+    return Timeline { tracks: tl.tracks, layout: tween::layout_mirror(tl.layout) }
+}
+
+pub fn get<T: Lerp>(tl: Timeline<T>, name: str, t: float) -> T {
+    let (k, u, flip) = tween::pick(tl.layout, name, t)
+    return sample(tl.tracks[k], u, flip)
+}
+
+pub fn marks<T: Lerp>(tl: Timeline<T>, t0: float, t1: float) -> list<tween::Mark> {
+    return tween::layout_marks(tl.layout, t0, t1)
+}
+
+pub fn span<T: Lerp>(tl: Timeline<T>) -> float {
+    return tween::layout_span(tl.layout)
+}
+
+pub fn finished<T: Lerp>(tl: Timeline<T>, t: float) -> bool {
+    return tween::layout_finished(tl.layout, t)
+}
+
+pub fn names<T: Lerp>(tl: Timeline<T>) -> list<str> {
+    return tween::layout_names(tl.layout)
+}
+
+pub trait Ratio {
+    fn eased(e: tween::Ease, x: Self) -> Self
+}
+
+impl Ratio for float {
+    fn eased(e: tween::Ease, x: float) -> float {
+        return tween::ease_float(e, x)
+    }
+}
+
+impl Ratio for fixed {
+    fn eased(e: tween::Ease, x: fixed) -> fixed {
+        return tween::ease_fixed(e, x)
+    }
+}
+
+pub fn ease<T: Ratio = float>(e: tween::Ease, x: T) -> T {
+    return T::eased(e, x)
+}

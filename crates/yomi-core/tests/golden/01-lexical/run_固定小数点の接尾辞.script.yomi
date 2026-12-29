@@ -1,0 +1,20 @@
+// @spec: number.suffix
+const K = 2.5fx
+const HALF = K / 5
+
+fn twice(x: fixed) -> fixed {
+    return x * 2
+}
+
+label start {
+    let a = 1.5fx
+    let b = -0.25fx + K
+    let c = 1_fx
+    let d = 2.5e-1fx
+    let e = 0.1fx
+    let f = 140737488355327.5fx
+    let g = -140737488355328fx
+    let xs = [a, b, c]
+    接尾辞 ${a} ${b} ${c} ${d} ${e.to_bits()} ${HALF} ${twice(a)} ${xs.sorted()} ${f > a} ${g.to_bits()}
+    end
+}

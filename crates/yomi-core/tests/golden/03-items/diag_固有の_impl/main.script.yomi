@@ -1,0 +1,55 @@
+// @spec: impl.types impl.top-level impl.names
+use 道具
+
+impl 道具::Sword {
+    fn x(self) -> int {
+        return 1
+    }
+}
+
+impl int {
+    fn y(self) -> int {
+        return 1
+    }
+}
+
+impl Range {
+}
+
+enum Dir { Up, Down }
+
+impl Dir {
+    fn Up() -> Dir {
+        return Dir::Down
+    }
+    fn f(self) -> int {
+        return 1
+    }
+    const X: int = 1
+}
+
+impl Dir {
+    fn f(self) -> int {
+        return 2
+    }
+}
+
+struct Box<T> {
+    v: T,
+}
+
+impl<T> Box<int> {
+}
+
+impl<T> Box {
+}
+
+label start {
+    let s = 道具::Sword { power: 1 }
+    案内人「${s.hidden()}」
+    案内人「${道具::Sword::hidden(s)}」
+    let g = 道具::Sword::hidden
+    impl Dir {
+    }
+    end
+}

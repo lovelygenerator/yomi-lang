@@ -1,0 +1,22 @@
+// @spec: path.segments
+// @packages: counter probe
+use story
+use facade
+
+fn h() -> int {
+  let a = facade::inner::g()
+  let b = facade::probe::get()
+  let c = story::ch1::secret()
+  let d = story::ch1::nope()
+  let e = facade::probe::nope()
+  return a + b + c + d + e
+}
+
+fn k() -> float {
+  return facade::E + facade::e2()
+}
+
+label start {
+  facade::counter::wait(1)
+  @facade::counter::wait(2)
+}

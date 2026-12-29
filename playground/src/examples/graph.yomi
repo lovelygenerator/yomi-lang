@@ -1,0 +1,84 @@
+use ui
+use sketch::frame
+
+struct Skill { id: str, name: str, note: str, max: int, needs: list<str> }
+
+const SKILLS: list<Skill> = [
+    Skill { id: "slash", name: "斬撃", note: "近くの敵を斬る。", max: 3, needs: [] },
+    Skill { id: "spin", name: "回転斬り", note: "まわりの敵をまとめて斬る。", max: 3, needs: ["slash"] },
+    Skill { id: "guard", name: "受け流し", note: "敵の攻撃をそらす。", max: 2, needs: ["slash"] },
+    Skill { id: "counter", name: "反撃", note: "そらした直後に斬り返す。", max: 1, needs: ["spin", "guard"] },
+    Skill { id: "fire", name: "火の粉", note: "離れた敵を燃やす。", max: 3, needs: [] },
+    Skill { id: "blaze", name: "火柱", note: "地面から火を上げる。", max: 2, needs: ["fire"] },
+    Skill { id: "burning", name: "炎の剣", note: "剣に火をまとわせる。", max: 1, needs: ["spin", "blaze"] },
+]
+
+save var levels: map<str, int> = map {}
+save var points: int = 6
+
+fn level(id: str) -> int {
+    levels.get(id).unwrap_or(0)
+}
+
+fn open(s: Skill) -> bool {
+    s.needs.iter().all(|n| level(n) > 0)
+}
+
+fn tree(chosen: str, zoom: float) -> ui::Node {
+    ui::pan("tree", zoom: zoom, min: 0.5, max: 2.0) {
+        graph(gap: 20, rank_gap: 56) {
+            for s in SKILLS {
+                button(s.id) {
+                    text(s.name, size: 18)
+                    gauge(to_float(level(s.id)), to_float(s.max)).size(72, 6)
+                }.selected(s.id == chosen)
+                for need in s.needs {
+                    // The way to the chosen skill stands out, and one that is not open yet is dashed
+                    link(need, s.id, dashed: level(need) == 0).selected(s.id == chosen)
+                }
+            }
+        }.margin(16)
+    }.grow(1)
+}
+
+fn screen(chosen: Skill, zoom: float) -> ui::Node {
+    let now = level(chosen.id)
+    ui::column(gap: 8) {
+        row(gap: 8) {
+            text("残り ${points}", size: 18).grow(1)
+            button("out", "−").enabled(zoom > 0.5)
+            text("${(zoom * 100.0).round()}%", size: 16)
+            button("in", "＋").enabled(zoom < 2.0)
+        }
+        tree(chosen.id, zoom)
+        panel {
+            row(gap: 12) {
+                column(gap: 4) {
+                    text("${chosen.name}  ${now} / ${chosen.max}", size: 18)
+                    text(chosen.note, size: 14)
+                }.grow(1)
+                button("learn", "覚える").style("primary").enabled(points > 0 && now < chosen.max && open(chosen))
+            }
+        }
+    }.padding(12)
+}
+
+label start {
+    @frame::size(560, 400)
+    let mut chosen = SKILLS[0]
+    let mut zoom = 1.0
+    loop {
+        match @ui::show(screen(chosen, zoom)) {
+            ui::Event::Pressed("learn") => {
+                levels.insert(chosen.id, level(chosen.id) + 1)
+                points -= 1
+            }
+            ui::Event::Pressed("in") => { zoom = (zoom * 1.25).min(2.0) }
+            ui::Event::Pressed("out") => { zoom = (zoom / 1.25).max(0.5) }
+            ui::Event::Pressed(id) => { chosen = SKILLS.iter().find(|s| s.id == id).unwrap_or(chosen) }
+            ui::Event::Changed("tree", z) => { zoom = z }
+            ui::Event::Dismissed => { break }
+            _ => {}
+        }
+    }
+}

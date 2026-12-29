@@ -1,0 +1,31 @@
+[commands."regex::captures"]
+doc = "The text of each group of the first match (group 0 is the whole match)."
+examples = ['let parts = regex::captures("Lv 12", "Lv (\\d+)") // Some([Some("Lv 12"), Some("12")])']
+
+[commands."regex::escape"]
+doc = "A pattern that matches `s` exactly."
+examples = ['let p = regex::escape("1+1") // "1\\+1"']
+
+[commands."regex::find"]
+doc = "The text of the first match."
+examples = ['let id = regex::find("quest-042", "\\d+") // Some("042")']
+
+[commands."regex::find_all"]
+doc = "The text of every match, from the front."
+examples = ['let nums = regex::find_all("3 herbs, 12 coins", "\\d+") // ["3", "12"]']
+
+[commands."regex::is_match"]
+doc = "Whether the pattern matches anywhere."
+examples = ['let ok = regex::is_match("Ann_01", "^[A-Za-z0-9_]+$")']
+
+[commands."regex::named"]
+doc = "The text of each named group of the first match."
+examples = ['let m = regex::named("12:30", "(?P<h>\\d+):(?P<m>\\d+)")']
+
+[commands."regex::replace"]
+doc = "Replaces the first `limit` matches (all when 0). `$1` and `${name}` in `to` insert groups (`$$` is `$`)."
+examples = ['let s = regex::replace("a  b   c", " +", " ") // "a b c"']
+
+[commands."regex::split"]
+doc = "Splits at each match."
+examples = ['let words = regex::split("herb, potion;key", "[,;] *")']

@@ -1,0 +1,50 @@
+use items::Kind::{Sword, Bow as Arrow, Shield as Guard}
+use Rank::*
+use Other::Common
+use items
+
+enum Rank {
+    Common,
+    Rare,
+}
+
+enum Other {
+    Common,
+    Gone,
+}
+
+pub fn name(k: items::Kind) -> str {
+    return match k {
+        Sword => "剣",
+        Arrow(n) => "弓${n}",
+        Guard { hp } => "盾${hp}",
+    }
+}
+
+pub fn pick() -> items::Kind {
+    return Arrow(3)
+}
+
+pub fn guard() -> items::Kind {
+    return Guard { hp: 2 }
+}
+
+fn other() -> Other {
+    return Common
+}
+
+fn rank() -> Rank {
+    return Rare
+}
+
+pub fn title() -> str {
+    let o = match other() {
+        Common => "その他",
+        Other::Gone => "なし",
+    }
+    let r = match rank() {
+        Rare => "レア",
+        Rank::Common => "ふつう",
+    }
+    return "${o}・${r}"
+}

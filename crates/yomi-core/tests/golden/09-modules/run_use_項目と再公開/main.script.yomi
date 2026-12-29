@@ -1,0 +1,12 @@
+// @spec: pub-use.module use.glob.module
+use facade
+use facade::{Item, h as hh, 門番}
+use inner::double as twice
+
+label start {
+  ${facade::f()} ${facade::K} ${hh()} ${twice(4)}
+  let i = Item { a: facade::g() }
+  ${i.a}
+  門番「facade から再公開した identity」
+  call facade::greet()
+}

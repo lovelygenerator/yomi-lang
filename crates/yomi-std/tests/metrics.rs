@@ -36,6 +36,7 @@ fn start(body: &str) -> String {
     )
 }
 
+// @spec: pkg-metrics.cues.cleared pkg-metrics.effect
 #[test]
 fn values_are_recorded_in_order_and_cleared_on_resume() {
     let reg = registry();
@@ -74,6 +75,7 @@ fn values_are_recorded_in_order_and_cleared_on_resume() {
     );
 }
 
+// @spec: pkg-metrics.declared-names
 #[test]
 fn undeclared_names_and_wrong_kinds_do_not_compile() {
     let reg = registry();
@@ -116,6 +118,7 @@ fn failure(body: &str) -> String {
     }
 }
 
+// @spec: pkg-metrics.negative-counter
 #[test]
 fn invalid_values_are_errors() {
     assert_eq!(
@@ -124,6 +127,7 @@ fn invalid_values_are_errors() {
     );
 }
 
+// @spec: pkg-metrics.cues.limit
 #[test]
 fn values_beyond_the_limit_drop_the_oldest() {
     let reg = registry();
@@ -139,6 +143,7 @@ fn values_beyond_the_limit_drop_the_oldest() {
     assert_eq!(cues.dropped, 3);
 }
 
+// @spec: pkg-metrics.decl.declare
 #[test]
 fn declarations_are_checked() {
     let mut r = Registry::new();
@@ -169,4 +174,60 @@ fn declarations_are_checked() {
         Err(DeclareError::DuplicateName("a".to_string()))
     );
     assert_eq!(r.export_decls(), before);
+}
+
+// @spec: pkg-metrics.attrs
+#[test]
+fn attributes_are_a_map_literal_of_the_declared_names() {
+    let reg = registry();
+    let errs = compile(
+        &start("    @metrics::counter(\"quest.accepted\", 1, map { \"zone\": Str(\"east\") })\n"),
+        &reg,
+    )
+    .unwrap_err();
+    assert_eq!(errs[0].code, DiagCode::KeyNotAllowed);
+    let errs = compile(
+        &start("    let attrs = map { \"region\": metrics::Attr::Str(\"east\") }\n    @metrics::counter(\"quest.accepted\", 1, attrs)\n"),
+        &reg,
+    )
+    .unwrap_err();
+    assert_eq!(errs[0].code, DiagCode::LiteralRequired);
+    compile(
+        &start("    let region = \"ea\" + \"st\"\n    @metrics::counter(\"quest.accepted\", 1, map { \"region\": Str(region) })\n"),
+        &reg,
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
+}
+
+// @spec: pkg-metrics.decl.builders pkg-metrics.decl.decls-file
+#[test]
+fn declarations_are_built_step_by_step_and_written_to_the_declarations_file() {
+    let decl = MetricDecl::counter("quest.done")
+        .unit("{quest}")
+        .description("終えたクエストの数")
+        .attributes(&["region"])
+        .attribute("rank", "クエストの難しさ");
+    assert_eq!(
+        (decl.kind, decl.name.as_str(), decl.unit.as_str()),
+        (MetricKind::Counter, "quest.done", "{quest}")
+    );
+    assert_eq!(decl.description, "終えたクエストの数");
+    let names: Vec<&str> = decl.attributes.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["region", "rank"]);
+    assert_eq!(decl.attributes[1].description, "クエストの難しさ");
+    assert_eq!(MetricDecl::histogram("h").kind, MetricKind::Histogram);
+    assert_eq!(MetricDecl::gauge("g").kind, MetricKind::Gauge);
+
+    let mut r = Registry::new();
+    r.package::<Metrics>().unwrap();
+    metrics::declare(&mut r, &[decl]).unwrap();
+    let decls = r.export_decls();
+    for part in [
+        "quest.done",
+        "\"region\"",
+        "\"rank\"",
+        "`counter` · `{quest}`",
+    ] {
+        assert!(decls.contains(part), "{part}: {decls}");
+    }
 }

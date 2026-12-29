@@ -1,0 +1,22 @@
+[commands."spatial::in_rect"]
+doc = "矩形 `(x, y, w, h)` が含む点 `(xs[i], ys[i])` の添字（昇順）。"
+
+[commands."spatial::nearest"]
+doc = "点 `(x, y)` からの距離が `r` 以下で最も近い点の添字（同じ距離なら添字の小さいほう）。なければ `None`。"
+
+[commands."spatial::overlaps"]
+doc = "半径 `rs[i]` の円が重なる組すべて（距離が半径の和より小さい）。`(a, b)` の昇順。"
+
+[commands."spatial::pairs_within"]
+doc = "距離が `r` 以下の点の組すべて。`(a, b)` の昇順。"
+
+[commands."spatial::rect_overlaps"]
+doc = "重なる矩形の組すべて（辺が接するだけの組は含まない）。`(a, b)` の昇順。"
+
+[commands."spatial::within"]
+doc = "点 `(x, y)` からの距離が `r` 以下の点の添字（昇順）。"
+
+[types."spatial::Pair"]
+doc = "添字の組（`a < b`）。"
+fields.a = "小さいほうの添字。"
+fields.b = "大きいほうの添字。"

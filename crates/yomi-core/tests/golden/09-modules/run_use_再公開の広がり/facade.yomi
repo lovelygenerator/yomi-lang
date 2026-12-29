@@ -1,0 +1,8 @@
+// モジュール・パッケージ・バリアントと identity を再公開する
+pub use inner
+pub use std::probe
+pub use counter
+pub use colors::Color::Red
+pub use colors::Color::Navy as Navy
+pub use colors::Color::*
+pub use cast::{門番, 案内 as 係}

@@ -1,62 +1,146 @@
 //! Persistent data (the values of `persistent var`s and the passed stop points `seen` and `read`). A byte string separate from saves,
 //! shared by all saves.
 
-use serde::{Deserialize, Serialize};
+use crate::prelude::*;
 
+use crate::base::record::record;
 use crate::host::registry::Kind;
 use crate::program::Program;
+use crate::vm::save::convert::{Format, PERSISTENT_STEPS};
 use crate::vm::save::prints::{SIMILAR_DISTANCE, stop_print};
-use crate::vm::save::{Compat, SavedSlice, SavedValue, type_signatures, unwrap, wrap};
+use crate::vm::save::{
+    Compat, NamedValues, SavedSlice, SavedValue, Schema, read_container, read_schema,
+    write_container,
+};
 use crate::vm::{LoadError, LoadErrorKind};
 use crate::vm::{LoadPolicy, State, Vm};
 
-/// The marker of persistent data bytes (the first 4 bytes).
-const MAGIC: &[u8; 4] = b"YOMP";
-/// The format version. Version 2 added host-declared variables (`Kind::Persistent`) and packages' persistent slices,
-/// version 3 changed the value format to the same as save version 7 and added `struct` and `enum` declarations, and
-/// version 4 matched the value format to save version 8 (which added `map` nodes), and version 5 added the schema
-/// (`schema_version`, `var_types`) (versions 1 to 4 cannot be read), and version 6 added `read` (the passed stop points
-/// without a stable ID, as fingerprints; version 5 is read as having none), version 7 added `Result` value nodes, and version 8
-/// separates the levels of names with `::` (the same change as save version 17; only version 8 is read).
-const FORMAT_VERSION: u32 = 9;
+/// The format of persistent data. It can be read from version 16.
+const FORMAT: Format = Format::new(b"YOMP", FORMAT_VERSION, REVISION, 16, PERSISTENT_STEPS);
+/// The format version (see `save::FORMAT_VERSION`).
+pub(in crate::vm) const FORMAT_VERSION: u16 = 16;
+/// The revision (see `save::REVISION`).
+pub(in crate::vm) const REVISION: u8 = 0;
 
-/// The body of persistent data.
-#[derive(Serialize, Deserialize)]
-pub(in crate::vm) struct PersistentBody {
-    /// The schema version of the scripts when saved.
-    schema_version: u32,
-    /// The `struct` and `enum` declarations when saved (type names and the shapes of declarations).
-    types: Vec<(String, String)>,
-    /// The types of `vars` then `host_vars` (same names, same order), as type strings.
-    var_types: Vec<(String, String)>,
-    /// `persistent var`s. Names are `module.variable`.
-    vars: Vec<(String, SavedValue)>,
-    /// Host-declared variables (`Kind::Persistent`). Names are `package.variable`.
-    host_vars: Vec<(String, SavedValue)>,
-    /// Packages' persistent slices (in registration order; those whose `Persistent` is `()` are not included).
-    slices: Vec<SavedSlice>,
-    /// Passed stop points (`module.label#id`, in ascending order).
-    seen: Vec<String>,
-    /// Passed stop points without a stable ID.
-    read: Vec<LabelRead>,
+record! {
+    /// The body of persistent data.
+    pub(in crate::vm) struct PersistentBody {
+        /// `persistent var`s. Names are `module.variable`. In bytes, only the values, in the order of the table's variables
+        /// (`host_vars` are appended before writing).
+        pub(super) vars: NamedValues,
+        /// Packages' persistent slices (in registration order; those whose `Persistent` is `()` are not included).
+        slices: Vec<SavedSlice>,
+        /// Passed stop points (`module.label#id`, in ascending order).
+        pub(super) seen: Vec<String>,
+        /// Passed stop points without a stable ID.
+        pub(super) read: Vec<LabelRead>,
+    }
+    held {
+        /// The schema version of the scripts when saved (in the header).
+        schema_version: u32,
+        /// The schema version of each package other than the root when saved (from the schema table).
+        package_versions: Vec<(String, u32)>,
+        /// The `struct` and `enum` declarations when saved (type names and the shapes of declarations; from the schema
+        /// table).
+        types: Vec<(String, String)>,
+        /// The types of `vars` then `host_vars` (same names, same order), as type strings (from the schema table).
+        var_types: Vec<(String, String)>,
+        /// All the declarations of the schema table, to fit saved values to the current declarations.
+        decls: Vec<crate::value::TypeDecl>,
+        /// Host-declared variables (`Kind::Persistent`). Names are `package.variable`.
+        pub(super) host_vars: Vec<(String, SavedValue)>,
+    }
 }
 
-/// The passed stop points without a stable ID of one label (in script order).
-#[derive(Serialize, Deserialize)]
-pub(in crate::vm) struct LabelRead {
-    module: String,
-    label: String,
-    points: Vec<ReadPoint>,
+impl PersistentBody {
+    fn write_ids(&mut self, schema: &Schema) {
+        let host = core::mem::take(&mut self.host_vars);
+        self.vars.extend(host);
+        for (_, v) in self.vars.iter_mut() {
+            if !schema.shapes.to_ids(v) {
+                *v = SavedValue::from_value(&crate::value::Value::Unit);
+            }
+        }
+    }
+
+    fn read_ids(&mut self, schema_version: u32, schema: &Schema) -> bool {
+        let vars = schema.table.vars();
+        if vars.len() != self.vars.len() {
+            return false;
+        }
+        self.schema_version = schema_version;
+        self.package_versions = schema.table.packages().to_vec();
+        let mut used = alloc::collections::BTreeSet::new();
+        for (_, v) in self.vars.iter() {
+            crate::value::schema::used_ids(v, &mut used);
+        }
+        self.types = schema.table.signatures(&used);
+        self.decls = schema.table.decls();
+        let values = core::mem::take(&mut self.vars).0;
+        let mut host_types = Vec::new();
+        for ((name, ty, host), (_, mut v)) in vars.into_iter().zip(values) {
+            if !schema.shapes.to_names(&mut v) {
+                return false;
+            }
+            let entry = (name.clone(), ty.name());
+            if host {
+                self.host_vars.push((name, v));
+                host_types.push(entry);
+            } else {
+                self.vars.push((name, v));
+                self.var_types.push(entry);
+            }
+        }
+        self.var_types.extend(host_types);
+        true
+    }
 }
 
-/// The fingerprint of a passed stop point.
-#[derive(Serialize, Deserialize)]
-struct ReadPoint {
-    hash: u64,
-    /// How many earlier stop points of the label have the same `hash`.
-    nth: u32,
-    kind: u8,
-    sim: Option<u64>,
+impl PersistentBody {
+    /// Fits the `struct` and `enum` values to the current declarations. Returns the fitted types.
+    fn fit(&mut self, program: &Program) -> Result<Vec<String>, LoadError> {
+        let f = crate::vm::save::adapt::Fitting::new(
+            &self.decls,
+            &program.types,
+            &Default::default(),
+            &|f| crate::vm::save::resolve::fn_name(program, f),
+        );
+        if f.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !self
+            .vars
+            .iter_mut()
+            .chain(self.host_vars.iter_mut())
+            .all(|(_, v)| f.fit(v))
+        {
+            return Err(LoadError {
+                kind: LoadErrorKind::Corrupt,
+            });
+        }
+        crate::vm::save::retype(program, &f, &mut self.types, &mut self.var_types);
+        Ok(f.adapted.clone())
+    }
+}
+
+record! {
+    /// The passed stop points without a stable ID of one label (in script order).
+    pub(in crate::vm) struct LabelRead {
+        pub(super) module: String,
+        pub(super) label: String,
+        points: Vec<ReadPoint>,
+    }
+}
+
+record! {
+    /// The fingerprint of a passed stop point.
+    struct ReadPoint {
+        hash: u64,
+        /// How many earlier stop points of the label have the same `hash`.
+        nth: u32,
+        kind: u8,
+        sim: Option<u64>,
+    }
 }
 
 /// A report from reading persistent data. Compatibility of variables follows the same rules as save variables (only
@@ -73,6 +157,8 @@ pub struct PersistentReport {
     pub type_changed_vars: Vec<String>,
     /// `struct`s and `enum`s whose declarations changed (`module.TypeName`; including types that contain changed types).
     pub changed_types: Vec<String>,
+    /// `struct`s and `enum`s whose saved values were fitted to the current declarations (as in `LoadReport`).
+    pub adapted_types: Vec<String>,
     /// Persistent slices of packages that are not registered, which were ignored (package names).
     pub ignored_slices: Vec<String>,
     /// Persistent slices that were not in the persistent data and got default values (package names).
@@ -83,6 +169,8 @@ pub struct PersistentReport {
     pub from_schema_version: u32,
     /// The schema version of the scripts.
     pub to_schema_version: u32,
+    /// The schema versions of the packages other than the root (in the order they are migrated).
+    pub package_schema_versions: Vec<crate::vm::save::PackageSchemaVersion>,
     /// Variables converted by `migrate` (`module.variable`; renamed variables have the new name).
     pub migrated_vars: Vec<String>,
     /// Variables whose `migrate` conversion failed and were reset to their initial values under `LoadPolicy::Lenient`.
@@ -93,6 +181,7 @@ pub struct PersistentReport {
     pub dropped_read: Vec<String>,
 }
 
+#[cfg(feature = "dev")]
 /// The schema inside a save or persistent data.
 pub(crate) struct Embedded {
     pub version: u32,
@@ -101,25 +190,48 @@ pub(crate) struct Embedded {
     pub var_types: Vec<(String, String)>,
 }
 
-/// The schema inside persistent data (see `save::embedded_schema`).
-pub(crate) fn embedded_schema(bytes: &[u8]) -> Result<Embedded, LoadError> {
-    let body = parse(bytes)?;
-    let mut var_types = body.var_types;
-    var_types.truncate(body.vars.len());
-    Ok(Embedded {
-        version: body.schema_version,
-        types: body.types,
-        var_types,
-    })
+#[cfg(feature = "dev")]
+impl Embedded {
+    /// The schema of a table: the declarations and the script variables.
+    pub(crate) fn of(version: u32, schema: &Schema) -> Embedded {
+        Embedded {
+            version,
+            types: schema.table.signatures(&Default::default()),
+            var_types: schema
+                .table
+                .vars()
+                .into_iter()
+                .filter(|(_, _, host)| !host)
+                .map(|(n, t, _)| (n, t.name()))
+                .collect(),
+        }
+    }
 }
 
-/// Reads persistent data bytes (checks the magic, version and checksum, and deserializes the body).
-pub(in crate::vm) fn parse(bytes: &[u8]) -> Result<PersistentBody, LoadError> {
+#[cfg(feature = "dev")]
+/// The schema inside persistent data (see `save::embedded_schema`).
+pub(crate) fn embedded_schema(bytes: &[u8]) -> Result<Embedded, LoadError> {
+    let parts = read_container(bytes, &FORMAT)?;
+    let schema = read_schema(None, &parts.body)?;
+    Ok(Embedded::of(parts.schema_version, &schema))
+}
+
+/// Reads persistent data bytes: the container, the schema table (the program's `current` when it is the same) and the
+/// body.
+pub(in crate::vm) fn parse(
+    bytes: &[u8],
+    current: Option<&Schema>,
+) -> Result<PersistentBody, LoadError> {
     let corrupt = || LoadError {
         kind: LoadErrorKind::Corrupt,
     };
-    let body: PersistentBody =
-        postcard::from_bytes(unwrap(bytes, MAGIC, FORMAT_VERSION)?).map_err(|_| corrupt())?;
+    let parts = read_container(bytes, &FORMAT)?;
+    let schema = read_schema(current, &parts.body)?;
+    let mut body: PersistentBody =
+        postcard::from_bytes(&parts.body.payload).map_err(|_| corrupt())?;
+    if !body.read_ids(parts.schema_version, &schema) {
+        return Err(corrupt());
+    }
     if !crate::vm::save::schema_consistent(&body.var_types, &body.vars, &body.host_vars) {
         return Err(LoadError {
             kind: LoadErrorKind::Corrupt,
@@ -144,13 +256,13 @@ struct Backup {
     globals: Vec<crate::value::Value>,
     host_vars: Vec<crate::value::Value>,
     persist: Vec<crate::host::package::SliceBox>,
-    seen: std::collections::BTreeSet<String>,
+    seen: alloc::collections::BTreeSet<String>,
     read: ReadSet,
     rng: crate::base::rng::RngSet,
     pc: usize,
     stack: Vec<crate::value::Value>,
     current: Option<crate::vm::Yield>,
-    cur_src: Option<crate::vm::StopSrc>,
+    cur_src: Option<alloc::sync::Arc<crate::vm::StopSrc>>,
     cap: Vec<Vec<String>>,
     choice: crate::vm::ChoiceBuild,
 }
@@ -161,49 +273,43 @@ impl<'a> Vm<'a> {
     ///
     /// Can be called even when not stopped. Managing where it is stored (atomic writes and so on) is the host's job.
     /// Persistent slices that cannot be serialized (a bug in the implementation of `Persistent`) are skipped.
-    pub fn save_persistent(&self) -> Vec<u8> {
+    ///
+    /// # Errors
+    ///
+    /// `SaveTooLarge` when the schema table or the payload is 4 GiB or more.
+    pub fn save_persistent(&self) -> Result<Vec<u8>, crate::vm::VmError> {
         self.persistent_bytes(true, true)
     }
 
     /// The persistent data bytes. `with_read` is false for what identifies a state (the passed stop points without a stable
     /// ID cannot be seen by scripts, so they must not tell states apart); `with_seen` is false for a state of a script that
     /// does not read the passed stop points.
-    pub(in crate::vm) fn persistent_bytes(&self, with_read: bool, with_seen: bool) -> Vec<u8> {
+    pub(in crate::vm) fn persistent_bytes(
+        &self,
+        with_read: bool,
+        with_seen: bool,
+    ) -> Result<Vec<u8>, crate::vm::VmError> {
         let program = &self.program;
-        let var_types = program
-            .globals
-            .iter()
-            .filter(|g| g.persistent)
-            .map(|g| {
-                (
-                    crate::base::ident::join(&program.modules[g.module as usize], &g.name),
-                    g.ty.name(),
-                )
-            })
-            .chain(
-                self.registry
-                    .vars()
-                    .iter()
-                    .filter(|d| d.kind == Kind::Persistent)
-                    .map(|d| (d.name.clone(), d.ty.name())),
-            )
-            .collect();
-        let body = PersistentBody {
+        let mut body = PersistentBody {
             schema_version: program.schema_version(),
-            types: type_signatures(program),
-            var_types,
-            vars: program
-                .globals
-                .iter()
-                .zip(&self.globals)
-                .filter(|(g, _)| g.persistent)
-                .map(|(g, v)| {
-                    (
-                        crate::base::ident::join(&program.modules[g.module as usize], &g.name),
-                        SavedValue::from_value(v),
-                    )
-                })
-                .collect(),
+            package_versions: program.package_schema_versions(),
+            types: Vec::new(),
+            var_types: Vec::new(),
+            decls: Vec::new(),
+            vars: NamedValues(
+                program
+                    .globals
+                    .iter()
+                    .zip(&self.globals)
+                    .filter(|(g, _)| g.persistent)
+                    .map(|(g, v)| {
+                        (
+                            crate::base::ident::join(&program.modules[g.module as usize], &g.name),
+                            crate::vm::save::saved_named(program, v),
+                        )
+                    })
+                    .collect(),
+            ),
             host_vars: self
                 .registry
                 .vars()
@@ -224,8 +330,17 @@ impl<'a> Vm<'a> {
                 Vec::new()
             },
         };
-        let body = postcard::to_stdvec(&body).expect("メモリへの直列化は失敗しない");
-        wrap(MAGIC, FORMAT_VERSION, &body)
+        let schema = self.schema(true);
+        body.write_ids(&schema);
+        let payload = postcard::to_allocvec(&body).expect("メモリへの直列化は失敗しない");
+        write_container(
+            &FORMAT,
+            body.schema_version,
+            schema.hash,
+            &schema.bytes,
+            &payload,
+        )
+        .ok_or_else(|| self.misuse(crate::vm::VmErrorKind::SaveTooLarge))
     }
 
     /// Reads persistent data. The values of `persistent var`s, host-declared variables, packages' persistent slices and passed
@@ -240,10 +355,20 @@ impl<'a> Vm<'a> {
     ///
     /// For broken bytes or an unknown version, `LoadError`, and the VM is unchanged.
     pub fn load_persistent(&mut self, bytes: &[u8]) -> Result<PersistentReport, LoadError> {
-        let body = parse(bytes)?;
+        self.persistent_rev += 1;
+        let body = parse(bytes, self.program.schemas.persistent.as_ref())?;
         let State::Stopped { ordinal } = self.state else {
-            return self.apply_persistent(body);
+            let report = self.apply_persistent(body)?;
+            self.forget_entries();
+            return Ok(report);
         };
+        // Arguments that cannot be computed again stay (a load takes them from the history record)
+        if self.program.labels[self.label].stops[ordinal as usize].fn_args {
+            let report = self.apply_persistent(body)?;
+            self.entry = None;
+            self.forget_entries();
+            return Ok(report);
+        }
         let backup = Backup {
             globals: self.globals.clone(),
             host_vars: self.host_vars.clone(),
@@ -263,6 +388,7 @@ impl<'a> Vm<'a> {
             Some(y) => {
                 self.install_current(y, ordinal);
                 self.sync_current_record();
+                self.forget_entries();
                 Ok(report)
             }
             None => {
@@ -285,6 +411,14 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// Whether the waiting flows' stop points had been passed was known from the persistent data replaced now; the new data
+    /// decides it (`Vm::is_read_of`).
+    fn forget_entries(&mut self) {
+        for f in &mut self.fibers.parked {
+            f.entry = None;
+        }
+    }
+
     /// Puts the body of persistent data into the VM. `Err` if the persistent slices cannot be restored (the VM is unchanged).
     pub(in crate::vm) fn apply_persistent(
         &mut self,
@@ -297,42 +431,65 @@ impl<'a> Vm<'a> {
         self.total_valid = false;
         // Do the parts that can fail (version and schema checks, restoring slices) first
         crate::vm::save::check_schema_version(program, body.schema_version)?;
+        crate::vm::save::check_package_versions(program, &body.package_versions)?;
+        let package_versions = core::mem::take(&mut body.package_versions);
+        let package_schema_versions =
+            crate::vm::save::package_schema_versions(program, &package_versions);
+        let saved_versions = crate::vm::save::SavedVersions {
+            root: body.schema_version,
+            packages: &package_versions,
+        };
+        if let Some(renames) = crate::vm::save::rename::Renames::new(program, &saved_versions) {
+            renames.persistent(&mut body);
+        }
+        let migrated = crate::vm::save::migrated_types(program, &saved_versions);
         let migration = crate::vm::save::apply_migrations(
             program,
             registry,
             &self.cfg,
-            body.schema_version,
+            &saved_versions,
             true,
-            &body.types,
-            &mut body.vars,
-            &mut body.var_types,
+            crate::vm::save::migrate::Saved {
+                types: &body.types,
+                decls: &body.decls,
+                vars: &mut body.vars,
+                host_vars: &mut body.host_vars,
+                var_types: &mut body.var_types,
+            },
         )?;
-        let var_decls: &[(String, String)] =
-            if crate::vm::save::migrated_types(program, body.schema_version) {
-                &[]
-            } else {
-                &body.types
-            };
+        let mut adapted = body.fit(program)?;
+        adapted.extend(migration.adapted.iter().cloned());
+        adapted.sort();
+        adapted.dedup();
+        let var_decls: &[(String, String)] = if migrated { &[] } else { &body.types };
         let diffs = crate::vm::save::script_var_diffs(
             program,
+            registry,
             var_decls,
             &body.var_types,
-            &body.vars,
+            (&body.vars, &body.host_vars),
             true,
+            &crate::vm::save::Handles::new(program, None),
         )?;
         if self.cfg.load_policy == LoadPolicy::Strict && !diffs.is_empty() {
             return Err(LoadError {
                 kind: LoadErrorKind::SchemaMismatch(diffs),
             });
         }
-        let mismatched: std::collections::BTreeSet<String> =
+        let mismatched: alloc::collections::BTreeSet<String> =
             diffs.into_iter().map(|d| d.name).collect();
         let resolved = self.resolve_slices(&body.slices, true)?;
-        let compat = Compat::new(program, &body.types);
+        let compat = Compat::new(
+            program,
+            &body.types,
+            crate::vm::save::Handles::new(program, None),
+        );
         let mut report = PersistentReport {
             from_schema_version: body.schema_version,
             to_schema_version: program.schema_version(),
+            package_schema_versions,
             changed_types: compat.changed.iter().cloned().collect(),
+            adapted_types: adapted,
             migrated_vars: migration.migrated.clone(),
             migrate_failed_vars: migration.failed.clone(),
             ignored_slices: resolved.report.ignored,
@@ -350,7 +507,7 @@ impl<'a> Vm<'a> {
             let name = crate::base::ident::join(&program.modules[g.module as usize], &g.name);
             match body.vars.iter().find(|(n, _)| *n == name) {
                 Some((_, v)) if !mismatched.contains(&name) => {
-                    self.globals[i] = v.clone().into_value();
+                    self.globals[i] = crate::vm::save::global_value(program, v);
                 }
                 Some(_) => {
                     self.globals[i] = g.init.clone();
@@ -372,7 +529,7 @@ impl<'a> Vm<'a> {
             .filter(|(_, d)| d.kind == Kind::Persistent)
         {
             match body.host_vars.iter().find(|(n, _)| *n == d.name) {
-                Some((_, v)) if compat.ok(&v.clone().into_value(), &d.ty) => {
+                Some((_, v)) if !mismatched.contains(&d.name) => {
                     self.host_vars[i] = v.clone().into_value();
                 }
                 Some(_) => {
@@ -450,12 +607,12 @@ impl<'a> Vm<'a> {
 fn key_text(path: &str, hash: u64, nth: u32) -> String {
     match nth {
         0 => format!("{path}@{hash:016x}"),
-        n => format!("{path}@{hash:016x}~{}", n + 1),
+        n => format!("{path}@{hash:016x}~{}", u64::from(n) + 1),
     }
 }
 
 /// The passed stop points without a stable ID, keyed by (label index, `hash`, `nth`).
-pub(in crate::vm) type ReadSet = std::collections::BTreeMap<(u32, u64, u32), ReadMeta>;
+pub(in crate::vm) type ReadSet = alloc::collections::BTreeMap<(u32, u64, u32), ReadMeta>;
 
 /// What `read_labels` needs of a passed stop point, kept from the moment it is passed so that saving does not recompute it.
 #[derive(Debug, Clone)]
@@ -546,4 +703,19 @@ fn remap_read(program: &Program, saved: &[LabelRead]) -> Remapped {
         }
     }
     (set, remapped, dropped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_key_of_a_passed_stop_point_counts_from_one_whatever_the_data_says() {
+        assert_eq!(key_text("m::l", 1, 0), "m::l@0000000000000001");
+        assert_eq!(key_text("m::l", 1, 1), "m::l@0000000000000001~2");
+        assert_eq!(
+            key_text("m::l", 1, u32::MAX),
+            "m::l@0000000000000001~4294967296"
+        );
+    }
 }

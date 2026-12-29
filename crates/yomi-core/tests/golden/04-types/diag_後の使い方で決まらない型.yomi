@@ -1,0 +1,25 @@
+// @spec: let.infer.after let.infer.before let.infer.never
+struct Foe { name: str, hp: int }
+fn a(foes: list<Foe>) {
+    let mut best = None
+    for f in foes {
+        if let Some(b) = best {
+            if f.hp > b.hp { best = Some(f) }
+        } else { best = Some(f) }
+    }
+}
+fn b() { let xs = [] }
+fn c() { let mut xs = []; xs.push(1); xs.push("a"); xs = [2.5] }
+fn d() { let mut xs = []; let y = xs[0].name; xs.push("a") }
+fn e() { let mut xs = []; let s = xs.sorted(); xs.push(1) }
+fn g() { let mut m = map {}; m.insert(1.5, 2) }
+fn h() { let mut xs = []; xs.push(xs) }
+fn i() { let mut m = map {}; let k = m.len(); }
+fn j() { let mut xs = []; let s = "${xs}"; xs.push(1) }
+fn k() { let mut xs = []; let ys = xs.map(|x| x + 1); xs.push(1) }
+fn l() { let xs = []; let n = xs.sum(); let q = xs.iter().max() }
+fn n() { let mut xs = []; xs += 1; xs.foo(); xs.push(1) }
+fn o() { let mut m = map {}; m[1.5] = 2 }
+fn p(f: fn(int) -> int) { let mut x = None; let c = x == None; x = Some(f) }
+fn q() { let mut m = map {}; m.insert("a", 1); m.insert("b", "c") }
+fn r() { let mut xs = []; let ys = xs; xs.push(1); let zs: list<str> = ys }

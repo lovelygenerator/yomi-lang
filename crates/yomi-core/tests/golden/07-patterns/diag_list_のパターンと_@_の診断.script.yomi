@@ -1,0 +1,40 @@
+// @spec: pattern.list pattern.at-binding
+fn f(xs: list<int>) -> int {
+    return match xs {
+        [] => 0,
+        [a, b] => a + b,
+    }
+}
+
+fn g(xs: list<int>) -> int {
+    return match xs {
+        [_, ..] => 1,
+        [a] => a,
+        [] => 0,
+    }
+}
+
+fn h(xs: list<int>) -> int {
+    return match xs {
+        [a, .., b, ..] => a + b,
+        _ => 0,
+    }
+}
+
+fn k(n: str) -> int {
+    return match n {
+        [x] => 1,
+        _ => 0,
+    }
+}
+
+fn m(o: Option<int>) -> int {
+    return match o {
+        _ @ Some(x) => x,
+        None => 0,
+    }
+}
+
+label start {
+    end
+}

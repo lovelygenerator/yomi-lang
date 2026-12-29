@@ -1,0 +1,48 @@
+use sketch::gfx
+use sketch::frame
+use std::color
+
+struct Ship { x: float, y: float, angle: float }
+
+fn steer(ship: Ship, keys: list<str>, dt: float) -> Ship {
+    let mut s = ship
+    let speed = 120.0 * dt
+    if keys.contains("ArrowLeft") || keys.contains("KeyA") { s.x -= speed; s.angle = 3.14 }
+    if keys.contains("ArrowRight") || keys.contains("KeyD") { s.x += speed; s.angle = 0.0 }
+    if keys.contains("ArrowUp") || keys.contains("KeyW") { s.y -= speed; s.angle = -1.57 }
+    if keys.contains("ArrowDown") || keys.contains("KeyS") { s.y += speed; s.angle = 1.57 }
+    s.x = s.x.clamp(10.0, 310.0)
+    s.y = s.y.clamp(10.0, 230.0)
+    s
+}
+
+fn draw(ship: Ship, trail: list<gfx::Point>) -> list<gfx::Shape> {
+    gfx::scene() {
+        clear(color::hex("#102018"))
+        if trail.len() >= 2 {
+            polyline(pen(color::hex("#3c7a5a"), 2.0)) {
+                for p in trail { p }
+            }
+        }
+        place(ship.x, ship.y, ship.angle) {
+            polygon(fill(color::hex("#ffd166"))) {
+                pt(12.0, 0.0)
+                pt(-8.0, -8.0)
+                pt(-8.0, 8.0)
+            }
+        }
+        text("矢印キーか WASD で動かす", 160.0, 232.0, 12.0, anchor: gfx::Anchor::Bottom)
+    }
+}
+
+label start {
+    @frame::size(320, 240)
+    let mut ship = Ship { x: 160.0, y: 120.0, angle: 0.0 }
+    let mut trail = []
+    loop {
+        let { dt, input } = @frame::next(draw(ship, trail))
+        ship = steer(ship, input.keys_down, dt)
+        trail.push(gfx::pt(ship.x, ship.y))
+        if trail.len() > 60 { trail.remove(0) }
+    }
+}

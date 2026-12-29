@@ -1,0 +1,357 @@
+[commands."geom::angle"]
+doc = "x 軸から `a` への角度（ラジアン。`atan2(a.y, a.x)`）。"
+
+[commands."geom::apply"]
+doc = "点 `p` を変換 `m` で移す。"
+
+[commands."geom::apply_rect"]
+doc = "`r` の 4 つの角を `m` で移して囲む最小の矩形。"
+
+[commands."geom::apply_vector"]
+doc = "向き `v` を `m` で移す（移動を含まない）。"
+
+[commands."geom::around"]
+doc = "`m` を、原点でなく `pivot` を中心にかける変換。"
+
+[commands."geom::bezier_at"]
+doc = "3 次ベジェ曲線 `p0`〜`p3` の、`t`（0〜1）の点。"
+
+[commands."geom::bezier_tangent"]
+doc = "3 次ベジェ曲線 `p0`〜`p3` の、`t`（0〜1）の接線。"
+
+[commands."geom::center"]
+doc = "矩形の中心。"
+
+[commands."geom::contains"]
+doc = "矩形 `r` が点 `p` を含むか。"
+
+[commands."geom::cross"]
+doc = "外積の z 成分（`a` から `b` へ反時計回りなら正）。"
+
+[commands."geom::determinant"]
+doc = "変換の行列式 `a·d − b·c`。"
+
+[commands."geom::dist"]
+doc = "2 点の距離。"
+
+[commands."geom::dot"]
+doc = "内積。"
+
+[commands."geom::identity"]
+doc = "何も変えない変換。"
+
+[commands."geom::intersection"]
+doc = "2 つの矩形の重なる部分。重ならなければ `None`。"
+
+[commands."geom::intersects"]
+doc = "2 つの矩形が重なるか。"
+
+[commands."geom::invert"]
+doc = "逆の変換。行列式が 0.0 なら `None`。"
+
+[commands."geom::len"]
+doc = "ベクトルの長さ。"
+
+[commands."geom::lerp_angle"]
+doc = "角度 `a` から `b` へ、短い向きに回る補間。"
+
+[commands."geom::normalize"]
+doc = "長さを 1 にしたベクトル（長さが 0 なら `(0, 0)`）。"
+
+[commands."geom::rotate"]
+doc = "`angle` ラジアン回したベクトル。"
+
+[commands."geom::rotation"]
+doc = "原点を中心に `angle` ラジアン回す変換。"
+
+[commands."geom::scaling"]
+doc = "原点を中心に拡大する変換。"
+
+[commands."geom::spline_at"]
+doc = "`points` を通る Catmull-Rom のスプラインの、`t`（0〜1）の点。"
+
+[commands."geom::spline_tangent"]
+doc = "`points` を通る Catmull-Rom のスプラインの、`t`（0〜1）の接線。"
+
+[commands."geom::translation"]
+doc = "`v` だけ動かす変換。"
+
+[commands."geom::union"]
+doc = "両方を囲む最小の矩形。"
+
+[commands."geom::wrap_angle"]
+doc = "同じ向きの、−π より大きく π 以下の角度。"
+
+[types."geom::Vec2"]
+doc = "2 次元のベクトル・点。"
+fields.x = "x 成分。"
+fields.y = "y 成分。"
+
+[types."geom::Rect"]
+doc = "矩形：左上の角と大きさ。"
+fields.x = "左上の角の x。"
+fields.y = "左上の角の y。"
+fields.w = "幅。"
+fields.h = "高さ。"
+
+[types."geom::Affine"]
+doc = "2 次元のアフィン変換：`(x, y)` を `(a·x + c·y + tx, b·x + d·y + ty)` へ移す。"
+fields.a = "x 軸の像の x 成分。"
+fields.b = "x 軸の像の y 成分。"
+fields.c = "y 軸の像の x 成分。"
+fields.d = "y 軸の像の y 成分。"
+fields.tx = "x の移動。"
+fields.ty = "y の移動。"
+
+[operators."add(geom::Vec2, geom::Vec2)"]
+doc = "足し算。"
+
+[operators."sub(geom::Vec2, geom::Vec2)"]
+doc = "引き算。"
+
+[operators."mul(geom::Vec2, float)"]
+doc = "`k` 倍。"
+
+[operators."mul(float, geom::Vec2)"]
+doc = "`k` 倍。"
+
+[operators."div(geom::Vec2, float)"]
+doc = "`1 / k` 倍（`k` が 0.0 なら実行時エラー）。"
+
+[operators."neg(geom::Vec2)"]
+doc = "向きを逆にしたもの。"
+
+[operators."mul(geom::Affine, geom::Affine)"]
+doc = "変換の合成（右をかけてから左をかける）。"
+
+[types."geom::FxVec2"]
+doc = "成分が `fixed` の 2 次元のベクトル・点。結果は環境によらず同じ。"
+fields.x = "x 成分。"
+fields.y = "y 成分。"
+
+[types."geom::FxRect"]
+doc = "成分が `fixed` の矩形：左上の角と大きさ。"
+fields.x = "左上の角の x。"
+fields.y = "左上の角の y。"
+fields.w = "幅。"
+fields.h = "高さ。"
+
+[types."geom::Angle"]
+doc = "1 周を 65536 に分けた刻みの角度。足し算・引き算は 1 周で正確に折り返す。`geom::Angle::from_deg` で作る。"
+
+[commands."geom::FxVec2::from_float"]
+doc = "`float` のベクトルに最も近い `fixed` のベクトル。"
+
+[commands."geom::FxVec2::from_angle"]
+doc = "角度の向きの、長さ 1 のベクトル。"
+
+[commands."geom::FxVec2::to_float"]
+doc = "描くための `float` のベクトル。"
+
+[commands."geom::FxVec2::dot"]
+doc = "内積。0 の向きに 1 回だけ丸める。"
+
+[commands."geom::FxVec2::cross"]
+doc = "外積の z 成分。0 の向きに 1 回だけ丸める。"
+
+[commands."geom::FxVec2::len"]
+doc = "長さ（整数だけで計算し、切り捨て）。"
+
+[commands."geom::FxVec2::len_sq"]
+doc = "長さの 2 乗。平方根を使わずに比べる。"
+
+[commands."geom::FxVec2::dist"]
+doc = "ほかの点までの距離（切り捨て）。"
+
+[commands."geom::FxVec2::dist_sq"]
+doc = "ほかの点までの距離の 2 乗。"
+
+[commands."geom::FxVec2::normalize"]
+doc = "長さで割ったベクトル。長さ 0 なら 0 のまま。"
+
+[commands."geom::FxVec2::rotate"]
+doc = "角度だけ回したベクトル。"
+
+[commands."geom::FxVec2::angle"]
+doc = "ベクトルの向きに最も近い角度の刻み（`atan2` を通す）。"
+
+[commands."geom::FxVec2::move_towards"]
+doc = "`target` へ向かって、`max_dist` まで進んだ点。"
+
+[commands."geom::FxRect::from_float"]
+doc = "`float` の矩形に最も近い `fixed` の矩形。"
+
+[commands."geom::FxRect::to_float"]
+doc = "描くための `float` の矩形。"
+
+[commands."geom::FxRect::contains"]
+doc = "矩形が点を含むか（右端・下端は含まない）。"
+
+[commands."geom::FxRect::intersects"]
+doc = "2 つの矩形が重なるか。"
+
+[commands."geom::FxRect::intersection"]
+doc = "重なる部分。重ならなければ `None`。"
+
+[commands."geom::FxRect::union"]
+doc = "両方を囲む最小の矩形。"
+
+[commands."geom::FxRect::center"]
+doc = "中心（大きさの半分は 0 の向きに丸める）。"
+
+[commands."geom::Angle::from_steps"]
+doc = "1 周の 65536 分の `steps` の角度（1 周で折り返す）。"
+
+[commands."geom::Angle::from_deg"]
+doc = "`deg` 度に最も近い刻みの角度。"
+
+[commands."geom::Angle::from_rad"]
+doc = "`rad` ラジアンに最も近い刻みの角度。"
+
+[commands."geom::Angle::of"]
+doc = "ベクトルの向き（`v.angle()` と同じ）。"
+
+[commands."geom::Angle::steps"]
+doc = "刻みの数（0〜65535）。"
+
+[commands."geom::Angle::to_deg"]
+doc = "度（0 以上 360 未満。誤差なし）。"
+
+[commands."geom::Angle::to_rad"]
+doc = "ラジアン（0 以上 2π 未満）。"
+
+[commands."geom::Angle::sin"]
+doc = "正弦：正確な値に最も近い `fixed`。"
+
+[commands."geom::Angle::cos"]
+doc = "余弦：正確な値に最も近い `fixed`。"
+
+[commands."geom::Angle::diff"]
+doc = "ほかの角度へ短い向きに回る角度（度。−180 より大きく 180 以下）。"
+
+[operators."add(geom::FxVec2, geom::FxVec2)"]
+doc = "足し算（あふれは実行時エラー）。"
+
+[operators."sub(geom::FxVec2, geom::FxVec2)"]
+doc = "引き算（あふれは実行時エラー）。"
+
+[operators."mul(geom::FxVec2, fixed)"]
+doc = "`k` 倍（0 の向きに丸める）。"
+
+[operators."mul(fixed, geom::FxVec2)"]
+doc = "`k` 倍（0 の向きに丸める）。"
+
+[operators."div(geom::FxVec2, fixed)"]
+doc = "`k` で割る（0 の向きに丸める。`k` が 0.0 なら実行時エラー）。"
+
+[operators."neg(geom::FxVec2)"]
+doc = "向きを逆にする。"
+
+[operators."add(geom::Angle, geom::Angle)"]
+doc = "角度だけ回す（1 周で折り返す）。"
+
+[operators."sub(geom::Angle, geom::Angle)"]
+doc = "角度だけ戻す（1 周で折り返す）。"
+
+[operators."neg(geom::Angle)"]
+doc = "逆向きの角度。"
+
+[commands."geom::Angle::random"]
+doc = "65536 の刻みから一様に選んだ角度。`stream` の乱数を 1 回引く。"
+
+[types."geom::FxAffine"]
+doc = "`fixed` の成分の 2 次元のアフィン変換（`geom::Affine` と同じ意味）。結果は、整数だけで計算する。"
+fields.a = "x 軸の像の x 成分。"
+fields.b = "x 軸の像の y 成分。"
+fields.c = "y 軸の像の x 成分。"
+fields.d = "y 軸の像の y 成分。"
+fields.tx = "x の移動。"
+fields.ty = "y の移動。"
+
+[commands."geom::len_sq"]
+doc = "長さの 2 乗。平方根を使わずに距離を比べる。"
+examples = ['let far = geom::len_sq(geom::Vec2 { x: 3.0, y: 4.0 }) > 16.0']
+
+[commands."geom::dist_sq"]
+doc = "2 点の距離の 2 乗。"
+examples = ['let near = geom::dist_sq(geom::Vec2 { x: 0.0, y: 0.0 }, geom::Vec2 { x: 3.0, y: 4.0 }) < 36.0']
+
+[commands."geom::move_towards"]
+doc = "`target` へ向かって、`max_dist` まで進んだ点。"
+examples = ['let p = geom::move_towards(geom::Vec2 { x: 0.0, y: 0.0 }, geom::Vec2 { x: 3.0, y: 4.0 }, 2.5)']
+
+[commands."geom::FxAffine::from_float"]
+doc = "`float` の変換に最も近い `fixed` の変換。"
+examples = ['let m = geom::FxAffine::from_float(geom::identity())']
+
+[commands."geom::FxAffine::translation"]
+doc = "`v` だけ動かす。"
+examples = ['let m = geom::FxAffine::translation(geom::FxVec2 { x: 16.0, y: 0.0 })']
+
+[commands."geom::FxAffine::rotation"]
+doc = "原点を中心に `angle` だけ回す。"
+examples = ['let m = geom::FxAffine::rotation(geom::Angle::from_deg(90.0))']
+
+[commands."geom::FxAffine::scaling"]
+doc = "原点を中心に、`x` を `s.x` 倍、`y` を `s.y` 倍にする。"
+examples = ['let m = geom::FxAffine::scaling(geom::FxVec2 { x: 2.0, y: 2.0 })']
+
+[commands."geom::FxAffine::to_float"]
+doc = "`float` の変換（誤差なし）。"
+examples = ['let m = geom::FxAffine::IDENTITY.to_float()']
+
+[commands."geom::FxAffine::around"]
+doc = "原点でなく `pivot` を中心にかける変換。"
+examples = ['let m = geom::FxAffine::rotation(geom::Angle::from_deg(45.0)).around(geom::FxVec2 { x: 8.0, y: 8.0 })']
+
+[commands."geom::FxAffine::apply"]
+doc = "点 `p` を移す（移動を含む）。"
+examples = ['let p = geom::FxAffine::translation(geom::FxVec2 { x: 1.0, y: 2.0 }).apply(geom::FxVec2 { x: 0.0, y: 0.0 })']
+
+[commands."geom::FxAffine::apply_vector"]
+doc = "向き・差 `v` を移す（移動を含まない）。"
+examples = ['let v = geom::FxAffine::scaling(geom::FxVec2 { x: 2.0, y: 1.0 }).apply_vector(geom::FxVec2 { x: 1.0, y: 1.0 })']
+
+[commands."geom::FxAffine::apply_rect"]
+doc = "`r` の 4 つの角を移し、それを囲む最小の矩形。"
+examples = ['let r = geom::FxAffine::scaling(geom::FxVec2 { x: 2.0, y: 2.0 }).apply_rect(geom::FxRect { x: 0.0, y: 0.0, w: 4.0, h: 4.0 })']
+
+[commands."geom::FxAffine::determinant"]
+doc = "`a·d − b·c`（面積の倍率。負なら裏返る）。"
+examples = ['let k = geom::FxAffine::scaling(geom::FxVec2 { x: 2.0, y: 3.0 }).determinant() // 6.0']
+
+[commands."geom::FxAffine::invert"]
+doc = "逆の変換（0 の向きに丸める）。行列式が 0 なら `None`。"
+examples = ['let back = geom::FxAffine::scaling(geom::FxVec2 { x: 2.0, y: 2.0 }).invert()']
+
+[operators."mul(geom::Angle, int)"]
+doc = "`k` 回分回す（1 周で折り返す）。"
+
+[operators."mul(int, geom::Angle)"]
+doc = "`k` 回分回す（1 周で折り返す）。"
+
+[operators."mul(geom::Angle, fixed)"]
+doc = "刻みの数を `k` 倍し、0 の向きに丸める（1 周で折り返す）。"
+
+[operators."mul(fixed, geom::Angle)"]
+doc = "刻みの数を `k` 倍し、0 の向きに丸める（1 周で折り返す）。"
+
+[operators."div(geom::Angle, int)"]
+doc = "刻みの数（0〜65535）を `k` で割り、0 の向きに丸める（1 周で折り返す）。"
+
+[operators."div(geom::Angle, fixed)"]
+doc = "刻みの数を `k` で割り、0 の向きに丸める（1 周で折り返す）。"
+
+[operators."mul(geom::FxAffine, geom::FxAffine)"]
+doc = "変換の合成（右のものを先にかける）。"
+
+[types."geom::FxSpring"]
+doc = "`fixed` の値を目標へ近づけるばね。1 回の呼び出しで 1 フレーム進める。位置と速度は呼び出す側が持つ。"
+fields.stiffness = "目標へ引く強さ（大きいほど速く近づく）。"
+fields.damping = "1 フレームごとに速度から減らす割合（0 で減らさない、1 で止まる）。"
+
+[commands."geom::FxSpring::step"]
+doc = "1 フレーム後の `(位置, 速度)`。`vel' = (vel + (target - pos) * stiffness) * (1 - damping)`、`pos' = pos + vel'`（整数だけで計算する）。"
+
+[commands."geom::FxSpring::step_vec"]
+doc = "ベクトルの成分ごとの `step`。"

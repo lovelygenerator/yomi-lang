@@ -1,3 +1,4 @@
+// @spec: pkg-input.example.violation
 use std::input
 
 label start {

@@ -1,0 +1,13 @@
+// @spec: script-plain.prefix-wait
+label work() -> int {
+    return 1
+}
+
+label start {
+    let h = spawn work()
+    join us
+    join h
+    let x = join h
+    h.join()
+    ${x.unwrap_or(0)}
+}

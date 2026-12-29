@@ -1,0 +1,38 @@
+// @spec: pub-use.consts pub-use.package-glob path.first-segment
+// @packages: probe
+use story
+use facade
+
+const C: int = story::ch1::K + facade::inner::N
+
+fn total(i: story::ch1::Item) -> int {
+  let c = story::ch1::Color::Blue
+  let d = match c {
+    story::ch1::Color::Red => 10,
+    story::ch1::Color::Blue => 20,
+  }
+  return i.n + d + story::ch1::gold
+}
+
+// A package and a module that another module passes on, followed with `::`
+fn passed() -> str {
+  let p = facade::probe::get()
+  let n = facade::inner::probe::get() * 2
+  return "${p} ${n} ${facade::PI > 3.0}"
+}
+
+// `use` of a module that passes on what it brought in with `pub use`
+fn glob() -> int {
+  use facade::*
+  return inner::g() + probe::get() + ch1::K
+}
+
+label start {
+  story::ch1::gold = 100
+  ${story::ch1::f()} ${story::top()} ${C}
+  ${total(story::ch1::Item { n: 3 })}
+  ${facade::inner::g()} ${facade::ch1::f()} ${facade::ch1::K}
+  ${passed()} ${glob()}
+  call story::ch1::hi()
+  jump facade::ch1::start
+}

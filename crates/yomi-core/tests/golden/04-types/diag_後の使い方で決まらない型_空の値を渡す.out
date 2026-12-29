@@ -1,0 +1,2 @@
+3:18 cannot_infer_type
+12:16 type_mismatch expected="str" found="int"

@@ -1,0 +1,548 @@
+// The converter of the dialect "data" (a file `*.data.yomi`): the values of a game as tables and maps.
+//
+//   table Item: Goods           an enum of the row keys, `Item::ALL` and `item.data() -> Goods`
+//       key    | name | price
+//       Potion | "p"  | 400
+//
+//   map gate: Field<Tile>       `const gate: Field<Tile>`, a struct with `width`, `height` and `cells`
+//       # = Tile::Wall          the legend, then a blank line, then the map
+//
+//       ###
+use dialect
+
+const HEADS: list<str> = ["use", "table", "map"]
+
+// A line that is not indented, with the indented lines under it
+struct Block { head: dialect::Line, word: str, body: list<dialect::Line> }
+
+struct Cell { text: str, col: int }
+
+// `Item: Goods` of a head line
+struct Title { name: Cell, ty: Cell }
+
+struct Legend { line: dialect::Line, mark: str, value: Cell }
+
+// A row of a map. `marks` are the columns whose errors belong to the legend: the constants of the legend carry a type,
+// and report their own errors, only where the type of a cell is known
+struct Row { number: int, code: str, marks: list<(int, Legend)> }
+
+fn cols(s: str) -> int { s.graphemes().count() }
+
+fn is_comment(l: dialect::Line) -> bool { l.body.starts_with("//") }
+
+fn is_blank(l: dialect::Line) -> bool { l.body == "" }
+
+fn is_name(s: str) -> bool {
+    let Some(c) = s.chars().next() else { return false }
+    (c.is_alphabetic() || c == '_') && s.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+fn first_word(s: str) -> str {
+    s.split(" ").first().unwrap_or("")
+}
+
+fn blocks(rows: list<dialect::Line>) -> list<Block> {
+    let mut out: list<Block> = []
+    for l in rows {
+        if !is_blank(l) && !is_comment(l) && (l.col == 1 || out.is_empty()) {
+            out.push(Block { head: l, word: first_word(l.body), body: [] })
+        } else if !out.is_empty() {
+            let last = out.len() - 1
+            out[last].body.push(l)
+        }
+    }
+    out
+}
+
+fn trimmed(raw: str, at: int) -> Cell {
+    Cell { text: raw.trim(), col: at + cols(raw) - cols(raw.trim_start()) }
+}
+
+fn title(l: dialect::Line, word: str) -> Option<Title> {
+    let rest = l.body[word.len()..]
+    let colon = rest.find(":")?
+    let at = l.col + cols(word)
+    let name = trimmed(rest[..colon], at)
+    let ty = trimmed(rest[colon + 1..], at + cols(rest[..colon]) + 1)
+    if !is_name(name.text) || ty.text == "" { None } else { Some(Title { name: name, ty: ty }) }
+}
+
+fn lexer(keywords: list<str>, comment: str) -> dialect::Lexer {
+    let mut out = dialect::Lexer::default()
+    out.keywords = keywords
+    out.operators = ["::"]
+    out.quotes = ["\"", "'"]
+    out.comment = comment
+    out
+}
+
+// Reports a comment after the content of a line (it would hide the rest of the core line) and a text that is not closed
+fn check_line(b: &mut dialect::Builder, l: dialect::Line) {
+    match lexer([], "//").split(l) {
+        Ok(words) => {
+            if let Some(w) = words.iter().find(|w| w.kind == dialect::TokenKind::Comment) {
+                b.problem(l.number, w.col, "a comment is on a line of its own")
+            }
+        }
+        Err(p) => b.report(p)
+    }
+}
+
+// The cells of a line. A `|` in a text or in a char does not split. An empty cell is at the `|` before it.
+fn cells(l: dialect::Line) -> list<Cell> {
+    let mut out: list<Cell> = []
+    let mut from = l.col
+    let mut at = l.col
+    let mut raw = ""
+    let mut quote = ""
+    let mut escaped = false
+    for g in "${l.body}|".graphemes() {
+        if g == "|" && (quote == "" || at == l.col + cols(l.body)) {
+            let c = trimmed(raw, from)
+            out.push(if c.text == "" { Cell { text: "", col: (from - 1).max(1) } } else { c })
+            raw = ""
+            from = at + 1
+        } else {
+            if escaped {
+                escaped = false
+            } else if quote != "" && g == "\\" {
+                escaped = true
+            } else if quote != "" {
+                if g == quote { quote = "" }
+            } else if g == "\"" || g == "'" {
+                quote = g
+            }
+            raw.push_str(g)
+        }
+        at += 1
+    }
+    out
+}
+
+// ---- lower ----
+
+pub fn lower(input: dialect::Input) -> dialect::Lowered {
+    let mut b = dialect::Builder::new()
+    for block in blocks(dialect::lines(input.src)) {
+        let l = block.head
+        if l.col != 1 {
+            b.problem(l.number, l.col, "this line belongs to no table or map; start it at the first column")
+            continue
+        }
+        if !HEADS.contains(block.word) {
+            b.problem(l.number, l.col, "write `use …`, `table Name: Type` or `map name: Type`")
+            continue
+        }
+        if block.word == "use" {
+            b.line(l.number, l.body)
+            b.mark(1, l.col, cols(l.body))
+            if let Some(extra) = block.body.iter().find(|l| !is_blank(l) && !is_comment(l)) {
+                b.problem(extra.number, extra.col, "a `use` is one line")
+            }
+            continue
+        }
+        let before = b.problems.len()
+        check_line(&mut b, l)
+        if b.problems.len() > before { continue }
+        let Some(t) = title(l, block.word) else {
+            b.problem(l.number, l.col, "write `${block.word} name: Type`")
+            continue
+        }
+        if block.word == "table" {
+            lower_table(&mut b, l, t, block.body.filter(|l| !is_blank(l) && !is_comment(l)))
+        } else {
+            lower_map(&mut b, l, t, block.body.filter(|l| !is_comment(l)))
+        }
+    }
+    b.finish()
+}
+
+// Maps `core_len` characters of the last core line to a cell on another line of the file
+fn mark_cell(b: &mut dialect::Builder, core_col: int, core_len: int, line: int, at: Cell) {
+    b.mark_at(core_col, core_len, line, at.col, cols(at.text).max(1))
+}
+
+fn lower_table(b: &mut dialect::Builder, l: dialect::Line, t: Title, rows: list<dialect::Line>) {
+    let before = b.problems.len()
+    let Some(head) = rows.first() else {
+        b.problem(l.number, l.col, "write the columns under the table: `key | field | …`")
+        return
+    }
+    for row in rows { check_line(&mut b, row) }
+    if b.problems.len() > before { return }
+    let fields = cells(head)
+    if fields[0].text != "key" {
+        b.problem(head.number, fields[0].col, "the first column is `key`")
+    }
+    for (n, f) in fields.iter().enumerate() {
+        if n > 0 && !is_name(f.text) { b.problem(head.number, f.col, "write the name of a field") }
+    }
+    let mut good: list<(dialect::Line, list<Cell>)> = []
+    let mut keys: list<str> = []
+    for row in rows.iter().skip(1) {
+        let cs = cells(row)
+        let key = cs[0]
+        if !is_name(key.text) {
+            b.problem(row.number, key.col, "write a name as the key of the row")
+        } else if key.text == "ALL" {
+            b.problem(row.number, key.col, "`ALL` is the list of the keys; use another name")
+        } else if keys.contains(key.text) {
+            b.problem(row.number, key.col, "the key `${key.text}` is already in the table")
+        }
+        if cs.len() != fields.len() {
+            b.problem(row.number, row.col, "the row has ${cs.len()} cells, but the table has ${fields.len()} columns")
+        }
+        keys.push(key.text)
+        good.push((row, cs))
+    }
+    if good.is_empty() { b.problem(head.number, head.col, "write a row under the columns") }
+    if b.problems.len() > before { return }
+
+    let name = t.name.text
+    let ty = t.ty.text
+    b.line(l.number, "pub enum ${name} {")
+    b.mark(10, t.name.col, cols(name))
+    for (row, cs) in good {
+        b.line(row.number, "    ${cs[0].text},")
+        b.mark(5, cs[0].col, cols(cs[0].text))
+    }
+    b.line(l.number, "}")
+    b.line(l.number, "impl ${name} {")
+    b.line(l.number, "    pub const ALL: list<${name}> = [${keys.map(|k| "${name}::${k}").join(", ")}]")
+    b.line(l.number, "    pub const fn data(self) -> ${ty} {")
+    b.mark(32, t.ty.col, cols(ty))
+    b.line(l.number, "        match self {")
+    for (row, cs) in good { lower_row(&mut b, l, t, (head, fields), (row, cs)) }
+    b.line(l.number, "        }")
+    b.line(l.number, "    }")
+    b.line(l.number, "}")
+}
+
+fn lower_row(
+    b: &mut dialect::Builder,
+    l: dialect::Line,
+    t: Title,
+    head: (dialect::Line, list<Cell>),
+    row: (dialect::Line, list<Cell>),
+) {
+    let (head_line, fields) = head
+    let (line, cs) = row
+    let ty = t.ty.text
+    let mut code = "            ${t.name.text}::${cs[0].text} => "
+    let ty_col = cols(code) + 1
+    code.push_str("${ty} { ")
+    let mut names: list<(int, Cell)> = []
+    let mut values: list<(int, Cell)> = []
+    let mut empty: Option<Cell> = None
+    for n in 1..cs.len() {
+        if cs[n].text == "" {
+            if empty.is_none() { empty = Some(cs[n]) }
+            continue
+        }
+        names.push((cols(code) + 1, fields[n]))
+        code.push_str("${fields[n].text}: ")
+        values.push((cols(code) + 1, cs[n]))
+        code.push_str("${cs[n].text}, ")
+    }
+    // The fields that the table does not have take their defaults too
+    b.line(line.number, "${code}.. },")
+    match empty {
+        Some(c) => mark_cell(&mut b, ty_col, cols(ty), line.number, c)
+        None => mark_cell(&mut b, ty_col, cols(ty), l.number, t.ty)
+    }
+    for (at, f) in names { mark_cell(&mut b, at, cols(f.text), head_line.number, f) }
+    for (at, c) in values { b.mark(at, c.col, cols(c.text)) }
+}
+
+fn legend_of(l: dialect::Line) -> Option<Legend> {
+    let mark = first_word(l.body)
+    let rest = l.body[mark.len()..]
+    if mark == "" || !rest.starts_with(" = ") { return None }
+    let value = trimmed(rest[3..], l.col + cols(mark) + 3)
+    if value.text == "" { None } else { Some(Legend { line: l, mark: mark, value: value }) }
+}
+
+// The lines above the first blank line, and the ones below it
+fn halves(body: list<dialect::Line>) -> (list<dialect::Line>, list<dialect::Line>) {
+    let from = body.position(|l| !is_blank(l)).unwrap_or(body.len())
+    let rows = body[from..]
+    let cut = rows.position(|l| is_blank(l)).unwrap_or(rows.len())
+    (rows[..cut], rows[cut..].filter(|l| !is_blank(l)))
+}
+
+// `Tile` of `Field<Tile>`. A type without one type argument (`grid::Grid`) does not say what its cells are
+fn cell_type(ty: Cell) -> Option<Cell> {
+    let open = ty.text.find("<")?
+    if !ty.text.ends_with(">") { return None }
+    let inner = ty.text[open + 1..ty.text.len() - 1]
+    let mut depth = 0
+    for c in inner.chars() {
+        match c {
+            '<' | '(' => depth += 1
+            '>' | ')' => depth -= 1
+            ',' if depth == 0 => return None
+            _ => {}
+        }
+    }
+    Some(trimmed(inner, ty.col + cols(ty.text[..open]) + 1))
+}
+
+fn lower_map(b: &mut dialect::Builder, l: dialect::Line, t: Title, body: list<dialect::Line>) {
+    let before = b.problems.len()
+    let name = t.name.text
+    let (above, rows) = halves(body)
+    let mut legends: list<Legend> = []
+    for r in above {
+        let Some(g) = legend_of(r) else {
+            b.problem(r.number, r.col, "write the legend as `mark = value`, then a blank line, then the map")
+            continue
+        }
+        if cols(g.mark) != 1 {
+            b.problem(r.number, r.col, "a mark is one character")
+        } else if legends.any(|o| o.mark == g.mark) {
+            b.problem(r.number, r.col, "`${g.mark}` is already in the legend")
+        }
+        // The mark itself may be `/` or a quote
+        let mut rest = r
+        rest.text = "${" ".repeat(r.col)}${r.body[g.mark.len()..]}"
+        check_line(&mut b, rest)
+        legends.push(g)
+    }
+    if above.is_empty() || rows.is_empty() && b.problems.len() == before {
+        b.problem(l.number, l.col, "write the legend as `mark = value`, then a blank line, then the map")
+    }
+    if b.problems.len() > before { return }
+    let mut index: map<str, int> = map {}
+    for (n, g) in legends.iter().enumerate() { index[g.mark] = n }
+    let width = cols(rows[0].body)
+    let mark = "${name}_mark_"
+    let cell = cell_type(t.ty)
+    let mut lines: list<Row> = []
+    for r in rows {
+        let mut line = "        "
+        let mut marks: list<(int, Legend)> = []
+        let mut at = r.col
+        for g in r.body.graphemes() {
+            match index.get(g) {
+                Some(n) => {
+                    if cell == None { marks.push((line.len() + 1, legends[n])) }
+                    line.push_str("${mark}${n}, ")
+                }
+                None => b.problem(r.number, at, "`${g}` is not in the legend")
+            }
+            at += 1
+        }
+        let w = at - r.col
+        if w != width { b.problem(r.number, r.col, "the row has ${w} characters, but the first row has ${width}") }
+        lines.push(Row { number: r.number, code: line, marks: marks })
+    }
+    if b.problems.len() > before { return }
+
+    for (n, g) in legends.iter().enumerate() {
+        let mut code = "const ${mark}${n}"
+        if let Some(c) = cell { code.push_str(": ${c.text}") }
+        b.line(g.line.number, "${code} = ${g.value.text}")
+        if let Some(c) = cell { mark_cell(&mut b, cols(mark) + cols("${n}") + 9, cols(c.text), l.number, c) }
+        b.mark(cols(code) + 4, g.value.col, cols(g.value.text))
+    }
+    let ty = t.ty.text
+    let path = ty[..ty.find("<").unwrap_or(ty.len())].trim()
+    b.line(l.number, "pub const ${name}: ${ty} = ${path} {")
+    b.mark(11, t.name.col, cols(name))
+    b.mark(cols(name) + 13, t.ty.col, cols(ty))
+    mark_cell(&mut b, cols(name) + cols(ty) + 16, cols(path), l.number, Cell { text: path, col: t.ty.col })
+    for f in ["width: ${width},", "height: ${lines.len()},", "cells: ["] {
+        b.line(l.number, "    ${f}")
+        mark_cell(&mut b, 5, cols(f), l.number, t.ty)
+    }
+    for r in lines {
+        b.line(r.number, r.code.trim_end())
+        for (at, g) in r.marks { mark_cell(&mut b, at, cols(mark) + 1, g.line.number, g.value) }
+    }
+    b.line(l.number, "    ],")
+    // The other fields of the struct take their defaults
+    b.line(l.number, "    ..")
+    mark_cell(&mut b, 5, 2, l.number, t.ty)
+    b.line(l.number, "}")
+}
+
+// ---- format ----
+
+const INDENT: str = "    "
+
+// The wide characters of East Asia, and emoji
+const WIDE: list<(int, int)> = [
+    (0x1100, 0x115F),
+    (0x2E80, 0x303E),
+    (0x3041, 0xA4CF),
+    (0xAC00, 0xD7A3),
+    (0xF900, 0xFAFF),
+    (0xFE30, 0xFE6F),
+    (0xFF00, 0xFF60),
+    (0xFFE0, 0xFFE6),
+    (0x1F300, 0x1FAFF),
+    (0x20000, 0x3FFFD),
+]
+
+// The columns of a text in a fixed-width font
+fn wide(s: str) -> int {
+    let mut n = 0
+    for g in s.graphemes() {
+        let c = to_int(g.chars().next().unwrap_or(' '))
+        n += if WIDE.any(|r| r.0 <= c && c <= r.1) { 2 } else { 1 }
+    }
+    n
+}
+
+pub fn format(input: dialect::Input) -> Option<str> {
+    let rows = dialect::lines(input.src)
+    let mut out: list<str> = []
+    // The comments and the blank lines before the first block
+    for l in rows {
+        if !is_blank(l) && !is_comment(l) { break }
+        push_line(&mut out, l.body)
+    }
+    for block in blocks(rows) {
+        // Broken files stay as they are
+        if block.head.col != 1 || !HEADS.contains(block.word) { return None }
+        if block.word == "use" {
+            push_line(&mut out, block.head.body)
+            for l in block.body {
+                if !is_blank(l) && !is_comment(l) { return None }
+                push_line(&mut out, l.body)
+            }
+            continue
+        }
+        let t = title(block.head, block.word)?
+        push_line(&mut out, "${block.word} ${t.name.text}: ${t.ty.text}")
+        let sizes = if block.word == "table" { widths(block.body) } else { [] }
+        for l in block.body {
+            let text = if is_blank(l) {
+                ""
+            } else if is_comment(l) {
+                // A comment that is not indented belongs to what follows
+                if l.col == 1 { l.body } else { "${INDENT}${l.body}" }
+            } else if block.word == "table" {
+                "${INDENT}${aligned(l, sizes)}"
+            } else {
+                "${INDENT}${legend_text(l)}"
+            }
+            push_line(&mut out, text)
+        }
+    }
+    while out.last() == Some("") { out.pop() }
+    if out.is_empty() { Some("") } else { Some("${out.join("\n")}\n") }
+}
+
+// Adds a line; blank lines in a row become one, and the ones at the start go away
+fn push_line(out: &mut list<str>, line: str) {
+    if line == "" && (out.is_empty() || out.last() == Some("")) { return }
+    out.push(line)
+}
+
+fn widths(body: list<dialect::Line>) -> list<int> {
+    let mut out: list<int> = []
+    for l in body {
+        if is_blank(l) || is_comment(l) { continue }
+        for (n, c) in cells(l).iter().enumerate() {
+            if n == out.len() { out.push(0) }
+            out[n] = out[n].max(wide(c.text))
+        }
+    }
+    out
+}
+
+fn aligned(l: dialect::Line, sizes: list<int>) -> str {
+    let mut parts: list<str> = []
+    for (n, c) in cells(l).iter().enumerate() {
+        parts.push("${c.text}${" ".repeat(sizes[n] - wide(c.text))}")
+    }
+    let line = parts.join(" | ")
+    line.trim_end()
+}
+
+fn legend_text(l: dialect::Line) -> str {
+    match legend_of(l) {
+        Some(g) => "${g.mark} = ${g.value.text}"
+        None => l.body
+    }
+}
+
+// ---- editor ----
+
+fn token(l: dialect::Line, col: int, len: int, kind: dialect::TokenKind) -> dialect::Token {
+    dialect::Token::new(l.number, col, len, kind)
+}
+
+pub fn tokens(input: dialect::Input) -> list<dialect::Token> {
+    let rows = dialect::lines(input.src)
+    let words = lexer(HEADS, "//")
+    let values = lexer([], "")
+    let mut out: list<dialect::Token> = []
+    for l in rows {
+        if is_comment(l) { out.push(token(l, l.col, cols(l.body), dialect::TokenKind::Comment)) }
+    }
+    for block in blocks(rows) {
+        if let Ok(ws) = words.split(block.head) {
+            for w in ws { out.push(w.token(block.head.number)) }
+        }
+        let (above, _) = halves(block.body.filter(|l| !is_comment(l)))
+        let legend_end = above.last().map(|l| l.number).unwrap_or(0)
+        for l in block.body {
+            if is_blank(l) || is_comment(l) { continue }
+            if block.word == "map" && l.number > legend_end {
+                out.push(token(l, l.col, cols(l.body), dialect::TokenKind::Str))
+                continue
+            }
+            let mut from = l.col
+            if block.word == "map" {
+                out.push(token(l, l.col, 1, dialect::TokenKind::Str))
+                from = l.col + 1
+            }
+            if let Ok(ws) = values.split(l) {
+                for w in ws {
+                    if w.col >= from { out.push(w.token(l.number)) }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn candidate(text: str, kind: dialect::CompletionKind, detail: str) -> dialect::Completion {
+    dialect::Completion::new(text, kind, detail)
+}
+
+pub fn complete(input: dialect::Input, line: int, col: int) -> list<dialect::Completion> {
+    let rows = dialect::lines(input.src)
+    let Some(l) = rows.get(line - 1) else { return [] }
+    let before = l.part(1, col - 1)
+    if before == "" || is_name(before) {
+        return [
+            candidate("table", dialect::CompletionKind::Keyword, "table Name: Type"),
+            candidate("map", dialect::CompletionKind::Keyword, "map name: Field<Type>"),
+            candidate("use", dialect::CompletionKind::Keyword, "use module::Type"),
+        ]
+    }
+    let all = blocks(rows)
+    let Some(block) = all.iter().filter(|b| b.head.number < line).last() else { return [] }
+    if block.word != "table" { return [] }
+    let content = block.body.filter(|l| !is_blank(l) && !is_comment(l))
+    let header = content.is_empty() || content[0].number >= line
+    if header { return if before.contains("|") { [] } else { [candidate("key", dialect::CompletionKind::Keyword, "")] } }
+    if !before.contains("|") { return [] }
+    // The maps of this file and the keys of its tables
+    let mut out: list<dialect::Completion> = []
+    for b in all {
+        if b.word == "use" { continue }
+        let Some(t) = title(b.head, b.word) else { continue }
+        if b.word == "map" {
+            out.push(candidate(t.name.text, dialect::CompletionKind::Name, "map"))
+            continue
+        }
+        for row in b.body.filter(|l| !is_blank(l) && !is_comment(l)).iter().skip(1) {
+            out.push(candidate("${t.name.text}::${cells(row)[0].text}", dialect::CompletionKind::Value, "table"))
+        }
+    }
+    out
+}

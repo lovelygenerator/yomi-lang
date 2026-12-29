@@ -1,0 +1,19 @@
+// @spec: const-fn.eval
+const fn div(x: int) -> int {
+    return 10 / x
+}
+
+const fn again(x: int) -> int {
+    return again(x)
+}
+
+const fn next_b() -> int {
+    return B + 1
+}
+
+const A: int = div(0)
+const B: int = next_b()
+const C: int = again(1)
+
+label start {
+}

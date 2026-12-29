@@ -1,0 +1,4 @@
+8:7 cyclic_supertrait name="C"
+11:7 cyclic_supertrait name="D"
+15:1 missing_supertrait_impl trait="B" supertrait="A" type="X"
+26:1 missing_supertrait_impl trait="Loud2<int>" supertrait="Named2<int>" type="OnlyStr"

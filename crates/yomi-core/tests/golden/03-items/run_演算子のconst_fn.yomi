@@ -1,0 +1,26 @@
+// @spec: const-fn.modifiers
+// @packages: counter
+use counter
+
+struct V { x: int }
+impl Add for V {
+    type Output = V
+    const fn add(self, o: V) -> V { V { x: self.x + o.x } }
+}
+impl Neg for V {
+    type Output = V
+    const fn neg(self) -> V { V { x: -self.x } }
+}
+struct W { x: int }
+impl Add for W {
+    type Output = W
+    fn add(self, o: W) -> W { W { x: self.x + o.x } }
+}
+const B: V = V { x: 1 } + V { x: 2 }
+const C: V = -(B + B)
+label start {
+    let r = B + V { x: 10 }
+    @counter::wait(B.x)
+    @counter::wait(0 - C.x)
+    @counter::wait(r.x)
+}

@@ -22,6 +22,8 @@ pub struct Item {
     pub full_name: String,
     /// Contents.
     pub kind: ItemKind,
+    /// Old names (`namespace::TypeName`; `#[yomi(alias = "…")]`).
+    pub aliases: Vec<String>,
 }
 
 /// Whether it is a `struct` or an `enum`.
@@ -42,6 +44,21 @@ pub struct Field {
     pub name: String,
     /// The type as written.
     pub ty: String,
+    /// Private to scripts: written without a plain `pub` in Rust, or with `#[yomi(private)]`.
+    pub private: bool,
+    /// Old names (`#[yomi(alias = "…")]`).
+    pub aliases: Vec<String>,
+    /// The default value (`#[yomi(default)]` or `#[yomi(default = "path")]`).
+    pub default: Option<Default>,
+}
+
+/// Where the default value of a field comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Default {
+    /// `Default::default()` of the field's type.
+    Trait,
+    /// A function without arguments.
+    Path(String),
 }
 
 /// A variant of an `enum`.
@@ -53,6 +70,8 @@ pub struct Variant {
     pub name: String,
     /// The argument types as written.
     pub args: Vec<String>,
+    /// Old names (`#[yomi(alias = "…")]`).
+    pub aliases: Vec<String>,
 }
 
 /// Turns tokens into a Rust source string (used to reproduce types).
@@ -103,13 +122,17 @@ struct YomiAttr {
     name: Option<String>,
     namespace: Option<String>,
     rename: Option<String>,
+    private: bool,
+    aliases: Vec<String>,
+    default: Option<Default>,
 }
 
 /// What a `#[yomi(...)]` is attached to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum On {
     Type,
-    Member,
+    Field,
+    Variant,
 }
 
 /// Reads the contents of `#[yomi(...)]` (`name = "…"` and `namespace = "…"` separated by commas) into `attr`.
@@ -117,6 +140,33 @@ enum On {
 fn parse_yomi_args(inner: &[Tok], attr: &mut YomiAttr, on: On) -> Result<(), String> {
     let mut i = 0;
     while i < inner.len() {
+        if let Some(Tok::Ident(key)) = inner.get(i)
+            && (key == "private" || key == "default")
+            && !matches!(inner.get(i + 1), Some(Tok::Punct('=', _)))
+        {
+            if on != On::Field {
+                let place = if on == On::Type {
+                    "型"
+                } else {
+                    "バリアント"
+                };
+                return Err(format!(
+                    "#[yomi({key})] は、struct のフィールドに付けます（{place}には付けられません）"
+                ));
+            }
+            if key == "private" {
+                attr.private = true;
+            } else {
+                attr.default = Some(Default::Trait);
+            }
+            i += 1;
+            match inner.get(i) {
+                None => {}
+                Some(Tok::Punct(',', _)) => i += 1,
+                Some(_) => return Err("#[yomi(...)] の項目は、コンマで区切ってください".into()),
+            }
+            continue;
+        }
         let (Some(Tok::Ident(key)), Some(Tok::Punct('=', _)), Some(Tok::Literal(lit))) =
             (inner.get(i), inner.get(i + 1), inner.get(i + 2))
         else {
@@ -130,8 +180,20 @@ fn parse_yomi_args(inner: &[Tok], attr: &mut YomiAttr, on: On) -> Result<(), Str
         match (key.as_str(), on) {
             ("name", On::Type) => attr.name = Some(value),
             ("namespace", On::Type) => attr.namespace = Some(value),
-            ("rename", On::Member) => attr.rename = Some(value),
-            ("name" | "namespace", On::Member) => {
+            ("rename", On::Field | On::Variant) => attr.rename = Some(value),
+            ("alias", _) => attr.aliases.push(value),
+            ("default", On::Field) => attr.default = Some(Default::Path(value)),
+            ("default", _) => {
+                let place = if on == On::Type {
+                    "型"
+                } else {
+                    "バリアント"
+                };
+                return Err(format!(
+                    "#[yomi(default = …)] は、struct のフィールドに付けます（{place}には付けられません）"
+                ));
+            }
+            ("name" | "namespace", On::Field | On::Variant) => {
                 return Err(format!(
                     "#[yomi({key} = …)] は、型にだけ付けられます（フィールド・バリアントには rename を使います）"
                 ));
@@ -144,12 +206,17 @@ fn parse_yomi_args(inner: &[Tok], attr: &mut YomiAttr, on: On) -> Result<(), Str
             }
             (other, On::Type) => {
                 return Err(format!(
-                    "#[yomi({other} = …)] は使えません（型に使えるのは name と namespace だけです）"
+                    "#[yomi({other} = …)] は使えません（型に使えるのは name・namespace・alias だけです）"
                 ));
             }
-            (other, On::Member) => {
+            (other, On::Field) => {
                 return Err(format!(
-                    "#[yomi({other} = …)] は使えません（フィールド・バリアントに使えるのは rename だけです）"
+                    "#[yomi({other} = …)] は使えません（フィールドに使えるのは rename・alias・default だけです）"
+                ));
+            }
+            (other, On::Variant) => {
+                return Err(format!(
+                    "#[yomi({other} = …)] は使えません（バリアントに使えるのは rename・alias だけです）"
                 ));
             }
         }
@@ -196,6 +263,12 @@ fn skip_vis(toks: &[Tok], mut i: usize) -> usize {
     i
 }
 
+/// Whether the visibility at `i` is a plain `pub` (not `pub(crate)` and the like, and not missing).
+fn is_plain_pub(toks: &[Tok], i: usize) -> bool {
+    matches!(toks.get(i), Some(Tok::Ident(p)) if p == "pub")
+        && !matches!(toks.get(i + 1), Some(Tok::Group('(', _)))
+}
+
 /// Splits by commas (does not split at commas inside `<` `>`).
 fn split_commas(toks: &[Tok]) -> Vec<&[Tok]> {
     let mut parts = Vec::new();
@@ -233,7 +306,9 @@ fn parse_fields(body: &[Tok]) -> Result<Vec<Field>, String> {
     let mut fields = Vec::new();
     for part in split_commas(body) {
         let mut attr = YomiAttr::default();
-        let i = skip_attrs(part, 0, &mut attr, On::Member)?;
+        let i = skip_attrs(part, 0, &mut attr, On::Field)?;
+        // Scripts are outside the Rust crate: only a field written with a plain `pub` is public to them (as in Rust)
+        let public = is_plain_pub(part, i);
         let i = skip_vis(part, i);
         let (Some(Tok::Ident(name)), Some(Tok::Punct(':', _))) = (part.get(i), part.get(i + 1))
         else {
@@ -247,6 +322,9 @@ fn parse_fields(body: &[Tok]) -> Result<Vec<Field>, String> {
             rust: name.clone(),
             name: attr.rename.unwrap_or_else(|| plain(name)),
             ty: render(ty),
+            private: attr.private || !public,
+            aliases: attr.aliases,
+            default: attr.default,
         });
     }
     Ok(fields)
@@ -257,7 +335,7 @@ fn parse_variants(body: &[Tok]) -> Result<Vec<Variant>, String> {
     let mut variants = Vec::new();
     for part in split_commas(body) {
         let mut attr = YomiAttr::default();
-        let i = skip_attrs(part, 0, &mut attr, On::Member)?;
+        let i = skip_attrs(part, 0, &mut attr, On::Variant)?;
         let Some(Tok::Ident(name)) = part.get(i) else {
             return Err("バリアントの名前が読めません".into());
         };
@@ -296,6 +374,7 @@ fn parse_variants(body: &[Tok]) -> Result<Vec<Variant>, String> {
             rust: name.clone(),
             name: attr.rename.unwrap_or_else(|| plain(name)),
             args,
+            aliases: attr.aliases,
         });
     }
     Ok(variants)
@@ -378,9 +457,15 @@ pub fn parse(toks: &[Tok]) -> Result<Item, String> {
             ));
         }
     };
+    if let Some(a) = attr.aliases.iter().find(|a| !a.contains("::")) {
+        return Err(format!(
+            "{rust_name}: 型の alias は `名前空間::型名` の形で書いてください（{a}）"
+        ));
+    }
     Ok(Item {
         rust_name,
         full_name,
         kind,
+        aliases: attr.aliases,
     })
 }

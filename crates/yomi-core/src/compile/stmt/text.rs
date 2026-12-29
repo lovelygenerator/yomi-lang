@@ -1,5 +1,7 @@
 //! Compilation: bodies (plain lines, quote lines), identities, options, stop points.
 
+use crate::value::OptionValue;
+
 use crate::compile::*;
 
 impl Compiler<'_> {
@@ -11,6 +13,9 @@ impl Compiler<'_> {
         };
         if self.restricted() {
             self.not_allowed_in_fn(what, line.pos);
+            if let SugarLineKind::Plain { raw, .. } = &line.kind {
+                self.warn_missing_at(raw, line.pos);
+            }
             return;
         }
         if line.dsl == "script" {
@@ -22,6 +27,8 @@ impl Compiler<'_> {
                 if let Some((name, tpos)) = typo {
                     self.warn_identity_typo(name, *tpos);
                 }
+                self.warn_missing_at(raw, line.pos);
+                self.warn_mistyped_statement(raw, line.pos);
                 self.plain(&line.parts, raw, id_site, line.pos, out)
             }
             SugarLineKind::Quote { identity } => {
@@ -65,28 +72,123 @@ impl Compiler<'_> {
         self.push_stmt(out, StmtKind::Eval(stop), pos.line);
     }
 
+    /// `possible_missing_at`: the whole plain line is `name(…)` or `path::name(…)`, and the name is a callable `fn`, an
+    /// effect or stop command, or a built-in function called as a statement.
+    fn warn_missing_at(&mut self, raw: &str, pos: Pos) {
+        let Some(name) = call_shaped(raw.trim_end()) else {
+            return;
+        };
+        // A command written through modules that pass its package on (`facade::probe::run(…)`) counts too
+        let command = self
+            .passed_command(name)
+            .map_or_else(|| name.to_string(), |(full, _)| full);
+        let callable = self.lookup_fn(name).is_some()
+            || self.is_statement_builtin(name)
+            || self
+                .registry
+                .find_command(&command)
+                .is_some_and(|i| i.kind != CommandKind::Query);
+        if callable {
+            self.warn(pos, DiagCode::PossibleMissingAt, vec![("name", s(name))]);
+        }
+    }
+
+    /// `possible_mistyped_statement`: the plain line starts with a variable followed by an operator (`gold + = 1`), or
+    /// with a word close to a reserved word of a statement that stands alone or before a variable, a label or a `fn`
+    /// (`retrun`, `jmup shop`).
+    fn warn_mistyped_statement(&mut self, raw: &str, pos: Pos) {
+        const OPERATORS: &str = "+-*/%=<>!&|^";
+        let text = raw.trim_end();
+        let (word, rest) = leading_word(text);
+        if word.is_empty() {
+            return;
+        }
+        let rest = rest.trim_start();
+        if self.names_value(word) {
+            if rest.starts_with(|c| OPERATORS.contains(c)) {
+                // Meant to be used: `unused_variable` would point away from the mistake
+                if let Some((true, slot, _)) =
+                    self.cur.is_some().then(|| self.lookup(word)).flatten()
+                {
+                    self.mark_read(slot);
+                }
+                self.warn(
+                    pos,
+                    DiagCode::PossibleMistypedStatement,
+                    name_args(word, Vec::new()),
+                );
+            }
+            return;
+        }
+        let next = leading_word(rest).0;
+        let follows =
+            rest.is_empty() || self.names_value(next) || self.md().early_code(next).is_some();
+        if !follows || !word.is_ascii() || crate::syntax::keywords::is_reserved(word) {
+            return;
+        }
+        let statements = crate::syntax::keywords::KEYWORDS
+            .iter()
+            .filter(|k| k.kind == crate::syntax::keywords::KeywordKind::Statement)
+            .map(|k| k.word);
+        let mut found = suggest(word, statements.clone());
+        // Two neighbouring letters in the wrong order (`edn`, `jmup`) are too far for short words
+        if found.is_empty() {
+            found.extend(statements.filter(|k| swapped(word, k)).map(String::from));
+        }
+        if !found.is_empty() {
+            self.warn(
+                pos,
+                DiagCode::PossibleMistypedStatement,
+                name_args(word, found),
+            );
+        }
+    }
+
+    /// Whether `name` is a variable or a constant that can be read here.
+    fn names_value(&self, name: &str) -> bool {
+        !name.is_empty()
+            && (self.cur.is_some() && self.lookup(name).is_some()
+                || self.md().consts.contains_key(name))
+    }
+
     /// The names of usable identities (this module's and those of `use`d modules).
     pub(in crate::compile) fn usable_identities(&self) -> Vec<String> {
         let mut names: Vec<String> = self.md().identities.keys().cloned().collect();
         for &i in self.md().imports.values() {
-            names.extend(self.modules[i].identities.keys().cloned());
+            let m = &self.modules[i];
+            names.extend(
+                m.identities
+                    .keys()
+                    .filter(|n| !self.item_hidden(i, n))
+                    .cloned(),
+            );
         }
         names.sort();
         names.dedup();
         names
     }
 
-    /// Reports script syntax written in a core language file (`script_syntax_in_core`; `what` is `plain`, `quote`, `id`
-    /// or `choice_text`).
+    /// Reports script syntax written in a core language file (`script_syntax_in_core`; `what` is `plain`, `quote`, `id`,
+    /// `choice_text` or `jump`).
     pub(in crate::compile) fn reject_script_syntax(&mut self, what: &str, pos: Pos) {
-        let module = &self.modules[self.cur_mod].name;
-        if !self.script_modules.contains(module) {
+        if !self.script_allowed(pos) {
             self.error(pos, DiagCode::ScriptSyntaxInCore, vec![("what", s(what))]);
         }
     }
 
+    /// Whether script syntax can be written at `pos` of the current module: in a script DSL file, and in the `script { }`
+    /// embeddings of a core language file.
+    pub(in crate::compile) fn script_allowed(&self, pos: Pos) -> bool {
+        self.script_modules
+            .contains(&self.modules[self.cur_mod].name)
+            || self
+                .script_lines
+                .get(&self.cur_mod)
+                .is_some_and(|l| l.iter().any(|&(a, b)| (a..b).contains(&pos.line)))
+    }
+
     /// If the name in `name「` at the start of a plain line has a spelling close to an identity, warns
-    /// (section 6.4 of `spec/language/06-diagnostics/`).
+    /// (section 13.4 of `spec/language/13-diagnostics/`).
     pub(in crate::compile) fn warn_identity_typo(&mut self, name: &str, pos: Pos) {
         let names = self.usable_identities();
         let found = suggest(name, names.iter().map(String::as_str));
@@ -140,7 +242,7 @@ impl Compiler<'_> {
             .md()
             .imports
             .iter()
-            .filter(|(_, i)| !self.modules[**i].private.contains(&r.name))
+            .filter(|(_, i)| !self.item_hidden(**i, &r.name))
             .filter_map(|(m, &i)| lookup(self, i, &r.name).map(|d| (m.clone(), d)))
             .collect();
         found.sort();
@@ -148,7 +250,21 @@ impl Compiler<'_> {
             self.mark_import(m);
         }
         match found.len() {
-            0 => None,
+            0 => {
+                // A private identity of a `use`d module: says so (instead of reading the line as a plain line)
+                let hidden = self
+                    .md()
+                    .imports
+                    .iter()
+                    .filter(|(_, i)| lookup(self, **i, &r.name).is_some())
+                    .min_by(|a, b| a.0.cmp(b.0))
+                    .map(|(m, &i)| (m.clone(), i));
+                if let Some((m, i)) = hidden {
+                    self.mark_import(&m);
+                    self.private_use(i, &r.name, r.pos);
+                }
+                None
+            }
             1 => Some(make(&found[0].1)),
             _ => {
                 let candidates = found
@@ -186,11 +302,11 @@ impl Compiler<'_> {
         };
         self.note_id_site(StopKind::Quote, id, id_at);
         self.require_id(id, "quote", pos);
-        let ident_value = Value::Option(
+        let ident_value = Value::Option(OptionValue(
             resolved
                 .clone()
-                .map(|i| Box::new(Value::Identity(i.into()))),
-        );
+                .map(|i| Shared::new(Value::Identity(i.into()))),
+        ));
         let who_arg = self.node(ExprKind::Const(ident_value), pos.line);
         let text = self.text_parts(parts, pos.line, true);
         // For an ignored sugar, only syntax and types are checked; no code is made
@@ -256,10 +372,12 @@ impl Compiler<'_> {
         let mut opts = Vec::new();
         for o in options {
             let line = o.pos.line;
-            if let Some(op) = o.once
-                && o.id.is_none()
-            {
-                self.error(op, DiagCode::OnceWithoutId, vec![]);
+            if let Some(op) = o.once {
+                if !self.script_allowed(op) {
+                    self.reject_script_syntax("once", op);
+                } else if o.id.is_none() {
+                    self.error(op, DiagCode::OnceWithoutId, vec![]);
+                }
             }
             // Stable IDs of an ignored sugar are not checked for duplicates (same as plain lines and quote lines)
             if !matches!(binding, Binding::Ignored)
@@ -296,10 +414,10 @@ impl Compiler<'_> {
                 }
                 _ => self.text_parts(&o.parts, line, true),
             };
-            let id = Value::Option(
+            let id = Value::Option(OptionValue(
                 o.id.as_ref()
-                    .map(|i| Box::new(Value::Str(i.id.clone().into()))),
-            );
+                    .map(|i| Shared::new(Value::Str(i.id.clone().into()))),
+            ));
             opts.push(IrChoiceOpt {
                 once,
                 cond,
@@ -332,6 +450,7 @@ impl Compiler<'_> {
         let hash = fnv1a(&parts);
         let ids = infos.iter().filter_map(|o: &ChoiceOptInfo| o.id.clone());
         self.ctx().refs.stop_ids.extend(ids);
+        let (fn_args, fn_seq) = self.fn_stop(pos);
         let info = StopInfo {
             kind: StopKind::Choice,
             text: Vec::new(),
@@ -345,9 +464,12 @@ impl Compiler<'_> {
             col: pos.col,
             choice: Some(ChoiceInfo { options: infos }),
             binds: false,
+            type_arg: None,
             map: None,
+            fn_args: fn_args || self.stmt_rewrites(),
+            fn_live: fn_args,
+            fn_seq,
         };
-        self.fn_stop(pos, "stop");
         Some(ChoiceState {
             ignored: matches!(binding, Binding::Ignored),
             cmd,
@@ -378,6 +500,8 @@ impl Compiler<'_> {
             options: st.options,
             info: st.info,
         };
+        let checks = self.invariant_checks(pos);
+        out.extend(checks);
         self.push_stmt(out, StmtKind::Choice(Box::new(choice)), pos.line);
     }
 
@@ -389,6 +513,7 @@ impl Compiler<'_> {
         hint: Option<&Ty>,
     ) -> (Option<Ty>, StopArg) {
         if let Expr::Str(parts, p) = e {
+            self.note_string(parts, *p);
             let expr = self.text_parts(parts, p.line, true);
             return (Some(Ty::Str), StopArg { expr, text: true });
         }
@@ -410,6 +535,16 @@ impl Compiler<'_> {
                 StrPart::Text(t, ..) => pieces.push(TextPiece::Lit(t.clone())),
                 StrPart::Interp(e, ..) => {
                     let (t, expr) = self.expr_ir(e, None);
+                    if let Some(it) = t.as_ref().filter(|t| {
+                        crate::compile::expr::iter::iter_elem(t).is_some()
+                            || matches!(t, Ty::Struct(n, _) if crate::value::is_handle_type(n))
+                    }) {
+                        self.error(
+                            e.pos(),
+                            DiagCode::InvalidOperation,
+                            vec![("op", s("${}")), ("type", s(&it.name()))],
+                        );
+                    }
                     pieces.push(TextPiece::Interp {
                         expr,
                         to_str: t != Some(Ty::Str),
@@ -426,20 +561,20 @@ impl Compiler<'_> {
         )
     }
 
-    /// Records a line that can have a stable ID (plain line, quote line, option text, stop command line) (for `assign-ids`).
-    /// `id_at` is where `#id` is appended when there is no ID.
+    /// Records a line that can have a stable ID (plain line, quote line, option text, stop command line, `call`) (for
+    /// `assign-ids`). `id_at` is where `#id` is appended when there is no ID.
     pub(in crate::compile) fn note_id_site(
         &mut self,
-        kind: StopKind,
+        kind: impl Into<crate::program::IdLine>,
         id: Option<&StableId>,
         id_at: Pos,
     ) {
         let module = self.cur_mod as u32;
-        let label = self.ctx().name.clone();
+        let label = crate::program::written_label(&self.ctx().name).to_string();
         self.id_sites.push(IdSite {
             module,
             label,
-            kind,
+            kind: kind.into(),
             id: id.map(|i| i.id.clone()),
             line: id_at.line,
             col: id_at.col,
@@ -479,7 +614,7 @@ impl Compiler<'_> {
         pos: Pos,
         bind: bool,
     ) -> ExprId {
-        self.fn_stop(pos, "stop");
+        let (fn_args, fn_seq) = self.fn_stop(pos);
         let cmd = self.command_index(name);
         if let Some(sid) = id {
             self.ctx().refs.stop_ids.push(sid.id.clone());
@@ -506,13 +641,18 @@ impl Compiler<'_> {
             col: pos.col,
             choice: None,
             binds: bind,
+            type_arg: None,
             map: None,
+            fn_args: fn_args || self.stmt_rewrites(),
+            fn_live: fn_args,
+            fn_seq,
         };
         let stop = Stop {
             cmd,
             mark_seen: id.map(|i| i.id.clone()),
             args,
             info,
+            pre: self.invariant_checks(pos),
         };
         self.node(ExprKind::Stop(Box::new(stop)), pos.line)
     }
@@ -521,7 +661,7 @@ impl Compiler<'_> {
     /// type name).
     pub(in crate::compile) fn is_identity_name(&self, name: &str) -> bool {
         !self.is_import(name)
-            && !self.is_own_name(name)
+            && !self.is_self_head(name)
             && !self.registry.has_namespace(name)
             && (self.md().early_identities.contains_key(name)
                 || self
@@ -551,12 +691,99 @@ fn quoted_body(parts: &[StrPart]) -> String {
         .map_or(body.clone(), str::to_string)
 }
 
+impl Compiler<'_> {
+    /// Records the string literals among `args`, which are given to a call that fills their `{name}`
+    /// ([`Compiler::templates`]).
+    #[inline(never)]
+    pub(in crate::compile) fn note_templates<'e>(&mut self, args: impl Iterator<Item = &'e Expr>) {
+        for a in args {
+            if let Expr::Str(_, p) = a {
+                self.templates.insert((self.cur_mod, p.line, p.col));
+            }
+        }
+    }
+
+    /// Warns of `{name}` and `{name.field}` in a string literal where `name` is a variable (`possible_missing_dollar`).
+    #[inline(never)]
+    fn warn_missing_dollar(&mut self, parts: &[StrPart]) {
+        if self.migrate_expr || self.pkg_modules.values().any(|&m| m == self.cur_mod) {
+            return;
+        }
+        for part in parts {
+            let StrPart::Text(value, written, loc) = part else {
+                continue;
+            };
+            if !value.contains('{') || crate::syntax::canon::is_raw_written(written) {
+                continue;
+            }
+            for (offset, name) in braced_names(value) {
+                let head = name.split('.').next().unwrap_or(&name);
+                let local = self.cur.is_some().then(|| self.lookup(head)).flatten();
+                if local.is_none() && !self.md().consts.contains_key(head) {
+                    continue;
+                }
+                let Some(span) = loc
+                    .0
+                    .iter()
+                    .find(|s| s.escape == 0 && (s.offset..s.offset + s.len).contains(&offset))
+                else {
+                    continue;
+                };
+                // Meant to be read: `unused_variable` would point away from the mistake
+                if let Some((true, slot, _)) = local {
+                    self.mark_read(slot);
+                }
+                let pos = Pos {
+                    line: span.at.line,
+                    col: span.at.col + (offset - span.offset),
+                };
+                self.warn(
+                    pos,
+                    DiagCode::PossibleMissingDollar,
+                    vec![("name", s(&name))],
+                );
+            }
+        }
+    }
+
+    /// Records a string literal written in a script (`Program::string_literals`). `at` is the opening `"`.
+    pub(in crate::compile) fn note_string(&mut self, parts: &[StrPart], at: Pos) {
+        if !self.templates.contains(&(self.cur_mod, at.line, at.col)) {
+            self.warn_missing_dollar(parts);
+        }
+        if self.migrate_expr
+            || self.repl.is_some()
+            || self.pkg_modules.values().any(|&m| m == self.cur_mod)
+        {
+            return;
+        }
+        let map = body_map(
+            parts,
+            Pos {
+                line: at.line,
+                col: at.col + 1,
+            },
+            None,
+        );
+        let (unit, unit_kind) = self.unit.clone().unzip();
+        let text = crate::compile::modules::text_parts_of(parts);
+        self.strings
+            .push(crate::tooling::source_map::StringLiteral {
+                module: self.md().name.clone(),
+                unit,
+                unit_kind,
+                range: map.range,
+                parts: crate::program::body_parts(&text, &map.parts),
+            });
+    }
+}
+
 /// Where a body is in the source. `empty_at` is used as the range of a body with no characters.
 pub(in crate::compile) fn body_map(
     parts: &[StrPart],
     empty_at: Pos,
     identity: Option<String>,
-) -> std::sync::Arc<BodyMap> {
+) -> alloc::sync::Arc<BodyMap> {
     let mut start = None;
     let mut end = src_pos(empty_at);
     let mut out = Vec::with_capacity(parts.len());
@@ -566,16 +793,16 @@ pub(in crate::compile) fn body_map(
                 let spans: Vec<TextSpan> = loc
                     .0
                     .iter()
-                    .map(|s| TextSpan::new(s.offset, s.len, src_pos(s.at), s.escaped))
+                    .map(|s| match s.escape {
+                        0 => TextSpan::new(s.offset, s.len, src_pos(s.at), false),
+                        w => TextSpan::escape(s.offset, src_pos(s.at), w),
+                    })
                     .collect();
                 if let Some(first) = spans.first() {
                     start.get_or_insert(first.at);
                 }
                 if let Some(last) = spans.last() {
-                    end = SourcePos::new(
-                        last.at.line,
-                        last.at.col + if last.escaped { 2 } else { last.len },
-                    );
+                    end = SourcePos::new(last.at.line, last.at.col + last.width);
                 }
                 out.push(PartMap::Text(spans));
             }
@@ -587,7 +814,7 @@ pub(in crate::compile) fn body_map(
             }
         }
     }
-    std::sync::Arc::new(BodyMap {
+    alloc::sync::Arc::new(BodyMap {
         range: SourceRange::new(start.unwrap_or(end), end),
         parts: out,
         identity,
@@ -602,4 +829,79 @@ pub(in crate::compile) fn src_pos(p: Pos) -> SourcePos {
 /// A range between two positions of the parser.
 pub(in crate::compile) fn src_range(start: Pos, end: Pos) -> SourceRange {
     SourceRange::new(src_pos(start), src_pos(end))
+}
+
+/// Whether `a` is `b` with two neighbouring characters in the other order.
+fn swapped(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    a.len() == b.len()
+        && (1..a.len()).any(|i| {
+            a[i - 1] == b[i]
+                && a[i] == b[i - 1]
+                && a[..i - 1] == b[..i - 1]
+                && a[i + 1..] == b[i + 1..]
+        })
+}
+
+/// The name at the start of `text` and what follows it (an empty name when it does not start with one).
+fn leading_word(text: &str) -> (&str, &str) {
+    use crate::base::ident::{is_ident_continue, is_ident_start};
+    if !text.starts_with(is_ident_start) {
+        return ("", text);
+    }
+    let end = text.find(|c| !is_ident_continue(c)).unwrap_or(text.len());
+    text.split_at(end)
+}
+
+/// The name of a line shaped `name(…)` or `path::name(…)` (the name followed directly by `(`, the line ending with `)`).
+fn call_shaped(text: &str) -> Option<&str> {
+    use crate::base::ident::{is_ident_continue, is_ident_start};
+    if !text.ends_with(')') {
+        return None;
+    }
+    let mut end = 0;
+    loop {
+        let rest = &text[end..];
+        let mut chars = rest.char_indices();
+        let (_, first) = chars.next()?;
+        if !is_ident_start(first) {
+            return None;
+        }
+        let len = chars
+            .find(|&(_, c)| !is_ident_continue(c))
+            .map_or(rest.len(), |(i, _)| i);
+        end += len;
+        match text[end..].strip_prefix("::") {
+            Some(_) => end += 2,
+            None => break,
+        }
+    }
+    text[end..].starts_with('(').then(|| &text[..end])
+}
+
+/// The `{name}` and `{name.field}` of a text and the offset (in characters) of their `{`. `{{…}}` and `${…}` (with an
+/// escaped `$`) are not looked at.
+fn braced_names(text: &str) -> Vec<(u32, String)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut found = Vec::new();
+    for open in (0..chars.len()).filter(|i| chars[*i] == '{') {
+        if open > 0 && matches!(chars[open - 1], '{' | '$') {
+            continue;
+        }
+        let Some(len) = chars[open + 1..].iter().position(|c| *c == '}') else {
+            break;
+        };
+        let close = open + 1 + len;
+        let name: String = chars[open + 1..close].iter().collect();
+        let mut words = name.split('.');
+        let named = words.next().is_some_and(crate::base::ident::is_identifier)
+            && words.all(|w| {
+                crate::base::ident::is_identifier(w)
+                    || (!w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()))
+            });
+        if named && chars.get(close + 1) != Some(&'}') {
+            found.push((open as u32, crate::base::ident::normalize_name(&name)));
+        }
+    }
+    found
 }

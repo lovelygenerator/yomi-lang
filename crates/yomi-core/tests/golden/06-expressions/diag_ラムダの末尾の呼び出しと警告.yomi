@@ -1,0 +1,22 @@
+fn hit(r: &mut list<int>) { r.push(1) }
+fn each(f: fn(&mut list<int>)) -> list<int> {
+    let mut xs: list<int> = []
+    f(&mut xs)
+    return xs
+}
+label start {
+    let mut all = each(|r: &mut list<int>| r.push(0))
+    all = each(|r: &mut list<int>| { r.push(0) })
+    all = each(|r: &mut list<int>| {
+        r.push(2)
+        hit(&mut r)
+    })
+    all = each(|r: &mut list<int>| if r.len() > 0 { hit(&mut r) } else { r.push(3) })
+    all = each(|r: &mut list<int>| {
+        let x = hit(&mut r)
+        let _ = x
+        r.push(4)
+    })
+    @ui::say("${all}")
+    end
+}

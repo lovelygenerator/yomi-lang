@@ -1,5 +1,5 @@
 // 弓の練習場。的を倒すと、景品がもらえる。
-use std::audio
+use present::audio
 use std::flow
 use chara
 
@@ -8,11 +8,11 @@ const SHOTS = 3
 
 // 3 本射って、倒した的の景品の名前を返す
 label archery() -> list<str> {
-    let prizes: list<chara::Prize> = []
+    let mut prizes = []
     prizes.push(chara::Prize { name: "木の盾", hp: 10 })
     prizes.push(chara::Prize { name: "銀の指輪", hp: 16 })
-    let won: list<str> = []
-    let shots = SHOTS
+    let mut won = []
+    let mut shots = SHOTS
     // 相棒の助言（信頼度）が多いほど、ねらいが正確になる
     let aim = chara::trust / 3
     店主「矢は 3 本。的を倒したら、景品はお客さんのものだ」 #t4oio5
@@ -27,7 +27,7 @@ label archery() -> list<str> {
                 的は、もう残っていない。 #vnj9fh
             }
         }
-        let target = 0
+        let mut target = 0
         choice {
             「木の盾の的を狙う」 if prizes[0].hp > 0 #052elt   => target = 0
             「銀の指輪の的を狙う」 if prizes[1].hp > 0 #2a6y2h => target = 1

@@ -1,5 +1,7 @@
 //! Number formatting (`format_int`, `format_float`, `format_fixed`): exact decimal values rounded half away from zero.
 
+use crate::prelude::*;
+
 use yomi_core::{CommandError, Fixed};
 
 /// The largest `digits` of `format_float` and of `format_fixed`.
@@ -63,7 +65,7 @@ pub(super) fn format_fixed(x: Fixed, digits: i64, sep: &str) -> Result<String, C
 fn round(negative: bool, int: &str, frac: &str, digits: usize, sep: &str) -> String {
     let mut kept: Vec<u8> = int
         .bytes()
-        .chain(frac.bytes().chain(std::iter::repeat(b'0')).take(digits))
+        .chain(frac.bytes().chain(core::iter::repeat(b'0')).take(digits))
         .collect();
     if frac.as_bytes().get(digits).is_some_and(|&d| d >= b'5') {
         let mut i = kept.len();
@@ -82,8 +84,8 @@ fn round(negative: bool, int: &str, frac: &str, digits: usize, sep: &str) -> Str
         }
     }
     let split = kept.len() - digits;
-    let int_part = std::str::from_utf8(&kept[..split]).expect("ASCII digits");
-    let frac_part = std::str::from_utf8(&kept[split..]).expect("ASCII digits");
+    let int_part = core::str::from_utf8(&kept[..split]).expect("ASCII digits");
+    let frac_part = core::str::from_utf8(&kept[split..]).expect("ASCII digits");
     let zero = kept.iter().all(|&d| d == b'0');
     let sign = if negative && !zero { "-" } else { "" };
     let int_part = if sep.is_empty() {
@@ -128,6 +130,7 @@ mod tests {
         );
     }
 
+    // @spec: pkg-text.format-number.exact
     #[test]
     fn floats_round_their_exact_value_half_away_from_zero() {
         assert_eq!(format_float(2.675, 2, "").unwrap(), "2.67");

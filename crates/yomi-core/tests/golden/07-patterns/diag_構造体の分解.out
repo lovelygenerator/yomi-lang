@@ -1,0 +1,7 @@
+6:9 unknown_field name="name" type="main::Quest"
+7:16 duplicate_field name="title"
+8:31 duplicate_name name="a"
+9:15 destructure_not_struct type="int"
+10:30 type_mismatch expected="main::Quest" found="int"
+11:9 unknown_field name="unused" type="main::Quest"
+12:15 refutable_pattern reason="nested"

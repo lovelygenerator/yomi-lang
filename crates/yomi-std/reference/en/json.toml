@@ -1,0 +1,81 @@
+[commands."json::from_str"]
+doc = "Makes a value of type `T` from JSON. `T` is decided by the type expected at the call."
+examples = ['''
+let r: Result<map<str, int>, json::Error> = json::from_str("{\"gold\": 120}")
+''']
+
+[commands."json::get_bool"]
+doc = "The boolean value at `path`."
+examples = ['let done = json::get_bool("{\"quest\": {\"done\": true}}", "quest.done")']
+
+[commands."json::get_float"]
+doc = "The number at `path` (integers included)."
+examples = ['let speed = json::get_float("{\"speed\": 1.5}", "speed")']
+
+[commands."json::get_int"]
+doc = "The integer at `path`. Numbers written with a point or an exponent, and numbers out of the `int` range, give `None`."
+examples = ['let hp = json::get_int("{\"party\": [{\"hp\": 30}]}", "party[0].hp")']
+
+[commands."json::get_raw"]
+doc = "The value at `path` as compact JSON text, to pass to another call."
+examples = ['let first = json::get_raw("{\"items\": [{\"id\": 1}]}", "items[0]")']
+
+[commands."json::get_str"]
+doc = "The string at `path`."
+examples = ['let name = json::get_str("{\"hero\": {\"name\": \"Ann\"}}", "hero.name")']
+
+[commands."json::has"]
+doc = "Whether there is a value at `path` (`null` is a value). `false` if `s` is not valid JSON."
+examples = ['let has_key = json::has("{\"key\": null}", "key")']
+
+[commands."json::keys"]
+doc = "The keys of the object at `path`, in code point order."
+examples = ['let stats = json::keys("{\"atk\": 3, \"def\": 2}", "")']
+
+[commands."json::kind"]
+doc = "The kind of the value at `path`: `null`, `bool`, `number`, `string`, `array` or `object`."
+examples = ['let k = json::kind("[1, 2]", "") // Some("array")']
+
+[commands."json::len"]
+doc = "The number of elements of the array, or keys of the object, at `path`."
+examples = ['let n = json::len("{\"items\": [1, 2, 3]}", "items")']
+
+[commands."json::quote"]
+doc = "Makes the string a JSON string literal (with the quotes)."
+examples = ['let doc = json::set("{}", "name", json::quote("Ann"))']
+
+[commands."json::remove"]
+doc = "The document with the value at `path` removed."
+examples = ['let doc = json::remove("{\"a\": 1, \"b\": 2}", "a")']
+
+[commands."json::set"]
+doc = "The document with the value at `path` replaced by the JSON text `value` (a missing last key is added)."
+examples = ['let doc = json::set("{\"gold\": 10}", "gold", "25")']
+
+[commands."json::to_string"]
+doc = "Writes a value as JSON without spaces or line breaks."
+examples = ['let s = json::to_string([1, 2, 3]) // "[1,2,3]"']
+
+[commands."json::to_string_pretty"]
+doc = "Writes a value as JSON indented with two spaces."
+examples = ['let s = json::to_string_pretty(map { "gold": 10 })']
+
+[commands."json::valid"]
+doc = "Whether the string is exactly one valid JSON value."
+examples = ['let ok = json::valid("{\"a\": 1}")']
+
+[types."json::Error"]
+doc = "Why `json::from_str` could not make the value."
+fields.kind = "What went wrong."
+fields.path = "Where it went wrong, written as a path (`\"\"` for the whole document)."
+
+[types."json::ErrorKind"]
+doc = "The kind of a `json::Error`."
+variants.Syntax = "The text is not exactly one valid JSON value."
+variants.TooLarge = "The value would be larger than the value size limit."
+variants.TooDeep = "The document or the value is nested too deeply."
+variants.WrongType = "The kind of a JSON value does not match the type."
+variants.MissingField = "A field without a default value is missing."
+variants.UnknownVariant = "The name of an `enum` variant is unknown."
+variants.OutOfRange = "A number is out of the range of the type."
+variants.DuplicateKey = "An object has the same key twice."

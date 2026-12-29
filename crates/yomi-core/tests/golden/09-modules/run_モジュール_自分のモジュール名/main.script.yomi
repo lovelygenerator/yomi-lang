@@ -1,0 +1,12 @@
+// @spec: use.self-super-crate
+save var n: int = 0
+
+label start {
+  self::n = self::n + 1
+  n self で読む ${self::n}
+  jump self::next
+}
+
+label next {
+  次 ${n}
+}

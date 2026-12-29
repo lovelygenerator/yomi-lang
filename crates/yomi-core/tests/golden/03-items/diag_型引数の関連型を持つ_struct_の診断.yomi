@@ -1,0 +1,20 @@
+// @spec: trait.assoc-type.in-fields
+// struct のフィールドの型引数の関連型の診断
+trait Bag {
+    type Item
+    fn first(&self) -> Option<Self::Item>
+}
+struct Ints { xs: list<int> }
+impl Bag for Ints {
+    type Item = int
+    fn first(&self) -> Option<int> { self.xs.get(0) }
+}
+struct Plain {}
+struct Holder<B: Bag> { bag: B, last: Option<B::Item> }
+struct Bad<B: Bag> { x: B::Nope }
+struct Fixed<B: Bag<Item = str>> { b: B }
+fn make() -> Holder<Ints> {
+    Holder { bag: Ints { xs: [] }, last: Some("x") }
+}
+fn other(h: Holder<Plain>) {}
+fn fixed(f: Fixed<Ints>) {}

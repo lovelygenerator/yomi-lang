@@ -39,13 +39,12 @@ fn run(steps: &[Step]) -> Option<(Vec<String>, Vec<Option<f64>>)> {
                     vm.resume(Input::Return(Value::Unit)).unwrap();
                 }
                 "event::wait" => {
-                    limits.push(match args.get(1) {
-                        Some(Value::Option(Some(inner))) => match **inner {
-                            Value::Float(f) => Some(f),
-                            _ => None,
-                        },
-                        _ => None,
-                    });
+                    limits.push(
+                        args.get(1)
+                            .and_then(Value::as_option)
+                            .and_then(|o| o.get())
+                            .and_then(Value::as_float),
+                    );
                     let Some(step) = steps.next() else {
                         break;
                     };

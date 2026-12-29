@@ -16,8 +16,8 @@ use std::path::PathBuf;
 use yomi_core::{Identity, Input, Registry, Sugar, Value, Vm, VmConfig, Yield};
 
 const PACKAGES: &[&str] = &[
-    "audio", "event", "flow", "geom", "grid", "image", "input", "json", "log", "math", "metrics",
-    "rand", "regex", "screen", "spatial", "text", "tween",
+    "color", "event", "flow", "geom", "grid", "hash", "heap", "input", "json", "log", "math",
+    "metrics", "noise", "rand", "regex", "spatial", "text", "time", "tween",
 ];
 
 fn spec_text(package: &str) -> Option<String> {
@@ -73,7 +73,23 @@ struct Doc {
 }
 
 fn split_params(s: &str) -> Vec<String> {
-    s.split(", ")
+    let mut out = Vec::new();
+    let (mut depth, mut start, mut quoted) = (0i32, 0, false);
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '(' | '<' | '[' => depth += 1,
+            ')' | '>' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out.into_iter()
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .map(str::to_string)
@@ -101,8 +117,11 @@ fn parse(package: &str, text: &str) -> BTreeMap<String, Doc> {
             continue;
         }
         let c = cells(line);
-        // A table of the labels of the package's source (not commands)
-        if c.first().is_some_and(|h| h == "ラベル") {
+        // A table of the labels of the package's source, or of the associated functions and methods of its types (not
+        // commands)
+        if c.first()
+            .is_some_and(|h| h == "ラベル" || h == "関数・メソッド")
+        {
             in_labels = true;
         }
         if in_labels {
@@ -113,7 +132,8 @@ fn parse(package: &str, text: &str) -> BTreeMap<String, Doc> {
         }
         let first = backticked(&c[0]);
         // Rows of the tables of types (`struct` / `enum`) are not commands
-        if first.is_empty() || c[1] == "`struct`" || c[1] == "`enum`" {
+        // (nor are rows of types written with parentheses, such as `()`)
+        if first.is_empty() || first[0].starts_with('(') || c[1] == "`struct`" || c[1] == "`enum`" {
             continue;
         }
         if first[0].contains('(') {
@@ -121,6 +141,7 @@ fn parse(package: &str, text: &str) -> BTreeMap<String, Doc> {
             let rets: Vec<String> = c[1].split(" / ").map(|r| r.replace('`', "")).collect();
             for (i, seg) in first.iter().enumerate() {
                 let (name, rest) = seg.split_once('(').expect("括弧がある");
+                let name = name.split_once('<').map_or(name, |(n, _)| n);
                 let params = split_params(rest.trim_end_matches(')'));
                 let ret = if package == "text" {
                     rets.get(i).or(rets.first()).cloned()
@@ -162,16 +183,31 @@ fn spec_command_tables_match_registry() {
             continue;
         };
         let docs = parse(package, &text);
-        assert!(!docs.is_empty(), "{package}.md からコマンドの表を読めない");
         let decls: BTreeMap<String, _> = reg
             .commands()
             .into_iter()
             .filter(|d| d.package.as_deref() == Some(package) && !d.internal)
             .map(|d| (d.name.clone(), d))
             .collect();
+        let sources = source_fns(&reg, package);
+        // A package without functions (`math`) has no table
+        assert!(
+            !docs.is_empty() || decls.is_empty() && sources.is_empty(),
+            "{package}.md からコマンドの表を読めない"
+        );
         for name in docs.keys() {
-            if !decls.contains_key(name) {
+            if !decls.contains_key(name) && !sources.contains_key(name) {
                 problems.push(format!("{name}: 仕様書にあって、登録にない"));
+            }
+        }
+        for (name, params) in &sources {
+            match docs.get(name) {
+                None => problems.push(format!("{name}: ソースにあって、仕様書にない")),
+                Some(doc) if doc.params != *params => problems.push(format!(
+                    "{name}: 引数が違う（仕様書 {:?}、ソース {params:?}）",
+                    doc.params
+                )),
+                Some(_) => {}
             }
         }
         for (name, d) in &decls {
@@ -219,18 +255,75 @@ fn spec_command_tables_match_registry() {
     );
 }
 
+/// The public `fn`s of a package's source and their parameters, with the source's own type names written with the
+/// package's name (`Track<T>` is `tween::Track<T>`), as the spec writes them.
+fn source_fns(reg: &Registry, package: &str) -> BTreeMap<String, Vec<String>> {
+    let Some(source) = reg
+        .packages()
+        .find(|p| p.name == package)
+        .and_then(|p| p.source)
+    else {
+        return BTreeMap::new();
+    };
+    let own: Vec<&str> = source
+        .lines()
+        .filter_map(|l| {
+            let l = l.strip_prefix("pub ").unwrap_or(l);
+            l.strip_prefix("struct ")
+                .or_else(|| l.strip_prefix("enum "))
+        })
+        .filter_map(|l| l.split(|c: char| !c.is_alphanumeric() && c != '_').next())
+        .collect();
+    let qualify = |text: &str| -> String {
+        let mut out = String::new();
+        let mut word = String::new();
+        let mut prev = ' ';
+        for ch in text.chars().chain(std::iter::once(' ')) {
+            if ch.is_alphanumeric() || ch == '_' {
+                word.push(ch);
+                continue;
+            }
+            if !word.is_empty() {
+                if own.contains(&word.as_str()) && prev != ':' {
+                    out.push_str(package);
+                    out.push_str("::");
+                }
+                out.push_str(&word);
+                word.clear();
+            }
+            out.push(ch);
+            prev = ch;
+        }
+        out.pop();
+        out
+    };
+    let mut out = BTreeMap::new();
+    for line in source.lines() {
+        let Some(rest) = line.strip_prefix("pub fn ") else {
+            continue;
+        };
+        let (head, params) = rest.split_once('(').expect("fn の括弧");
+        let name = head.split_once('<').map_or(head, |(n, _)| n);
+        let params = params.rsplit_once(')').expect("fn の閉じ括弧").0;
+        let params = split_params(params).iter().map(|p| qualify(p)).collect();
+        out.insert(format!("{package}::{name}"), params);
+    }
+    out
+}
+
 /// How a default value is written in the spec (in the form of a script literal; floating point numbers have a decimal
 /// point).
 fn default_text(v: &Value) -> String {
     match v {
         Value::Float(x) if x.fract() == 0.0 => format!("{x:.1}"),
         Value::Float(x) => x.to_string(),
+        Value::Fixed(_) => v.to_text().to_string(),
         Value::Int(n) => n.to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Str(t) => format!("{t:?}"),
-        Value::Option(None) => "None".to_string(),
+        Value::Option(o) if o.is_none() => "None".to_string(),
         Value::Enum(e) if e.args().is_empty() => e.variant().to_string(),
-        Value::List(xs) if xs.as_slice().is_empty() => "[]".to_string(),
+        Value::List(xs) if xs.is_empty() => "[]".to_string(),
         Value::Map(m) if m.is_empty() => "map {}".to_string(),
         other => format!("{other:?}"),
     }

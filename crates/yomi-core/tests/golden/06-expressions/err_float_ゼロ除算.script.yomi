@@ -1,0 +1,7 @@
+// @spec: op.float-non-finite
+label start {
+  let z = 0.0
+  前
+  let _x = 1.0 / z
+  後
+}

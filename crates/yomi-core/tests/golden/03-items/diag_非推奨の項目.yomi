@@ -1,0 +1,10 @@
+// @spec: attr.deprecated.warning
+#[deprecated(since = "0.2.0", note = "power を使う")]
+fn old_power(x: int) -> int {
+    x * 2
+}
+
+label start {
+    let n = old_power(2)
+    @ui::say("${n}")
+}

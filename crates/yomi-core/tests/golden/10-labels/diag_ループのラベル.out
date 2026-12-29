@@ -1,0 +1,6 @@
+4:5 duplicate_name name="a"
+5:13 unknown_loop_label name="b" suggestions=["a"]
+7:14 unknown_loop_label name="outr"
+9:3 outside_loop what="break"
+10:7 unexpected_token found="let"
+19:4 missing_return name="g"

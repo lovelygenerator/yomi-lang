@@ -1,7 +1,7 @@
 [package]
 name = "yomi-otel"
-description = "Passes the log records and the run steps of yomi scripts to OpenTelemetry"
-version.workspace = true
+description = "Passes the log records and the run steps of Yomi scripts to OpenTelemetry"
+version = "0.5.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,6 +16,7 @@ workspace = true
 
 [package.metadata.docs.rs]
 all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
@@ -27,11 +28,12 @@ metrics = ["opentelemetry/metrics"]
 runs = ["trace", "dep:yomi-runs"]
 
 [dependencies]
-yomi-core.workspace = true
+yomi-core = { workspace = true, features = ["std"] }
 yomi-std.workspace = true
 yomi-runs = { workspace = true, optional = true }
 opentelemetry = { version = "0.32", default-features = false, features = ["logs", "trace"] }
 opentelemetry_sdk = { version = "0.32", default-features = false, features = ["trace"], optional = true }
 
 [dev-dependencies]
+yomi-core = { workspace = true, features = ["compiler"] }
 opentelemetry_sdk = { version = "0.32", default-features = false, features = ["logs", "trace", "metrics", "testing"] }

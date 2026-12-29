@@ -1,8 +1,10 @@
-//! Candidates with close spellings (section 6.4 of `spec/language/06-diagnostics/`). The edit distance is hand-written
+//! Candidates with close spellings (section 13.4 of `spec/language/13-diagnostics/`). The edit distance is hand-written
 //! (no added dependency).
 //!
-//! Names are normalized to NFC and compared as sequences of Unicode scalar values (section 6.4 of
-//! `spec/language/06-diagnostics/`). Candidates are also returned in NFC.
+//! Names are normalized to NFC and compared as sequences of Unicode scalar values (section 13.4 of
+//! `spec/language/13-diagnostics/`). Candidates are also returned in NFC.
+
+use crate::prelude::*;
 
 /// The maximum length (in characters) of a name to look for candidates. Names longer than this give no candidates,
 /// because comparing them is costly.
@@ -21,7 +23,7 @@ pub(crate) fn distance(a: &[char], b: &[char]) -> usize {
             let sub = prev[j] + usize::from(ca != cb);
             cur[j + 1] = sub.min(prev[j + 1] + 1).min(cur[j] + 1);
         }
-        std::mem::swap(&mut prev, &mut cur);
+        core::mem::swap(&mut prev, &mut cur);
     }
     prev[b.len()]
 }
@@ -68,6 +70,62 @@ pub(crate) fn suggest<'a>(
         .take(MAX_SUGGESTIONS)
         .map(|(_, c)| c)
         .collect()
+}
+
+/// The shortest written name (in characters) whose longer names are candidates.
+const MIN_PREFIX_CHARS: usize = 3;
+
+/// Names of functions of other languages whose diagnostic says what to write.
+const ADVISED_CALLS: [&str; 4] = ["print", "println", "max", "min"];
+
+/// Chooses candidates for the call `name` (`max`, `input::int`) from the names that can be called: those with a close
+/// spelling ([`suggest`]), then those of the same package that start with the last word of `name`
+/// (`input::integer`), then those of other packages with that last word (`math::floor`), and, only when there is none of
+/// these, those of other packages starting with it. Up to 3. The names whose text has its own advice
+/// ([`ADVISED_CALLS`]) get close spellings only.
+pub(crate) fn suggest_call(name: &str, candidates: &[&str]) -> Vec<String> {
+    let name = crate::base::ident::nfc(name);
+    let split = |n: &str| match n.rsplit_once("::") {
+        Some((p, l)) => (p.to_string(), l.to_string()),
+        None => (String::new(), n.to_string()),
+    };
+    let mut found = suggest(&name, candidates.iter().copied());
+    if ADVISED_CALLS.contains(&&*name) {
+        return found;
+    }
+    let (package, last) = split(&name);
+    let prefix = last.chars().count() >= MIN_PREFIX_CHARS;
+    let (mut same, mut other, mut longer) = (Vec::new(), Vec::new(), Vec::new());
+    for cand in candidates {
+        let cand = crate::base::ident::nfc(cand);
+        let (p, l) = split(&cand);
+        let starts = prefix && l != last && l.starts_with(&last);
+        if p == package {
+            if starts {
+                same.push(cand.into_owned());
+            }
+        } else if p.is_empty() {
+            // A name of this module is not a package's
+        } else if l == last {
+            other.push(cand.into_owned());
+        } else if starts {
+            longer.push(cand.into_owned());
+        }
+    }
+    same.sort_unstable();
+    other.sort_unstable();
+    longer.sort_unstable();
+    for c in same.into_iter().chain(other) {
+        if !found.contains(&c) {
+            found.push(c);
+        }
+    }
+    if found.is_empty() {
+        found = longer;
+        found.dedup();
+    }
+    found.truncate(MAX_SUGGESTIONS);
+    found
 }
 
 #[cfg(test)]
@@ -117,6 +175,27 @@ mod tests {
         assert_eq!(suggest("信頼", ["信頼度"]), vec!["信頼度"]);
         assert_eq!(suggest("信頼度", ["信頼"]), vec!["信頼"]);
         assert!(suggest("信", ["信頼度"]).is_empty());
+    }
+
+    #[test]
+    fn calls_get_longer_names_and_names_of_other_packages() {
+        let c = [
+            "input::integer",
+            "input::text",
+            "ui::say",
+            "ui::says",
+            "math::floor",
+            "largest",
+        ];
+        assert_eq!(suggest_call("input::int", &c), vec!["input::integer"]);
+        assert_eq!(suggest_call("say", &c), vec!["ui::say"]);
+        assert_eq!(suggest_call("tex", &c), vec!["input::text"]);
+        assert!(suggest_call("max", &["store::max"]).is_empty());
+        assert_eq!(suggest_call("floor", &c), vec!["math::floor"]);
+        assert_eq!(suggest_call("large", &c), vec!["largest"]);
+        // The names of a shorter word are not listed
+        assert!(suggest_call("in", &c).is_empty());
+        assert!(suggest_call("ui::floor", &c).contains(&"math::floor".to_string()));
     }
 
     #[test]

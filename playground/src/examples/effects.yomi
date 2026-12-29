@@ -1,0 +1,56 @@
+use std::log
+
+struct Item { name: str, use_on: fn(int) -> int = same }
+
+fn same(hp: int) -> int { return hp }
+fn heal(hp: int) -> int { return (hp + 30).min(100) }
+fn hurt(hp: int) -> int { return (hp - 20).max(0) }
+
+// fn の名前は定数式に書けます。道具と働きの表を const に置きます
+const ITEMS: list<Item> = [
+    Item { name: "薬草", use_on: heal },
+    Item { name: "毒の沼の水", use_on: hurt },
+    Item { name: "ただの石", .. },
+]
+
+// save var には、名前のある fn と、流れの手札を置けます（どちらもセーブに入ります）
+save var on_rest: fn(int) -> int = same
+save var bgm: Option<Fiber<()>> = None
+
+label play_bgm(title: str) {
+    // 前の曲が流れていれば止めてから、新しい流れで始めます
+    call stop_bgm()
+    let h = spawn song(title)
+    bgm = Some(h)
+    return
+}
+
+label stop_bgm {
+    if let Some(h) = bgm { h.cancel() }
+    bgm = None
+    return
+}
+
+label song(title: str) {
+    defer log::info("♪ ${title} を止めた")
+    loop {
+        @ui::say("♪ ${title}")
+    }
+}
+
+label start {
+    let mut hp = 50
+    call play_bgm("村の曲")
+    for item in ITEMS {
+        hp = (item.use_on)(hp)
+        @ui::say("${item.name}を使った。HP ${hp}")
+    }
+
+    // 泊まるときの働きを差し替えます。ラムダ式は入れられません（セーブから戻せなくなるため）
+    on_rest = heal
+    call play_bgm("宿屋の曲")
+    hp = on_rest(hp)
+    @ui::say("ひと眠りした。HP ${hp}")
+    call stop_bgm()
+    end
+}

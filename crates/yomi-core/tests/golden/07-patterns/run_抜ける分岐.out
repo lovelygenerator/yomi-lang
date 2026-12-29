@@ -1,0 +1,12 @@
+停止 ui::say("6 -1")
+停止 ui::say("ok 1 bad 4 worse")
+停止 ui::say("6 [2, 0] 3")
+停止 ui::say("9 7 5 [] [1, 1, 3]")
+停止 ui::say("3 5 8 2")
+停止 ui::say("0 2 [left, went on, left]")
+停止 ui::say("場面")
+停止 ui::say("got は 4")
+停止 ui::say("k は 1")
+停止 ui::say("k は 12")
+停止 ui::say("おわりに")
+終了

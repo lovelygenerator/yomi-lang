@@ -1,0 +1,34 @@
+// The struct of a map: the cells in one list, row by row from the top, with the size and the functions that find a cell.
+use std::grid
+
+pub struct Field<T> { pub width: int, pub height: int, pub cells: list<T> }
+
+impl<T> Field<T> {
+    /// The index of `(x, y)` in `cells`. `None` outside the map.
+    pub fn index(self, x: int, y: int) -> Option<int> {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height { None } else { Some(y * self.width + x) }
+    }
+
+    /// The place `(x, y)` of an index of `cells`.
+    pub fn place(self, index: int) -> (int, int) { (index % self.width, index / self.width) }
+
+    /// The cell at `(x, y)`. `None` outside the map.
+    pub fn get(self, x: int, y: int) -> Option<T> { Some(self.cells[self.index(x, y)?]) }
+
+    /// Changes the cell at `(x, y)`. `false` outside the map, which changes nothing.
+    pub fn set(&mut self, x: int, y: int, cell: T) -> bool {
+        let Some(i) = self.index(x, y) else { return false }
+        self.cells[i] = cell
+        true
+    }
+
+    /// A map of the same size with the cells that `f` makes.
+    pub fn map<U>(self, f: fn(T) -> U) -> Field<U> {
+        Field { width: self.width, height: self.height, cells: self.cells.map(f) }
+    }
+
+    /// The board that `std::grid` searches. `cost` is 0 for a cell that cannot be entered.
+    pub fn to_grid(self, cost: fn(T) -> int) -> grid::Grid {
+        grid::Grid { width: self.width, height: self.height, cells: self.cells.map(cost) }
+    }
+}

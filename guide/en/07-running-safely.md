@@ -1,6 +1,6 @@
 # 07 Running safely
 
-When you run scripts written by AI agents or users, what matters is that the host is not harmed even if a script does something unexpected. yomi supports this in three ways.
+When you run scripts written by AI agents or users, what matters is that the host is not harmed even if a script does something unexpected. Yomi supports this in three ways.
 
 ## 1. A script can do only what is registered
 

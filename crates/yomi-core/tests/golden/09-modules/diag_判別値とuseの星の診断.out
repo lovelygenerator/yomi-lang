@@ -1,0 +1,2 @@
+8:3 duplicate_discriminant name="Z" value=1
+15:11 ambiguous_name name="On" candidates=["P::On", "Q::On"]

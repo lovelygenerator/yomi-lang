@@ -1,11 +1,12 @@
 //! The host of the approval flow (`examples/approval/approval.script.yomi`): runs the script, saves it while it waits for an
 //! event, and resumes it from the save when the event arrives.
 //!
-//! `cargo run -p yomi-std --example approval`
+//! `cargo run -p yomi-std --example approval` (with a directory as an argument, it also checks that the saves in it load
+//! with the current script)
 
 use yomi_core::{
-    CompileOptions, Input, IntoValue, Registry, Source, Sugar, Value, Vm, VmConfig, Yield, compile,
-    pending_stop,
+    CompileOptions, Input, IntoValue, LoadPolicy, Registry, Source, Sugar, Value, Vm, VmConfig,
+    Yield, compile, pending_stop,
 };
 use yomi_std::event::Outcome;
 
@@ -69,6 +70,32 @@ pub fn run(
     Ok((shown, waits))
 }
 
+/// Checks that the saves in `dir`, made by an earlier release, load with the current script under `LoadPolicy::Strict`
+/// (as a host does in a test before a release). Returns how many were loaded.
+pub fn check_saves(
+    source: &str,
+    dir: &std::path::Path,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let reg = registry()?;
+    let (program, _) = compile(
+        &[Source::script("approval", source)],
+        &reg,
+        &CompileOptions::default(),
+    )
+    .map_err(|d| format!("{d:?}"))?;
+    let mut loaded = 0;
+    for entry in std::fs::read_dir(dir)? {
+        let bytes = std::fs::read(entry?.path())?;
+        let config = VmConfig::default().load_policy(LoadPolicy::Strict);
+        let (_, report) = Vm::load(&program, &reg, config, &bytes)?;
+        if !report.migrate_failed_vars.is_empty() {
+            return Err(format!("migration failed: {:?}", report.migrate_failed_vars).into());
+        }
+        loaded += 1;
+    }
+    Ok(loaded)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/approval/approval.script.yomi");
@@ -83,6 +110,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     for wait in &waits {
         println!("[wait] {wait}");
+    }
+    if let Some(dir) = std::env::args().nth(1) {
+        let loaded = check_saves(&source, std::path::Path::new(&dir))?;
+        println!("[saves] {loaded} loaded");
     }
     Ok(())
 }

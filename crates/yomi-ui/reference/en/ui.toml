@@ -1,0 +1,358 @@
+[commands."ui::row"]
+doc = "Puts parts in a line from left to right, `gap` apart."
+examples = ['let line = ui::row(gap: 8) { button("prev", "前へ"); button("next", "次へ") }']
+
+[commands."ui::column"]
+doc = "Puts parts in a line from top to bottom, `gap` apart."
+examples = ['let menu = ui::column(gap: 8) { text("メニュー"); button("close", "閉じる") }']
+
+[commands."ui::grid"]
+doc = "Puts parts in `cols` columns of the same width, from the top left."
+examples = ['let bag = ui::grid(4, gap: 8) { button("item0", "薬草"); button("item1", "地図") }']
+
+[commands."ui::stack"]
+doc = "Puts parts on top of each other in the same place (later ones in front)."
+examples = ['let map = ui::stack() { image("map"); area("town").size(80, 60).offset(120, 200) }']
+
+[commands."ui::dialog"]
+doc = "Puts parts in the center of the whole screen, in front of the rest of the tree, which does not answer until the script shows a tree without it."
+examples = ['let ask = ui::dialog() { panel(gap: 8) { text("上書きしますか？"); button("yes", "はい"); button("no", "いいえ") } }']
+
+[commands."ui::panel"]
+doc = "A column with a background. It keeps the pointer from the parts behind it."
+examples = ['let window = ui::panel(gap: 8) { text("持ち物"); button("close", "閉じる") }']
+
+[commands."ui::scroll"]
+doc = "A column that scrolls up and down; what does not fit is cut off."
+examples = ['let log = ui::scroll("log") { text("森に着いた。"); text("宿屋を見つけた。") }.height(300)']
+
+[commands."ui::spacer"]
+doc = "Draws nothing and takes the length left (a `grow` of 1)."
+examples = ['let bar = ui::row() { text("所持金"); spacer(); text("120") }']
+
+[commands."ui::text"]
+doc = "Text, which wraps where it does not fit. Without `size` and `color` it looks as its style says."
+examples = ['let title = ui::text("セーブ", size: 32)']
+
+[commands."ui::image"]
+doc = "An image. With only a width or a height, the other follows from the shape of the image."
+examples = ['let face = ui::image("face").width(96)']
+
+[commands."ui::gauge"]
+doc = "A bar filled by the share of `value` in `max`."
+examples = ['let hp = ui::gauge(72, 100).size(240, 16)']
+
+[commands."ui::button"]
+doc = "A part to press, with a caption, an image (`icon`) at its left, parts inside, or some of them."
+examples = ['let ok = ui::button("ok", "決定")']
+
+[commands."ui::check"]
+doc = "A box that is on or off. Pressing it, or the `caption` beside it, gives `Changed` with 1 or 0."
+examples = ['let mute = ui::check("mute", false)']
+
+[commands."ui::slider"]
+doc = "A knob from `min` to `max` in steps of `step` (0: no steps). It gives `Changed` once, when it is let go, or with `live` also while it is dragged."
+examples = ['let volume = ui::slider("volume", 80, max: 100, step: 5)']
+
+[commands."ui::picker"]
+doc = "One of several texts, changed with the left and right arrows. It gives `Changed` with the index of the choice."
+examples = ['let quality = ui::picker("quality", ["低", "中", "高"], 1)']
+
+[commands."ui::area"]
+doc = "A part to press that is not drawn, such as a place on a map."
+examples = ['let town = ui::area("town").size(80, 60)']
+
+[commands."ui::beside"]
+doc = "`b` to the right of `a` (`a beside b`)."
+examples = ['let hp = ui::beside(ui::text("HP"), ui::gauge(72, 100))']
+
+[commands."ui::above"]
+doc = "`b` below `a` (`a above b`)."
+examples = ['let hp = ui::above(ui::text("HP"), ui::gauge(72, 100))']
+
+[commands."ui::over"]
+doc = "`a` in front of `b` (`a over b`)."
+examples = ['let face = ui::over(ui::text("Lv 3"), ui::image("face"))']
+
+[commands."ui::anchor"]
+doc = "Puts the part at one of nine points of its place."
+examples = ['let hp = ui::gauge(72, 100).anchor(ui::Anchor::TopLeft)']
+
+[commands."ui::align"]
+doc = "How the children are placed across the direction they are lined up in."
+examples = ['let list = ui::column() { text("勝利"); text("120 G") }.align(ui::Align::Center)']
+
+[commands."ui::offset"]
+doc = "Moves the part and what is inside it, without moving the others."
+examples = ['let town = ui::area("town").offset(120, 200)']
+
+[commands."ui::margin"]
+doc = "The space around the part, the same on every side."
+examples = ['let hp = ui::gauge(72, 100).margin(16)']
+
+[commands."ui::margin4"]
+doc = "The space around the part."
+examples = ['let hp = ui::gauge(72, 100).margin4(16, 8, 16, 0)']
+
+[commands."ui::padding"]
+doc = "The space between the edge and what is inside, the same on every side."
+examples = ['let window = ui::panel() { text("宿屋") }.padding(24)']
+
+[commands."ui::padding4"]
+doc = "The space between the edge and what is inside."
+examples = ['let window = ui::panel() { text("宿屋") }.padding4(24, 8, 24, 8)']
+
+[commands."ui::width"]
+doc = "The width, with the padding."
+examples = ['let ok = ui::button("ok", "決定").width(200)']
+
+[commands."ui::height"]
+doc = "The height, with the padding."
+examples = ['let ok = ui::button("ok", "決定").height(48)']
+
+[commands."ui::size"]
+doc = "The width and the height, with the padding."
+examples = ['let town = ui::area("town").size(80, 60)']
+
+[commands."ui::min_size"]
+doc = "The least width and height."
+examples = ['let ok = ui::button("ok", "決定").min_size(120, 48)']
+
+[commands."ui::max_size"]
+doc = "The greatest width and height."
+examples = ['let story = ui::text("むかしむかし").max_size(600, 400)']
+
+[commands."ui::grow"]
+doc = "Takes a share of the length left in a row, a column or a panel."
+examples = ['let window = ui::panel() { text("持ち物") }.grow(1)']
+
+[commands."ui::enabled"]
+doc = "With `false`, the part and the parts inside it do not answer the input."
+examples = ['let prev = ui::button("prev", "前へ").enabled(false)']
+
+[commands."ui::focus_order"]
+doc = "The place in the order of the focus: smaller first, 0 unless given."
+examples = ['let ok = ui::button("ok", "決定").focus_order(-1)']
+
+[commands."ui::action"]
+doc = "The name of what the host does when the part is pressed in an overlay."
+examples = ['let menu = ui::button("menu", "メニュー").action("open_menu")']
+
+[commands."ui::style"]
+doc = "The name of the look, which the host gives."
+examples = ['let ok = ui::button("ok", "決定").style("primary")']
+
+[commands."ui::selected"]
+doc = "Whether the part is the one chosen (a tab, a line of a list). Only its look changes."
+examples = ['let tab = ui::button("bag", "持ち物").selected(true)']
+
+[commands."ui::tooltip"]
+doc = "A text shown next to the part while the pointer is over it or it has the focus."
+examples = ['let button = ui::button("save", "セーブ").tooltip("今の場所を記録する")']
+
+[commands."ui::show"]
+doc = "Shows the parts and stops until a person presses or changes one, or goes back."
+examples = ['let event = @ui::show(ui::button("ok", "決定"))']
+
+[commands."ui::frame"]
+doc = "Shows a tree for a frame, and returns the time since the last one, the input that is left and what was done on the parts."
+examples = ['let tick = @ui::frame(ui::button("ok", "決定"))']
+
+[commands."ui::answer"]
+doc = "In a test, does one event on the shown tree and goes on by a frame."
+examples = ['@ui::answer(ui::Event::Pressed("ok"))']
+
+[commands."ui::overlay"]
+doc = "Shows the parts and goes on. The same `id` replaces what it showed."
+examples = ['ui::overlay("hud", ui::gauge(72, 100).size(240, 16))']
+
+[commands."ui::remove"]
+doc = "Takes away an overlay (nothing happens without one)."
+examples = ['ui::remove("hud")']
+
+[commands."ui::clear"]
+doc = "Takes away all the overlays and the notice."
+examples = ['ui::clear()']
+
+[commands."ui::popover"]
+doc = "A column on a background, next to the part of the id `anchor`, in front of the rest. A press outside of it, or going back, gives `Dismissed`."
+examples = ['let more = ui::popover("menu", gap: 4) { button("rename", "名前を変える"); button("delete", "消す") }']
+
+[commands."ui::title"]
+doc = "A heading: a text with the style `title`."
+examples = ['let head = ui::title("設定")']
+
+[commands."ui::icon_button"]
+doc = "A button with only an image. `name` is its tooltip."
+examples = ['let pen = ui::icon_button("pen", "icons/pen.png", "ペン")']
+
+[commands."ui::radio"]
+doc = "The options with round marks, of which one is chosen. Gives `Changed` with the index."
+examples = ['let level = ui::radio("level", ["やさしい", "ふつう", "むずかしい"], 1)']
+
+[commands."ui::tabs"]
+doc = "The options side by side, of which one is chosen. Gives `Changed` with the index."
+examples = ['let pages = ui::tabs("page", ["持ち物", "装備", "地図"], 0)']
+
+[commands."ui::dropdown"]
+doc = "Opens a list of the options when it is pressed. Gives `Changed` with the index chosen."
+examples = ['let sort = ui::dropdown("sort", ["名前", "数", "新しい順"], 0)']
+
+[commands."ui::palette"]
+doc = "Image buttons in `cols` columns, of which one is chosen. `tools` are pairs of the name of an image and a tooltip."
+examples = ['let tools = ui::palette("tool", [("icons/pen.png", "ペン"), ("icons/fill.png", "塗る")], 0, cols: 2)']
+
+[commands."ui::text_input"]
+doc = "A line of text to write. Gives `Edited` at each change, and `Pressed` at Enter."
+examples = ['let name = ui::text_input("name", "", placeholder: "名前")']
+
+[commands."ui::text_area"]
+doc = "Lines of text to write, `rows` lines tall. Gives `Edited` at each change."
+examples = ['let memo = ui::text_area("memo", "北の森へ", rows: 3)']
+
+[commands."ui::calendar"]
+doc = "The days of a month, of which one is chosen. Gives `Dated` with the date."
+examples = ["use std::time\nlet days = ui::calendar(\"day\", time::date(2026, 4, 1), selected: Some(time::date(2026, 4, 9)))"]
+
+[commands."ui::date_picker"]
+doc = "A button with a date, which opens a calendar. Gives `Dated` with the date chosen."
+examples = ["use std::time\nlet day = ui::date_picker(\"day\", time::date(2026, 4, 1))"]
+
+[commands."ui::color_picker"]
+doc = "A button with a color, which opens a picker. Gives `Colored` with the color."
+examples = ["use std::color\nlet ink = ui::color_picker(\"ink\", color::rgb(0.9, 0.3, 0.3), [color::BLACK, color::WHITE])"]
+
+[commands."ui::canvas"]
+doc = "The shapes of the script. With an id that is not empty, it gives `Touched` with the points pressed, and `Key` for each of its `keys` while it has the focus."
+examples = ["use sketch::gfx\nuse std::color\nlet radar = ui::canvas(\"radar\", [gfx::circle(40, 40, 30, gfx::fill(color::WHITE))]).size(80, 80)"]
+
+[commands."ui::pan"]
+doc = "Parts on top of each other, moved in both directions and seen `zoom` times as large. The wheel returns `Changed` where `min` is less than `max`."
+examples = ['let world = ui::pan("world", zoom: 1.5, min: 0.5, max: 3.0) { image("map").size(1600, 1200) }']
+
+[commands."ui::graph"]
+doc = "The children joined by the lines of `link`, in ranks that go in the direction `dir`."
+examples = ['let road = ui::graph() { button("town", "町"); button("cave", "洞窟"); link("town", "cave") }']
+
+[commands."ui::link"]
+doc = "A line between two children of a `graph`, by their ids."
+examples = ['let road = ui::graph() { button("town", "町"); button("cave", "洞窟"); link("town", "cave", text: "半日", dashed: true) }']
+
+[commands."ui::id"]
+doc = "Names a part, so that a `link` can go to it or a `popover` can be next to it."
+examples = ['let sign = ui::panel() { text("港") }.id("port")']
+
+[commands."ui::toast"]
+doc = "Shows a short notice at the bottom of the screen for `seconds` seconds."
+examples = ['ui::toast("保存しました")']
+
+[commands."ui::theme"]
+doc = "Changes the set of looks: `dark`, `light`, `framed`, or a name that the host knows."
+examples = ['ui::theme("light")']
+
+[types."ui::Anchor"]
+doc = "One of the nine points of a place."
+variants.TopLeft = "The top left."
+variants.Top = "The middle of the top."
+variants.TopRight = "The top right."
+variants.Left = "The middle of the left side."
+variants.Center = "The center."
+variants.Right = "The middle of the right side."
+variants.BottomLeft = "The bottom left."
+variants.Bottom = "The middle of the bottom."
+variants.BottomRight = "The bottom right."
+
+[types."ui::Align"]
+doc = "How parts, or the lines of a text, are aligned."
+variants.Start = "To the left or the top."
+variants.Center = "To the center."
+variants.End = "To the right or the bottom."
+variants.Stretch = "As long as the place (for the lines of a text, the same as `Start`)."
+
+[types."ui::Event"]
+doc = "What a person did on a shown tree."
+variants.Pressed = "Pressed the button or the area of the id, or Enter in its line of text."
+variants.Changed = "Changed the check (0 or 1), the slider, the scale of the pan or the choice (the index) of the id to the value."
+variants.Edited = "Wrote in the text of the id, which is this now."
+variants.Dated = "Chose the date in the calendar of the id."
+variants.Colored = "Chose the color in the color picker of the id."
+variants.Touched = "Pressed the canvas of the id, moved on it or let it go, at the point."
+variants.Key = "A key that the `canvas` of the `id` takes was pressed while it had the focus."
+variants.Dismissed = "Went back, or pressed outside of a popover."
+
+[types."ui::Touch"]
+doc = "What a person does on a canvas."
+variants.Down = "Pressed it."
+variants.Move = "Moved while it was pressed."
+variants.Up = "Let it go."
+
+[types."ui::Tick"]
+doc = "A frame of `ui::frame`."
+fields.dt = "Seconds since the last frame."
+fields.input = "The input that no part took."
+fields.events = "What was done on the parts, in order (empty if nothing was)."
+
+[types."ui::Dir"]
+doc = "The direction in which the ranks of a `graph` go."
+variants.Right = "To the right."
+variants.Left = "To the left."
+variants.Down = "Downwards."
+variants.Up = "Upwards."
+
+[types."ui::Kind"]
+doc = "What a part is. Make parts with the `ui` functions."
+variants.Row = "Parts from left to right."
+variants.Column = "Parts from top to bottom."
+variants.Grid = "Parts in columns (the number of columns)."
+variants.Stack = "Parts on top of each other."
+variants.Panel = "A column with a background."
+variants.Scroll = "A column that scrolls."
+variants.Spacer = "Takes the length left."
+variants.Text = "Text (the text, the size, the color, how the lines are aligned)."
+variants.Image = "An image (the name, the part drawn, the nine-slice borders, the tint, the opacity)."
+variants.Gauge = "A bar (the value, the greatest value)."
+variants.Button = "A part to press."
+variants.Check = "A box (on or off, the text beside it)."
+variants.Slider = "A knob (the value, the least, the greatest, the step, whether it gives its value while dragged)."
+variants.Area = "A part to press that is not drawn."
+variants.Picker = "One of several texts (the texts, the index of the one chosen)."
+variants.Dialog = "Parts in front of the whole screen."
+variants.Popover = "Parts next to a part (its id)."
+variants.Radio = "Options with round marks (the options, the index of the one chosen, the number of columns)."
+variants.Tabs = "Options side by side (the options, the index of the one chosen)."
+variants.Dropdown = "Options in a list that opens (the options, the index of the one chosen)."
+variants.Palette = "Images to choose from (their names and tooltips, the index of the one chosen, the number of columns)."
+variants.TextInput = "A line of text to write (the text, what is shown while it is empty)."
+variants.TextArea = "Lines of text to write (the text, what is shown while it is empty, the number of lines)."
+variants.Calendar = "The days of a month (the month, the day chosen, whether weeks begin on Monday, the names of the days)."
+variants.DatePicker = "A date that opens a calendar (the date, whether weeks begin on Monday, the names of the days)."
+variants.ColorPicker = "A color that opens a picker (the color, colors to choose from)."
+variants.Canvas = "The shapes of the script (shapes, keys that it takes)."
+variants.Pan = "Parts moved in both directions (the scale, the least and the greatest one)."
+variants.Graph = "Parts joined by lines (the direction of the ranks, the space between them)."
+variants.Link = "A line of a `graph` (the ids it goes from and to, a text, whether it has an arrowhead, whether it is dashed)."
+
+[types."ui::Node"]
+doc = "A part and the parts inside it. Make it with the `ui` functions."
+fields.kind = "What the part is."
+fields.children = "The parts inside it."
+fields.id = "The name in the events."
+fields.gap = "The space between the children."
+fields.align = "How the children are aligned."
+fields.anchor = "The point of its place."
+fields.offset = "How far it is moved."
+fields.margin = "The space around it."
+fields.padding = "The space inside the edge."
+fields.width = "The width."
+fields.height = "The height."
+fields.min_width = "The least width."
+fields.min_height = "The least height."
+fields.max_width = "The greatest width."
+fields.max_height = "The greatest height."
+fields.grow = "The share of the length left."
+fields.enabled = "Whether it answers the input."
+fields.focus_order = "The place in the order of the focus."
+fields.action = "What the host does when it is pressed in an overlay."
+fields.style = "The name of the look."
+fields.selected = "Whether it is the one chosen."
+fields.tooltip = "The text shown next to the part under the pointer."

@@ -1,0 +1,8 @@
+8:9 select_else_with_command
+12:9 invalid_command_use name="counter::inc" kind="effect" reason="select_arm"
+13:9 invalid_command_use name="counter::get" kind="query" reason="select_arm"
+14:9 invalid_command_use name="twice" kind="fn" reason="select_arm"
+15:18 invalid_command_use name="twice" kind="fn" reason="select_arm"
+16:10 legacy_path_dot written="tx.send" suggestion="tx::send"
+17:9 unknown_command name="nothing"
+21:24 script_syntax_in_core what="id"

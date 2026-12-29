@@ -1,3 +1,5 @@
+//! Unit tests of the registry: binding quote lines and choices to commands, and script types derived from Rust types.
+
 use super::*;
 
 fn full() -> Registry {
@@ -60,13 +62,53 @@ fn ignore_can_be_specified_once_per_sugar() {
 #[test]
 fn script_types_can_be_derived_from_rust_types() {
     assert_eq!(<Identity as YomiType>::ty(), Ty::Identity);
-    assert_eq!(<Vec<String> as YomiType>::ty(), Ty::List(Box::new(Ty::Str)));
+    assert_eq!(<Vec<String> as YomiType>::ty(), Ty::list(Ty::Str));
     assert_eq!(
         <Option<Vec<i64>> as YomiType>::ty(),
-        Ty::Option(Box::new(Ty::List(Box::new(Ty::Int))))
+        Ty::option(Ty::list(Ty::Int))
     );
     assert_eq!(
         <Option<Identity> as YomiType>::ty().name(),
         "Option<Identity>"
+    );
+}
+
+#[test]
+fn map_keys_inside_function_types_are_checked() {
+    let mut r = Registry::new();
+    let bad = Ty::map(Ty::Float, Ty::Int);
+    let in_fn = Ty::Fn(vec![bad.clone()].into(), Shared::new(Ty::Unit));
+    assert!(matches!(
+        r.check_ty("f", &in_fn),
+        Err(RegistryError::InvalidMapKey(_))
+    ));
+    let in_ret = Ty::Fn(Vec::new().into(), Shared::new(bad));
+    assert!(matches!(
+        r.check_ty("f", &in_ret),
+        Err(RegistryError::InvalidMapKey(_))
+    ));
+    let good = Ty::Fn(
+        vec![Ty::map(Ty::Str, Ty::Float)].into(),
+        Shared::new(Ty::Unit),
+    );
+    assert_eq!(r.check_ty("f", &good), Ok(()));
+}
+
+#[test]
+fn setters_given_an_old_name_report_an_unknown_command() {
+    let mut r = Registry::new();
+    r.stop::<(String,), ()>("ui::say").unwrap();
+    r.alias("ui::talk", "ui::say").unwrap();
+    assert_eq!(
+        r.no_history("ui::talk"),
+        Err(RegistryError::UnknownCommand("ui::talk".into()))
+    );
+    assert_eq!(
+        r.charge_by_size("ui::talk"),
+        Err(RegistryError::UnknownCommand("ui::talk".into()))
+    );
+    assert_eq!(
+        r.charge_by_size("ui::say"),
+        Err(RegistryError::InvalidParams("ui::say".into()))
     );
 }

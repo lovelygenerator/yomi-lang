@@ -2,7 +2,7 @@
 //!
 //! If the script is missing (a public repository exported with only the crate), it finishes without checking anything.
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 #[path = "../examples/approval_runs.rs"]
 mod approval_runs;
 

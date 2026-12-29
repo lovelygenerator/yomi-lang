@@ -1,0 +1,5 @@
+4:14 open_range_not_allowed
+6:19 open_range_not_allowed
+7:15 open_range_not_allowed
+8:5 non_exhaustive_match missing=["6..=9"] arms=["6..=9"]
+警告 11:9 unreachable_pattern

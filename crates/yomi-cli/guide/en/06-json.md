@@ -1,6 +1,6 @@
 # 06 Working with JSON
 
-Data from outside and results returned by AI agents are usually JSON. yomi has no type that holds JSON of any shape as one value tree, so it does not turn JSON into a tree. JSON stays **as a string**, and the `json` package takes values out **by a path**.
+Data from outside and results returned by AI agents are usually JSON. The `json` package works in two ways. When the shape is known, it **reads and writes typed values** of your `struct`s and `enum`s (see "Typed reading and writing" below). When the shape is not known, or you only need a part, JSON stays **as a string**, and the package takes values out **by a path**.
 
 ```yomi script
 use std::json
@@ -79,6 +79,43 @@ label start {
 - `json::set(s, path, value)` returns the document with the value at the path replaced. For an object key, it is added if missing. For an array, an existing index is replaced, and the index equal to the length appends. Keys on the way are not made automatically.
 - `json::remove(s, path)` returns the document without the value.
 - The output is compact, with keys in code point order (the order of the document is not kept).
+
+## Typed reading and writing
+
+With a `struct` or `enum` declared, `json::from_str` makes a value of that type from JSON, and `json::to_string` turns a value into JSON. The form is the default of Rust's `serde_json`, so the values match Rust types with `#[derive(Serialize, Deserialize)]` on the host.
+
+```yomi script
+use std::json
+
+struct Item { name: str, price: int, tags: list<str> = [] }
+enum Rarity { Common, Rare(int) }
+struct Shop { items: list<Item>, rarity: Rarity, note: Option<str> }
+
+fn load(s: str) -> Result<Shop, json::Error> {
+    let shop: Shop = json::from_str(s)?
+    return Ok(shop)
+}
+
+label start {
+    match load("{\"items\":[{\"name\":\"Herb\",\"price\":10}],\"rarity\":{\"Rare\":2}}") {
+        Ok(shop) => {
+            "Items: ${shop.items.len()}"
+            ${json::to_string(shop)}
+        }
+        Err(e) => {
+            "Cannot read it (${e.kind}, ${e.path})."
+        }
+    }
+    end
+}
+```
+
+- The type to read comes from where the value goes (`let shop: Shop = …`, the return type). When it cannot be decided, it is the compile error `cannot_infer_type`.
+- A missing field takes its default value (`= []`), or `None` for an `Option`; otherwise it is an `Err` (`MissingField`). Unknown keys are ignored.
+- An `enum` is `"Common"` without arguments and `{"Rare": 2}` with them.
+- Errors are `json::Error`, with a kind (`kind`) and a place (`path`, in the path notation above, such as `items[0].price`).
+- The types that can be read and written meet `Serializable`. Function values, `Iter`, types with fields the host hides and `map`s whose keys are not `str` or `int` cannot (the compile error `constraint_not_met`).
+- `json::to_string_pretty` returns indented JSON.
 
 ## Limits
 

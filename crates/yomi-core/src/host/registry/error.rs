@@ -29,8 +29,6 @@ pub enum RegistryError {
     DependencyCycle(String),
     /// The return type of a query is `()` (a query that returns no value cannot be made).
     QueryWithoutValue(String),
-    /// The type of a variable cannot be used (it contains `()`).
-    UnsupportedVarType(String),
     /// The initial value of a variable is `NaN` or `±∞` (which never appear as script values), or does not match the type of
     /// the variable.
     InvalidVarValue(String),
@@ -43,6 +41,13 @@ pub enum RegistryError {
         /// The name of the type, command or variable that uses that type.
         used_by: String,
     },
+    /// A type declared by a package's source is used with a different number of type arguments.
+    TypeArgCount {
+        /// The name of the type.
+        name: String,
+        /// The name of the type, command or variable that uses that type.
+        used_by: String,
+    },
     /// A type needs itself for its default value (it contains itself outside `list`, `map` and `Option`, or in the first
     /// variant of an `enum`).
     RecursiveType(String),
@@ -51,13 +56,15 @@ pub enum RegistryError {
     InvalidMapKey(String),
     /// The nesting of types is too deep (`MAX_TYPE_DEPTH`). The argument is the name of the user.
     TypeTooDeep(String),
-    /// A type declaration is invalid (names of fields or variants are not identifiers or collide, there are no variants, a
-    /// field is `()`, or it has type parameters).
+    /// A type declaration is invalid (names of fields, variants or type parameters are not identifiers or collide, there are
+    /// no variants, or a field is `()`), or a field to give allowed values to is not a `str` field of the `struct`.
     InvalidTypeDecl(String),
     /// There is no command to attach an alias, description or parameter names to (no command was registered just before).
     NoCommand,
     /// The number of parameter names differs from the number of parameters of the command. Or a default has no name, has the
-    /// wrong type, or parameters with defaults are not at the end.
+    /// wrong type, or parameters with defaults are not at the end. Or a range is not valid (not an `int`, already set, a default
+    /// out of it, or its lower end above its upper end). Or the command cannot take the attribute (such as `infix` on a
+    /// command that is not a query of two parameters, or `skip_on_replay` on one that is not an effect without a value).
     InvalidParams(String),
     /// An operator is not one of a type of the package (neither side is a type registered in the package's namespace), has
     /// the wrong number of operands, or returns `()`. The argument describes the operator.
@@ -68,8 +75,8 @@ pub enum RegistryError {
     DuplicateSource(String),
 }
 
-impl std::fmt::Display for RegistryError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for RegistryError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             RegistryError::DuplicateCommand(n) => write!(f, "duplicate command: {n}"),
             RegistryError::UnknownCommand(n) => write!(f, "unknown command: {n}"),
@@ -86,11 +93,16 @@ impl std::fmt::Display for RegistryError {
             ),
             RegistryError::DependencyCycle(n) => write!(f, "package {n} depends on itself"),
             RegistryError::QueryWithoutValue(n) => write!(f, "query returns no value: {n}"),
-            RegistryError::UnsupportedVarType(n) => write!(f, "unsupported variable type: {n}"),
             RegistryError::InvalidVarValue(n) => write!(f, "invalid initial value: {n}"),
             RegistryError::DuplicateType(n) => write!(f, "duplicate type: {n}"),
             RegistryError::UnknownType { name, used_by } => {
                 write!(f, "type {name} (used by {used_by}) is not registered")
+            }
+            RegistryError::TypeArgCount { name, used_by } => {
+                write!(
+                    f,
+                    "type {name} (used by {used_by}) has the wrong number of type arguments"
+                )
             }
             RegistryError::RecursiveType(n) => {
                 write!(f, "type {n} needs itself for its default value")
@@ -103,10 +115,10 @@ impl std::fmt::Display for RegistryError {
             RegistryError::DuplicateOperator(n) => write!(f, "duplicate operator: {n}"),
             RegistryError::DuplicateSource(n) => write!(f, "package {n} already has a source"),
             RegistryError::InvalidParams(n) => {
-                write!(f, "invalid parameter names or defaults: {n}")
+                write!(f, "invalid parameter names, defaults or ranges: {n}")
             }
         }
     }
 }
 
-impl std::error::Error for RegistryError {}
+impl core::error::Error for RegistryError {}

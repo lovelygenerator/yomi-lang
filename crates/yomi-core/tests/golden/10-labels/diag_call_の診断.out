@@ -1,0 +1,14 @@
+3:3 unknown_label name="nowhere"
+4:3 unknown_label name="hellp" suggestions=["hello"]
+5:3 arg_count name="add" expected=2 found=1
+6:15 arg_type_mismatch name="add" arg="b" expected="int" found="str"
+7:3 arg_count name="add" expected=2 found=3
+警告 8:15 call_without_value name="noop"
+9:15 call_in_expression
+10:6 call_in_expression
+12:12 unexpected_token found="1"
+13:7 unexpected_eol
+14:16 type_mismatch expected="str" found="int"
+15:7 type_mismatch expected="()" found="int"
+16:3 jump_to_callable_label name="add"
+18:7 unexpected_eol

@@ -47,6 +47,7 @@ fn state_of(src: &str) -> LogCues {
     vm.package_cues::<Log>().unwrap().clone()
 }
 
+// @spec: otel-log.emit otel-log.code-attributes pkg-log.cues.record-code-attributes
 #[test]
 fn records_keep_severity_body_attribute_types_and_code_attributes() {
     let state = state_of(
@@ -83,26 +84,24 @@ fn records_keep_severity_body_attribute_types_and_code_attributes() {
 }
 
 fn record(attrs: Vec<(&str, Attr)>) -> LogRecord {
-    LogRecord {
-        severity: YomiSeverity::Warn,
-        body: "b".into(),
-        attrs: attrs.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
-        module: "m".into(),
-        function: "f".into(),
-        line: 7,
-        span: None,
-        time: None,
-    }
+    let mut r = LogRecord::new(YomiSeverity::Warn, "b");
+    r.attrs = attrs.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    r.module = "m".into();
+    r.function = "f".into();
+    r.line = 7;
+    r
 }
 
+// @spec: otel-log.timestamp
 #[test]
 fn the_time_of_a_record_becomes_its_timestamp() {
     let (provider, exporter) = provider();
     let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_765_000_000);
     LogBridge::new(&provider).emit_records(&[
-        LogRecord {
-            time: Some(t),
-            ..record(Vec::new())
+        {
+            let mut r = record(Vec::new());
+            r.time = Some(t.into());
+            r
         },
         record(Vec::new()),
     ]);
@@ -130,15 +129,14 @@ fn attributes_of_the_script_win_over_code_attributes() {
     );
 }
 
+// @spec: otel-log.dropped otel-span.dropped
 #[test]
 fn dropped_records_and_spans_become_warnings() {
     let (provider, exporter) = provider();
-    let state = LogCues {
-        records: vec![record(Vec::new())],
-        dropped: 3,
-        dropped_spans: 2,
-        ..Default::default()
-    };
+    let mut state = LogCues::default();
+    state.records = vec![record(Vec::new())];
+    state.dropped = 3;
+    state.dropped_spans = 2;
     let bridge = LogBridge::new(&provider);
     bridge.emit(&state);
     bridge.emit_records(&state.records);
@@ -159,14 +157,13 @@ fn dropped_records_and_spans_become_warnings() {
 }
 
 #[cfg(feature = "runs")]
+// @spec: otel-runs.feature
 #[test]
 fn runs_put_their_name_on_every_record() {
     let (provider, exporter) = provider();
-    let state = LogCues {
-        records: vec![record(Vec::new())],
-        dropped: 1,
-        ..Default::default()
-    };
+    let mut state = LogCues::default();
+    state.records = vec![record(Vec::new())];
+    state.dropped = 1;
     let run = yomi_runs::RunId::new("req-1").unwrap();
     LogBridge::new(&provider).emit_for_run(&run, &state);
     for r in emitted(&exporter) {
@@ -175,4 +172,76 @@ fn runs_put_their_name_on_every_record() {
             Some(&("yomi.run.id".to_string(), text("req-1")))
         );
     }
+}
+
+// @spec: otel-log.file-path
+#[test]
+fn trace_debug_error_severities_and_none_file_path_work() {
+    let (provider, exporter) = provider();
+    let recs = [
+        LogRecord::new(YomiSeverity::Trace, "t"),
+        LogRecord::new(YomiSeverity::Debug, "d"),
+        LogRecord::new(YomiSeverity::Error, "e"),
+    ];
+    LogBridge::new(&provider)
+        .with_file_path(|_| None)
+        .emit_records(&recs);
+    let logs = emitted(&exporter);
+    assert_eq!(logs.len(), 3);
+    assert_eq!(
+        (logs[0].severity_number(), logs[0].severity_text()),
+        (Some(Severity::Trace), Some("TRACE"))
+    );
+    assert_eq!(
+        (logs[1].severity_number(), logs[1].severity_text()),
+        (Some(Severity::Debug), Some("DEBUG"))
+    );
+    assert_eq!(
+        (logs[2].severity_number(), logs[2].severity_text()),
+        (Some(Severity::Error), Some("ERROR"))
+    );
+    assert!(!attrs(&logs[0]).iter().any(|(k, _)| k == "code.file.path"));
+}
+
+#[cfg(feature = "runs")]
+// @spec: otel-log.emit-records otel-runs.feature
+#[test]
+fn emit_for_run_preserves_script_run_id_and_emits_dropped_spans() {
+    let (provider, exporter) = provider();
+    let mut state = LogCues::default();
+    state.records = vec![record(vec![("yomi.run.id", Attr::Str("custom".into()))])];
+    state.dropped_spans = 4;
+    let run = yomi_runs::RunId::new("req-2").unwrap();
+    LogBridge::new(&provider).emit_for_run(&run, &state);
+    let logs = emitted(&exporter);
+    assert_eq!(logs.len(), 2);
+    // Script's `yomi.run.id` wins over the automatic one.
+    let first_attrs = attrs(&logs[0]);
+    let run_ids: Vec<&AnyValue> = first_attrs
+        .iter()
+        .filter(|(k, _)| k == "yomi.run.id")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(run_ids.len(), 1);
+    assert_eq!(first_attrs[0], ("yomi.run.id".into(), text("custom")));
+    assert_eq!(logs[1].body(), Some(&text("spans dropped")));
+    assert!(attrs(&logs[1]).contains(&("yomi.log.dropped_spans".into(), AnyValue::Int(4))));
+    assert!(attrs(&logs[1]).contains(&("yomi.run.id".into(), text("req-2"))));
+}
+
+// @spec: otel-log.new otel-log.no-event-name
+#[test]
+fn records_come_from_the_scope_yomi_and_have_no_event_name() {
+    let (provider, exporter) = provider();
+    let mut state = LogCues::default();
+    state.records = vec![record(Vec::new())];
+    LogBridge::new(&provider).emit(&state);
+    let logs = exporter.get_emitted_logs().unwrap();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].instrumentation.name(), "yomi");
+    assert_eq!(
+        logs[0].instrumentation.version(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(logs[0].record.event_name(), None);
 }

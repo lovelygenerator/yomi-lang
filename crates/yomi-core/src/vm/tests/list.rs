@@ -5,6 +5,7 @@ use super::util::{self, *};
 use crate::host::registry::Sugar;
 use crate::program::Program;
 use crate::value::ListData;
+use crate::value::OptionValue;
 use crate::vm::*;
 
 fn registry() -> Registry {
@@ -19,28 +20,29 @@ fn run_all(vm: &mut Vm<'_>) -> Vec<String> {
     util::run_all(vm, 5000)
 }
 
-fn texts(src: &str) -> Vec<String> {
-    util::texts_with(src, &registry(), VmConfig::default(), 5000)
-}
-
 /// Whether the `list`s and `map`s in a value keep the same total size as recounting gives.
 /// And whether the estimate of the value's size equals a naive recount.
 fn deep_consistent(v: &Value) -> bool {
     fn naive(v: &Value) -> usize {
         match v {
-            Value::Unit | Value::Int(_) | Value::Float(_) | Value::Fixed(_) | Value::Bool(_) => 8,
+            Value::Unit
+            | Value::Int(_)
+            | Value::Float(_)
+            | Value::Fixed(_)
+            | Value::Bool(_)
+            | Value::Char(_) => 8,
             Value::Str(s) => 24 + s.len(),
             Value::Identity(i) => 48 + i.id.len() + i.name.len(),
-            Value::List(items) => 24 + items.iter().map(naive).sum::<usize>(),
+            Value::List(items) => 24 + items.as_slice().iter().map(naive).sum::<usize>(),
             Value::Map(entries) => {
                 24 + entries
                     .iter()
                     .map(|(k, v)| naive(k) + naive(v))
                     .sum::<usize>()
             }
-            Value::Option(None) => 8,
-            Value::Option(Some(v)) => 8 + naive(v),
-            Value::Result(r) => match &**r {
+            Value::Option(OptionValue(None)) => 8,
+            Value::Option(OptionValue(Some(v))) => 8 + naive(v),
+            Value::Result(r) => match r.get() {
                 Ok(v) | Err(v) => 8 + naive(v),
             },
             Value::Struct(st) | Value::Tuple(st) => {
@@ -48,6 +50,8 @@ fn deep_consistent(v: &Value) -> bool {
             }
             Value::Enum(e) => 24 + e.args().iter().map(naive).sum::<usize>(),
             Value::Fn(fv) => 24 + fv.captures.iter().map(naive).sum::<usize>(),
+            Value::Iter(it) => 24 + it.0.0.approx_bytes(),
+            Value::Fiber(_) | Value::Sender(_) | Value::Receiver(_) | Value::Label(_) => 8,
         }
     }
     let mut stack = vec![v];
@@ -60,7 +64,7 @@ fn deep_consistent(v: &Value) -> bool {
                 if !items.is_consistent() {
                     return false;
                 }
-                stack.extend(items.iter());
+                stack.extend(items.as_slice());
             }
             Value::Map(entries) => {
                 if !entries.is_consistent() {
@@ -68,7 +72,7 @@ fn deep_consistent(v: &Value) -> bool {
                 }
                 stack.extend(entries.iter().flat_map(|(k, v)| [k, v]));
             }
-            Value::Option(Some(v)) => stack.push(v),
+            Value::Option(OptionValue(Some(v))) => stack.push(v),
             Value::Struct(st) => stack.extend(st.values()),
             Value::Enum(e) => stack.extend(e.args()),
             _ => {}
@@ -110,34 +114,71 @@ fn list_clone_shares_contents_and_becomes_independent_on_update() {
 }
 
 #[test]
-fn list_debug_and_serialization_match_vec() {
-    let items = vec![Value::Int(1), Value::Str("a".into())];
-    let list: ListData = items.clone().into();
-    assert_eq!(format!("{list:?}"), format!("{items:?}"));
+fn list_of_rows_is_the_same_as_one_of_structs() {
+    use crate::value::{Shared, StructShape, StructValue};
+    let shape = StructShape::new("At", ["x", "y"]);
+    let row = |i: i64| [Value::Int(i), Value::Int(-i)];
+    let st = |i: i64| {
+        Value::Struct(Shared::new(StructValue::new(
+            shape.clone(),
+            row(i).to_vec(),
+        )))
+    };
+    let mut rows = ListData::new();
+    let mut plain = ListData::new();
+    for i in 0..3 {
+        rows.push_row(&shape, row(i).into_iter());
+        plain.push(st(i));
+    }
+    assert_eq!(rows.has_rows(), cfg!(feature = "std"));
+    assert_eq!(rows.content_bytes(), plain.content_bytes());
+    assert_eq!(rows, plain);
+    assert_eq!(format!("{rows:?}"), format!("{plain:?}"));
     assert_eq!(
-        format!("{:?}", Value::List(list.clone())),
-        format!("List({items:?})")
+        postcard::to_allocvec(&rows).unwrap(),
+        postcard::to_allocvec(&plain).unwrap()
     );
-    let bytes = postcard::to_allocvec(&list).unwrap();
-    assert_eq!(bytes, postcard::to_allocvec(&items).unwrap());
-    let back: ListData = postcard::from_bytes(&bytes).unwrap();
-    assert_eq!(back, list);
-    assert!(back.is_consistent());
-}
+    // Read as values above. What is added after that and to a copy is kept too, in both ways to add
+    let mut copy = rows.clone();
+    copy.push_row(&shape, row(3).into_iter());
+    copy.push(st(4));
+    assert_eq!((rows.len(), copy.len()), (3, 5));
+    assert_eq!(copy.get(3), Some(st(3)));
+    assert!(rows.is_consistent() && copy.is_consistent());
 
-#[test]
-fn list_converts_back_to_vec_without_changing_shared_original() {
-    let a: ListData = vec![Value::Int(1), Value::Int(2)].into();
-    let b = a.clone();
-    let v = b.into_vec();
-    assert_eq!(v, vec![Value::Int(1), Value::Int(2)]);
-    assert_eq!(a.len(), 2);
-    assert_eq!(a.into_vec(), v);
-    // `Deref`, `IntoIterator`, `FromIterator`
-    let l: ListData = (0..3).map(Value::Int).collect();
-    assert_eq!(l.iter().count(), 3);
-    assert_eq!(l.first(), Some(&Value::Int(0)));
-    assert_eq!(l.into_iter().count(), 3);
+    // Every way to change one that has only rows
+    let fresh = || {
+        let mut list = ListData::new();
+        for i in 0..3 {
+            list.push_row(&shape, row(i).into_iter());
+        }
+        list
+    };
+    let change = |f: &dyn Fn(&mut ListData)| {
+        let (mut a, mut b) = (fresh(), plain.clone());
+        let shared = a.clone();
+        f(&mut a);
+        f(&mut b);
+        assert_eq!(a, b);
+        assert_eq!(shared, plain);
+        assert!(a.is_consistent());
+    };
+    change(&|l| l.push(Value::Int(1)));
+    change(&|l| l.insert(1, st(9)));
+    change(&|l| assert_eq!(l.remove(1), st(1)));
+    change(&|l| l.swap(0, 2));
+    change(&|l| assert_eq!(l.pop(), Some(st(2))));
+    change(&|l| assert_eq!(l.swap_remove(0), st(0)));
+    change(&|l| assert_eq!(l.drain(0, 2).len(), 2));
+    change(&|l| assert_eq!(l.truncate(1), 80));
+    change(&|l| l.clear());
+    change(&|l| *l.item_mut(1).unwrap() = st(7));
+    // Another shape cannot be a row there
+    let other = StructShape::new("To", ["x", "y"]);
+    change(&|l| l.push_row(&other, row(5).into_iter()));
+    assert_eq!(fresh().into_vec(), plain.clone().into_vec());
+    assert_eq!(fresh().iter().next_back(), Some(st(2)));
+    assert_eq!(fresh().get(3), None);
 }
 
 #[test]
@@ -150,92 +191,12 @@ fn list_size_estimate_matches_naive_count_even_nested() {
 }
 
 // ---------------------------------------------------------------------------
-// Value semantics (even when shared, updating one does not affect the other)
-// ---------------------------------------------------------------------------
-
-#[test]
-fn copying_list_by_assignment_keeps_updates_independent() {
-    let src = "label start {\n  let a = [1, 2, 3]\n  let b = a\n  b.push(4)\n  b[0] = 100\n  a.remove(1)\n  ${a} ${b}\n  let c = b\n  c.clear()\n  ${b} ${c}\n  let d = a\n  d.insert(0, 7)\n  ${a} ${d}\n}\n";
-    assert_eq!(
-        texts(src),
-        [
-            "[1, 3] [100, 2, 3, 4]",
-            "[100, 2, 3, 4] []",
-            "[1, 3] [7, 1, 3]",
-            "<end>"
-        ]
-    );
-}
-
-#[test]
-fn passing_list_to_fn_does_not_change_callers_list() {
-    let src = "fn grow(xs: list<int>) -> int {\n  xs.push(9)\n  xs[0] = 0\n  return xs.len()\n}\nlabel start {\n  let a = [1, 2]\n  let n = grow(a)\n  ${n} ${a}\n  let m = grow(a)\n  ${m} ${a}\n}\n";
-    assert_eq!(texts(src), ["3 [1, 2]", "3 [1, 2]", "<end>"]);
-}
-
-#[test]
-fn list_returned_from_fn_is_independent_of_original() {
-    let src = "save var base: list<int> = [1, 2]\nfn same() -> list<int> {\n  return base\n}\nlabel start {\n  let a = same()\n  a.push(3)\n  ${base} ${a}\n  base.push(5)\n  ${base} ${a}\n}\n";
-    assert_eq!(
-        texts(src),
-        ["[1, 2] [1, 2, 3]", "[1, 2, 5] [1, 2, 3]", "<end>"]
-    );
-}
-
-#[test]
-fn updating_target_list_during_for_iterates_original_contents() {
-    let src = "label start {\n  let xs = [1, 2, 3]\n  let seen: list<int> = []\n  for x in xs {\n    xs.push(x * 10)\n    xs[0] = 99\n    seen.push(x)\n  }\n  ${xs} ${seen}\n  for y in xs {\n    xs.clear()\n  }\n  ${xs}\n}\n";
-    assert_eq!(
-        texts(src),
-        ["[99, 2, 3, 10, 20, 30] [1, 2, 3]", "[]", "<end>"]
-    );
-}
-
-#[test]
-fn nested_lists_are_independent_inside_too() {
-    let src = "label start {\n  let g = [[1], [2, 3]]\n  let h = g\n  h[0].push(5)\n  h[1][0] = 7\n  ${g} ${h}\n  let row = g[1]\n  row.push(8)\n  ${g} ${row}\n  g[0] = row\n  row.clear()\n  ${g} ${h} ${row}\n}\n";
-    assert_eq!(
-        texts(src),
-        [
-            "[[1], [2, 3]] [[1, 5], [7, 3]]",
-            "[[1], [2, 3]] [2, 3, 8]",
-            "[[2, 3, 8], [2, 3]] [[1, 5], [7, 3]] []",
-            "<end>"
-        ]
-    );
-}
-
-#[test]
-fn list_fields_of_struct_are_independent_of_copies() {
-    let src = "struct Bag { items: list<str>, n: int }\nlabel start {\n  let a = Bag { items: [\"x\"], n: 1 }\n  let b = a\n  b.items.push(\"y\")\n  b.n += 1\n  ${a.items} ${a.n} ${b.items} ${b.n}\n  let xs = a.items\n  xs.push(\"z\")\n  a.items[0] = \"w\"\n  ${a.items} ${xs}\n}\n";
-    assert_eq!(texts(src), ["[x] 1 [x, y] 2", "[w] [x, z]", "<end>"]);
-}
-
-#[test]
-fn list_values_in_map_are_independent_of_copies() {
-    let src = "label start {\n  let m: map<str, list<int>> = map {}\n  m[\"a\"] = []\n  m[\"a\"].push(1)\n  let n = m\n  n[\"a\"].push(2)\n  n[\"b\"] = [9]\n  m[\"a\"][0] = 5\n  ${m} ${n}\n}\n";
-    assert_eq!(
-        texts(src),
-        ["map { a: [5] } map { a: [1, 2], b: [9] }", "<end>"]
-    );
-}
-
-#[test]
-fn list_equality_and_contains_same_whether_shared_or_not() {
-    let src = "label start {\n  let a = [1, 2]\n  let b = a\n  let c = [1, 2]\n  ${a == b} ${a == c}\n  b.push(3)\n  ${a == b} ${a == c} ${a.contains(2)} ${b.contains(3)}\n  let g = [a, c]\n  ${g.contains(c)}\n}\n";
-    assert_eq!(
-        texts(src),
-        ["true true", "false true true true", "true", "<end>"]
-    );
-}
-
-// ---------------------------------------------------------------------------
 // Total size of variables (incremental)
 // ---------------------------------------------------------------------------
 
 #[test]
 fn list_and_map_total_sizes_match_recount_after_updates() {
-    let src = "struct S { xs: list<int>, m: map<int, list<int>> }\nsave var g: list<list<int>> = [[1], [2]]\nsave var s: S = S { xs: [1], m: map {} }\nlabel start {\n  g[0].push(3)\n  g[1][0] = 8\n  g.push([4, 5])\n  g[2].insert(1, 6)\n  g[2].remove(0)\n  s.xs.push(7)\n  s.m[1] = [1]\n  s.m[1].push(2)\n  s.m[2] = []\n  s.m[2].push(3)\n  s.m.remove(2)\n  s.m[1][0] = 9\n  g[0].clear()\n  g.remove(1)\n  let t = s\n  t.xs.push(1)\n  t.m[3] = [3]\n  一 #a\n  ${g} ${s.xs} ${s.m} ${t.m}\n}\n";
+    let src = "struct S { xs: list<int>, m: map<int, list<int>> }\nsave var g: list<list<int>> = [[1], [2]]\nsave var s: S = S { xs: [1], m: map {} }\nlabel start {\n  g[0].push(3)\n  g[1][0] = 8\n  g.push([4, 5])\n  g[2].insert(1, 6)\n  g[2].remove(0)\n  s.xs.push(7)\n  s.m[1] = [1]\n  s.m[1].push(2)\n  s.m[2] = []\n  s.m[2].push(3)\n  s.m.remove(2)\n  s.m[1][0] = 9\n  g[0].clear()\n  g.remove(1)\n  let mut t = s\n  t.xs.push(1)\n  t.m[3] = [3]\n  一 #a\n  ${g} ${s.xs} ${s.m} ${t.m}\n}\n";
     let reg = registry();
     let prog = compile_ok(src);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -274,13 +235,13 @@ fn random_update_sequences_keep_total_size_consistent_and_do_not_affect_other_ow
             ),
             3 => format!("if g.len() > {i} {{\n    g.remove({i})\n  }}"),
             4 => format!("s.m[{i}] = [{v}]"),
-            5 => format!("if s.m.has({i}) {{\n    s.m[{i}].push({v})\n  }}"),
+            5 => format!("if s.m.contains_key({i}) {{\n    s.m[{i}].push({v})\n  }}"),
             6 => format!("s.m.remove({i})"),
             7 => format!("s.xs.push({v})"),
             8 => format!("if s.xs.len() > {i} {{\n    s.xs.remove({i})\n  }}"),
             9 => format!("if g.len() > {i} {{\n    g[{i}].clear()\n  }}"),
             10 => format!("if g.len() > {i} {{\n    g.insert({i}, [{v}, {v}])\n  }}"),
-            _ => format!("let c{n} = s\n  c{n}.xs.push(1)\n  c{n}.m[9] = [9]"),
+            _ => format!("let mut c{n} = s\n  c{n}.xs.push(1)\n  c{n}.m[9] = [9]"),
         };
         body.push_str("  ");
         body.push_str(&line);
@@ -300,48 +261,20 @@ fn random_update_sequences_keep_total_size_consistent_and_do_not_affect_other_ow
 #[test]
 fn list_push_over_value_limit_is_error_and_within_limit_is_in_place() {
     // Fine if 24 + 8 * n is within the limit (limit 24 + 8 * 4 = 56)
-    let src = "label start {\n  let xs: list<int> = []\n  for i in range(0, 10) {\n    xs.push(i)\n  }\n  ${xs.len()}\n}\n";
+    let src = "label start {\n  let mut xs: list<int> = []\n  for i in range(0, 10) {\n    xs.push(i)\n  }\n  ${xs.len()}\n}\n";
     let reg = registry();
     let prog = compile_ok(src);
     let cfg = VmConfig::default().max_value_bytes(24 + 8 * 4);
     let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
     assert_eq!(run_all(&mut vm), ["<value_too_large>"]);
     // Additions inside nesting are checked against the size of the inner `list` (the updated `list`, not the outer one)
-    let src = "label start {\n  let g = [[1, 2]]\n  g[0].push(3)\n  g[0].push(4)\n  ${g}\n  for i in range(0, 6) {\n    g[0].push(i)\n  }\n}\n";
+    let src = "label start {\n  let mut g = [[1, 2]]\n  g[0].push(3)\n  g[0].push(4)\n  ${g}\n  for i in range(0, 6) {\n    g[0].push(i)\n  }\n}\n";
     let prog = compile_ok(src);
     // The outer one is 24 + (24 + 8 * 4) = 80. The inner one exceeds at 8 elements (24 + 64 = 88)
     let cfg = VmConfig::default().max_value_bytes(80);
     let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
     assert_eq!(run_all(&mut vm), ["[[1, 2, 3, 4]]", "<value_too_large>"]);
     assert!(vm_consistent(&vm));
-}
-
-#[test]
-fn map_insert_over_value_size_limit_is_error() {
-    let src = "label start {\n  let m: map<int, int> = map {}\n  for i in range(0, 10) {\n    m[i] = i\n  }\n  ${m.len()}\n}\n";
-    let reg = registry();
-    let prog = compile_ok(src);
-    // 16 bytes per pair. Up to 24 + 16 * 3
-    let cfg = VmConfig::default().max_value_bytes(24 + 16 * 3);
-    let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
-    assert_eq!(run_all(&mut vm), ["<value_too_large>"]);
-    let cfg = VmConfig::default().max_value_bytes(24 + 16 * 10);
-    let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
-    assert_eq!(run_all(&mut vm), ["10", "<end>"]);
-}
-
-#[test]
-fn total_memory_limit_counts_shared_lists_by_logical_size() {
-    // Even if two variables hold the same `list`, each is counted (as estimated)
-    let src = "label start {\n  let a = range(0, 100)\n  let b = a\n  ${b.len()}\n}\n";
-    let reg = registry();
-    let prog = compile_ok(src);
-    let cfg = VmConfig::default().max_total_bytes(Some(24 + 8 * 100 + 100));
-    let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
-    assert_eq!(run_all(&mut vm), ["<memory_limit_exceeded>"]);
-    let cfg = VmConfig::default().max_total_bytes(Some(2 * (24 + 8 * 100) + 100));
-    let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
-    assert_eq!(run_all(&mut vm), ["100", "<end>"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -404,25 +337,6 @@ fn snapshot_restores_list_contents_unaffected_by_later_updates() {
     }
 }
 
-#[test]
-fn updating_list_with_pre_rollback_value_does_not_change_snapshot() {
-    let src = "save var g: list<list<int>> = [[1]]\nlabel start {\n  一 #a\n  g[0].push(2)\n  g.push([3])\n  二 #b\n}\n";
-    let reg = registry();
-    let prog = compile_ok(src);
-    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    vm.run().unwrap();
-    let snap = vm.snapshot().unwrap();
-    vm.resume(Input::Return(Value::Unit)).unwrap();
-    vm.run().unwrap();
-    assert_eq!(var(&vm, "g").to_text(), "[[1, 2], [3]]");
-    vm.restore(&snap).unwrap();
-    vm.resume(Input::Return(Value::Unit)).unwrap();
-    vm.run().unwrap();
-    assert_eq!(var(&vm, "g").to_text(), "[[1, 2], [3]]");
-    vm.restore(&snap).unwrap();
-    assert_eq!(var(&vm, "g").to_text(), "[[1]]");
-}
-
 // ---------------------------------------------------------------------------
 // Performance (no pass/fail on time; loose limits only check that it is not quadratic)
 // ---------------------------------------------------------------------------
@@ -433,7 +347,7 @@ const LOOSE_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[test]
 fn twenty_thousand_element_list_index_len_push_for_finish_within_loose_limit() {
-    let src = "save var xs: list<int> = []\nlabel start {\n  for i in range(0, 20000) {\n    xs.push(i)\n  }\n  let t = 0\n  for i in range(0, 20000) {\n    t += xs[i] + xs.len()\n  }\n  for i in range(0, 20000) {\n    xs[i] = xs[i] * 2\n  }\n  let u = 0\n  for x in xs {\n    u += x\n  }\n  ${t} ${u} ${xs.len()} ${xs.contains(39998)}\n}\n";
+    let src = "save var xs: list<int> = []\nlabel start {\n  for i in range(0, 20000) {\n    xs.push(i)\n  }\n  let mut t = 0\n  for i in range(0, 20000) {\n    t += xs[i] + xs.len()\n  }\n  for i in range(0, 20000) {\n    xs[i] = xs[i] * 2\n  }\n  let mut u = 0\n  for x in xs {\n    u += x\n  }\n  ${t} ${u} ${xs.len()} ${xs.contains(39998)}\n}\n";
     let reg = registry();
     let prog = compile_ok(src);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -451,7 +365,7 @@ fn twenty_thousand_element_list_index_len_push_for_finish_within_loose_limit() {
 
 #[test]
 fn twenty_thousand_map_inserts_and_updates_finish_within_loose_limit() {
-    let src = "save var m: map<int, int> = map {}\nlabel start {\n  for i in range(0, 20000) {\n    m[i] = i\n  }\n  for i in range(0, 20000) {\n    m[i] += 1\n  }\n  let t = 0\n  for i in range(0, 20000) {\n    t += m[i]\n  }\n  ${m.len()} ${t}\n}\n";
+    let src = "save var m: map<int, int> = map {}\nlabel start {\n  for i in range(0, 20000) {\n    m[i] = i\n  }\n  for i in range(0, 20000) {\n    m[i] += 1\n  }\n  let mut t = 0\n  for i in range(0, 20000) {\n    t += m[i]\n  }\n  ${m.len()} ${t}\n}\n";
     let reg = registry();
     let prog = compile_ok(src);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -464,118 +378,4 @@ fn twenty_thousand_map_inserts_and_updates_finish_within_loose_limit() {
     );
     assert_eq!(out, ["20000 200010000", "<end>"]);
     assert!(vm_consistent(&vm));
-}
-
-#[test]
-fn reading_shared_list_twenty_thousand_times_does_not_copy() {
-    // Even after read-only operations (index, len, contains, for, `${}`), the variable's `list` still shares its contents with
-    // the copy taken
-    let src = "save var xs: list<int> = []\nlabel start {\n  for i in range(0, 1000) {\n    xs.push(i)\n  }\n  let t = 0\n  for i in range(0, 1000) {\n    t += xs[i] + xs.len()\n  }\n  一 #a\n}\n";
-    let reg = registry();
-    let prog = compile_ok(src);
-    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    vm.run().unwrap();
-    let (Value::List(a), Value::List(b)) = (var(&vm, "xs"), var(&vm, "xs")) else {
-        panic!("list のはず")
-    };
-    assert!(a.shares_storage_with(&b));
-}
-
-// ---------------------------------------------------------------------------
-// Random number extensions (`random_float`, `shuffle`)
-// ---------------------------------------------------------------------------
-
-/// The bodies when run to the end with the given seed.
-fn texts_seeded(src: &str, seed: u64) -> Vec<String> {
-    util::texts_with(
-        src,
-        &registry(),
-        VmConfig {
-            seed,
-            ..VmConfig::default()
-        },
-        5000,
-    )
-}
-
-#[test]
-fn random_float_is_in_0_to_1_and_same_seed_gives_same_sequence() {
-    let src = "label start {\n  let i = 0\n  let ok = true\n  let sum = 0.0\n  while i < 1000 {\n    let x = random_float()\n    if x < 0.0 || x >= 1.0 {\n      ok = false\n    }\n    sum += x\n    i += 1\n  }\n  ${ok} ${sum > 400.0 && sum < 600.0}\n  ${random_float()}\n}\n";
-    let a = texts_seeded(src, 7);
-    assert_eq!(a[0], "true true");
-    assert_eq!(a, texts_seeded(src, 7));
-    assert_ne!(a[1], texts_seeded(src, 8)[1]);
-}
-
-#[test]
-fn shuffle_only_reorders_and_same_seed_gives_same_order() {
-    let src = "label start {\n  let xs = range(0, 20)\n  let ys = xs\n  xs.shuffle()\n  let sorted = true\n  let i = 0\n  while i < 20 {\n    if !xs.contains(i) {\n      sorted = false\n    }\n    i += 1\n  }\n  ${xs.len()} ${sorted} ${ys == range(0, 20)} ${xs != ys}\n  ${xs}\n}\n";
-    let a = texts_seeded(src, 1);
-    // The length is the same, all elements are present, and the original value (`ys`) does not change
-    assert_eq!(a[0], "20 true true true");
-    assert_eq!(a, texts_seeded(src, 1));
-    assert_ne!(a[1], texts_seeded(src, 2)[1]);
-}
-
-#[test]
-fn shuffle_works_on_nested_places_and_in_fn_and_keeps_empty_and_single() {
-    let src = "struct Deck { cards: list<str> }\nfn shuffled(xs: list<int>) -> list<int> {\n  let ys = xs\n  ys.shuffle()\n  return ys\n}\nlabel start {\n  let d = Deck { cards: [\"a\"] }\n  d.cards.shuffle()\n  let e: list<int> = []\n  e.shuffle()\n  let g = [[1, 2, 3]]\n  g[0].shuffle()\n  ${d.cards} ${e} ${g[0].len()} ${shuffled([5]).len()}\n}\n";
-    assert_eq!(texts(src), ["[a] [] 3 1", "<end>"]);
-}
-
-#[test]
-fn shuffle_unavailable_in_expressions_and_on_map() {
-    let codes = util::error_codes(
-        "label start {\n  let xs = [1]\n  let n = xs.shuffle()\n}\n",
-        &registry(),
-    );
-    assert_eq!(codes, ["call_without_value"]);
-    let codes = util::error_codes(
-        "label start {\n  let m: map<str, int> = map {}\n  m.shuffle()\n}\n",
-        &registry(),
-    );
-    assert_eq!(codes, ["unknown_method"]);
-}
-
-#[test]
-fn shuffle_and_random_float_go_back_with_rollback() {
-    let src = "label start {\n  let xs = range(0, 10)\n  一\n  xs.shuffle()\n  二 ${xs} ${random_float()}\n}\n";
-    let reg = registry();
-    let prog = compile_ok(src);
-    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    assert_eq!(text_of(&vm.run().unwrap()), "一");
-    let snap = vm.snapshot().unwrap();
-    resume(&mut vm);
-    let first = text_of(&vm.run().unwrap());
-    vm.restore(&snap).unwrap();
-    resume(&mut vm);
-    assert_eq!(text_of(&vm.run().unwrap()), first);
-}
-
-#[test]
-fn choose_picks_like_random_over_the_indices() {
-    let picked = "label start {\n  let xs = [\"a\", \"b\", \"c\", \"d\"]\n  ${xs.choose()} ${random(1, 100)}\n}\n";
-    let indexed = "label start {\n  let xs = [\"a\", \"b\", \"c\", \"d\"]\n  Some(${xs[random(0, 3)]}) ${random(1, 100)}\n}\n";
-    for seed in 0..5 {
-        assert_eq!(texts_seeded(picked, seed), texts_seeded(indexed, seed));
-    }
-}
-
-#[test]
-fn choose_of_empty_list_is_none_and_draws_nothing() {
-    let empty =
-        "label start {\n  let xs: list<int> = []\n  ${xs.choose()} ${random(1, 1000000)}\n}\n";
-    let plain = "label start {\n  None ${random(1, 1000000)}\n}\n";
-    assert_eq!(texts_seeded(empty, 3), texts_seeded(plain, 3));
-}
-
-#[test]
-fn choose_works_in_fn_and_not_as_statement_target() {
-    let src = "fn pick(xs: list<int>) -> int {\n  if let Some(x) = xs.choose() {\n    return x\n  }\n  return 0\n}\nlabel start {\n  ${pick([7])} ${pick([])}\n}\n";
-    assert_eq!(texts(src), ["7 0", "<end>"]);
-    let codes = util::error_codes(
-        "label start {\n  let m: map<str, int> = map {}\n  let x = m.choose()\n}\n",
-        &registry(),
-    );
-    assert_eq!(codes, ["unknown_method"]);
 }

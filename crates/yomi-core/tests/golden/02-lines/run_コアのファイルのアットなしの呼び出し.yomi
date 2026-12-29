@@ -1,0 +1,38 @@
+// @spec: bare-call.statement command-line.bare-call
+// @packages: counter
+use counter
+
+struct Bag {
+    n: int,
+}
+
+fn put(b: &mut Bag, k: int) {
+    b.n += k
+}
+
+fn fill(b: &mut Bag) {
+    put(&mut b, 1)
+    put(
+        &mut b,
+        2,
+    )
+}
+
+impl Bag {
+    fn grow(&mut self) {
+        self.n *= 10
+    }
+}
+
+save var bag: Bag = Bag { n: 0 }
+
+label start {
+    fill(&mut bag)
+    bag.grow()
+    counter::inc(bag.n)
+    counter::wait(1)
+    choice {
+        "終わる" => counter::inc(1)
+    }
+    @counter::wait(bag.n)
+}

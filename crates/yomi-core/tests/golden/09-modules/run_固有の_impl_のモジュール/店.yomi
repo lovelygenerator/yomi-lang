@@ -1,0 +1,21 @@
+pub struct Item {
+    title: str,
+}
+
+impl Item {
+    pub fn new(title: str) -> Self {
+        return Item { title: title }
+    }
+    fn secret(self) -> int {
+        return 1
+    }
+    pub fn show(self) -> str {
+        return "${self.title}${self.secret()}"
+    }
+}
+
+impl Item {
+    pub fn rename(&mut self, title: str) {
+        self.title = title
+    }
+}

@@ -13,6 +13,7 @@ fn without_input_runs_to_end_and_finishes() {
     assert_eq!(o.stderr, "");
 }
 
+// @spec: cli-lang.option
 #[test]
 fn can_display_in_english() {
     let o = run("en", "hello.script.yomi", &[], "");
@@ -165,7 +166,7 @@ fn loading_broken_save_ends_with_error() {
     assert_eq!(o.code, 1);
     assert!(o.stderr.contains(": error: "), "{}", o.stderr);
     assert!(
-        o.stderr.contains("this is not a yomi save file") || o.stderr.contains("damaged"),
+        o.stderr.contains("this is not a Yomi file") || o.stderr.contains("damaged"),
         "{}",
         o.stderr
     );
@@ -221,6 +222,45 @@ fn reports_and_stays_when_there_is_no_stop_point_to_go_back_to() {
 }
 
 #[test]
+fn back_with_a_count_goes_back_that_many_stop_points() {
+    let o = run(
+        "ja",
+        "hello.script.yomi",
+        &[],
+        "\n\n:back 2\n:vars\n:quit\n",
+    );
+    assert_eq!(
+        o.stdout,
+        "おはよう\nこんにちは 1\nさようなら 2\nおはよう\nn = 0\n"
+    );
+}
+
+#[test]
+fn back_with_a_count_it_cannot_go_back_stays() {
+    let o = run(
+        "ja",
+        "hello.script.yomi",
+        &[],
+        "\n\n:back 3\n:vars\n:quit\n",
+    );
+    assert_eq!(
+        o.stdout,
+        "おはよう\nこんにちは 1\nさようなら 2\n戻れる停止点は 2 個までです\nn = 2\n"
+    );
+    for count in ["0", "-1", "x", "1 2"] {
+        let input = format!("\n:back {count}\n:vars\n:quit\n");
+        let o = run("en", "hello.script.yomi", &[], &input);
+        assert_eq!(o.stdout, "おはよう\nこんにちは 1\nn = 1\n", "{count}");
+        assert!(
+            o.stderr.contains(&format!("or more: {count}")),
+            "{}",
+            o.stderr
+        );
+    }
+}
+
+// @spec: cli-run.commands.unknown
+#[test]
 fn unknown_interactive_commands_print_to_stderr_and_continue() {
     let o = run("en", "hello.script.yomi", &[], ":nope\n:quit\n");
     assert_eq!(o.code, 0);
@@ -228,6 +268,7 @@ fn unknown_interactive_commands_print_to_stderr_and_continue() {
     assert!(o.stderr.contains("unknown command: :nope"), "{}", o.stderr);
 }
 
+// @spec: cli-output.diagnostic-line cli-output.streams
 #[test]
 fn diagnostics_print_file_line_column_severity_message_and_exit_1_japanese() {
     let o = run("ja", "broken.script.yomi", &[], "");
@@ -264,7 +305,7 @@ fn runtime_errors_print_to_stderr_with_location_and_exit_1() {
     assert_eq!(
         o.stderr,
         format!(
-            "{}: エラー: 0 で割りました（ラベル divzero::start、4 行目）\n",
+            "{}: エラー: 0 で割りました（divzero::start の 4 行目）\n",
             shown(&path)
         )
     );
@@ -332,8 +373,105 @@ fn float_runtime_errors_show_module_label_and_line() {
     assert_eq!(
         o.stderr,
         format!(
-            "{}: error: division by zero (label floatdiv::start, line 3)\n",
+            "{}: error: division by zero (in floatdiv::start, line 3)\n",
             shown(&path)
         )
+    );
+}
+
+#[test]
+fn stop_points_of_fibers_are_marked_with_their_number() {
+    let o = run("ja", "fibers.script.yomi", &[], "");
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(
+        o.stdout,
+        "話しかける\n[fiber 1] 門番 は見張っている\n[fiber 1] 門番 は交代した\n終わり 1\n（おわり）\n"
+    );
+}
+
+const FAILING_FIBER: &str = "label guard(n: int) -> int {\n    let x = 10 / n\n    return x\n}\n\nlabel start {\n    let f = spawn guard(0)\n    let r = f.join()\n    ${r}\n}\n";
+
+#[test]
+fn a_fiber_that_fails_is_a_warning_and_the_exit_code_is_one() {
+    let dir = scratch("fiber_failure");
+    let script = dir.join("a.script.yomi");
+    std::fs::write(&script, FAILING_FIBER).unwrap();
+    let script = script.to_str().unwrap();
+    for command in ["run", "debug"] {
+        let o = yomi(
+            &["--lang", "en", command, script],
+            if command == "run" { "" } else { "continue\n\n" },
+        );
+        assert_eq!(o.code, 1, "{command}: {}{}", o.stdout, o.stderr);
+        assert!(
+            o.stdout
+                .contains("Err(JoinError::Failed(division_by_zero))\n"),
+            "{command}: {}",
+            o.stdout
+        );
+        let told = o.stderr.matches("division by zero").count();
+        assert_eq!(told, 1, "{command}: {}", o.stderr);
+        assert!(o.stderr.contains("warning: "), "{command}: {}", o.stderr);
+    }
+}
+
+const TIMERS: &str = "use std::flow\n\nlabel start {\n  spawn timer(\"5\", 5)\n  spawn timer(\"1\", 1)\n  spawn timer(\"2\", 2)\n  @ui::say(\"ask\")\n  @flow::wait(6)\n}\n\nlabel timer(name: str, seconds: float) {\n  @flow::wait(seconds)\n  @ui::say(\"over ${name}\")\n}\n";
+
+fn run_timers(name: &str, extra: &[&str], stdin: &str) -> String {
+    let dir = scratch(name);
+    let file = dir.join("main.yomi");
+    std::fs::write(&file, TIMERS).unwrap();
+    let mut args = vec!["--lang", "en", "run", file.to_str().unwrap()];
+    args.extend_from_slice(extra);
+    let o = yomi(&args, stdin);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    o.stdout
+}
+
+// @spec: cli-run.clock.advance pkg-flow.tools-clock
+#[test]
+fn waits_end_on_a_virtual_clock_after_the_stop_points_that_need_an_answer() {
+    let wait =
+        |fiber: &str, n: u32| format!("{fiber}(wait {n}.0 seconds: press Enter to continue)\n");
+    let expected = format!(
+        "ask\n{}[fiber 2] over 1\n{}[fiber 3] over 2\n{}[fiber 1] over 5\n{}(end)\n",
+        wait("[fiber 2] ", 1),
+        wait("[fiber 3] ", 2),
+        wait("[fiber 1] ", 5),
+        wait("", 6)
+    );
+    assert_eq!(run_timers("clock_eof", &[], ""), expected);
+    assert_eq!(run_timers("clock_auto", &["--auto"], ""), expected);
+}
+
+#[test]
+fn the_command_wait_lets_time_run_out_before_an_answer() {
+    let out = run_timers("clock_wait", &[], ":wait\n\n:wait 1.5\n\n:wait x\n:quit\n");
+    let over =
+        |fiber: u32, n: u32| format!("[fiber {fiber}] (wait {n}.0 seconds: the time is over)\n");
+    assert_eq!(
+        out,
+        format!(
+            "ask\n(1.0 seconds pass)\n{}ask\n[fiber 2] over 1\n(1.5 seconds pass)\n{}[fiber 2] over 1\n[fiber 3] over 2\n",
+            over(2, 1),
+            over(3, 2)
+        ),
+    );
+}
+
+// @spec: cli-run.commands.missing-arg
+#[test]
+fn save_load_and_texts_without_a_path_are_told_and_stay_at_the_stop_point() {
+    let dir = scratch("missing_arg");
+    let p = write_file(&dir, "a.script.yomi", "label start {\n    あ\n    い\n}\n");
+    let o = yomi(
+        &["--lang", "en", "run", p.to_str().unwrap()],
+        ":save\n:load\n:texts\n\n\n",
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(o.stdout, "あ\nい\n(end)\n");
+    assert_eq!(
+        o.stderr,
+        ":save needs a file path\n:load needs a file path\n:texts needs a file path\n"
     );
 }

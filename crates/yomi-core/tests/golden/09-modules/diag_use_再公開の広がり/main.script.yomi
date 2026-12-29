@@ -1,0 +1,11 @@
+// @spec: vis.use-is-private
+use facade::{hidden_mod, Hidden, inner}
+use facade
+use inner::{f, g}
+use colors::Color
+use colors::Color::Red
+
+label start {
+  ${f()} ${facade::Hidden} ${inner::f()} ${hidden_mod::f()}
+  ${match facade::Red { facade::Hidden => 1, _ => 2 }}
+}

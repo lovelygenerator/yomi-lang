@@ -5,22 +5,32 @@ use super::*;
 impl<'a> Parser<'a> {
     pub(super) fn parse_let(&mut self, line: &Line<'_>, off: usize) -> PResult<Stmt> {
         let pos = line.pos(off);
-        if super::continuation::is_let_else_header(&line.text[off..]) {
+        let t = &line.text[off..];
+        if super::continuation::is_let_else_header(t) || super::continuation::is_inline_let_else(t)
+        {
             return self.parse_let_else(line, off);
         }
         if let Some(ty_end) = self.let_struct_head(line, off) {
-            return self.parse_let_struct(line, off, ty_end);
+            let r = self.parse_let_struct(line, off, ty_end);
+            if r.is_err() {
+                self.poison_braced_names(&line.text[off..]);
+            }
+            return r;
         }
-        if line.text[off + 3..].trim_start().starts_with('(') {
+        if line.text[off + 3..].trim_start().starts_with('(')
+            || is_tuple_struct_head(&line.text[off + 3..])
+        {
             return self.parse_let_tuple(line, off);
         }
         let mut ep = ExprParser::new(line, off + 3);
+        let mutable = ep.eat_mut()?;
+        ep.skip_ws()?;
         let (name, name_pos) = ep.expect_name()?;
         let rest = (|| {
             ep.skip_ws()?;
             let ty = if ep.peek() == Some(':') {
                 ep.bump();
-                Some(ep.parse_type_name()?)
+                Some(ep.parse_declared_type()?)
             } else {
                 None
             };
@@ -33,6 +43,7 @@ impl<'a> Parser<'a> {
             Ok((ty, init)) => Ok(Stmt::Let {
                 name,
                 name_pos,
+                mutable,
                 ty,
                 init,
                 pos,
@@ -40,6 +51,20 @@ impl<'a> Parser<'a> {
             Err(e) => {
                 self.out.poisoned.insert(name);
                 Err(e)
+            }
+        }
+    }
+
+    /// Records the names inside the braces of a `let { ... }` that did not parse, so that their uses later are not
+    /// reported as unknown (or as paths).
+    fn poison_braced_names(&mut self, text: &str) {
+        let Some(open) = text.find('{') else { return };
+        let inner = &text[open + 1..];
+        let inner = &inner[..inner.find('}').unwrap_or(inner.len())];
+        for word in inner.split(|c: char| !crate::base::ident::is_ident_continue(c)) {
+            if word.starts_with(crate::base::ident::is_ident_start) && !matches!(word, "mut" | "as")
+            {
+                self.out.poisoned.insert(word.to_string());
             }
         }
     }
@@ -73,23 +98,86 @@ impl<'a> Parser<'a> {
         };
         ep.expect_char('{')?;
         let mut binds = Vec::new();
+        // `field: _` takes nothing, the same as not writing the field
+        let mut ignored = 0;
         loop {
             ep.skip_ws()?;
-            if ep.peek() == Some('}') && !binds.is_empty() {
+            let written = binds.len() + ignored;
+            if ep.peek() == Some('}') && written > 0 {
                 ep.bump();
                 break;
             }
+            // A trailing `..` is the same as not writing the other fields
+            if written > 0 && ep.rest().starts_with("..") {
+                ep.pos += 2;
+                ep.skip_ws()?;
+                ep.expect_char('}')?;
+                break;
+            }
+            let mutable = ep.eat_mut()?;
+            ep.skip_ws()?;
             let (field, field_pos) = ep.expect_field_name()?;
             ep.skip_ws()?;
+            if mutable.is_none() && ep.peek() == Some(':') {
+                let back = ep.pos;
+                ep.bump();
+                ep.skip_ws()?;
+                if ep.rest().starts_with('_')
+                    && !ep.rest()[1..]
+                        .chars()
+                        .next()
+                        .is_some_and(crate::base::ident::is_ident_continue)
+                {
+                    ep.bump();
+                    ignored += 1;
+                    ep.skip_ws()?;
+                    match ep.peek() {
+                        Some(',') => {
+                            ep.bump();
+                            continue;
+                        }
+                        Some('}') => {
+                            ep.bump();
+                            break;
+                        }
+                        c => return unexpected_char(c, ep.here()),
+                    }
+                }
+                ep.pos = back;
+            }
             let (name, name_pos) = if ep.rest().starts_with("as")
                 && !ep.rest()[2..]
                     .chars()
                     .next()
                     .is_some_and(crate::base::ident::is_ident_continue)
             {
+                if mutable.is_some() {
+                    return unexpected("as", ep.here());
+                }
                 ep.pos += 2;
                 ep.skip_ws()?;
-                ep.expect_name()?
+                let m = ep.eat_mut()?;
+                ep.skip_ws()?;
+                let n = ep.expect_name()?;
+                binds.push(FieldBind {
+                    field,
+                    field_pos,
+                    name: n.0,
+                    name_pos: n.1,
+                    mutable: m,
+                });
+                ep.skip_ws()?;
+                match ep.peek() {
+                    Some(',') => {
+                        ep.bump();
+                        continue;
+                    }
+                    Some('}') => {
+                        ep.bump();
+                        break;
+                    }
+                    c => return unexpected_char(c, ep.here()),
+                }
             } else if is_reserved(&field) {
                 // The short form makes a variable of the field's name
                 return unexpected(&field, field_pos);
@@ -101,6 +189,7 @@ impl<'a> Parser<'a> {
                 field_pos,
                 name,
                 name_pos,
+                mutable,
             });
             ep.skip_ws()?;
             match ep.peek() {
@@ -111,8 +200,14 @@ impl<'a> Parser<'a> {
                     ep.bump();
                     break;
                 }
-                // A pattern for the field (`{ hp: 0 }`) may not match: that needs `let … else`
-                Some(':') => return err(DiagCode::RefutablePattern, vec![], ep.here()),
+                // A pattern for the field (`{ hp: 0 }`, `{ pos: V { x } }`) needs `match` or `let … else`
+                Some(':') => {
+                    return err(
+                        DiagCode::RefutablePattern,
+                        vec![("reason", DiagArg::Str("nested".to_string()))],
+                        ep.here(),
+                    );
+                }
                 c => return unexpected_char(c, ep.here()),
             }
         }
@@ -136,7 +231,7 @@ impl<'a> Parser<'a> {
         ep.skip_ws()?;
         let ty = if ep.peek() == Some(':') {
             ep.bump();
-            Some(ep.parse_type_name()?)
+            Some(ep.parse_declared_type()?)
         } else {
             None
         };
@@ -151,7 +246,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// Reads `let pattern = expr else {` and the `else` block.
+    /// Reads `let pattern = expr else {` and the `else` block (on the following lines, or closed on the same line).
     pub(super) fn parse_let_else(&mut self, line: &Line<'_>, off: usize) -> PResult<Stmt> {
         let pos = line.pos(off);
         let mut ep = ExprParser::new_header(line, off + "let".len());
@@ -168,10 +263,9 @@ impl<'a> Parser<'a> {
             None => return unexpected_char(ep.peek(), ep.here()),
         }
         ep.expect_char('{')?;
-        if let Err(e) = ep.expect_end() {
-            self.push(e);
-        }
-        let else_body = self.parse_else_block(pos);
+        let inline = super::block::inline_after(&mut ep);
+        let (else_body, after) = self.read_body(line, pos, inline);
+        self.finish_body(line, after);
         Ok(Stmt::LetElse {
             pattern,
             init,
@@ -181,15 +275,27 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Whether a pattern can follow `let` before `else`: `Some(…)`, `Variant(…)`, a struct pattern, or alternatives of them (a
+/// Whether a pattern can follow `let` before `else`: `Some(…)`, `Variant(…)`, `Type::Variant`, a struct pattern, or alternatives of them (a
 /// name, `_` or a literal alone would read as a plain `let`).
 fn refutable_shape(p: &Pattern) -> bool {
     match p {
         Pattern::Some(..)
         | Pattern::Variant { .. }
+        | Pattern::Path { .. }
         | Pattern::Struct { .. }
         | Pattern::Tuple(..) => true,
         Pattern::Or(alts, _) => alts.iter().all(refutable_shape),
         _ => false,
     }
+}
+
+/// Whether the text after `let` starts `Name(` (destructuring a tuple struct).
+fn is_tuple_struct_head(t: &str) -> bool {
+    let t = t.trim_start_matches([' ', '\t']);
+    let name = t
+        .find(|c: char| !crate::base::ident::is_ident_continue(c))
+        .map_or(t, |i| &t[..i]);
+    !name.is_empty()
+        && name.starts_with(crate::base::ident::is_ident_start)
+        && t[name.len()..].starts_with('(')
 }

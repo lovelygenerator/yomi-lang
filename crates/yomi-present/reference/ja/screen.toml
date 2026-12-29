@@ -1,0 +1,14 @@
+[commands."screen::cover_color"]
+doc = "画面を覆っている色。覆っていなければ `None`。"
+
+[commands."screen::fade_in"]
+doc = "画面の覆いを、`seconds` 秒かけて外す（覆っていなければ何もしない）。"
+
+[commands."screen::fade_out"]
+doc = "画面を、`seconds` 秒かけて色で覆う（暗転など。覆っていれば色を入れ替える）。"
+
+[commands."screen::flash"]
+doc = "画面を、色で一瞬光らせる（合図だけ。`seconds` 秒で消える）。"
+
+[commands."screen::shake"]
+doc = "画面を `seconds` 秒、揺らす（合図だけ。`strength` の意味はホストが決める）。"

@@ -1,0 +1,55 @@
+//! A sketch game. The arrow keys (A and D) move left and right.
+//! Add the state to `Game`, move it on in `update` and draw it in `draw`; `label start` runs the loop.
+use sketch::gfx
+use sketch::frame
+use std::color
+
+/// The width of the screen
+const W: float = 320.0
+/// The height of the screen
+const H: float = 240.0
+/// How far the player moves in a second
+const SPEED: float = 160.0
+
+/// The state of the game. Add the score, the enemies and so on here
+struct Game { x: float }
+
+/// The state at the start
+fn new_game() -> Game {
+    Game { x: W / 2.0 }
+}
+
+/// The next state from the keys held down (`input`) and the time since the last frame (`dt`, in seconds)
+fn update(g: Game, input: frame::Input, dt: float) -> Game {
+    let mut next = g
+    let keys = input.keys_down
+    if keys.contains("ArrowLeft") || keys.contains("KeyA") { next.x -= SPEED * dt }
+    if keys.contains("ArrowRight") || keys.contains("KeyD") { next.x += SPEED * dt }
+    next.x = next.x.clamp(8.0, W - 8.0)
+    next
+}
+
+/// The shapes to draw for the state
+fn draw(g: Game) -> list<gfx::Shape> {
+    gfx::scene() {
+        clear(color::hex("#14161f"))
+        rect(g.x - 8.0, H - 24.0, 16.0, 16.0, fill(color::hex("#5ad1ff")))
+        text("← → to move", 8.0, 8.0, 14.0)
+    }
+}
+
+#[test]
+fn the_right_key_moves_right() {
+    let input = frame::Input { keys_down: ["ArrowRight"], .. }
+    let next = update(new_game(), input, 0.5)
+    assert_eq(next.x, W / 2.0 + SPEED * 0.5)
+}
+
+label start {
+    @frame::size(320, 240)
+    let mut game = new_game()
+    loop {
+        let { dt, input } = @frame::next(draw(game))
+        game = update(game, input, dt)
+    }
+}

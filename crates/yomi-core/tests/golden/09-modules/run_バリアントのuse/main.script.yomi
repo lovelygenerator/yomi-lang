@@ -1,0 +1,6 @@
+// @spec: use.variant.as-names use.variant.alias use.glob.variants
+use {shop, items}
+
+label start {
+    ${shop::name(shop::pick())} ${shop::name(items::Kind::Sword)} ${shop::name(shop::guard())} ${shop::title()}
+}

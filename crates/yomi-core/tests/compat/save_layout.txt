@@ -1,0 +1,302 @@
+[save 41.0]
+SavedRecord
+  label:Shared<str>
+  kind:u8
+  hash:u64
+  ordinal:u32
+  key:Option<Shared<str>>
+  command:Shared<str>
+  args:Vec<SavedValue>
+  values:Arc<[Vec<String>]>
+  ret:Option<SavedValue>
+  fiber:u32
+  local:Option<LocalScope>
+Position
+  module:String
+  label:String
+  id:Option<String>
+  hash:u64
+  ordinal:u32
+FrameBody
+  position:Position
+  calls:Vec<u64>
+  locals:Vec<SavedLocal>
+  from:u32
+SavedLocal
+  slot:u32
+  name:String
+  ty:u32
+  value:SavedValue
+LocalScope
+  fiber:u32
+  depth:u32
+BlockEntry
+  entry:u32
+  owner:u32
+SavedSlice
+  name:String
+  version:u32
+  bytes:Vec<u8>
+SaveBody
+  position:Position
+  vars:NamedValues
+  slices:Vec<SavedSlice>
+  locals:Vec<SavedLocal>
+  frames:Vec<FrameBody>
+  visited:Vec<(String,String)>
+  once_done:Vec<(String,String,String)>
+  rng:[u64;4]
+  history:Vec<SavedRecord>
+  prints:Vec<LabelPrint>
+  rules:Vec<(String,u32)>
+  blocks:Vec<BlockEntry>
+  idle:bool
+  host_entry:bool
+  rng_seed:u64
+  rng_streams:Vec<(String,[u64;4])>
+  replay:Option<Box<replay::ReplayBody>>
+  fibers:FibersBody
+RootBody
+  module:String
+  label:String
+  args:Vec<SavedValue>
+FlowBody
+  id:u32
+  root:Option<RootBody>
+  joining:Option<u32>
+  receiving:Option<u32>
+  sending:Option<(u32,SavedValue)>
+  selecting:Vec<SavedSelectWait>
+  scopes:Vec<Vec<u32>>
+  position:Position
+  locals:Vec<SavedLocal>
+  frames:Vec<FrameBody>
+  blocks:Vec<BlockEntry>
+  prints:Vec<LabelPrint>
+  calls:Vec<u64>
+  rng:[u64;4]
+  rng_streams:Vec<(String,[u64;4])>
+  seq:u64
+  origin:Option<SavedOrigin>
+  from:u32
+SavedOrigin
+  parent:u32
+  via:u32
+  spawner:u32
+EndedFiber
+  fiber:u32
+  end:SavedEnd
+Waited
+  fiber:u32
+  seq:u64
+  time:core::time::Duration
+FibersBody
+  cur:u32
+  cur_root:Option<RootBody>
+  cur_seq:u64
+  flows:Vec<FlowBody>
+  ends:Vec<EndedFiber>
+  last:u32
+  seq:u64
+  rng_now:Option<RngState>
+  waited:Vec<Waited>
+  channels:Vec<ChannelBody>
+  last_channel:u32
+  cur_scopes:Vec<Vec<u32>>
+  cur_origin:Option<SavedOrigin>
+  cur_from:u32
+ChannelBody
+  id:u32
+  queue:Vec<SavedValue>
+  closed:bool
+  capacity:Option<u32>
+  broadcast:bool
+  subscribers:Vec<u32>
+  elem_ty:u32
+  lagged:u64
+SavedSelectWait
+  Join(u32)
+  Recv(u32)
+  Send(u32,SavedValue)
+  Disabled
+  Command(u32)
+  JoinNext(Vec<u32>)
+SavedEnd
+  Returned(SavedValue)
+  Cancelled
+  Failed(Shared<str>)
+LabelPrint
+  module:String
+  label:String
+  stops:Vec<StopPrint>
+StopPrint
+  hash:u64
+  kind:u8
+  sim:Option<u64>
+ReplayBody
+  checkpoint:SaveBody
+  entry:Option<EntryBody>
+  inputs:Vec<InputBody>
+  trailing_ops:Vec<SavedHostOp>
+  truncated:bool
+EntryBody
+  module:String
+  label:String
+  args:Vec<SavedValue>
+  host_entry:bool
+InputBody
+  fiber:u32
+  ran:bool
+  is_resume:bool
+  hash:u64
+  ret:SavedValue
+  host_vars:Vec<(String,SavedValue)>
+  host_ops:Vec<SavedHostOp>
+SavedHostOp
+  SendChannel(u32,SavedValue)
+  CloseChannel(u32)
+  TryRecvChannel(u32)
+  CancelFiber(u32)
+SavedNode
+  Unit
+  Int(i64)
+  Float(f64)
+  Bool(bool)
+  Str(Arc<String>)
+  Identity{id:String,name:String,}
+  List(u32)
+  Map(u32)
+  None
+  Some
+  Struct{ty:Shared<str>,names:Shared<[Shared<str>]>,}
+  Enum{ty:Shared<str>,variant:Shared<str>,n:u32,}
+  Ok
+  Err
+  Fixed(i64)
+  Tuple(u32)
+  Fn{f:u32,n:u32,}
+  FnRef{key:String,n:u32,}
+  EnumNamed{ty:Shared<str>,variant:Shared<str>,names:Shared<[Shared<str>]>,}
+  Fiber(u32)
+  Channel{id:u32,send:bool,}
+  Char(char)
+  StructRef{ty:u32,}
+  EnumRef{ty:u32,variant:u32,}
+  Dyn
+  Label(u32)
+  LabelRef(String)
+SchemaTable
+  strings:Vec<String>
+  types:Vec<TypeDef>
+  vars:Vec<VarDef>
+  packages:Vec<(String,u32)>
+VarDef
+  path:StrId
+  name:StrId
+  ty:TypeId
+  flags:u8
+ParamDef
+  name:StrId
+  bounds:Vec<(StrId,StrId)>
+FieldDef
+  name:StrId
+  ty:TypeId
+VariantDef
+  name:StrId
+  shape:u8
+  fields:Vec<FieldDef>
+TypeDef
+  Struct{path:StrId,name:StrId,flags:u8,params:Vec<ParamDef>,fields:Vec<FieldDef>,}
+  Enum{path:StrId,name:StrId,flags:u8,params:Vec<ParamDef>,variants:Vec<VariantDef>,}
+  List(TypeId)
+  Map(TypeId,TypeId)
+  Option(TypeId)
+  Result(TypeId,TypeId)
+  Tuple(Vec<TypeId>)
+  Apply{decl:TypeId,args:Vec<TypeId>,}
+  Param(u32)
+  Dyn{path:StrId,name:StrId,}
+  Fn{params:Vec<TypeId>,ret:TypeId,}
+  Handle{kind:u8,elem:TypeId,}
+  Label{params:Vec<TypeId>,ret:TypeId,}
+[persistent 16.0]
+SavedSlice
+  name:String
+  version:u32
+  bytes:Vec<u8>
+PersistentBody
+  vars:NamedValues
+  slices:Vec<SavedSlice>
+  seen:Vec<String>
+  read:Vec<LabelRead>
+LabelRead
+  module:String
+  label:String
+  points:Vec<ReadPoint>
+ReadPoint
+  hash:u64
+  nth:u32
+  kind:u8
+  sim:Option<u64>
+SavedNode
+  Unit
+  Int(i64)
+  Float(f64)
+  Bool(bool)
+  Str(Arc<String>)
+  Identity{id:String,name:String,}
+  List(u32)
+  Map(u32)
+  None
+  Some
+  Struct{ty:Shared<str>,names:Shared<[Shared<str>]>,}
+  Enum{ty:Shared<str>,variant:Shared<str>,n:u32,}
+  Ok
+  Err
+  Fixed(i64)
+  Tuple(u32)
+  Fn{f:u32,n:u32,}
+  FnRef{key:String,n:u32,}
+  EnumNamed{ty:Shared<str>,variant:Shared<str>,names:Shared<[Shared<str>]>,}
+  Fiber(u32)
+  Channel{id:u32,send:bool,}
+  Char(char)
+  StructRef{ty:u32,}
+  EnumRef{ty:u32,variant:u32,}
+  Dyn
+  Label(u32)
+  LabelRef(String)
+SchemaTable
+  strings:Vec<String>
+  types:Vec<TypeDef>
+  vars:Vec<VarDef>
+  packages:Vec<(String,u32)>
+VarDef
+  path:StrId
+  name:StrId
+  ty:TypeId
+  flags:u8
+ParamDef
+  name:StrId
+  bounds:Vec<(StrId,StrId)>
+FieldDef
+  name:StrId
+  ty:TypeId
+VariantDef
+  name:StrId
+  shape:u8
+  fields:Vec<FieldDef>
+TypeDef
+  Struct{path:StrId,name:StrId,flags:u8,params:Vec<ParamDef>,fields:Vec<FieldDef>,}
+  Enum{path:StrId,name:StrId,flags:u8,params:Vec<ParamDef>,variants:Vec<VariantDef>,}
+  List(TypeId)
+  Map(TypeId,TypeId)
+  Option(TypeId)
+  Result(TypeId,TypeId)
+  Tuple(Vec<TypeId>)
+  Apply{decl:TypeId,args:Vec<TypeId>,}
+  Param(u32)
+  Dyn{path:StrId,name:StrId,}
+  Fn{params:Vec<TypeId>,ret:TypeId,}
+  Handle{kind:u8,elem:TypeId,}
+  Label{params:Vec<TypeId>,ret:TypeId,}

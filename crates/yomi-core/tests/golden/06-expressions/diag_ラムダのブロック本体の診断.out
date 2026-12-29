@@ -1,0 +1,6 @@
+12:17 outside_loop what="break"
+18:9 value_block_without_value
+22:20 type_mismatch expected="int" found="str"
+27:9 assign_in_lambda name="total"
+31:9 not_allowed_in_fn what="@ui::say"
+34:25 unexpected_token found="=>"

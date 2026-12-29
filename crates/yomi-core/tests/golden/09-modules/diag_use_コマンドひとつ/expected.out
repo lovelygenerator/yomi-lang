@@ -1,0 +1,4 @@
+main:4:5 private_item name="facade::hidden" vis="private" decl_module="facade" decl_line=2 decl_col=1
+main:5:5 unknown_item name="std::probe::nope"
+main:7:5 duplicate_import name="get"
+main:11:29 private_item name="facade::hidden" vis="private" decl_module="facade" decl_line=2 decl_col=1

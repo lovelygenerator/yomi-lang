@@ -1,0 +1,55 @@
+# 自動生成のテスト（不変条件のテストと、`yomi fmt`・`yomi fix` のテスト）を、毎日、違う種と多い件数で動かす。
+# push ごとの ci は決まった種で動くので、そこに当たらない入力をここで探す。公開リポジトリだけで動かす（ランナーは無料）。
+# 失敗したら、ログに出る種（seed=…）で、手元で同じ入力を作れる：
+#   YOMI_INVARIANT_SEED=<種> YOMI_INVARIANT_CASES=1 cargo test -p yomi-cli --test rewrites
+# 直したら、その入力を短くしたものを単体テストに足す。
+name: fuzz
+on:
+  schedule:
+    - cron: "17 18 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 最初の種（空なら、実行の番号から決める）
+        required: false
+        default: ""
+      cases:
+        description: テストごとの件数（空なら、既定の件数）
+        required: false
+        default: ""
+concurrency:
+  group: fuzz
+env:
+  CARGO_INCREMENTAL: 0
+jobs:
+  generated:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: fmt and fix
+            args: -p yomi-cli --test rewrites
+            cases: 60000
+          - name: invariants
+            args: -p yomi-core --all-features --test invariants
+            cases: 10000
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # 実行ごとに重ならない種にする（1 回に使う種は、件数の分だけ続いた番号）
+      - name: Run with another seed
+        env:
+          SEED: ${{ inputs.seed }}
+          CASES: ${{ inputs.cases }}
+          RUN: ${{ github.run_number }}
+          DEFAULT_CASES: ${{ matrix.cases }}
+        run: |
+          export YOMI_INVARIANT_SEED="${SEED:-$((RUN * 1000000))}"
+          export YOMI_INVARIANT_CASES="${CASES:-$DEFAULT_CASES}"
+          echo "seed: $YOMI_INVARIANT_SEED, cases: $YOMI_INVARIANT_CASES" | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo test --release ${{ matrix.args }} --no-fail-fast

@@ -1,0 +1,4 @@
+3:13 invalid_number text="0x1fx"
+4:13 fixed_literal_out_of_range value="140737488355328fx"
+5:13 invalid_number text="1.5f"
+6:20 type_mismatch expected="float" found="fixed"

@@ -1,0 +1,6 @@
+停止 ui::say_as(Some(Identity(案内人, "案内人")), "「ようこそ、旅の人」") #hello
+停止 ui::choose(["「話を聞く」", "「立ち去る」"], [Some("listen"), Some("leave")])
+選択 0
+停止 ui::say_as(Some(Identity(案内人, "案内人")), "「この先に村がある」")
+停止 ui::say_as(None, "「またどうぞ」")
+終了

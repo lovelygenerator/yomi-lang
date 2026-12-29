@@ -1,0 +1,219 @@
+[commands."tween::from"]
+doc = "Starts a tween at `value`, with no segments yet. Use `float` literals (`from(0.0)`) to move a `float`."
+examples = ['let x = tween::from(0.0).to(100.0, 0.5).at(0.25) // 50.0']
+
+[commands."tween::to"]
+doc = "Adds a segment: moves to `value` over `secs` seconds with `ease`."
+examples = ['let fade = tween::from(0.0).to(1.0, 0.4, ease: tween::Ease::OutQuad)']
+
+[commands."tween::by"]
+doc = "Adds a segment: moves from the current end value `e` to `e + delta` over `secs` seconds."
+examples = ['let rise = tween::from(10.0).by(5.0, 1.0) // 10.0 to 15.0']
+
+[commands."tween::hold"]
+doc = "Adds a segment: stays at the current end value for `secs` seconds."
+examples = ['let blink = tween::from(1.0).hold(0.5).to(0.0, 0.1)']
+
+[commands."tween::delay"]
+doc = "Waits `secs` seconds before starting (once, before any repeat; counted in the total length)."
+examples = ['let late = tween::from(0.0).to(1.0, 0.5).delay(1.0)']
+
+[commands."tween::repeat"]
+doc = "Repeats the whole tween `n` times (1 or more)."
+examples = ['let shake = tween::from(-2.0).to(2.0, 0.05).repeat(6)']
+
+[commands."tween::forever"]
+doc = "Repeats the whole tween without end."
+examples = ['let spin = tween::from(0.0).to(6.283, 2.0).forever()']
+
+[commands."tween::yoyo"]
+doc = "Makes one play go forward and then back the same way (twice as long)."
+examples = ['let pulse = tween::from(1.0).to(1.2, 0.3, ease: tween::Ease::InOutSine).yoyo().forever()']
+
+[commands."tween::at"]
+doc = "The value at time `t` (seconds from the start). Before the start, the start value."
+examples = ['let y = tween::from(0.0).to(80.0, 1.0).at(0.5)']
+
+[commands."tween::length"]
+doc = "The total length in seconds. An endless tween is a runtime error."
+examples = ['let secs = tween::from(0.0).to(1.0, 0.5).hold(0.2).length() // 0.7']
+
+[commands."tween::done"]
+doc = "Whether `t` is at or after the end (always `false` for an endless tween)."
+examples = ['let finished = tween::from(0.0).to(1.0, 0.5).done(0.6)']
+
+[commands."tween::track"]
+doc = "A timeline of one named tween that starts at time 0."
+examples = ['let tl = tween::track("x", tween::from(0.0).to(300.0, 0.8))']
+
+[commands."tween::wait"]
+doc = "A timeline of length `secs` that moves nothing."
+examples = ['let tl = tween::seq([tween::wait(0.5), tween::track("x", tween::from(0.0).to(1.0, 0.3))])']
+
+[commands."tween::mark"]
+doc = "A timeline of length 0 with only the mark `name` at time 0 (in `seq`, a mark at that point)."
+examples = ['let tl = tween::seq([tween::track("x", tween::from(0.0).to(1.0, 0.5)), tween::mark("landed")])']
+
+[commands."tween::seq"]
+doc = "Plays the timelines one after another. It can be written with a block."
+examples = ['''
+let tl = tween::seq() {
+    track("x", from(20.0).to(300.0, 0.8))
+    mark("landed")
+    track("size", from(10.0).to(24.0, 0.3))
+}
+''']
+
+[commands."tween::par"]
+doc = "Starts the timelines at the same time. It can be written with a block."
+examples = ['''
+let tl = tween::par() {
+    track("x", from(0.0).to(300.0, 0.8))
+    track("alpha", from(0.0).to(1.0, 0.4))
+}
+''']
+
+[commands."tween::stagger"]
+doc = "Starts item `i` (from 0) at time `i × step`. It can be written with a block."
+examples = ['''
+let tl = tween::stagger(0.1) {
+    track("a", from(0.0).to(1.0, 0.3))
+    track("b", from(0.0).to(1.0, 0.3))
+    track("c", from(0.0).to(1.0, 0.3))
+}
+''']
+
+[commands."tween::then"]
+doc = "Plays `b` after `a` (the same as `seq([a, b])`)."
+examples = ['let tl = tween::track("x", tween::from(0.0).to(1.0, 0.5)).then(tween::wait(0.2))']
+
+[commands."tween::with"]
+doc = "Plays `a` and `b` at the same time (the same as `par([a, b])`)."
+examples = ['let tl = tween::track("x", tween::from(0.0).to(1.0, 0.5)).with(tween::track("y", tween::from(0.0).to(2.0, 0.5)))']
+
+[commands."tween::cycle"]
+doc = "Repeats the whole timeline `n` times (1 or more)."
+examples = ['let tl = tween::track("x", tween::from(0.0).to(1.0, 0.5)).cycle(3)']
+
+[commands."tween::cycle_forever"]
+doc = "Repeats the whole timeline without end."
+examples = ['let tl = tween::track("x", tween::from(0.0).to(1.0, 0.5)).cycle_forever()']
+
+[commands."tween::mirror"]
+doc = "Plays the timeline and then plays it backward from the end (twice as long)."
+examples = ['let tl = tween::track("x", tween::from(0.0).to(1.0, 0.5)).mirror()']
+
+[commands."tween::get"]
+doc = "The value of the tween named `name` at time `t`."
+examples = ['let x = tween::track("x", tween::from(0.0).to(300.0, 0.8)).get("x", 0.4)']
+
+[commands."tween::marks"]
+doc = "The marks after `t0` and up to `t1`, in time order (`at` is the time from the start of the timeline)."
+examples = ['''
+let tl = tween::seq([tween::track("x", tween::from(0.0).to(1.0, 0.5)), tween::mark("landed")])
+for m in tl.marks(0.4, 0.6) {
+    let passed = m.name
+}
+''']
+
+[commands."tween::span"]
+doc = "The total length in seconds. An endless timeline is a runtime error."
+examples = ['let secs = tween::track("x", tween::from(0.0).to(1.0, 0.5)).span()']
+
+[commands."tween::finished"]
+doc = "Whether `t` is at or after the end (always `false` for an endless timeline)."
+examples = ['let over = tween::track("x", tween::from(0.0).to(1.0, 0.5)).finished(0.7)']
+
+[commands."tween::names"]
+doc = "The names of the tweens in the timeline (no duplicates, in the order first added; marks are not included)."
+examples = ['let used = tween::track("x", tween::from(0.0).to(1.0, 0.5)).names() // ["x"]']
+
+[commands."tween::ease"]
+doc = "The value of the easing function at `x` (`x` is clamped to 0 to 1): a `float`, or for a `fixed` `x` the nearest `fixed` to the same computation on `float` (to use as the ratio of `lerp` with `fixed`)."
+examples = ['let y = tween::ease(tween::Ease::OutBack, 0.5)', 'let t = tween::ease(tween::Ease::OutCubic, 0.5fx)']
+
+[commands."tween::ease_name"]
+doc = "The name of an easing (`out_back`, `steps(4)`, `cubic_bezier(0.25, 0.1, 0.25, 1)`)."
+examples = ['let name = tween::ease_name(tween::Ease::InOutQuad) // "in_out_quad"']
+
+[commands."tween::ease_named"]
+doc = "Looks up an easing by its name, or `None` when the name is wrong."
+examples = ['let e = tween::ease_named("steps(4)").unwrap_or(tween::Ease::Linear)']
+
+[types."tween::Ease"]
+doc = "An easing: how a segment speeds up and slows down. The formulas are those of easings.net with the same names."
+variants.Linear = "Constant speed."
+variants.InQuad = "Starts slowly (quadratic)."
+variants.OutQuad = "Ends slowly (quadratic)."
+variants.InOutQuad = "Starts and ends slowly (quadratic)."
+variants.InCubic = "Starts slowly (cubic)."
+variants.OutCubic = "Ends slowly (cubic)."
+variants.InOutCubic = "Starts and ends slowly (cubic)."
+variants.InQuart = "Starts slowly (quartic)."
+variants.OutQuart = "Ends slowly (quartic)."
+variants.InOutQuart = "Starts and ends slowly (quartic)."
+variants.InQuint = "Starts slowly (quintic)."
+variants.OutQuint = "Ends slowly (quintic)."
+variants.InOutQuint = "Starts and ends slowly (quintic)."
+variants.InSine = "Starts slowly (sine)."
+variants.OutSine = "Ends slowly (sine)."
+variants.InOutSine = "Starts and ends slowly (sine)."
+variants.InExpo = "Starts slowly (exponential)."
+variants.OutExpo = "Ends slowly (exponential)."
+variants.InOutExpo = "Starts and ends slowly (exponential)."
+variants.InCirc = "Starts slowly (circular)."
+variants.OutCirc = "Ends slowly (circular)."
+variants.InOutCirc = "Starts and ends slowly (circular)."
+variants.InBack = "Starts slowly (overshooting)."
+variants.OutBack = "Ends slowly (overshooting)."
+variants.InOutBack = "Starts and ends slowly (overshooting)."
+variants.InElastic = "Starts slowly (elastic)."
+variants.OutElastic = "Ends slowly (elastic)."
+variants.InOutElastic = "Starts and ends slowly (elastic)."
+variants.InBounce = "Starts slowly (bouncing)."
+variants.OutBounce = "Ends slowly (bouncing)."
+variants.InOutBounce = "Starts and ends slowly (bouncing)."
+variants.CubicBezier = "The cubic Bézier curve `(x1, y1, x2, y2)`, like CSS `cubic-bezier()`."
+variants.Steps = "Jumps in `n` steps, like CSS `steps(n, jump-end)`."
+
+[types."tween::Timing"]
+doc = "How a tween divides time: the length and easing of each segment, the delay, the number of plays (0 is endless), yoyo and reverse."
+fields.secs = "The length of each segment in seconds."
+fields.eases = "The easing of each segment."
+fields.delay = "The seconds before the first play."
+fields.plays = "The number of plays (0 is endless)."
+fields.yoyo = "Whether each play goes forward and then back."
+fields.reverse = "Whether it plays backward."
+
+[types."tween::Track"]
+doc = "A tween: a value that changes over time, from `start` through each value of `ends`. Make it with `tween::from`."
+fields.start = "The start value."
+fields.ends = "The end value of each segment."
+fields.timing = "How time is divided."
+
+[types."tween::Timeline"]
+doc = "Named tweens laid out over time. Make it with `track`, `seq`, `par` and the other timeline functions."
+fields.tracks = "The tweens, in the order added (numbered by `Slot::track`)."
+fields.layout = "How the tweens are placed in time."
+
+[types."tween::Mark"]
+doc = "A named point in time on a timeline."
+fields.name = "The name of the mark."
+fields.at = "The time in seconds (from the start of the timeline in the result of `marks`)."
+
+[types."tween::Slot"]
+doc = "One named tween placed in a timeline."
+fields.name = "The name of the tween."
+fields.at = "The time it starts."
+fields.track = "The index into `tracks` of the timeline."
+fields.flip = "Whether it plays backward."
+fields.length = "Its length, or `None` when it is endless."
+
+[types."tween::Layout"]
+doc = "How the tweens of a timeline are placed in time."
+fields.slots = "The placed tweens."
+fields.marks = "The marks."
+fields.tracks = "The number of tweens."
+fields.span = "The length of one play in seconds."
+fields.endless = "Whether it never ends."
+fields.looped = "Whether it was repeated with `cycle_forever`."

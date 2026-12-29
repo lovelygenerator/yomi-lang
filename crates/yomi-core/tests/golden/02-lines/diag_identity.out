@@ -1,0 +1,10 @@
+3:10 duplicate_name name="案内人"
+5:10 duplicate_name name="変数"
+6:15 not_constant
+7:14 not_constant
+9:10 unexpected_token found="="
+警告 12:3 identity_typo name="案内入" suggestions=["案内人"]
+警告 15:3 identity_typo name="長い名前のひと" suggestions=["長い名前の人"]
+17:3 declaration_not_allowed what="identity"
+20:7 duplicate_name name="案内人"
+警告 20:7 label_falls_through name="案内人"

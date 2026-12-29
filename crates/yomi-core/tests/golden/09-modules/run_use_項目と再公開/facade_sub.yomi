@@ -1,0 +1,6 @@
+// @module: facade::sub
+use super::K
+
+pub fn h() -> int {
+  return K + 100
+}

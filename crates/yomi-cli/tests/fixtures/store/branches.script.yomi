@@ -1,0 +1,18 @@
+use store
+
+struct Hero { id: int = 0, name: str, hp: int }
+
+const HEROES: store::Table<Hero> = store::Table { name: "hero" }
+
+label start {
+    choice {
+        「足す」 #add => {
+            let r = @store::insert(HEROES, Hero { name: "ミナ", hp: 10, .. })
+            足した ${r.unwrap_or(0)}
+        }
+        「そのまま」 #keep => {
+        }
+    }
+    let n = @store::count(HEROES)
+    数は ${n}
+}

@@ -1,0 +1,12 @@
+label guard(name: str) -> int {
+  ${name} は見張っている
+  ${name} は交代した
+  return 1
+}
+
+label start {
+  let f = spawn guard("門番")
+  話しかける
+  let r = f.join()
+  終わり ${r.unwrap_or(0)}
+}

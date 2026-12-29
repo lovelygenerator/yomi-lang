@@ -1,0 +1,57 @@
+// @spec: pkg-json.typed.wrong-type pkg-json.typed.duplicate-key pkg-json.typed.error-path
+use std::json
+
+struct Item { name: str, price: int, tags: list<str> = [] }
+enum Rarity { Common, Rare(int), Pair(int, str) }
+struct Shop { items: list<Item>, rarity: Rarity, note: Option<str> }
+struct Pair<A, B> { a: A, b: B }
+enum Tree { Leaf, Node(list<Tree>) }
+struct Id(int)
+struct Pos(int, str)
+enum Shape { Dot, Rect { w: int, h: int } }
+
+fn load(s: str) -> Result<Shop, json::Error> {
+  let shop: Shop = json::from_str(s)?
+  return Ok(shop)
+}
+
+fn show(r: Result<Shop, json::Error>) -> str {
+  return match r {
+    Ok(s) => "Ok ${json::to_string(s)}"
+    Err(e) => "Err ${e.kind} 「${e.path}」"
+  }
+}
+
+label start {
+  let shop = Shop { items: [Item { name: "薬草", price: 10, .. }], rarity: Rare(2), note: None }
+  let s = json::to_string(shop)
+  ${s}
+  ${json::to_string_pretty(Pair { a: 1, b: [1.0, 2.5] })}
+  ${json::to_string_pretty(Pair { a: map { 3: true }, b: "x" })}
+  ${json::to_string((1, "a", to_fixed(1.5), Tree::Node([Leaf]), Rarity::Pair(1, "x")))}
+  ${show(load(s))}
+  ${show(load("{\"items\":[{\"name\":\"a\",\"price\":1,\"extra\":0}],\"rarity\":\"Common\"}"))}
+  ${show(load("{\"items\":[{\"name\":\"a\"}],\"rarity\":\"Common\"}"))}
+  ${show(load("{\"items\":[],\"rarity\":\"Epic\"}"))}
+  ${show(load("{\"items\":[],\"rarity\":{\"Rare\":1.5}}"))}
+  ${show(load("{\"items\":[],\"items\":[],\"rarity\":\"Common\"}"))}
+  ${show(load("{\"items\":[], \"rarity\":"))}
+  ${show(load("[]"))}
+  let p: Result<Pair<int, Option<fixed>>, json::Error> = json::from_str("{\"a\":-3,\"b\":\"0.25\"}")
+  ${p}
+  let big: Result<list<int>, json::Error> = json::from_str("[1, 18446744073709551615]")
+  ${big}
+  let keys: Result<map<int, str>, json::Error> = json::from_str("{\"1\":\"a\",\"x\":\"b\"}")
+  ${keys}
+  let t: Result<Tree, json::Error> = json::from_str("{\"Node\":[\"Leaf\",{\"Node\":[]}]}")
+  ${t}
+  ${json::to_string((Id(1), Pos(2, "b"), Shape::Rect { w: 3, h: 4 }, Shape::Dot))}
+  let ids: Result<list<Id>, json::Error> = json::from_str("[1,2]")
+  ${ids}
+  let pos: Result<Pos, json::Error> = json::from_str("[2,\"b\"]")
+  ${pos}
+  let r: Result<Shape, json::Error> = json::from_str("{\"Rect\":{\"w\":3,\"h\":4}}")
+  ${r}
+  let bad: Result<Shape, json::Error> = json::from_str("{\"Rect\":{\"w\":3}}")
+  ${bad}
+}

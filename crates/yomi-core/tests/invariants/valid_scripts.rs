@@ -139,7 +139,7 @@ fn generated_scripts_contain_stop_return_syntax_and_save_restore_follows_receive
                                 && reg.command(*command).name != "game::pause"
                     );
                     if binds && let Ok(bytes) = vm.save() {
-                        let cfg = config().persistent_data(vm.save_persistent());
+                        let cfg = config().persistent_data(vm.save_persistent().unwrap());
                         let (loaded, _) = Vm::load(&prog, &reg, cfg, &bytes).unwrap();
                         vm = loaded;
                         checked += 1;

@@ -1,0 +1,41 @@
+// @spec: label-value.type label-value.no-block-labels label-value.no-compare label-value.in-fn
+struct Npc { name: str, talk: label(int) }
+
+label elder(n: int) {
+  return
+}
+
+label each() yields {
+  yield
+  return
+}
+
+fn same(n: int) -> int {
+  return n
+}
+
+const A: label() = elder
+const B: label(int) = same
+const C: fn(int) -> int = elder
+const D = elder
+save var hp: int = 1
+
+fn run(f: label(int)) {
+  call f(1)
+}
+
+label start {
+  let a = each
+  let b: label(str) = elder
+  let npc = Npc { name: "x", talk: elder }
+  call npc.name(1)
+  call npc.talk()
+  call npc.talk("s")
+  call npc.talk(n: 1)
+  call hp()
+  if npc.talk == elder {
+  }
+  let m: map<label(int), int> = map {}
+  let t = "${npc.talk}"
+  end
+}

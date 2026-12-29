@@ -1,0 +1,25 @@
+[commands."heap::heapify"]
+doc = "Reorders a list in place into a min-heap."
+examples = ['''
+let mut q = [5, 1, 4]
+@heap::heapify(&mut q)
+''']
+
+[commands."heap::peek"]
+doc = "The smallest element of the heap without removing it, or `None` if it is empty."
+examples = ['let next = heap::peek([1, 5, 4]) // Some(1)']
+
+[commands."heap::pop"]
+doc = "Removes and returns the smallest element of the heap, or `None` if it is empty."
+examples = ['''
+let mut q = [1, 5, 4]
+let first = heap::pop(&mut q) // Some(1)
+''']
+
+[commands."heap::push"]
+doc = "Adds an element to a min-heap kept in a list. Use tuples such as `(priority, name)` to order by priority."
+examples = ['''
+let mut q: list<(int, str)> = []
+@heap::push(&mut q, (2, "Guard the gate"))
+@heap::push(&mut q, (1, "Find the key"))
+''']

@@ -1,0 +1,67 @@
+// @spec: pattern.standard-form pattern.bare-name
+use Mood::*
+
+enum Rank {
+    Common,
+    Rare(int),
+    Epic { level: int },
+}
+
+enum Mood {
+    Calm,
+    Angry,
+}
+
+fn bare(r: Rank) -> int {
+    match r {
+        Common => 0,
+        Rare(n) => n,
+        Epic { level } => level,
+    }
+}
+
+fn typed(r: Rank) -> int {
+    match r {
+        Rank::Common => 0,
+        Rank::Rare(n) => n,
+        Rank::Epic { level } => level,
+    }
+}
+
+fn wrong(r: Rank) -> int {
+    match r {
+        Mood::Calm => 0,
+        Rank::Jump => 1,
+        Nope::Common => 2,
+        _ => 3,
+    }
+}
+
+fn nested(x: Option<Rank>) -> int {
+    if let Some(Rank::Rare(n)) = x {
+        return n
+    }
+    let Some(Rare(m)) = x else {
+        return 0
+    }
+    m
+}
+
+fn broken(m: Mood) -> int {
+    let v = match m {
+        Mood::Calm => 0,
+        Mood::Angry(=) => 1,
+    }
+    match m {
+        Mood::Calm => {}
+        Mood::Angry(=) => {}
+    }
+    v
+}
+
+fn globbed(m: Mood) -> int {
+    match m {
+        Calm => 0,
+        Angry => 1,
+    }
+}

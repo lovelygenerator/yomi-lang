@@ -288,8 +288,9 @@ fn variable_defaults_of_all_types_can_be_written_and_reread() {
     { "name": "a::b", "type": "bool", "kind": "persistent", "default": true },
     { "name": "a::s", "type": "str", "kind": "save", "default": "あ\n\"" },
     { "name": "a::id", "type": "Identity", "kind": "save", "default": { "id": "x", "name": "y" } },
-    { "name": "a::l", "type": "list<a::S>", "kind": "save", "default": [{ "x": 1, "o": { "some": null } }, { "x": 2, "o": { "some": { "some": "z" } } }] },
-    { "name": "a::m", "type": "map<str, a::E>", "kind": "save", "default": [["k", { "variant": "P", "args": [1.5, { "x": 0, "o": null }] }], ["j", { "variant": "U" }]] },
+    { "name": "a::l", "type": "list<a::S>", "kind": "save", "default": [{ "x": 1, "o": null }, { "x": 2, "o": "z" }, { "x": 3 }] },
+    { "name": "a::m", "type": "map<str, a::E>", "kind": "save", "default": { "k": { "P": [1.5, { "x": 0, "o": null }] }, "j": "U" } },
+    { "name": "a::r", "type": "Result<map<int, bool>, (int, str)>", "kind": "save", "default": { "Ok": { "-3": true } } },
     { "name": "a::o", "type": "Option<int>", "kind": "save", "default": null }
   ]"#,
     );
@@ -302,9 +303,13 @@ fn variable_defaults_of_all_types_can_be_written_and_reread() {
     assert!(out.contains("\"default\": 3.0"));
     // A map with duplicate keys, or arguments with a wrong count, are rejected
     for bad in [
-        r#"{ "name": "a::m2", "type": "map<str, int>", "kind": "save", "default": [["k", 1], ["k", 2]] }"#,
-        r#"{ "name": "a::e2", "type": "a::E", "kind": "save", "default": { "variant": "P", "args": [] } }"#,
-        r#"{ "name": "a::e3", "type": "a::E", "kind": "save", "default": { "variant": "Q" } }"#,
+        r#"{ "name": "a::m2", "type": "map<str, int>", "kind": "save", "default": [["k", 1]] }"#,
+        r#"{ "name": "a::m3", "type": "map<int, int>", "kind": "save", "default": { "01": 1 } }"#,
+        r#"{ "name": "a::m4", "type": "map<(int, int), int>", "kind": "save", "default": [[[1, 2], 1], [[1, 2], 2]] }"#,
+        r#"{ "name": "a::e2", "type": "a::E", "kind": "save", "default": { "P": [] } }"#,
+        r#"{ "name": "a::e3", "type": "a::E", "kind": "save", "default": "Q" }"#,
+        r#"{ "name": "a::e4", "type": "a::E", "kind": "save", "default": "P" }"#,
+        r#"{ "name": "a::r2", "type": "Result<int, int>", "kind": "save", "default": { "Ok": 1, "Err": 2 } }"#,
         r#"{ "name": "a::i2", "type": "int", "kind": "save", "default": 1e3 }"#,
         r#"{ "name": "a::i3", "type": "int", "kind": "save", "default": 99999999999999999999 }"#,
         r#"{ "name": "a::f2", "type": "float", "kind": "save", "default": 1e999 }"#,
@@ -431,4 +436,102 @@ fn parameters_that_rewrite_places_are_written_and_read() {
     assert_eq!(cmd.muts, [true, false]);
     let bad = json.replace("\"mut\": true", "\"mut\": 1");
     assert_eq!(kind_of(&bad), DeclErrorKind::WrongType);
+}
+
+#[test]
+fn depths_kept_between_commands_still_find_types_that_are_too_deep() {
+    // `a::A` is 32 deep (the limit); a command using it is accepted, then one using `list<a::A>` (33) is not, though the
+    // depth of `a::A` was found for the first command
+    let deep = format!("{}int{}", "list<".repeat(30), ">".repeat(30));
+    let types = format!(
+        ",\"types\":[{{\"name\":\"a::A\",\"kind\":\"struct\",\"fields\":[{{\"name\":\"x\",\"type\":\"{deep}\"}}]}}]"
+    );
+    let stop = |name: &str, ty: &str| {
+        format!("{{\"name\":\"{name}\",\"kind\":\"stop\",\"params\":[{{\"type\":\"{ty}\"}}]}}")
+    };
+    let ok = minimal(&format!("{types},\"commands\":[{}]", stop("a::b", "a::A")));
+    Registry::from_decls(&ok).unwrap();
+    let e = Registry::from_decls(&minimal(&format!(
+        "{types},\"commands\":[{},{}]",
+        stop("a::b", "a::A"),
+        stop("a::c", "list<a::A>")
+    )))
+    .unwrap_err();
+    assert!(matches!(
+        e.kind,
+        DeclErrorKind::Registry(RegistryError::TypeTooDeep(_))
+    ));
+    assert_eq!(e.path, "commands[1]");
+}
+
+#[test]
+fn old_names_and_default_values_of_types_round_trip() {
+    let mut reg = Registry::new();
+    let level = TypeDecl::new(
+        "game::Rank",
+        Vec::new(),
+        TypeKind::Enum {
+            variants: vec![VariantDecl::positional("Gold", vec![])],
+        },
+    )
+    .with_variant_alias("Gold", "Top");
+    reg.add_type(None, level).unwrap();
+    let chara = TypeDecl::new(
+        "game::Chara",
+        Vec::new(),
+        TypeKind::Struct {
+            fields: vec![
+                ("health".into(), Ty::Int),
+                (
+                    "rank".into(),
+                    Ty::Enum("game::Rank".into(), Default::default()),
+                ),
+            ],
+        },
+    )
+    .with_alias("game::Hero")
+    .with_field_alias("health", "hp")
+    .with_field_default("health", Value::Int(10));
+    reg.add_type(None, chara).unwrap();
+    let json = reg.export_decls();
+    assert!(
+        json.contains("\"default\": 10") && json.contains("\"Top\""),
+        "{json}"
+    );
+    let back = Registry::from_decls(&json).unwrap();
+    assert_eq!(back.export_decls(), json);
+    let c = back
+        .types()
+        .iter()
+        .find(|t| t.name() == "game::Chara")
+        .unwrap();
+    assert_eq!(c.aliases(), ["game::Hero"]);
+    assert_eq!(c.field_aliases("health"), ["hp"]);
+    assert_eq!(c.field_default("health"), Some(&Value::Int(10)));
+    let r = back
+        .types()
+        .iter()
+        .find(|t| t.name() == "game::Rank")
+        .unwrap();
+    assert_eq!(r.variant_aliases("Gold"), ["Top"]);
+    // A default value of another type, an old name that is a current name, and an unknown field are refused
+    let bad = TypeDecl::new(
+        "game::Bad",
+        Vec::new(),
+        TypeKind::Struct {
+            fields: vec![("a".into(), Ty::Int), ("b".into(), Ty::Int)],
+        },
+    );
+    let mut reg = Registry::new();
+    for d in [
+        bad.clone().with_field_default("a", Value::Bool(true)),
+        bad.clone().with_field_alias("a", "b"),
+        bad.clone().with_field_default("c", Value::Int(1)),
+        bad.clone().with_alias("Bad"),
+    ] {
+        assert!(matches!(
+            reg.add_type(None, d),
+            Err(RegistryError::InvalidTypeDecl(_))
+        ));
+    }
 }

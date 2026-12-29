@@ -1,14 +1,24 @@
 //! Debugging by source line: line events, a ready-made debugger and inspection of the call stack (`spec/host/09-debug.md`).
 
-use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::prelude::*;
 
-use super::{Inner, State, Variable, Vm, VmError, VmErrorKind, Yield};
+#[cfg(feature = "dev")]
+use crate::base::hash::HashMap;
+#[cfg(feature = "dev")]
+use alloc::collections::BTreeSet;
+#[cfg(feature = "dev")]
+use alloc::sync::Arc;
+#[cfg(feature = "dev")]
+use core::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(feature = "dev")]
+use super::{Inner, Variable, Yield};
+use super::{State, Vm, VmError, VmErrorKind};
 use crate::program::Program;
 
-pub use crate::tools::source_map::UnitKind;
+use crate::tooling::source_map::UnitKind;
 
+#[cfg(feature = "dev")]
 /// What the hook decides at a line event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HookAction {
@@ -18,6 +28,7 @@ pub enum HookAction {
     Pause,
 }
 
+#[cfg(feature = "dev")]
 /// A line is about to run (`spec/host/09-debug.md`, 9.2).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy)]
@@ -34,12 +45,34 @@ pub struct LineEvent<'a> {
     pub depth: usize,
 }
 
+#[cfg(feature = "dev")]
+/// A label was entered in a debug run (`spec/host/09-debug.md`, 9.2).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnterEvent<'a> {
+    /// The module of the label.
+    pub module: &'a str,
+    /// The name of the label.
+    pub label: &'a str,
+    /// The nesting of calls after entering (9.3).
+    pub depth: usize,
+}
+
+#[cfg(feature = "dev")]
 /// Decides at each line event whether to pause.
 pub trait DebugHook {
     /// Called just before the first instruction of a line runs.
     fn on_line(&mut self, event: &LineEvent<'_>) -> HookAction;
+
+    /// Called when a label is entered (started, `jump`, `call`, `spawn`, or started by the host), before the line event of
+    /// its first instruction. Pausing here and going on does not call it again for the same entry.
+    fn on_enter(&mut self, event: &EnterEvent<'_>) -> HookAction {
+        let _ = event;
+        HookAction::Continue
+    }
 }
 
+#[cfg(feature = "dev")]
 /// Why [`Vm::run_debug`] returned.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +83,7 @@ pub enum DebugYield {
     Paused,
 }
 
+#[cfg(feature = "dev")]
 /// One frame of the call stack ([`Vm::call_stack`]).
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,12 +99,14 @@ pub struct FrameInfo {
 }
 
 /// The code and line of an instruction.
+#[cfg(feature = "dev")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct DbgKey {
     unit: Unit,
     line: u32,
 }
 
+#[cfg(feature = "repl")]
 /// The module of a frame and its local variables (name, type, value).
 type FrameEnv = (String, Vec<(String, crate::value::Ty, crate::value::Value)>);
 
@@ -81,11 +117,15 @@ enum Unit {
 }
 
 impl<'a> Vm<'a> {
+    #[cfg(feature = "dev")]
     /// Whether the VM is paused by the debug hook.
+    ///
+    /// Unstable: it can change in any version, like the APIs under [`crate::tools`].
     pub fn is_paused(&self) -> bool {
         self.state == State::Paused
     }
 
+    #[cfg(any(feature = "dev", feature = "repl"))]
     fn dbg_unit(&self) -> Unit {
         match self.cur_fn {
             Some(f) => Unit::Fn(f),
@@ -93,6 +133,7 @@ impl<'a> Vm<'a> {
         }
     }
 
+    #[cfg(any(feature = "dev", feature = "repl"))]
     fn unit_lines(program: &Program, unit: Unit) -> &[u32] {
         match unit {
             Unit::Label(l) => &program.labels[l].lines,
@@ -100,7 +141,10 @@ impl<'a> Vm<'a> {
         }
     }
 
+    #[cfg(feature = "dev")]
     /// Like [`Vm::run`], but calls `hook` at each line event, and returns [`DebugYield::Paused`] when it asks to pause.
+    ///
+    /// Unstable: it can change in any version, like the APIs under [`crate::tools`].
     pub fn run_debug(&mut self, hook: &mut dyn DebugHook) -> Result<DebugYield, VmError> {
         let resuming = match self.state {
             State::Stopped { .. } => return Err(self.misuse(VmErrorKind::AlreadyStopped)),
@@ -117,7 +161,10 @@ impl<'a> Vm<'a> {
         }
         if !resuming {
             self.clear_cues();
+            self.replay.ran = true;
+            self.first_runnable()?;
         }
+        self.fibers.spent = 0;
         self.state = State::Ready;
         let program_ref = self.program.clone();
         let program: &Program = &program_ref;
@@ -126,9 +173,11 @@ impl<'a> Vm<'a> {
         self.dbg_single = true;
         let result = self.debug_loop(program, hook, limit, &mut executed);
         self.dbg_single = false;
+        self.fibers.spent = 0;
         result
     }
 
+    #[cfg(feature = "dev")]
     fn debug_loop(
         &mut self,
         program: &Program,
@@ -137,6 +186,20 @@ impl<'a> Vm<'a> {
         executed: &mut u64,
     ) -> Result<DebugYield, VmError> {
         loop {
+            if let Some(label) = self.take_entered() {
+                let code = &program.labels[label];
+                if !code.name.starts_with('<') {
+                    let event = EnterEvent {
+                        module: &program.modules[code.module as usize],
+                        label: &code.name,
+                        depth: self.frames.len() + self.fn_frames.len(),
+                    };
+                    if hook.on_enter(&event) == HookAction::Pause {
+                        self.state = State::Paused;
+                        return Ok(DebugYield::Paused);
+                    }
+                }
+            }
             let mut unit = self.dbg_unit();
             let line = Self::unit_lines(program, unit)
                 .get(self.pc)
@@ -170,8 +233,13 @@ impl<'a> Vm<'a> {
                     };
                     // Remember the line before pausing, so that going on does not report it again
                     self.dbg_last = Some(key);
-                    // The lines of a package's source are not shown to the debugger
-                    if !program.is_package_module(module)
+                    // The lines of a package's source and of a hidden function of `T::name` are not shown to the
+                    // debugger
+                    let f = match unit {
+                        Unit::Fn(f) => Some(f),
+                        Unit::Label(_) => None,
+                    };
+                    if !program.is_hidden_code(f, module)
                         && hook.on_line(&event) == HookAction::Pause
                     {
                         self.state = State::Paused;
@@ -183,16 +251,66 @@ impl<'a> Vm<'a> {
             if limit.is_some_and(|m| *executed > m) {
                 return Err(self.err(VmErrorKind::CostLimitExceeded));
             }
-            match self.exec(None)? {
-                Inner::Yield(y) => return Ok(DebugYield::Stop(y)),
-                Inner::Stepped => {}
-                Inner::Reached | Inner::SyncDone => unreachable!("終点を指定していない"),
+            if self.fail_woken()? {
+                if self.state != State::Ready {
+                    let y = self.current.clone().expect("止まった流れは停止点を持つ");
+                    return Ok(DebugYield::Stop(y));
+                }
+                continue;
+            }
+            let inner = match self.exec(None) {
+                Ok(inner) => inner,
+                Err(e) => {
+                    self.fail_flow(e)?;
+                    self.dbg_single = true;
+                    if self.state != State::Ready {
+                        let y = self.current.clone().expect("止まった流れは停止点を持つ");
+                        return Ok(DebugYield::Stop(y));
+                    }
+                    continue;
+                }
+            };
+            let switch = match inner {
+                Inner::Yield(y @ Yield::Stop { .. }) if !self.has_fibers() => {
+                    return Ok(DebugYield::Stop(y));
+                }
+                Inner::Yield(Yield::Stop { .. }) => None,
+                Inner::Yield(y) => {
+                    self.drop_fibers();
+                    return Ok(DebugYield::Stop(y));
+                }
+                Inner::Switch(s) => Some(s),
+                Inner::Stepped => continue,
+                Inner::SyncDone => return Err(self.err(VmErrorKind::CorruptProgram)),
+                Inner::Reached => unreachable!("終点を指定していない"),
+                Inner::Loop => unreachable!("exec の中だけ"),
+            };
+            self.after_flow(switch)?;
+            if self.state != State::Ready {
+                let y = self.current.clone().expect("止まった流れは停止点を持つ");
+                return Ok(DebugYield::Stop(y));
             }
         }
     }
 
+    #[cfg(feature = "dev")]
+    /// The label entered and not yet told to the hook: one entered by `jump`, `call` or a start, or the label of a fiber
+    /// that runs for the first time.
+    fn take_entered(&mut self) -> Option<usize> {
+        if let Some(label) = self.dbg_entered.take() {
+            return Some(label);
+        }
+        let cur = self.fibers.cur;
+        let i = self.fibers.fresh.iter().position(|&id| id == cur)?;
+        self.fibers.fresh.swap_remove(i);
+        (self.fn_frames.is_empty() && self.frames.is_empty()).then_some(self.label)
+    }
+
+    #[cfg(feature = "dev")]
     /// The call stack, from the innermost frame (index 0, the code running now) to the outermost. Available while paused, at
     /// a stop point, and after a runtime error (frame 0 is then at the line where the error happened).
+    ///
+    /// Unstable: it can change in any version, like the APIs under [`crate::tools`].
     pub fn call_stack(&self) -> Result<Vec<FrameInfo>, VmError> {
         Ok(self
             .frame_list()?
@@ -209,8 +327,37 @@ impl<'a> Vm<'a> {
             .collect())
     }
 
+    #[cfg(feature = "dev")]
+    /// [`Vm::call_stack`] of fiber `fiber` (a fiber other than the one paused or stopped: where it waits, at a stop point
+    /// or in `join`, or the start of its label when it has not run yet). `NotStopped` when the VM is not paused or stopped
+    /// or the fiber is not live.
+    ///
+    /// Unstable: it can change in any version, like the APIs under [`crate::tools`].
+    pub fn call_stack_of(&mut self, fiber: crate::FiberId) -> Result<Vec<FrameInfo>, VmError> {
+        if fiber == self.fibers.cur {
+            return self.call_stack();
+        }
+        let Some(i) = self.fibers.parked.iter().position(|f| f.id == fiber) else {
+            return Err(self.misuse(VmErrorKind::NotStopped));
+        };
+        if !matches!(self.state, State::Stopped { .. } | State::Paused) {
+            return Err(self.misuse(VmErrorKind::NotStopped));
+        }
+        let mut f = self.fibers.parked.remove(i);
+        self.swap_fields(&mut f);
+        let state = core::mem::replace(&mut self.state, State::Stopped { ordinal: 0 });
+        let r = self.call_stack();
+        self.state = state;
+        self.swap_fields(&mut f);
+        self.fibers.parked.insert(i, f);
+        r
+    }
+
+    #[cfg(feature = "dev")]
     /// The local variables (parameters included) of frame `frame` of [`Vm::call_stack`]. Available while paused, at a stop
     /// point, and after a runtime error. An index out of range gives an empty list.
+    ///
+    /// Unstable: it can change in any version, like the APIs under [`crate::tools`].
     pub fn frame_variables(&self, frame: usize) -> Result<Vec<Variable>, VmError> {
         let frames = self.frame_list()?;
         let Some(f) = frames.get(frame) else {
@@ -238,14 +385,14 @@ impl<'a> Vm<'a> {
                 &self.host_vars,
                 t,
             )
-            .clone(),
+            .map_or(crate::value::Value::Unit, Clone::clone),
             None => v.clone(),
         };
         Ok(infos
             .iter()
             .zip(f.locals)
             .enumerate()
-            .filter(|(_, (l, _))| !l.name.starts_with('$') && !l.ty.contains_fn())
+            .filter(|(_, (l, _))| !l.name.starts_with('$') && !self.program.holds_fn(&l.ty))
             .map(|(slot, (l, v))| Variable {
                 module: None,
                 name: l.name.clone(),
@@ -256,9 +403,12 @@ impl<'a> Vm<'a> {
             .collect())
     }
 
+    #[cfg(feature = "dev")]
     /// Writes the local variable `name` (a parameter too) of frame `frame` of [`Vm::call_stack`]. Available while paused or at a
     /// stop point. `NotStopped` otherwise, `UnknownVariable` for a name that is not there (or is not shown by
     /// [`Vm::frame_variables`]), `BadInput` for a value of another type. In every error the VM is unchanged.
+    ///
+    /// Unstable: it can change in any version, like the APIs under [`crate::tools`].
     pub fn set_frame_variable(
         &mut self,
         frame: usize,
@@ -266,7 +416,8 @@ impl<'a> Vm<'a> {
         value: crate::value::Value,
     ) -> Result<(), VmError> {
         self.check_writable()?;
-        let unknown = |vm: &Self| vm.misuse(VmErrorKind::UnknownVariable(name.to_string()));
+        let unknown = |vm: &Self| vm.misuse(VmErrorKind::unknown_variable(name));
+        let asked = frame;
         if !value.depth_within(crate::value::MAX_VALUE_DEPTH) {
             return Err(self.misuse(VmErrorKind::too_deep()));
         }
@@ -315,18 +466,16 @@ impl<'a> Vm<'a> {
                     Target::Entry(self.block_holder(k)),
                 )
             } else {
-                return Err(unknown(self));
+                return Err(self.misuse(VmErrorKind::UnknownFrame { frame: asked }));
             }
         };
         let infos = match unit {
             Unit::Label(l) => &self.program.labels[l].locals,
             Unit::Fn(f) => &self.program.fns[f].locals,
         };
-        let Some((index, info)) = infos
-            .iter()
-            .enumerate()
-            .find(|(_, l)| l.name == name && !l.name.starts_with('$') && !l.ty.contains_fn())
-        else {
+        let Some((index, info)) = infos.iter().enumerate().find(|(_, l)| {
+            l.name == name && !l.name.starts_with('$') && !self.program.holds_fn(&l.ty)
+        }) else {
             return Err(unknown(self));
         };
         if !self.program.fits(&value, &info.ty) {
@@ -380,8 +529,11 @@ impl<'a> Vm<'a> {
         Ok(())
     }
 
+    #[cfg(feature = "dev")]
     /// Writes the module variable `name` of `module` (a `persistent var` too). Available while paused or at a stop point.
     /// The errors are those of [`Vm::set_frame_variable`].
+    ///
+    /// Unstable: it can change in any version, like the APIs under [`crate::tools`].
     pub fn set_module_variable(
         &mut self,
         module: &str,
@@ -401,7 +553,7 @@ impl<'a> Vm<'a> {
             .iter()
             .position(|g| g.name == name && self.program.modules[g.module as usize] == module)
         else {
-            return Err(self.misuse(VmErrorKind::UnknownVariable(name.to_string())));
+            return Err(self.misuse(VmErrorKind::unknown_variable(name)));
         };
         let expected = self.program.globals[index].ty.clone();
         if !self.program.fits(&value, &expected) {
@@ -410,15 +562,17 @@ impl<'a> Vm<'a> {
                 expected: Box::new(expected),
             }));
         }
+        self.persistent_rev += 1;
         self.globals[index] = value;
         Ok(())
     }
 
+    #[cfg(feature = "repl")]
     /// The module of frame `frame` and its local variables with their types (the REPL variables of an expression).
     pub(crate) fn frame_env(&self, frame: usize) -> Result<FrameEnv, VmError> {
         let frames = self.frame_list()?;
         let Some(f) = frames.get(frame) else {
-            return Err(self.misuse(VmErrorKind::UnknownVariable(format!("frame {frame}"))));
+            return Err(self.misuse(VmErrorKind::UnknownFrame { frame }));
         };
         let infos = match f.unit {
             Unit::Label(l) => &self.program.labels[l].locals,
@@ -426,7 +580,7 @@ impl<'a> Vm<'a> {
         };
         let mut locals: Vec<(String, crate::value::Ty, crate::value::Value)> = Vec::new();
         for (l, v) in infos.iter().zip(f.locals) {
-            if l.name.starts_with('$') || l.ty.contains_fn() {
+            if l.name.starts_with('$') || self.program.holds_fn(&l.ty) {
                 continue;
             }
             let entry = (l.name.clone(), l.ty.clone(), v.clone());
@@ -438,13 +592,14 @@ impl<'a> Vm<'a> {
         Ok((self.unit_names(f.unit).0, locals))
     }
 
+    #[cfg(any(feature = "dev", feature = "repl"))]
     fn unit_names(&self, unit: Unit) -> (String, String, UnitKind) {
         match unit {
             Unit::Label(l) => {
                 let c = &self.program.labels[l];
                 (
                     self.program.modules[c.module as usize].clone(),
-                    c.name.clone(),
+                    crate::program::written_label(&c.name).to_string(),
                     UnitKind::Label,
                 )
             }
@@ -459,6 +614,7 @@ impl<'a> Vm<'a> {
         }
     }
 
+    #[cfg(feature = "dev")]
     /// Variables can be written while paused or at a stop point; not after a runtime error (the VM cannot go on).
     fn check_writable(&self) -> Result<(), VmError> {
         match self.state {
@@ -468,9 +624,11 @@ impl<'a> Vm<'a> {
         }
     }
 
+    #[cfg(feature = "dev")]
     /// The expanded `fn` body that the innermost frame is in (where [`Vm::frame_list`] looks).
     fn frame_site(&self) -> Option<&crate::program::InlineSite> {
         let at = match self.state {
+            #[cfg(feature = "dev")]
             State::Paused => self.pc,
             State::Stopped { .. } | State::Poisoned => {
                 self.reg_code(&self.program).last_run(self.pc)
@@ -480,8 +638,10 @@ impl<'a> Vm<'a> {
         self.reg_code(&self.program).inline_at(at)
     }
 
+    #[cfg(any(feature = "dev", feature = "repl"))]
     fn frame_list(&self) -> Result<Vec<RawFrame<'_>>, VmError> {
         let current_line = match self.state {
+            #[cfg(feature = "dev")]
             State::Paused => Some(self.pc),
             // After a runtime error `pc` is past the instruction that failed (as for the error's own line)
             State::Stopped { .. } | State::Poisoned => {
@@ -546,6 +706,7 @@ impl<'a> Vm<'a> {
         Ok(out)
     }
 
+    #[cfg(any(feature = "dev", feature = "repl"))]
     /// The entry of the call stack (`frames.len()` for the label running now) that holds the locals the frame `k` uses: a
     /// block and the label that wrote it share them, and the topmost of them holds them.
     fn block_holder(&self, k: usize) -> usize {
@@ -564,6 +725,7 @@ impl<'a> Vm<'a> {
             .unwrap_or(k)
     }
 
+    #[cfg(any(feature = "dev", feature = "repl"))]
     /// The locals of an entry of the call stack (for the label running now, those of the label even while a `fn` runs).
     fn entry_locals(&self, k: usize) -> &[crate::value::Value] {
         if k < self.frames.len() {
@@ -578,6 +740,7 @@ impl<'a> Vm<'a> {
         }
     }
 
+    #[cfg(feature = "dev")]
     fn entry_locals_mut(&mut self, k: usize) -> &mut Vec<crate::value::Value> {
         if k < self.frames.len() {
             &mut self.frames[k].locals
@@ -592,6 +755,8 @@ impl<'a> Vm<'a> {
     }
 }
 
+#[cfg(any(feature = "dev", feature = "repl"))]
+#[cfg_attr(not(feature = "dev"), allow(dead_code))]
 struct RawFrame<'v> {
     unit: Unit,
     line: u32,
@@ -602,6 +767,7 @@ struct RawFrame<'v> {
     places: &'v [crate::base::ops::PlaceRef],
 }
 
+#[cfg(feature = "dev")]
 /// How the [`Debugger`] goes on after a pause.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepMode {
@@ -615,10 +781,12 @@ pub enum StepMode {
     Out,
 }
 
+#[cfg(feature = "dev")]
 /// Asks a [`Debugger`] to pause at the next line, from any thread.
 #[derive(Debug, Clone)]
 pub struct PauseHandle(Arc<AtomicBool>);
 
+#[cfg(feature = "dev")]
 impl PauseHandle {
     /// Asks for a pause. The request is cleared when the debugger pauses.
     pub fn request(&self) {
@@ -626,8 +794,10 @@ impl PauseHandle {
     }
 }
 
+#[cfg(feature = "dev")]
 type TraceFn = Box<dyn FnMut(&LineEvent<'_>) + Send>;
 
+#[cfg(feature = "dev")]
 /// A ready-made hook: breakpoints, stepping, pause requests and a trace function (`spec/host/09-debug.md`, 9.6).
 pub struct Debugger {
     breakpoints: HashMap<String, BTreeSet<u32>>,
@@ -638,14 +808,16 @@ pub struct Debugger {
     trace: Option<TraceFn>,
 }
 
+#[cfg(feature = "dev")]
 impl Default for Debugger {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl std::fmt::Debug for Debugger {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+#[cfg(feature = "dev")]
+impl core::fmt::Debug for Debugger {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Debugger")
             .field("breakpoints", &self.breakpoints)
             .field("mode", &self.mode)
@@ -653,11 +825,12 @@ impl std::fmt::Debug for Debugger {
     }
 }
 
+#[cfg(feature = "dev")]
 impl Debugger {
     /// A debugger with no breakpoints that runs without pausing.
     pub fn new() -> Self {
         Self {
-            breakpoints: HashMap::new(),
+            breakpoints: HashMap::default(),
             mode: StepMode::Continue,
             base_depth: usize::MAX,
             pause: Arc::new(AtomicBool::new(false)),
@@ -714,6 +887,7 @@ impl Debugger {
     }
 }
 
+#[cfg(feature = "dev")]
 impl DebugHook for Debugger {
     fn on_line(&mut self, event: &LineEvent<'_>) -> HookAction {
         if let Some(trace) = &mut self.trace {

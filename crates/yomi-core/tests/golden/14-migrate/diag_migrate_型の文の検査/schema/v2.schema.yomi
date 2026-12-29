@@ -1,0 +1,10 @@
+schema 2 hash "82ab96df7124e83f"
+
+module main {
+    struct Box<T> { v: T }
+    struct Item { id: str, count: int }
+    enum Tree { Leaf, Node(list<main::Tree>) }
+    save var b: main::Box<int>
+    save var bag: list<main::Item>
+    save var t: main::Tree
+}

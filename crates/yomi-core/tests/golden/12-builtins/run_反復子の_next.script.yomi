@@ -1,0 +1,30 @@
+// @spec: iter.advance iter.next-statement iter.copy
+fn take_two(it: &mut Iter<int>) -> int {
+    let a = it.next().unwrap_or(0)
+    let b = it.next().unwrap_or(0)
+    return a + b
+}
+
+label start {
+    let mut it = [1, 2, 3, 4, 5, 6, 7].iter()
+    let first = it.next()
+    let skipped = it.nth(1)
+    案内人「${first} ${skipped} ${it.collect()}」
+    let found = it.find(|x| x % 2 == 0)
+    案内人「${found} ${it.next()} ${it.any(|x| x > 100)} ${it.next()}」
+    let mut ev = (0..10).iter().filter(|x| x % 3 == 0)
+    let mut total = 0
+    while let Some(x) = ev.next() {
+        total = total + x
+    }
+    案内人「${total} ${ev.next()}」
+    let mut w = (1..10).iter()
+    案内人「${take_two(&mut w)} ${w.next()} ${w.position(|x| x == 6)} ${w.next()}」
+    let mut copy = w
+    let _ = w.next()
+    案内人「${copy.next()} ${w.next()}」
+    案内人「${[1, 2].iter().next()} ${(5..9).nth(1)}」
+    let pairs = [("a", 1), ("b", 2)]
+    let mut ps = [pairs.iter()]
+    案内人「${ps[0].next()} ${ps[0].next()} ${ps[0].next()}」
+}

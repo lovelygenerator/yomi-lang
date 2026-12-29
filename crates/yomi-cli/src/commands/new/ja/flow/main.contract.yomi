@@ -1,0 +1,9 @@
+// 契約（yomi verify で確かめる）。invariant は止まるたびに成り立つこと、reach は着けるラベル。
+contract main for main {
+    invariant tries >= 0 && tries <= MAX_TRIES
+    reach ship
+    reach give_up
+    can always end
+    input review::ask = "Pass"
+    input review::ask = "Fail"
+}

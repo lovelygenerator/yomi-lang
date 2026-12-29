@@ -1,0 +1,13 @@
+use ui
+
+label start {
+    let mut name = ""
+    loop {
+        match @ui::show(ui::text_input("name", name, placeholder: "Name")) {
+            ui::Event::Edited(_, s) => { name = s }
+            ui::Event::Pressed(_) => { break }
+            _ => {}
+        }
+    }
+    ui::toast("Hello", seconds: 1)
+}

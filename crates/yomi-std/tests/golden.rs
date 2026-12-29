@@ -6,9 +6,6 @@
 //! - If compilation fails, lists diagnostics in the form `line:col code arg=value...`.
 //! - If it passes, runs and lists the stop points (`停止 command(args) #ID`) and how it ended (`終了`,
 //!   `実行時エラー code ...`). At stop points, it resumes right away without doing anything (without waiting).
-//! - At stop points (and the end), if there are cues of `audio`, `image` or `screen`, adds lines `  合図 音 ...`,
-//!   `  合図 画像 ...`, `  合図 画面 ...`. Before the end, prints the state of sound, images and the screen (sounds of
-//!   channels kept playing, images shown, the screen cover), if any.
 //! - At `input.*` stop points, if there is a `.in` with the same name, its lines (`true`, `false`, integers, otherwise
 //!   strings) are returned in order as return values. Otherwise, the default value (the `default` argument, `true`) is
 //!   returned. Other stop points resume with `()`.
@@ -24,9 +21,6 @@ use yomi_core::{
     CompileOptions, DiagArg, Identity, Input, Registry, Severity, SourceKind, Sugar, Value, Vm,
     VmConfig, VmError, Yield,
 };
-use yomi_std::audio::Audio;
-use yomi_std::image::Image;
-use yomi_std::screen::Screen;
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
@@ -85,44 +79,6 @@ fn return_value(name: &str, args: &[Value], inputs: &mut std::vec::IntoIter<Valu
     }
 }
 
-/// Adds the sound and image cues as lines.
-fn write_cues(out: &mut String, vm: &Vm<'_>) {
-    if let Some(cues) = vm.package_cues::<Audio>() {
-        for c in cues {
-            writeln!(out, "  合図 音 {c:?}").unwrap();
-        }
-    }
-    if let Some(cues) = vm.package_cues::<Image>() {
-        for c in cues {
-            writeln!(out, "  合図 画像 {c:?}").unwrap();
-        }
-    }
-    if let Some(cues) = vm.package_cues::<Screen>() {
-        for c in cues {
-            writeln!(out, "  合図 画面 {c:?}").unwrap();
-        }
-    }
-}
-
-/// Before the end, prints the state of sound and images only when it differs from the default.
-fn write_state(out: &mut String, vm: &Vm<'_>) {
-    if let Some(a) = vm.package_state::<Audio>()
-        && !a.channels.is_empty()
-    {
-        writeln!(out, "  状態 チャンネル {:?}", a.channels).unwrap();
-    }
-    if let Some(i) = vm.package_state::<Image>()
-        && !i.items.is_empty()
-    {
-        writeln!(out, "  状態 画像 {:?}", i.items).unwrap();
-    }
-    if let Some(s) = vm.package_state::<Screen>()
-        && s.cover.is_some()
-    {
-        writeln!(out, "  状態 画面 {:?}", s.cover).unwrap();
-    }
-}
-
 fn write_error(out: &mut String, e: &VmError) {
     write!(out, "実行時エラー {}", e.kind.code()).unwrap();
     if let Some(l) = &e.label {
@@ -172,8 +128,9 @@ fn render(src: &str, kind: SourceKind, inputs: Vec<Value>) -> String {
     let mut vm = Vm::new(&prog, &reg, cfg).expect("VM を作れる");
     for _ in 0..1_000 {
         match vm.run() {
-            Ok(Yield::Stop { command, args, id }) => {
-                write_cues(&mut out, &vm);
+            Ok(Yield::Stop {
+                command, args, id, ..
+            }) => {
                 let name = reg.command(command).name.clone();
                 let shown: Vec<String> = args.iter().map(show_value).collect();
                 write!(out, "停止 {name}({})", shown.join(", ")).unwrap();
@@ -191,8 +148,6 @@ fn render(src: &str, kind: SourceKind, inputs: Vec<Value>) -> String {
                 }
             }
             Ok(Yield::End) => {
-                write_cues(&mut out, &vm);
-                write_state(&mut out, &vm);
                 out.push_str("終了\n");
                 return out;
             }

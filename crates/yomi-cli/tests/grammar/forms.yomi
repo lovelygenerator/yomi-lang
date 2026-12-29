@@ -1,0 +1,266 @@
+// The forms that the tests of `spec_grammar.rs` read with both the parser and the grammar of the spec.
+use std::flow;
+
+identity guide = "guide";
+const LIMIT: int = 3;
+const infix fn plus(a: int, b: int) -> int { a + b }
+
+save var gold: int = 1;
+pub persistent var best: int = 0
+
+trait Named {
+    const NAME: str;
+    type Item: Ord;
+    fn get(&self) -> Self::Item;
+    fn label_text(&self) -> str { Self::NAME };
+}
+
+pub struct Point { pub x: int, match: int = 3 };
+struct Meters(int,);
+struct Marker;
+enum Shape { Dot, Ball { size: int }, Line(Point, int) };
+
+impl self::Point {
+    const ORIGIN: Point = Point { x: 0, .. };
+    const fn sum(self) -> int { self.x + self.match }
+    fn with<C>(self, other: C) -> (Self, C) where C: Eq, { (self, other) }
+    fn moved(mut self, by: int) -> Self {
+        self.x += by
+        self.match = 1
+        Self { ..self }
+    }
+    fn grow(&mut self) {
+        self.x = Self::ORIGIN.x
+        bump(&mut self.x)
+    }
+}
+
+impl self::Named for self::Point {
+    const NAME: str = "point";
+    type Item = int;
+    fn get(&self) -> Self::Item { self.x };
+}
+
+fn bump(n: &mut int) { n += 1 }
+
+fn spread(
+    a: int,
+    b: int = 1,
+) -> int { a + b }
+
+label spread_label(
+    a: int = 1,
+) {
+    end
+}
+
+fn types(a: (int), b: &int, c: fn(&int, &mut int) -> int, d: self::Point, _: ()) -> (int) { (a) }
+
+fn bindings(p: Point, m: Meters, pair: (int, Meters)) -> int {
+    let _ = p.sum()
+    let _: int = plus(a: 2, b: 1,)
+    let Meters(a) = m
+    let (b, Meters(mut c)) = pair
+    let { x as mut d, match: _ } = p
+    let { mut x, match as _, .. } = p
+    c += 1
+    d += 1
+    x += 1;
+    a + b + c + d + x
+}
+
+fn patterns(c: char, n: int, s: Shape, xs: list<int>) -> int {
+    let a = match c { 'a' | 'b' => 1, 'c'..='z' => 2, (_) => 3 }
+    let b = match n {
+        x @ (1 | 2) => x
+        mut y => {
+            y += 1
+            y
+        }
+    }
+    let d = match s {
+        self::Shape::Dot => 0
+        Shape::Ball { mut size } => {
+            size += 1
+            size
+        }
+        Shape::Line({ x as mut left, match: right }, _) => {
+            left += right
+            left
+        }
+    }
+    let e = match xs {
+        [first, .., mut last] => {
+            last += first
+            last
+        }
+        [rest @ ..] => rest.len()
+    }
+    a + b + d + e
+}
+
+fn loops(xs: list<int>, pairs: list<(int, Meters)>) -> int {
+    let mut sum = 0
+    for _ in xs { sum += 1 }
+    for i, mut x in &xs { x += i; sum += x }
+    for _, (a, _) in pairs { sum += a }
+    for (a, Meters(b)) in pairs { sum += a + b }
+    xs.each { i, x => sum += i * x }
+    'outer: loop {
+        break 'outer
+    }
+    sum
+}
+
+fn calls(xs: list<int>, text: str) -> int {
+    let half = |x: int| -> int { let y = x / 2; y }
+    let one = |_: int| 1
+    let both = |(a, b): (int, int)| a plus b
+    let mut ys = xs
+    let _ = ys.drain(..2)
+    ys.push(1)
+    @ys.push(2)
+    let head = text.get(..=2)
+    let tail = text.get(3..)
+    let total = ys.fold(0) { a, b => a + b }
+    let kept = ys.map { _ => 1 }.len()
+    let block = { let z = 1; z };
+    self::loops(ys, [])
+    total + kept + block + half(2) + one(1) + both((1, 2)) + ys[1..].len() + self::LIMIT
+}
+
+label work(count: int = 1, mut left: int = 2) -> int yields (int, str) {
+    left -= 1
+    self::gold += count
+    yield(left, "a",)
+    return left
+}
+
+label rest { @flow::wait(1.0) }
+
+label race(hs: list<Fiber<int>>, h: Fiber<int>, tx: Sender<int>, rx: Receiver<int>) {
+    let mut hs = hs
+    select {
+        let v = rx.recv() if LIMIT > 1 => { self::rest_of(v) }
+        recv rx => call rest(),
+        let _r = h.join() => {}
+        join h => {}
+        tx.send(1) => {}
+        else => {}
+    }
+    select {
+        @flow::wait(1.0) => {}
+        let r = hs.join_next() => {}
+        let _w = @flow::wait(2.0) if LIMIT > 1 => call rest(),
+    }
+}
+
+label drained(hs: list<Fiber<int>>) {
+    let mut hs = hs
+    hs.join_next()
+    while let Some(r) = hs.join_next() { }
+}
+
+fn rest_of(v: Option<int>) { let _ = v }
+
+label start() {
+    let task = spawn self::sleep(count: 1,)
+    let result = call work(count: 1,) { n, _ =>
+        self::gold = n
+    }
+    join task
+    call self::rest()
+    end
+}
+
+enum Rank { Common, Rare(int), Named { title: str } }
+
+trait Ranked: self::Named { fn rank(self) -> int }
+
+fn best_of<T: self::Ranked + Ord>(a: T, b: impl self::Ranked) -> int where T: self::Named { 0 }
+
+impl Rank {
+    fn level(self) -> int {
+        match self {
+            Self::Common => 0
+            Self::Rare(n) => n
+            Self::Named { .. } => 9
+        }
+    }
+}
+
+impl Marker {
+    fn check(self) -> bool { match self { Self {} => true } }
+}
+
+impl Meters {
+    fn value(self) -> int {
+        let Self(n) = self
+        n
+    }
+}
+
+struct Unit { hp: int, guard: Option<int>, items: list<int> }
+
+enum Mood { Calm, Angry(int) }
+
+fn heads(units: &mut list<Unit>, mood: Mood) {
+    for unit in &mut units { unit.hp -= 1 }
+    for i, unit in &mut units { unit.hp += i }
+    for item in &mut units[0].items { item += 1 }
+    if let Some(guard) = &mut units[0].guard { guard -= 1 }
+    while let Some(guard) = &mut units[0].guard { guard -= 1; break }
+    let mut now = mood
+    match &mut now {
+        Mood::Angry(level) => level += 1
+        Mood::Calm => {}
+    }
+}
+
+struct Npc { talk: label(int), steps: list<label() -> int> }
+
+label values(npc: Npc, next: label(int) -> ()) {
+    call npc.talk(1)
+    let n = call npc.steps[0]()
+    call next(n)
+    let task = spawn npc.talk(2)
+    join task
+}
+
+label sleep(count: &int) {
+    @flow::wait(1.0)
+}
+
+fn leaving(o: Option<int>, xs: list<int>) -> int {
+  let a = match o { Some(n) => n, None => return 0 }
+  let b = if a > 1 { a } else { let c = 2; return c; }
+  let mut t = 0
+  'outer: for x in xs {
+    let d = match x {
+      0 => continue,
+      1 => { break }
+      2 => break 'outer,
+      3 => x,
+      _ => {
+        t += 1
+        continue 'outer
+      }
+    }
+  }
+  let e = loop {
+    break if t > 1 { t } else { break 5 }
+  }
+  let f = match o {
+    Some(n) => n,
+    None => return match t {
+      0 => 1,
+      _ => 2,
+    }
+  }
+  a + b + e + f
+}
+
+label leaves(o: Option<int>) {
+  let a = match o { Some(n) => n, None => end }
+  let b = if a > 1 { a } else { return }
+}

@@ -1,0 +1,24 @@
+[commands."noise::fbm"]
+doc = "フラクタルのノイズ：`perlin` を `octaves` 層、`lacunarity` 倍ずつ細かく、`gain` 倍ずつ弱くして重ね、平均する。-1.0 から 1.0 で、型は `x` と同じ（`float` か `fixed`）。"
+examples = ['let wind = noise::fbm(1.5, octaves: 3, seed: 7)']
+
+[commands."noise::fbm2"]
+doc = "2 次元のフラクタルのノイズ（`perlin2` を重ねる）。-1.0 から 1.0 で、型は座標と同じ。"
+examples = ['let height = noise::fbm2(0.1 * 12.0, 0.1 * 5.0, seed: 42)']
+
+[commands."noise::fbm3"]
+doc = "3 次元のフラクタルのノイズ（`perlin3` を重ねる）。-1.0 から 1.0 で、型は座標と同じ。"
+examples = ['let cloud = noise::fbm3(0.3, 0.7, 2.5, octaves: 5)']
+
+[commands."noise::perlin"]
+doc = "1 次元のパーリンノイズ：`x` と `seed` だけで決まる、-1.0 から 1.0 のなめらかな値（整数の位置では 0.0）。座標が `float` なら `float`、`fixed` なら `fixed` を返す（`fixed` は整数だけで計算する）。"
+examples = ['let sway = noise::perlin(1.25) * 4.0']
+
+[commands."noise::perlin2"]
+doc = "2 次元のパーリンノイズ。-1.0 から 1.0。座標が `float` なら `float`、`fixed` なら `fixed`（整数だけで計算する）。"
+examples = ['let v = noise::perlin2(3.5, 1.25, seed: 1)', 'let h = noise::perlin2(3.5fx, 1.25fx) // fixed']
+
+[commands."noise::perlin3"]
+doc = "3 次元のパーリンノイズ。-1.0 から 1.0（3 つ目の軸を時間にすると、2 次元の模様を動かせる）。座標が `float` なら `float`、`fixed` なら `fixed`（整数だけで計算する）。"
+examples = ['let v = noise::perlin3(3.5, 1.25, 0.5)']
+

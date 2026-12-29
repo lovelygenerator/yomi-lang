@@ -1,12 +1,14 @@
 //! The syntax tree.
 
+use crate::prelude::*;
+
 mod decl;
 
 pub(crate) use crate::base::ops::{BinOp, UnOp};
 pub(crate) use decl::*;
 
 /// A position in the source.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Pos {
     pub line: u32,
     pub col: u32,
@@ -33,16 +35,17 @@ pub(crate) struct RawSpan {
     pub offset: u32,
     pub len: u32,
     pub at: Pos,
-    /// One escape: one character of the value, two in the source.
-    pub escaped: bool,
+    /// One escape (one character of the value): the number of source characters it takes. 0 if not an escape.
+    pub escape: u32,
 }
 
 impl TextLoc {
     /// Adds the character at `offset` of the value, found at `at` in the source.
-    pub fn push(&mut self, offset: u32, at: Pos, escaped: bool) {
-        if !escaped
+    /// `escape` is the number of source characters of an escape, or 0.
+    pub fn push(&mut self, offset: u32, at: Pos, escape: u32) {
+        if escape == 0
             && let Some(last) = self.0.last_mut()
-            && !last.escaped
+            && last.escape == 0
             && last.at.line == at.line
             && last.at.col + last.len == at.col
             && last.offset + last.len == offset
@@ -54,7 +57,7 @@ impl TextLoc {
             offset,
             len: 1,
             at,
-            escaped,
+            escape,
         });
     }
 }
@@ -65,8 +68,8 @@ impl PartialEq for TextLoc {
     }
 }
 
-impl std::fmt::Debug for TextLoc {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for TextLoc {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("TextLoc")
     }
 }
@@ -81,8 +84,8 @@ impl PartialEq for InterpLoc {
     }
 }
 
-impl std::fmt::Debug for InterpLoc {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for InterpLoc {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("InterpLoc")
     }
 }
@@ -92,9 +95,14 @@ impl std::fmt::Debug for InterpLoc {
 pub(crate) enum Expr {
     Int(i64, Pos, IntText),
     /// A decimal literal: its `f64`, and its `fixed` internal integer (see `Fixed`; rounded to the nearest) when that fits
-    /// in `u64`, with whether the decimal is exactly that value.
-    Float(f64, Option<(u64, bool)>, Pos),
+    /// in `u64`, with whether the decimal is exactly that value. The text is kept when it has an exponent or a suffix.
+    Float(f64, Option<(u64, bool)>, Pos, IntText),
+    /// A literal with the suffix `fx` (`1.5fx`): the magnitude's `fixed` internal integer and exactness as in `Float`,
+    /// and the written text.
+    Fixed(Option<(u64, bool)>, Pos, IntText),
     Bool(bool, Pos),
+    /// A `char` literal (`'a'`, `'\n'`).
+    Char(char, Pos),
     Str(Vec<StrPart>, Pos),
     Name(String, Pos),
     /// A list literal `[a, b]`. The position is `[`.
@@ -125,28 +133,38 @@ pub(crate) enum Expr {
     Qualified(String, String, Pos),
     Unary(UnOp, Box<Expr>, Pos),
     Binary(BinOp, Box<Expr>, Box<Expr>, Pos),
+    /// A range `a..b` (`true`: `a..=b`). The position is `..`.
+    Range(Box<Expr>, Box<Expr>, bool, Pos),
+    /// A range with an end not written (`a..`, `..b`, `..=b`, `..`), read only as the index of a `list`. The position is
+    /// `..`.
+    OpenRange(Option<Box<Expr>>, Option<Box<Expr>>, bool, Pos),
     /// An infix call `left name right` of an `infix fn` (the same as `name(left, right)`). The position is the name.
     Infix(String, Box<Expr>, Box<Expr>, Pos),
     /// A function call `name(expr, ...)`. The position is the position of the name.
-    Call(String, Vec<Expr>, Pos),
+    Call(String, Vec<Expr>, Pos, Box<CallSpans>),
     /// A call of a package's query command `package.name(expr, ...)`. The position is the position of the package name.
     QueryCall(String, String, Vec<Expr>, Pos, Box<CallSpans>),
-    /// A label call `call name(expr, ...)`. Appears only as the initial value of `let` and the right-hand side of `=` (cannot
-    /// be written in the middle of an expression). The position is the position of `call`.
-    LabelCall(LabelCall),
-    /// A command call `@name(expr, ...)`. Can only be written as the whole initial value of `let` or the whole right-hand side
-    /// of `=` (to receive the return value).
-    Command(CommandCall),
+    /// A label call `call name(expr, ...)`. Appears only where [`is_stop_call`] says (cannot be written in the middle of an
+    /// expression). The position is the position of `call`.
+    LabelCall(Box<LabelCall>),
+    /// A command call `@name(expr, ...)`. Appears only where [`is_stop_call`] says (to receive the return value).
+    Command(Box<CommandCall>),
     /// An `@command(...)` written in the middle of an expression. Compilation turns it into `invalid_command_use` (including
     /// `let a = (@f())` enclosed in `( )`).
-    MisplacedCommand(CommandCall),
+    MisplacedCommand(Box<CommandCall>),
     /// A named argument `name: expr`. Appears only in the arguments of a call. The position is the name.
     Named(String, Box<Expr>, Pos),
     /// `&mut place`: an argument for a parameter that rewrites the caller's place. The position is `&`.
     MutRef(Box<Expr>, Pos),
+    /// `&expr` written as a call argument or after `in` of `for`: the same as the value (Rust's shared reference, kept for
+    /// the formatter). The position is `&`.
+    Ref(Box<Expr>, Pos),
     /// The default value of an omitted argument (made only while lining up arguments during compilation; the parser does not
     /// make it).
     Default(crate::value::Value, Pos),
+    /// The default value of an omitted argument whose type is a type parameter: the number literal written in the
+    /// declaration, read where the call is as a literal written at the position (`Pos`) of the call.
+    DefaultLiteral(Box<Expr>, Pos),
     /// An expression already compiled (made only for the receiver of the method syntax `x.f()` that is a call `f(x)`; the
     /// parser does not make it).
     Compiled(
@@ -162,11 +180,35 @@ pub(crate) enum Expr {
     If(Box<IfExpr>),
     /// A `match` expression.
     Match(Box<MatchExpr>),
+    /// A `loop` expression, whose value is given by `break value`.
+    Loop(Box<LoopExpr>),
     /// A block argument `f(…) { … }`. Appears only as the last argument of a call.
     Block(Box<BlockArg>),
+    /// A call or path with type arguments written with `::<…>` (`first::<int>(xs)`, `Vec::<int>::new()`).
+    Turbofish(Box<Turbofish>),
 }
 
-/// A block argument (`spec/language/03-statements/` 3.11). The type of the parameter it fills decides whether it collects
+/// The type arguments written with `::<…>` in a call or path (spec/language/04-types/04-generics.md).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Turbofish {
+    /// The call or path without the type arguments.
+    pub expr: Expr,
+    /// The type arguments of the type the path names (`Vec::<int>::new()`, `Pair::<int, str> { … }`), with the index of
+    /// the word of the path they follow.
+    pub ty_args: Option<(usize, TypeArgs)>,
+    /// The type arguments of the `fn`, command or method called (`first::<int>(xs)`, `s.parse::<int>()`).
+    pub fn_args: Option<TypeArgs>,
+}
+
+/// The types inside `::<` `>`. `None` is `_` (decided as if not written).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TypeArgs {
+    pub args: Vec<Option<TyName>>,
+    /// The position of `::`.
+    pub pos: Pos,
+}
+
+/// A block argument (`spec/language/08-block-args.md` 8.1). The type of the parameter it fills decides whether it collects
 /// a `list` or is a function.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct BlockArg {
@@ -182,6 +224,8 @@ pub(crate) struct BlockArg {
     pub src: Src,
     /// Compile it as a value block (the body of the lambda made from a function block; the parser does not set it).
     pub value: bool,
+    /// Written without `( )` (`f { … }`): when the callee names a type, compilation reads it as a struct literal.
+    pub bare: bool,
 }
 
 /// An `if` expression. `else if` is an `else` block that holds only another `if` expression.
@@ -211,6 +255,18 @@ pub(crate) enum CondTerm {
     Let(Pattern, Expr),
 }
 
+/// A `loop` expression (written over several lines).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LoopExpr {
+    pub body: Vec<Stmt>,
+    pub label: Option<Box<LoopLabel>>,
+    /// A labeled block (`'a: { … }`): runs once, and its value is the last line or the value of `break 'a value`.
+    pub block: bool,
+    /// The position of `loop` (of the label when written).
+    pub pos: Pos,
+    pub src: Src,
+}
+
 /// A `match` expression.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct MatchExpr {
@@ -225,9 +281,14 @@ pub(crate) struct MatchExpr {
 /// The lines of a block written over several lines (indices into the lines of the source, from 0). Used only by the
 /// formatter: it is not part of the meaning, so `==` ignores it and `Debug` does not show it.
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(not(feature = "fmt"), allow(dead_code))]
 pub(crate) struct Src(pub Option<SrcLines>);
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(
+    not(feature = "fmt"),
+    allow(dead_code, reason = "used only by the formatter")
+)]
 pub(crate) struct SrcLines {
     /// The first line after the line that ends with `{`.
     pub start: usize,
@@ -245,8 +306,8 @@ impl PartialEq for Src {
     }
 }
 
-impl std::fmt::Debug for Src {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for Src {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("_")
     }
 }
@@ -264,7 +325,8 @@ pub(crate) struct ExprArm {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ValueBlock {
     pub stmts: Vec<Stmt>,
-    pub value: Expr,
+    /// `None` for a branch that leaves: the last of `stmts` is then a statement that never goes on (`return 0`).
+    pub value: Option<Expr>,
     /// The position of `{` (of the expression when written without braces).
     pub pos: Pos,
     /// Where the block was, when it was written over several lines.
@@ -275,6 +337,8 @@ pub(crate) struct ValueBlock {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Lambda {
     pub params: Vec<LambdaParam>,
+    /// The return type written after `->` (the body is then a block).
+    pub ret: Option<Box<TyName>>,
     pub body: Expr,
     /// The position of the first `|`.
     pub pos: Pos,
@@ -285,6 +349,8 @@ pub(crate) struct Lambda {
 pub(crate) struct LambdaParam {
     pub name: String,
     pub pos: Pos,
+    /// Where `mut` is (`|mut acc| …`).
+    pub mutable: Option<Pos>,
     pub ty: Option<TyName>,
     /// A tuple pattern written for the parameter (`|(a, b)| …`). The parameter is then a hidden name, and the body was
     /// wrapped in a `match` on it (see [`Lambda::written_body`]).
@@ -297,7 +363,10 @@ impl Lambda {
         let mut body = &self.body;
         for _ in self.params.iter().filter(|p| p.pat.is_some()) {
             match body {
-                Expr::Match(m) if m.arms.len() == 1 => body = &m.arms[0].body.value,
+                Expr::Match(m) if m.arms.len() == 1 => match &m.arms[0].body.value {
+                    Some(v) => body = v,
+                    None => break,
+                },
                 _ => break,
             }
         }
@@ -331,6 +400,8 @@ pub(crate) struct FieldInit {
     pub name: String,
     pub pos: Pos,
     pub value: Expr,
+    /// Written as the short form `name` (kept by the formatter).
+    pub short: bool,
 }
 
 /// A name that refers to a label (`label` or `module::label`).
@@ -355,11 +426,38 @@ impl LabelRef {
 /// A label call.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LabelCall {
+    /// The name of a declared label, or of a place that holds a label value. With `place`, how the place is written.
     pub target: LabelRef,
+    /// The place that holds the label value, when it is more than a name (`call npc.talk()`).
+    pub place: Option<Box<Expr>>,
     pub args: Vec<Expr>,
     pub pos: Pos,
     /// The block of a call of a label that takes one (`call f() {` … `}`).
     pub block: Option<Box<LabelBlock>>,
+    pub spans: Box<CallSpans>,
+    /// Written with `spawn` (starts the label in a new fiber) instead of `call`.
+    pub spawn: bool,
+    /// The stable ID after `)` or `?` (`call shop(30) #buy`; a `spawn` has none).
+    pub id: Option<StableId>,
+    /// Where a stable ID is appended when there is none (right after `)` or `?`).
+    pub id_at: Pos,
+}
+
+impl LabelCall {
+    /// Whether this is an inline `spawn { ... }` block rather than a named label call.
+    pub fn is_inline_spawn(&self) -> bool {
+        self.spawn && self.target.module.is_none() && self.target.name.is_empty()
+    }
+
+    /// Everything a caller evaluates before the call: the place of the label value, then the arguments.
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        self.place.as_deref().into_iter().chain(&self.args)
+    }
+
+    /// [`LabelCall::exprs`], to rewrite.
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        self.place.as_deref_mut().into_iter().chain(&mut self.args)
+    }
 }
 
 /// The block of `call f() {` … `}`: caller code that the called label runs with `yield`.
@@ -381,6 +479,8 @@ pub(crate) struct CommandCall {
     pub args: Vec<Expr>,
     /// The stable ID at the end of the line (only for stop lines).
     pub id: Option<StableId>,
+    /// Whether `?` follows right after `)` (`let id = @store::insert(t, v)?`; it is at `spans.end`).
+    pub question: bool,
     /// The position of `@`.
     pub pos: Pos,
     /// Where the arguments are. `spans.end` (right after `)`) is also where a stable ID is appended (used by `assign-ids`).
@@ -396,6 +496,8 @@ pub(crate) struct CallSpans {
     pub args: Vec<(Pos, Pos)>,
     /// The position right after `)`.
     pub end: Pos,
+    /// Whether the call was written with `@` (a call statement in a core language file can be written without it).
+    pub at: bool,
 }
 
 impl PartialEq for CallSpans {
@@ -404,8 +506,8 @@ impl PartialEq for CallSpans {
     }
 }
 
-impl std::fmt::Debug for CallSpans {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for CallSpans {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("CallSpans")
     }
 }
@@ -416,12 +518,14 @@ impl std::fmt::Debug for CallSpans {
 pub(crate) enum Sep {
     Dot,
     Path,
+    /// No separator: the method is written before its receiver (`join h`, `recv rx`). Only on [`Expr::Method`].
+    Prefix,
 }
 
 impl Sep {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Sep::Dot => ".",
+            Sep::Dot | Sep::Prefix => ".",
             Sep::Path => "::",
         }
     }
@@ -431,10 +535,12 @@ impl Expr {
     pub fn pos(&self) -> Pos {
         match self {
             Expr::Int(_, p, _)
-            | Expr::Float(_, _, p)
-            | Expr::Call(_, _, p)
+            | Expr::Float(_, _, p, _)
+            | Expr::Fixed(_, p, _)
+            | Expr::Call(_, _, p, ..)
             | Expr::QueryCall(_, _, _, p, _)
             | Expr::Bool(_, p)
+            | Expr::Char(_, p)
             | Expr::Str(_, p)
             | Expr::Name(_, p)
             | Expr::List(_, p)
@@ -450,10 +556,14 @@ impl Expr {
             | Expr::Qualified(_, _, p)
             | Expr::Unary(_, _, p)
             | Expr::Binary(_, _, _, p)
+            | Expr::Range(_, _, _, p)
+            | Expr::OpenRange(_, _, _, p)
             | Expr::Infix(_, _, _, p)
             | Expr::Named(_, _, p)
             | Expr::MutRef(_, p)
+            | Expr::Ref(_, p)
             | Expr::Default(_, p)
+            | Expr::DefaultLiteral(_, p)
             | Expr::Compiled(_, _, p)
             | Expr::CallValue(_, _, p) => *p,
             Expr::LabelCall(c) => c.pos,
@@ -461,7 +571,9 @@ impl Expr {
             Expr::Lambda(l) => l.pos,
             Expr::If(i) => i.pos,
             Expr::Match(m) => m.pos,
+            Expr::Loop(l) => l.pos,
             Expr::Block(b) => b.pos,
+            Expr::Turbofish(t) => t.expr.pos(),
         }
     }
 }
@@ -493,6 +605,13 @@ pub(crate) struct TyName {
     pub pos: Pos,
 }
 
+impl TyName {
+    /// Whether this is `()`, the type of calls without a value.
+    pub(crate) fn is_unit(&self) -> bool {
+        self.name.is_empty() && self.args.is_empty()
+    }
+}
+
 /// The part after the name of the target of an assignment or update.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PathElem {
@@ -502,10 +621,59 @@ pub(crate) enum PathElem {
     Index(Expr, Pos),
 }
 
-/// Methods that can be called in a statement that updates a variable (`xs.push(x)`, `xs.insert(i, x)`, and so on).
+/// Methods that can be called in a statement that updates a variable (`xs.push(x)`, `xs.insert(i, x)`, and so on), or
+/// acts on a fiber (`f.join()`, `f.cancel()`).
 pub(crate) const STATEMENT_METHODS: &[&str] = &[
-    "push", "insert", "remove", "clear", "shuffle", "extend", "retain", "truncate", "swap", "pop",
+    "push",
+    "insert",
+    "remove",
+    "clear",
+    "shuffle",
+    "extend",
+    "retain",
+    "truncate",
+    "swap",
+    "pop",
+    "sort",
+    "sort_unstable",
+    "sort_by",
+    "sort_by_key",
+    "reverse",
+    "dedup",
+    "swap_remove",
+    "drain",
+    "split_off",
+    "push_str",
+    "join",
+    "join_next",
+    "cancel",
+    "send",
+    "try_send",
+    "close",
+    "recv",
 ];
+
+/// Whether `e` is `await x` or `x.await` of another language.
+pub(crate) fn is_await(e: &Expr) -> bool {
+    matches!(e, Expr::Field(_, name, ..) if name == "await")
+}
+
+/// The methods that wait in the VM and take no arguments.
+pub(crate) fn is_wait_name(name: &str) -> bool {
+    matches!(name, "join" | "recv" | "join_next")
+}
+
+/// Whether the expression is `x.join()`, `xs.join_next()` or `x.recv()` (also written `join x` and `recv x`), which waits in the VM.
+pub(crate) fn is_wait(e: &Expr) -> bool {
+    matches!(e, Expr::Method(_, name, args, ..) if is_wait_name(name) && args.is_empty())
+}
+
+/// Whether the expression is a call that can stop (`@f()`, `call f()`, `x.join()`, `x.recv()`), without `?`. They are read
+/// only where they can be written: a whole statement, right-hand side, `return` value, or subject of a `match`, `if let`
+/// or `while let` statement.
+pub(crate) fn is_stop_call(e: &Expr) -> bool {
+    matches!(e, Expr::Command(_) | Expr::LabelCall(_)) || is_wait(e)
+}
 
 /// A pattern of `match`, `if let` and `let … else`.
 #[derive(Debug, Clone, PartialEq)]
@@ -513,8 +681,11 @@ pub(crate) enum Pattern {
     /// `_`.
     Wild(Pos),
     Int(i64, Pos, IntText),
-    Str(String, Pos),
+    /// The text is kept for a raw string (`r"…"`).
+    Str(String, Pos, IntText),
     Bool(bool, Pos),
+    /// A `char` literal (`'a'`).
+    Char(char, Pos),
     /// `None`.
     None(Pos),
     /// `Some(pattern)`.
@@ -523,10 +694,19 @@ pub(crate) enum Pattern {
     Name(String, Pos),
     /// Always a binding (the shorthand fields of a struct pattern, and `field as name`).
     Bind(String, Pos),
-    /// An enum variant with arguments `name(pattern, ...)`.
+    /// An enum variant with arguments `name(pattern, ...)`, or `Type::name(pattern, ...)` with the type (`head`, which
+    /// can be `module::Type`, and its position). `pos` is the variant name's.
     Variant {
+        head: Option<(String, Pos)>,
         name: String,
         args: Vec<Pattern>,
+        pos: Pos,
+    },
+    /// A variant without arguments written with its type: `Type::name` (`head` can be `module::Type`). `pos` is the variant
+    /// name's.
+    Path {
+        head: (String, Pos),
+        name: String,
         pos: Pos,
     },
     /// A struct pattern `{ field, field: pattern, field as name }` (with or without the type name).
@@ -539,12 +719,27 @@ pub(crate) enum Pattern {
     Or(Vec<Pattern>, Pos),
     /// A tuple pattern `(pattern, ...)`. The position is `(`.
     Tuple(Vec<Pattern>, Pos),
+    /// A range of integers `1..=5` / `0..10` / `5..` / `..0` / `..=0` or of `char`s `'a'..='z'` (the ends written are
+    /// [`Pattern::Int`] or [`Pattern::Char`]; `true`: the end is included). The position is the first end (`..` when there is none).
+    IntRange(Option<Box<Pattern>>, Option<Box<Pattern>>, bool, Pos),
+    /// A list pattern `[a, .., z]`. The position is `[`.
+    List(Vec<Pattern>, Pos),
+    /// `..` inside a list pattern (the elements not written).
+    Rest(Pos),
+    /// `name @ pattern`: binds the whole value when the pattern matches. The position is the name.
+    At(String, Box<Pattern>, Pos),
+    /// `mut name` or `mut name @ pattern` (the inner pattern is [`Pattern::Bind`] or [`Pattern::At`]): the binding can be
+    /// rewritten. The position is `mut`.
+    Mut(Box<Pattern>, Pos),
     /// A type pattern `name: Type` (`_: Type` has no name), for a `dyn` value.
     Type {
         name: Option<String>,
         ty: TyName,
         pos: Pos,
     },
+    /// An arm whose pattern or body could not be read (only after a syntax error, so that the arms around it are not
+    /// checked for coverage).
+    Error(Pos),
 }
 
 /// One field of a struct pattern. `pattern` is `Bind` for the shorthand and `as`.
@@ -559,15 +754,26 @@ impl Pattern {
     pub fn pos(&self) -> Pos {
         match self {
             Pattern::Wild(p)
+            | Pattern::Error(p)
             | Pattern::Int(_, p, _)
-            | Pattern::Str(_, p)
+            | Pattern::Str(_, p, _)
             | Pattern::Bool(_, p)
+            | Pattern::Char(_, p)
             | Pattern::None(p)
             | Pattern::Some(_, p)
             | Pattern::Name(_, p)
             | Pattern::Bind(_, p)
             | Pattern::Or(_, p)
-            | Pattern::Tuple(_, p) => *p,
+            | Pattern::IntRange(_, _, _, p)
+            | Pattern::Tuple(_, p)
+            | Pattern::List(_, p)
+            | Pattern::Rest(p)
+            | Pattern::Mut(_, p)
+            | Pattern::At(_, _, p) => *p,
+            Pattern::Variant {
+                head: Some((_, p)), ..
+            }
+            | Pattern::Path { head: (_, p), .. } => *p,
             Pattern::Variant { pos, .. }
             | Pattern::Struct { pos, .. }
             | Pattern::Type { pos, .. } => *pos,
@@ -585,6 +791,32 @@ pub(crate) struct MatchArm {
     pub pos: Pos,
 }
 
+/// The kind of wait in a `select` arm.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SelectArmKind {
+    Recv,
+    Join,
+    /// `xs.join_next()`: `target` is `xs`.
+    JoinNext,
+    Send(Expr),
+    /// A stop command: `target` is the [`Expr::Command`].
+    Command,
+}
+
+/// A waiting arm of `select`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SelectArm {
+    /// Pattern after `let`, when written.
+    pub pattern: Option<Pattern>,
+    /// Receiver expression before `.recv()`, `.join()`, or `.send(v)`.
+    pub target: Expr,
+    pub kind: SelectArmKind,
+    /// Optional guard expression after `if`.
+    pub guard: Option<Expr>,
+    pub body: Vec<Stmt>,
+    pub pos: Pos,
+}
+
 /// The stable ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StableId {
@@ -595,7 +827,7 @@ pub(crate) struct StableId {
 /// The hidden loop variable that holds the element when a `for` destructures it with a tuple pattern.
 pub(crate) const TUPLE_LOOP_VAR: &str = "$tuple";
 
-/// How an integer literal is written in the standard form (the radix and the digit separators as written; only the formatter
+/// How a number literal is written in the standard form (the radix and the digit separators as written; only the formatter
 /// uses it, so `==` ignores it and `Debug` does not show it).
 #[derive(Clone, Default)]
 pub(crate) struct IntText(pub Option<Box<str>>);
@@ -606,11 +838,14 @@ impl PartialEq for IntText {
     }
 }
 
-impl std::fmt::Debug for IntText {
-    fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for IntText {
+    fn fmt(&self, _: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         Ok(())
     }
 }
+
+/// A loop label (`'outer`): the name without `'`, and the position of `'`.
+pub(crate) type LoopLabel = (String, Pos);
 
 /// Statements.
 #[derive(Debug, Clone, PartialEq)]
@@ -619,6 +854,8 @@ pub(crate) enum Stmt {
         name: String,
         /// The position of the name (used for duplicate diagnostics).
         name_pos: Pos,
+        /// Where `mut` is (`let mut x = …`).
+        mutable: Option<Pos>,
         ty: Option<TyName>,
         init: Expr,
         pos: Pos,
@@ -640,9 +877,14 @@ pub(crate) enum Stmt {
         else_body: Vec<Stmt>,
         pos: Pos,
     },
+    /// `while cond { ... }`, and `loop { ... }` (read as `while true` with `is_loop`).
     While {
         cond: Expr,
         body: Vec<Stmt>,
+        /// The loop label written before it (`'outer: while …`).
+        label: Option<Box<LoopLabel>>,
+        /// Written as `loop` (the formatter and tools keep the word).
+        is_loop: bool,
         pos: Pos,
     },
     /// An `if` (or `else if`, folded into `else_body`) whose condition has a `let` joined with `&&` to other terms.
@@ -656,6 +898,7 @@ pub(crate) enum Stmt {
     WhileLet {
         terms: Vec<CondTerm>,
         body: Vec<Stmt>,
+        label: Option<Box<LoopLabel>>,
         pos: Pos,
     },
     /// `for name in expr { ... }`, `for name1, name2 in expr { ... }`. The expression is a `list` (with two names, index and
@@ -665,10 +908,15 @@ pub(crate) enum Stmt {
         key: Option<(String, Pos)>,
         var: String,
         var_pos: Pos,
-        /// A tuple pattern written for the element (`for (a, b) in ps`); `var` is then [`TUPLE_LOOP_VAR`].
-        pat: Option<Pattern>,
+        /// Where `mut` is before the first and the second name (`for mut x in …`, `for i, mut x in …`). Boxed, as most loops
+        /// have none and `Stmt` is held on the stack while parsing.
+        muts: Option<Box<[Option<Pos>; 2]>>,
+        /// A tuple pattern written for the element (`for (a, b) in ps`); `var` is then [`TUPLE_LOOP_VAR`]. Boxed for the
+        /// size of `Stmt`.
+        pat: Option<Box<Pattern>>,
         iter: Expr,
         body: Vec<Stmt>,
+        label: Option<Box<LoopLabel>>,
         pos: Pos,
     },
     /// A statement with a method that updates a variable: `target.push(x)`, `target.remove(i)`, `target.clear()`. The target
@@ -712,8 +960,21 @@ pub(crate) enum Stmt {
         arms: Vec<MatchArm>,
         pos: Pos,
     },
-    Break(Pos),
-    Continue(Pos),
+    /// `select { [let pat =] expr.recv() => body, ..., [else => body] }`.
+    Select {
+        arms: Vec<SelectArm>,
+        else_body: Option<Vec<Stmt>>,
+        pos: Pos,
+    },
+    /// `scope { ... }`: cancels all unfinished fibers spawned directly inside when leaving.
+    Scope {
+        body: Vec<Stmt>,
+        pos: Pos,
+    },
+    /// `break` / `break 'label`, with the value of a `loop` expression if written (`break 'label value`).
+    Break(Pos, Option<Box<LoopLabel>>, Option<Box<Expr>>),
+    /// `continue` / `continue 'label`.
+    Continue(Pos, Option<Box<LoopLabel>>),
     /// `yield` / `yield(expr, …)`: runs the block of the call of the label.
     Yield {
         args: Vec<Expr>,
@@ -741,11 +1002,72 @@ pub(crate) enum Stmt {
     /// A line of a block argument read as an expression (collected, or the value of a function block). With `true`, the
     /// line is `..expr`: all elements of the `list` are collected.
     Collect(Expr, bool),
+    /// The last line of a block in a `fn` body that also reads as an expression (`a + b`, `f(x)`, `xs.pop()`). In the tail
+    /// of a `fn` that returns a value it is the returned value; elsewhere it is the statement (or, for an expression that is
+    /// no statement, a value not used).
+    Tail(Box<TailLine>),
     /// `choice { ... }`.
     Choice {
         options: Vec<ChoiceOpt>,
         pos: Pos,
     },
+    /// `use …` in a body: its names are seen in the block that holds it.
+    Use {
+        /// Modules, packages and variants (`use story::ch1`, `use Color::Red`).
+        imports: Vec<Import>,
+        /// `use path::*`.
+        globs: Vec<Import>,
+        pos: Pos,
+    },
+    /// `fn name(…) { … }` in a body: a `fn` seen only in the block that holds it (its declaration is among the module's
+    /// `fns` under `flat`, a name that cannot be written).
+    LocalFn {
+        name: String,
+        flat: String,
+        pos: Pos,
+    },
+    /// `defer stmt` / `defer { ... }`: runs the body when leaving the enclosing block. `block` tells whether it was written
+    /// with braces.
+    Defer {
+        body: Vec<Stmt>,
+        block: bool,
+        pos: Pos,
+    },
+}
+
+impl Stmt {
+    /// Whether it is a statement that leaves (`return`, `break`, `continue`, `jump`, `end`).
+    pub fn leaves(&self) -> bool {
+        matches!(
+            self,
+            Stmt::Return { .. }
+                | Stmt::Break(..)
+                | Stmt::Continue(..)
+                | Stmt::Jump { .. }
+                | Stmt::End(_)
+        )
+    }
+}
+
+/// See [`Stmt::Tail`].
+#[derive(Clone, PartialEq)]
+pub(crate) struct TailLine {
+    /// The line read as a statement, when it is one (a call, or a method that rewrites its receiver).
+    pub stmt: Option<Stmt>,
+    pub expr: Expr,
+    /// Written with `;` at the end: never the value (the formatter keeps the `;`).
+    pub semi: bool,
+}
+
+/// `stmt` is another reading of the same text, so `Debug` (what the formatter compares) does not show it: `Menu { items, }`
+/// has none and `Menu { items }` has one, and both are the same value.
+impl core::fmt::Debug for TailLine {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("TailLine")
+            .field("expr", &self.expr)
+            .field("semi", &self.semi)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A line read by a DSL into the core syntax tree (`spec/dsl/`): the sugar it calls, its body, and what text tables, saves

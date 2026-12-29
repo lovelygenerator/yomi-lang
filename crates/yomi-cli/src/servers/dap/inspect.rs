@@ -3,12 +3,53 @@
 use super::*;
 
 impl<'a, O: Write> Server<'a, O> {
-    pub(super) fn stack_trace(&mut self) -> Result<Json, String> {
+    /// The live fibers as threads, named after the label each started with.
+    pub(super) fn threads(&mut self) -> Vec<Json> {
+        let main = json!({ "id": thread_of(FiberId::MAIN), "name": "main" });
+        let Some(l) = self.launched.as_mut() else {
+            return vec![main];
+        };
+        let fibers = l.vm.fibers();
+        if fibers.len() <= 1 {
+            return vec![main];
+        }
+        fibers
+            .into_iter()
+            .map(|f| {
+                let name = if f == FiberId::MAIN {
+                    "main".to_string()
+                } else {
+                    let label =
+                        l.vm.call_stack_of(f)
+                            .ok()
+                            .and_then(|s| s.last().map(|frame| frame.name.clone()))
+                            .unwrap_or_default();
+                    format!("{label} [fiber {f}]")
+                };
+                json!({ "id": thread_of(f), "name": name })
+            })
+            .collect()
+    }
+
+    /// The call stack of `thread` (the paused flow when `None`). The frames of a flow that is not paused get ids from
+    /// `OTHER_FRAMES` on, which show no variables.
+    pub(super) fn stack_trace(&mut self, thread: Option<i64>) -> Result<Json, String> {
         let not_stopped = self.stop_message();
-        let Some(l) = &self.launched else {
+        let Some(l) = self.launched.as_mut() else {
             return Err(not_stopped);
         };
-        let frames = l.vm.call_stack().map_err(|_| not_stopped)?;
+        let current = l.vm.current_fiber();
+        let fiber = thread
+            .and_then(|t| u32::try_from(t - 1).ok())
+            .map_or(current, FiberId::new);
+        let (frames, first) = if fiber == current {
+            (l.vm.call_stack().map_err(|_| not_stopped)?, 0)
+        } else {
+            (
+                l.vm.call_stack_of(fiber).map_err(|_| not_stopped)?,
+                OTHER_FRAMES,
+            )
+        };
         let list: Vec<Json> = frames
             .iter()
             .enumerate()
@@ -18,7 +59,7 @@ impl<'a, O: Write> Server<'a, O> {
                     .file_name()
                     .map_or(path.clone(), |n| n.to_string_lossy().into_owned());
                 json!({
-                    "id": i,
+                    "id": first + i as i64,
                     "name": f.name,
                     "source": { "name": name, "path": path },
                     "line": f.line,

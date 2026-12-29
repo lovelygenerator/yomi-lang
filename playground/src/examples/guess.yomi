@@ -1,0 +1,17 @@
+use std::input
+
+save var tries: int = 0
+
+label start {
+    let answer = random(1, 100)
+    @ui::say("1 から 100 までの数を当ててください。止まった所でセーブできます。")
+    loop {
+        let n = @input::integer("いくつ？", 50, 1, 100)
+        tries += 1
+        if n == answer {
+            @ui::say("正解！ ${tries} 回で当たりました。")
+            break
+        }
+        @ui::say(if n < answer { "もっと大きい" } else { "もっと小さい" })
+    }
+}

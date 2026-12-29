@@ -17,11 +17,11 @@ pub(super) fn project(test: &str, files: &[(&str, &str)]) -> PathBuf {
 pub(super) const GAME: &[(&str, &str)] = &[
     (
         "main.script.yomi",
-        "use story::chapter2\nuse lib::util\n\nsave var score: int = 1\n\nlabel start {\n  開始\n  call chapter2::intro(3)\n  let d = call util::double(score)\n  倍は ${d}\n  chapter2::favor += 10\n  jump chapter2::scene\n}\n\nlabel back {\n  戻った ${chapter2::favor}\n}\n",
+        "use story::chapter2\nuse lib::util\n\npub save var score: int = 1\n\nlabel start {\n  開始\n  call chapter2::intro(3)\n  let d = call util::double(score)\n  倍は ${d}\n  chapter2::favor += 10\n  jump chapter2::scene\n}\n\nlabel back {\n  戻った ${chapter2::favor}\n}\n",
     ),
     (
         "story/chapter2.script.yomi",
-        "use main\n\nsave var favor: int = 5\n\nlabel intro(n: int) {\n  導入 ${n} #i1\n  main::score += n\n}\n\nlabel scene {\n  場面\n  jump main::back\n}\n",
+        "use main\n\npub save var favor: int = 5\n\nlabel intro(n: int) {\n  導入 ${n} #i1\n  main::score += n\n}\n\nlabel scene {\n  場面\n  jump main::back\n}\n",
     ),
     (
         "lib/util.script.yomi",
@@ -74,6 +74,7 @@ fn start_can_include_module() {
     assert_eq!(o.stdout, "戻った 5\n（おわり）\n");
 }
 
+// @spec: cli-root.option
 #[test]
 fn root_changes_search_directory() {
     let dir = project("root", GAME);
@@ -117,6 +118,7 @@ fn root_changes_search_directory() {
     );
 }
 
+// @spec: cli-root.entry-outside
 #[test]
 fn entry_file_outside_search_dir_is_error() {
     let dir = project("outside", GAME);
@@ -141,6 +143,7 @@ fn entry_file_outside_search_dir_is_error() {
     );
 }
 
+// @spec: cli-root.module-names
 #[test]
 fn same_file_name_in_different_directories_are_different_modules_importable_with_aliases() {
     let dir = project(
@@ -185,6 +188,7 @@ fn imports_with_same_last_word_are_errors_without_alias() {
     );
 }
 
+// @spec: cli-output.paths
 #[test]
 fn diagnostics_use_module_file_path() {
     let dir = project(
@@ -287,7 +291,7 @@ fn runtime_errors_show_file_and_label_of_module_where_they_happened() {
     assert_eq!(
         o.stderr,
         format!(
-            "{}: エラー: 0 で割りました（ラベル lib::work、3 行目）\n",
+            "{}: エラー: 0 で割りました（lib::work の 3 行目）\n",
             shown(&dir.join("lib.script.yomi"))
         )
     );
@@ -299,7 +303,7 @@ fn exceeding_call_depth_limit_stops_with_runtime_error() {
         "depth",
         &[(
             "main.script.yomi",
-            "label start {\n  call loop(0)\n}\n\nlabel loop(n: int) {\n  call loop(n + 1)\n}\n",
+            "label start {\n  call again(0)\n}\n\nlabel again(n: int) {\n  call again(n + 1)\n}\n",
         )],
     );
     let main = dir.join("main.script.yomi");
@@ -308,7 +312,7 @@ fn exceeding_call_depth_limit_stops_with_runtime_error() {
     assert_eq!(
         o.stderr,
         format!(
-            "{}: error: calls (call or fn) are nested deeper than the call depth limit (label main::loop, line 6)\n",
+            "{}: error: calls (call or fn) are nested deeper than the call depth limit (in main::again, line 6)\n",
             shown(&main)
         )
     );

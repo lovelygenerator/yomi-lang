@@ -1,0 +1,7 @@
+// @module: story::ch1
+pub save var mark: int = 7
+
+label intro(n: int) {
+  ch1 intro ${n}
+  self::mark += n
+}

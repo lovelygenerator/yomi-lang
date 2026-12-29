@@ -1,0 +1,3 @@
+14:16 const_eval_failed error="division_by_zero"
+15:7 const_cycle names=["B"]
+16:16 const_eval_failed error="call_depth_exceeded"

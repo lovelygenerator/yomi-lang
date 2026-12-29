@@ -1,0 +1,3 @@
+2:10 invalid_infix_fn name="one"
+11:15 not_infix name="plain"
+12:13 invalid_operation op="+" type="bool"

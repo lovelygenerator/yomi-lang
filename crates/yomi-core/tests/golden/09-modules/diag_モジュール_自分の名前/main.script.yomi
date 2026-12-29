@@ -1,0 +1,11 @@
+// @spec: use.own-module-name
+use fixed
+use fixed as fx
+
+save var n: int = 0
+
+label start {
+  main::n = fx::K
+  self::n = 1
+  jump main::start
+}

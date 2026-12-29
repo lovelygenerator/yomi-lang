@@ -1,10 +1,12 @@
 //! The `str` value (`StrValue`). Holds a shared string with one thin pointer.
 
+use crate::prelude::*;
+
 use super::*;
 
-/// A `str` value. The contents are shared (cloning only copies the `Arc`; strings are never modified).
+/// A `str` value. The contents are shared (cloning only copies the `Arc`; an update copies the contents if shared).
 ///
-/// Held as one thin pointer (8 bytes) to keep `Value` small. As a string, it derefs to `&str` via [`std::ops::Deref`].
+/// Held as one thin pointer (8 bytes) to keep `Value` small. As a string, it derefs to `&str` via [`core::ops::Deref`].
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StrValue(Arc<String>);
 
@@ -13,9 +15,25 @@ impl StrValue {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The shared string (saves hold the same `Arc`).
+    pub(crate) fn shared(&self) -> &Arc<String> {
+        &self.0
+    }
+
+    /// Appends `s` in place, copying the contents first if they are shared. Returns the number of bytes copied.
+    pub(crate) fn push_str(&mut self, s: &str) -> usize {
+        let copied = if Arc::strong_count(&self.0) > 1 {
+            self.0.len()
+        } else {
+            0
+        };
+        Arc::make_mut(&mut self.0).push_str(s);
+        copied
+    }
 }
 
-impl std::ops::Deref for StrValue {
+impl core::ops::Deref for StrValue {
     type Target = str;
     fn deref(&self) -> &str {
         &self.0
@@ -28,21 +46,27 @@ impl AsRef<str> for StrValue {
     }
 }
 
-impl std::borrow::Borrow<str> for StrValue {
+impl alloc::borrow::Borrow<str> for StrValue {
     fn borrow(&self) -> &str {
         &self.0
     }
 }
 
-impl std::fmt::Debug for StrValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for StrValue {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.as_str().fmt(f)
     }
 }
 
-impl std::fmt::Display for StrValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for StrValue {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         self.as_str().fmt(f)
+    }
+}
+
+impl From<Arc<String>> for StrValue {
+    fn from(s: Arc<String>) -> StrValue {
+        StrValue(s)
     }
 }
 
@@ -64,8 +88,8 @@ impl From<&String> for StrValue {
     }
 }
 
-impl From<Arc<str>> for StrValue {
-    fn from(s: Arc<str>) -> Self {
+impl From<Shared<str>> for StrValue {
+    fn from(s: Shared<str>) -> Self {
         Self(Arc::new(s.to_string()))
     }
 }
@@ -76,8 +100,8 @@ impl From<Box<str>> for StrValue {
     }
 }
 
-impl From<std::borrow::Cow<'_, str>> for StrValue {
-    fn from(s: std::borrow::Cow<'_, str>) -> Self {
+impl From<alloc::borrow::Cow<'_, str>> for StrValue {
+    fn from(s: alloc::borrow::Cow<'_, str>) -> Self {
         Self(Arc::new(s.into_owned()))
     }
 }

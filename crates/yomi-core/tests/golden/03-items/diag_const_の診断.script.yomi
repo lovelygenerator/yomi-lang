@@ -1,0 +1,12 @@
+// @spec: mut.not-needed const.constant-expr const.eval-error
+const A = B + 1
+const B = A * 2
+const Z = 10 / (5 - 5)
+const OK = 3
+save var v: int = OK
+
+label start {
+  OK = 4
+  let OK = 1
+  ${v}
+}

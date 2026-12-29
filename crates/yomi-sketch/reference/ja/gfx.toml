@@ -1,0 +1,243 @@
+[commands."gfx::arc"]
+doc = "円弧：中心・半径・始めと終わりの角度（ラジアン。右から画面で時計回り）。"
+
+[commands."gfx::arc_to"]
+doc = "パスの区切り：円弧（中心・半径・始めと終わりの角度）。いまの点から弧の始めまでは直線。"
+
+[commands."gfx::bezier"]
+doc = "3 次のベジェ曲線：始点・制御点 2 つ・終点。"
+
+[commands."gfx::circle"]
+doc = "円：中心の `x`・`y` と半径。"
+
+[commands."gfx::clear"]
+doc = "描く範囲の全体を、その色で塗る。"
+
+[commands."gfx::close"]
+doc = "パスの区切り：輪郭を始めの点へ閉じる。"
+
+[commands."gfx::cubic_to"]
+doc = "パスの区切り：3 次のベジェ曲線（制御点 2 つ・終点）。"
+
+[commands."gfx::ellipse"]
+doc = "楕円：中心と、横・縦の半径。"
+
+[commands."gfx::fill"]
+doc = "塗るだけの `Paint`（輪郭なし）。"
+
+[commands."gfx::fill_stroke"]
+doc = "塗りと輪郭の `Paint`。"
+
+[commands."gfx::group"]
+doc = "図形をまとめ、変換をかける。ブロックで書ける。"
+
+[commands."gfx::image"]
+doc = "画像（左上を `(x, y)` に置く）。名前つきの引数で、大きさ（`w`・`h`）・画像の中の描く範囲（`src`）・9 スライスの縁（`slice`）・掛ける色（`tint`）・不透明度（`alpha`）を指定できる。"
+
+[commands."gfx::image_sized"]
+doc = "画像（左上を `(x, y)` に置き、幅と高さを指定する）。"
+
+[commands."gfx::line"]
+doc = "線（始点・終点）。"
+
+[commands."gfx::line_to"]
+doc = "パスの区切り：直線。"
+
+[commands."gfx::move_to"]
+doc = "パスの区切り：新しい輪郭を始める。"
+
+[commands."gfx::path"]
+doc = "区切りの列のパス（塗りの規則の既定は非ゼロ）。ブロックで書ける。"
+
+[commands."gfx::pen"]
+doc = "線の描き方：色と太さ（端は切りっぱなし、角は丸）。"
+
+[commands."gfx::place"]
+doc = "図形をまとめて、拡大・縮小（縦横とも `scale`）・回転・移動をかける。ブロックで書ける。"
+
+[commands."gfx::polygon"]
+doc = "多角形（3 点以上。閉じた形）。ブロックで書ける。"
+
+[commands."gfx::polyline"]
+doc = "折れ線（2 点以上）。ブロックで書ける。"
+
+[commands."gfx::pt"]
+doc = "点。"
+
+[commands."gfx::quad_to"]
+doc = "パスの区切り：2 次のベジェ曲線（制御点・終点）。"
+
+[commands."gfx::rect"]
+doc = "長方形：左上の `x`・`y` と幅・高さ。"
+
+[commands."gfx::rotate"]
+doc = "図形をまとめて原点のまわりに回す（ラジアン、画面で時計回り）。ブロックで書ける。"
+
+[commands."gfx::scale"]
+doc = "図形をまとめて原点を中心に拡大・縮小する。ブロックで書ける。"
+
+[commands."gfx::scene"]
+doc = "図形の列をそのまま返す（描く関数を `gfx::scene() { … }` と書くため）。"
+
+[commands."gfx::stroke"]
+doc = "輪郭だけの `Paint`（塗らない）。"
+
+[commands."gfx::style"]
+doc = "図形をまとめ、塗り・線・文字の色を指定していない中の図形（入れ子の中も）に、`paint`・`pen`・`color` を使う。"
+
+[commands."gfx::text"]
+doc = "文字（`anchor` の位置を `(x, y)` に合わせる。`size` は文字の大きさ）。名前つきの引数で、フォント（`font`）・折り返す幅（`max_width`）・行のそろえ（`align`）を指定できる。"
+
+[commands."gfx::transform"]
+doc = "変換：拡大・縮小、回転（ラジアン、画面で時計回り）、移動の順。"
+
+[commands."gfx::translate"]
+doc = "図形をまとめて動かす。ブロックで書ける。"
+
+[commands."gfx::with_cap"]
+doc = "線の端の形を替えた線。"
+
+[commands."gfx::with_image_alpha"]
+doc = "画像の不透明度を替えたもの。画像でなければ実行時エラー。"
+
+[commands."gfx::with_join"]
+doc = "線の角の形を替えた線。"
+
+[types."gfx::Point"]
+doc = "キャンバスの点（左上が原点、y は下向き）。"
+fields.x = "x 座標。"
+fields.y = "y 座標。"
+
+[types."gfx::Transform"]
+doc = "変換：原点を中心に拡大・縮小し、原点のまわりに回し、動かす。"
+fields.x = "x の移動。"
+fields.y = "y の移動。"
+fields.rotate = "回転（ラジアン、画面で時計回り）。"
+fields.scale_x = "横の拡大率。"
+fields.scale_y = "縦の拡大率。"
+
+[types."gfx::Stroke"]
+doc = "線の描き方。"
+fields.color = "色。"
+fields.width = "太さ。"
+fields.cap = "端の形。"
+fields.join = "角の形。"
+
+[types."gfx::Paint"]
+doc = "図形の塗りと輪郭（`None` は外側の `gfx::style` に任せる）。"
+fields.fill = "塗りの色。"
+fields.stroke = "輪郭の線。"
+
+[types."gfx::Cap"]
+doc = "線の端の形。"
+variants.Butt = "端の点で切る。"
+variants.Round = "端の先に半円。"
+variants.Square = "端の先に太さの半分の四角。"
+
+[types."gfx::Join"]
+doc = "線の角の形。"
+variants.Round = "丸。"
+variants.Miter = "尖り（太さの半分の 4 倍を超えて伸びる所は切る）。"
+variants.Bevel = "まっすぐ切り落とす。"
+
+[types."gfx::FillRule"]
+doc = "輪郭が重なるパスの、どこを塗るか。"
+variants.NonZero = "巻き数が 0 でない所を塗る。"
+variants.EvenOdd = "交わる数が奇数の所を塗る（穴）。"
+
+[types."gfx::Anchor"]
+doc = "文字のどの点を指定の位置に合わせるか。"
+variants.TopLeft = "左上。"
+variants.Top = "上の中央。"
+variants.TopRight = "右上。"
+variants.Left = "左の中央。"
+variants.Center = "中央。"
+variants.Right = "右の中央。"
+variants.BottomLeft = "左下。"
+variants.Bottom = "下の中央。"
+variants.BottomRight = "右下。"
+
+[types."gfx::Seg"]
+doc = "パスの区切り 1 つ。"
+variants.MoveTo = "その点から新しい輪郭を始める。"
+variants.LineTo = "その点への直線。"
+variants.QuadTo = "2 次のベジェ曲線（制御点・終点）。"
+variants.CubicTo = "3 次のベジェ曲線（制御点 2 つ・終点）。"
+variants.ArcTo = "円弧（中心・半径・始めの角度・終わりの角度）。"
+variants.Close = "輪郭を始めの点へ直線で閉じる。"
+
+[types."gfx::Shape"]
+doc = "描く図形。`gfx` の関数で作る。"
+variants.Clear = "描く範囲の全体を塗る。"
+variants.Circle = "円（中心の x・y、半径、塗り）。"
+variants.Rect = "長方形（左上の x・y、幅、高さ、塗り）。"
+variants.Line = "線（始点の x・y、終点の x・y、線）。"
+variants.Text = "文字。"
+variants.Image = "画像。"
+variants.Group = "変換をかけた図形の列。"
+variants.Polygon = "閉じた多角形。"
+variants.Polyline = "点を結ぶ開いた線。"
+variants.Bezier = "3 次のベジェ曲線。"
+variants.Ellipse = "楕円（中心の x・y、半径、塗り）。"
+variants.Arc = "円弧（中心、半径、始めと終わりの角度、線）。"
+variants.Path = "パス（区切りの列、塗り、塗りの規則）。"
+variants.Clip = "範囲の中だけに描く図形。"
+variants.Ime = "描かない図形。このフレームの間 IME を働かせ、候補をその位置の近くに出す。"
+
+[commands."gfx::clip"]
+doc = "範囲の中だけに描く図形（スクロールするリストや枠に使う）。"
+
+[commands."gfx::ime"]
+doc = "描かない図形。`frame::next` に渡す図形に入れると、そのフレームの間 IME が働き、候補が (x, y) の近くに出る。"
+
+[commands."gfx::insets"]
+doc = "4 辺が同じ幅の縁。"
+
+[commands."gfx::insets4"]
+doc = "縁（左・上・右・下）。"
+
+[commands."gfx::measure"]
+doc = "同じ値で描く文字の箱の大きさ。ホストがフォントで測る（測れないときは見積もり）。"
+
+[types."gfx::Sprite"]
+doc = "画像の描き方。"
+fields.name = "画像の名前。"
+fields.x = "左端。"
+fields.y = "上端。"
+fields.w = "幅（`None` は描く範囲の幅）。"
+fields.h = "高さ（`None` は描く範囲の高さ）。"
+fields.src = "画像の中の描く範囲（画素。`None` は全体）。"
+fields.slice = "9 スライスの縁（画素。四隅は大きさを変えない）。"
+fields.tint = "画素の色に掛ける色。"
+fields.alpha = "不透明度。"
+
+[types."gfx::Label"]
+doc = "文字の描き方。"
+fields.s = "文字列。"
+fields.x = "基準点の x。"
+fields.y = "基準点の y。"
+fields.size = "文字の大きさ。"
+fields.color = "色。"
+fields.anchor = "箱のどの点を `(x, y)` に合わせるか。"
+fields.font = "フォントの名前（`None` はホストの既定）。"
+fields.max_width = "折り返す幅。"
+fields.align = "行のそろえ。"
+fields.line_height = "行の送り（文字の大きさに対する比）。"
+
+[types."gfx::Insets"]
+doc = "矩形の 4 辺の縁の幅。"
+fields.left = "左の縁。"
+fields.top = "上の縁。"
+fields.right = "右の縁。"
+fields.bottom = "下の縁。"
+
+[types."gfx::Size"]
+doc = "幅と高さ。"
+fields.w = "幅。"
+fields.h = "高さ。"
+
+[types."gfx::Align"]
+doc = "文字の行のそろえ。"
+variants.Start = "左。"
+variants.Center = "中央。"
+variants.End = "右。"

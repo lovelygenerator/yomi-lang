@@ -1,0 +1,8 @@
+[commands."play::frame"]
+doc = "この入力で、ゲームを 1 フレーム進める。`frame::next`・`frame::tick` で待つほかの流れのすべてに、この入力と経過時間 1/60 秒を渡す。`#[test]` のラベルの中だけで使う。"
+
+[commands."play::frames"]
+doc = "どのフレームも同じ入力で、ゲームを `count` フレーム（0 以上）進める。`#[test]` のラベルの中だけで使う。"
+
+[commands."play::recorded"]
+doc = "記録 `tests/recordings/<名前>.json`（Playground や `yomi-bevy` で保存したもの）のフレームを、ゲームに流す。テストの種は、記録の種と同じにする（`#[test(seed = …)]`）。"

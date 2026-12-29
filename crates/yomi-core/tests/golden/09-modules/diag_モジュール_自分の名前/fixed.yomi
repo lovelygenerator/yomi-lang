@@ -1,0 +1,7 @@
+pub const K: int = 1
+
+label start {
+  let x = fixed::MAX
+  let k = self::K
+  end
+}

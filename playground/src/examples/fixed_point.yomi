@@ -1,0 +1,81 @@
+// fixed：小数部 16 ビットの固定小数点。足し引きは正確で、どの環境でも同じ値になる
+// geom::FxVec2・FxRect・Angle：fixed で計算する 2 次元のベクトル・矩形・角度
+// rand::between・rand::chance：fixed の乱数も整数だけで引く
+// 1.5fx：接尾辞 fx の数は、型を書かなくても fixed になる
+// noise::perlin2・rand::normal・lerp：float と同じ名前で、fixed を渡すと整数だけで計算する
+// hash::of：値の内容のハッシュ。端末どうしで状態を比べ、ずれを見つける
+
+use std::geom
+use std::hash
+use std::noise
+use std::rand
+
+fn distance(ax: fixed, ay: fixed, bx: fixed, by: fixed) -> fixed {
+    (bx - ax).hypot(by - ay)
+}
+
+label start {
+    let a: fixed = 0.003
+    let b: fixed = 0.004
+    @ui::say("hypot は正確：${a.hypot(b)}（2 乗してから sqrt だと ${(a * a + b * b).sqrt()}）")
+    @ui::say("距離：${distance(0.0, 0.0, 3.0, 4.0)}")
+
+    let hp: fixed = 12.5
+    @ui::say("HP は 0 で止まる：${hp.saturating_sub(fixed::MAX).max(0.0)}")
+    match hp.checked_mul(1000000000.0) {
+        Some(v) => @ui::say("掛け算：${v}")
+        None => @ui::say("掛け算は fixed の範囲を超えた")
+    }
+
+    let deg: fixed = 30.0
+    @ui::say("30 度の正接：${deg.to_radians().tan()}、円周率：${fixed::PI}")
+    @ui::say("内部の整数：${hp.to_bits()}、戻すと ${fixed::from_bits(hp.to_bits())}")
+
+    // 敵が自機へ 1 フレームに 1.5 ずつ近づく（整数だけで計算するので、どの環境でも同じ位置）
+    let mut enemy = geom::FxVec2 { x: 0.0, y: 0.0 }
+    let player = geom::FxVec2 { x: 3.0, y: 4.0 }
+    enemy = enemy.move_towards(player, 1.5)
+    @ui::say("敵の位置：${enemy}、残りの距離：${enemy.dist(player)}")
+
+    // 角度は 1 周を 65536 に分けた刻み。足し引きは 1 周で正確に折り返す
+    let dir = geom::Angle::from_deg(315.0) + geom::Angle::from_deg(90.0)
+    let shot = geom::FxVec2::from_angle(dir) * 2.0
+    @ui::say("弾の向き：${dir.to_deg()} 度、速度：${shot}")
+
+    let wall = geom::FxRect { x: 1.0, y: 1.0, w: 2.0, h: 2.0 }
+    @ui::say("壁に当たった：${wall.contains(enemy)}、描く位置：${enemy.to_float()}")
+
+    // 乱数：fixed の範囲（結果の型を書く）・確率・角度
+    let spread = rand::between(-1.5fx, 1.5fx)
+    let aim = geom::Angle::random()
+    @ui::say("ばらつき：${spread}、命中：${rand::chance(0.75)}、ランダムな向き：${aim.to_deg()} 度")
+
+    // 重みは fixed でも float でもよい。正規分布の fixed 版も
+    let ws: list<fixed> = [0.5, 0.25, 0.25]
+    let wf: list<float> = [0.7, 0.3]
+    @ui::say("宝箱の中身：${rand::weighted(ws)} 番・${rand::weighted(wf)} 番、狙いのぶれ：${rand::normal(0.0fx, 0.25fx)}")
+
+    // 角度の補間は短い向き。角度に数を掛けられる（a * 0.5 の 0.5 は fixed）
+    let turn = geom::Angle::from_deg(350.0).lerp(geom::Angle::from_deg(10.0), 0.5)
+    @ui::say("350 度と 10 度の間：${turn.to_deg()} 度、半分：${(geom::Angle::from_deg(90.0) * 0.5).to_deg()} 度、3 等分：${(geom::Angle::from_deg(90.0) / 3).to_deg()} 度")
+
+    // 割合も fixed で渡せる（lerp は float と同じ名前）。累乗は powf（libm を通し、近い fixed に丸める）
+    let t = 0.25fx
+    let camera = geom::FxVec2 { x: 0.0, y: 0.0 }.lerp(player, t)
+    @ui::say("カメラ：${camera}、HP の 25%：${0.0fx.lerp(hp, t)}、1.5 の 2.5 乗：${1.5fx.powf(2.5fx)}")
+
+    // 地形の高さ：座標が fixed なら fixed のノイズ（-1.0〜1.0）
+    let height = noise::perlin2(3.5fx, 1.25fx, seed: 1)
+    @ui::say("地形の高さ：${height}、重ね合わせ：${noise::fbm2(3.5fx, 1.25fx, octaves: 3)}")
+
+    // fixed のアフィン変換：(8, 8) を中心に 90 度回す
+    let m = geom::FxAffine::rotation(geom::Angle::from_deg(90.0)).around(geom::FxVec2 { x: 8.0, y: 8.0 })
+    @ui::say("回した点：${m.apply(geom::FxVec2 { x: 10.0, y: 8.0 })}")
+
+    // 引数のない関数は書いた位置で型が決まる（決まらなければ float）
+    let r: fixed = rand::unit()
+    @ui::say("0 以上 1 未満：${r}、float の円周率：${float::PI}")
+
+    // 状態のハッシュ：どの機械でも同じ。リプレイや対戦で、ずれを見つける
+    @ui::say("敵の位置のハッシュ：${hash::of(enemy)}")
+}

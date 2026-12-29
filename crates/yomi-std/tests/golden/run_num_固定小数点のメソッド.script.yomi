@@ -1,4 +1,3 @@
-use std::math
 
 label start {
   let a: fixed = -1.5
@@ -11,8 +10,8 @@ label start {
   let two: fixed = 2
   let q: fixed = 0.25
   let z: fixed = 0
-  ${two.sqrt()} ${q.sqrt()} ${z.sqrt()} ${math::pi_fx()}
-  ${z.sin()} ${z.cos()} ${(math::pi_fx() / 2).sin()} ${b.atan2(-1)}
+  ${two.sqrt()} ${q.sqrt()} ${z.sqrt()} ${fixed::PI}
+  ${z.sin()} ${z.cos()} ${(fixed::PI / 2).sin()} ${b.atan2(-1)}
   let ten: fixed = 10
   ${ten.lerp(20, 0.25)}
 }

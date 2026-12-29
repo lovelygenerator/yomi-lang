@@ -142,10 +142,25 @@ impl RegGen<'_> {
                 max: method == Method::ListMax,
             },
             Method::ListDedup => RegOp::ListDedup { dst, list: b },
+            Method::Iter(op) => RegOp::Iter {
+                op,
+                dst,
+                args: [b, arg(0), arg(1)],
+            },
             Method::Num(op) => RegOp::Num {
                 op,
                 dst,
                 args: [b, arg(0), arg(1), arg(2), arg(3)],
+            },
+            Method::Str(op) => RegOp::Str {
+                op,
+                dst,
+                args: [b, arg(0), arg(1)],
+            },
+            Method::Ord(op) => RegOp::Ord {
+                op,
+                dst,
+                args: [b, if op.has_arg() { arg(0) } else { b }],
             },
         };
         self.emit(op, line);

@@ -1,0 +1,11 @@
+// The script DSL module MODULE_NAME of a flow. Other scripts enter it with `use MODULE_USE` and then
+// `jump MODULE_LAST::start`. Call the host's stop commands (in the declaration file) with `@` and branch on the results.
+// Body lines and choices need commands bound to them in the declaration file.
+
+label start {
+    jump finish
+}
+
+/// The end of the flow
+label finish {
+}

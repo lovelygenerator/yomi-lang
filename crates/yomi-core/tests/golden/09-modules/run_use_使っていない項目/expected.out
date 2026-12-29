@@ -1,0 +1,6 @@
+警告 main:3:16 unused_import name="inner::g"
+警告 main:4:5 unused_import name="inner::Item"
+警告 main:7:5 unused_import name="colors::Color::Red"
+停止 ui::say("1 1")
+停止 ui::say_as(Some(Identity(門番, "門番")), "「話し手として使う」")
+終了

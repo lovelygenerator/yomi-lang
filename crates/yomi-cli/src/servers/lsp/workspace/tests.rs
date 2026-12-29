@@ -1,3 +1,5 @@
+//! Unit tests of the LSP workspace: diagnostics, definition, references, hover, completion and rename over several files.
+
 use super::*;
 
 const MAIN: &str = "\
@@ -29,7 +31,9 @@ fn workspace() -> (Workspace, PathBuf) {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     ws.set_document(path.clone(), MAIN.to_string());
     (ws, path)
@@ -155,7 +159,9 @@ fn multiple_modules_give_definitions_and_references_in_other_files() {
     let mut ws = Workspace::new(
         Some(dir.path().to_path_buf()),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     ws.set_document(
         main.clone(),
@@ -220,7 +226,9 @@ label start {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     ws.set_document(path.clone(), src.to_string());
     let edit = ws.rename(&path, Position::new(3, 7), "q").unwrap();
@@ -261,7 +269,9 @@ fn completion_after_value_lists_fields_and_methods_of_declared_type() {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let path = PathBuf::from("/virtual/t.yomi");
     let head = "struct Item { name: str, qty: int }\nstruct Bag { items: list<Item>, owner: Item }\n\nlabel start {\n  let bag: Bag = Bag { items: [], owner: Item { name: \"a\", qty: 1 } }\n";
@@ -297,7 +307,9 @@ fn completion_after_call_uses_declared_return_type() {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let path = PathBuf::from("/virtual/t.yomi");
     let head = "struct Item { name: str, qty: int }\nfn make(n: int) -> Item {\n  return Item { name: \"a\", qty: n }\n}\nfn all(n: int) -> list<Item> {\n  return []\n}\n\nlabel start {\n";
@@ -330,7 +342,9 @@ fn untyped_let_gets_completion_and_hover_with_inferred_type() {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let path = PathBuf::from("/virtual/u.yomi");
     let head = "struct Item { name: str, qty: int }\n\nlabel start {\n  let item = Item { name: \"a\", qty: 1 }\n  let xs = [item]\n";
@@ -367,7 +381,9 @@ fn option_methods_and_functions_taking_the_value_are_completed_after_a_dot() {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let path = PathBuf::from("/virtual/m.yomi");
     let head = "use std::text\n\nfn shout(s: str) -> str {\n  return s\n}\nfn twice(n: int) -> int {\n  return n * 2\n}\n\nlabel start {\n  let name: str = \"a\"\n  let found: Option<int> = None\n";
@@ -413,13 +429,15 @@ fn workspace_with(source: &str) -> (Workspace, PathBuf) {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     ws.set_document(path.clone(), source.to_string());
     (ws, path)
 }
 
-#[allow(clippy::mutable_key_type)]
+#[expect(clippy::mutable_key_type)]
 fn apply_edit(source: &str, action: &lsp_types::CodeAction) -> String {
     let changes = action.edit.as_ref().unwrap().changes.as_ref().unwrap();
     let mut edits: Vec<&TextEdit> = changes.values().flatten().collect();
@@ -451,6 +469,34 @@ fn a_missing_id_gets_a_quick_fix_that_makes_the_scripts_compile() {
     assert_eq!(fix.diagnostics.as_ref().unwrap(), &diags);
     let fixed = apply_edit(CHOICE, fix);
     assert!(fixed.contains("once #"), "{fixed}");
+    ws.set_document(path, fixed);
+    assert!(ws.diagnostics().remove(0).1.is_empty());
+}
+
+#[test]
+fn a_match_with_missing_arms_gets_a_quick_fix_that_adds_them() {
+    let mut ws = Workspace::new(
+        Some(PathBuf::from("/virtual")),
+        crate::session::registry(),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
+    );
+    let path = PathBuf::from("/virtual/main.yomi");
+    let src = "enum Button {\n    Left,\n    Right,\n}\n\nfn press(b: Button) {\n    match b {\n        Button::Left => {}\n    }\n}\n";
+    ws.set_document(path.clone(), src.to_string());
+    let diags = ws.diagnostics().remove(0).1;
+    let actions = ws.code_actions(&path, &diags);
+    let fix = actions
+        .iter()
+        .find(|a| a.title == "add the missing arm")
+        .expect("a quick fix");
+    assert_eq!(fix.kind, Some(lsp_types::CodeActionKind::QUICKFIX));
+    let fixed = apply_edit(src, fix);
+    assert!(
+        fixed.contains("        Button::Right => todo()\n    }"),
+        "{fixed}"
+    );
     ws.set_document(path, fixed);
     assert!(ws.diagnostics().remove(0).1.is_empty());
 }
@@ -507,7 +553,9 @@ fn calls_workspace() -> (Workspace, PathBuf) {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     ws.set_document(path.clone(), CALLS.to_string());
     (ws, path)
@@ -591,7 +639,9 @@ fn multi_workspace() -> (Workspace, PathBuf) {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     ws.set_document(path.clone(), MULTI.to_string());
     (ws, path)
@@ -657,7 +707,9 @@ label start {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     ws.set_document(path.clone(), src.to_string());
     let tree = ws.document_symbols(&path);
@@ -718,18 +770,20 @@ fn completion_in_a_collecting_block_offers_names_of_the_element_module() {
     let main = dir.path().join("main.yomi");
     std::fs::write(
         dir.path().join("shapes.yomi"),
-        "struct Shape {\n  size: int,\n}\n\nconst BIG = 10\n\nfn rect(size: int) -> Shape {\n  return Shape { size: size }\n}\n\nfn group(name: str, items: list<Shape>) -> Shape {\n  return Shape { size: items.len() }\n}\n\nfn add(f: fn(int) -> int) -> int {\n  return f(1)\n}\n",
+        "pub struct Shape {\n  pub size: int,\n}\n\npub const BIG = 10\n\npub fn rect(size: int) -> Shape {\n  return Shape { size: size }\n}\n\npub fn group(name: str, items: list<Shape>) -> Shape {\n  return Shape { size: items.len() }\n}\n\npub fn add(f: fn(int) -> int) -> int {\n  return f(1)\n}\n",
     )
     .unwrap();
     let mut ws = Workspace::new(
         Some(dir.path().to_path_buf()),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let labels = |items: Vec<CompletionItem>| -> Vec<String> {
         items.into_iter().map(|i| i.label).collect()
     };
-    let src = "use shapes\nuse sketch::gfx\n\nfn draw() -> list<gfx::Shape> {\n  let s = shapes::group(\"g\") {\n    group(\"in\") {\n      \n    }\n    \n  }\n  return gfx::scene() {\n    place(1, 2) {\n      polygon() {\n        \n      }\n      \n    }\n  }\n}\n";
+    let src = "use shapes\nuse sketch::gfx\n\npub fn draw() -> list<gfx::Shape> {\n  let s = shapes::group(\"g\") {\n    group(\"in\") {\n      \n    }\n    \n  }\n  return gfx::scene() {\n    place(1, 2) {\n      polygon() {\n        \n      }\n      \n    }\n  }\n}\n";
     ws.set_document(main.clone(), src.into());
     let at = |line: u32| Position::new(line, 6);
     // Inside `shapes.group`, and inside `group` (written without `shapes.`) nested in it
@@ -755,13 +809,15 @@ fn completion_in_a_collecting_block_uses_the_element_type_the_compiler_decided()
     let main = dir.path().join("main.yomi");
     std::fs::write(
         dir.path().join("shapes.yomi"),
-        "struct Shape {\n  size: int,\n}\n\nfn rect(size: int) -> Shape {\n  return Shape { size: size }\n}\n\nfn pack<T>(first: T, items: list<T>) -> list<T> {\n  return items\n}\n",
+        "pub struct Shape {\n  pub size: int,\n}\n\npub fn rect(size: int) -> Shape {\n  return Shape { size: size }\n}\n\npub fn pack<T>(first: T, items: list<T>) -> list<T> {\n  return items\n}\n",
     )
     .unwrap();
     let mut ws = Workspace::new(
         Some(dir.path().to_path_buf()),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let src = "use shapes\n\nlabel start {\n  let xs = shapes::pack(shapes::rect(1)) {\n    \n  }\n  let ns = shapes::pack(1) {\n    \n  }\n}\n";
     ws.set_document(main.clone(), src.into());
@@ -794,7 +850,9 @@ fn migration_file_names_lead_to_frozen_schemas_and_scripts() {
     let mut ws = Workspace::new(
         Some(dir.path().to_path_buf()),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let file_of = |l: &Location| {
         std::path::PathBuf::from(l.uri.path().as_str())
@@ -860,7 +918,9 @@ fn bare_variants_are_completed_where_the_type_is_an_enum() {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let path = PathBuf::from("/virtual/t.yomi");
     let src = "enum Button { Left, Right }\nenum Mood { Happy, Sad }\nfn press(b: Button) -> bool {\n  return b == Le\n}\nfn other(n: int) -> int {\n  return n + Le\n}\n";
@@ -884,11 +944,40 @@ fn bare_variants_are_completed_where_the_type_is_an_enum() {
 }
 
 #[test]
+fn variants_in_core_patterns_are_completed_with_their_type() {
+    let mut ws = Workspace::new(
+        Some(PathBuf::from("/virtual")),
+        crate::session::registry(),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
+    );
+    let src = "enum Button { Left, Right }\nfn press(b: Button) -> int {\n  match b {\n    Le => 0,\n    _ => 1,\n  }\n}\n";
+    let mut labels_in = |name: &str| -> Vec<String> {
+        let path = PathBuf::from(format!("/virtual/{name}"));
+        ws.set_document(path.clone(), src.to_string());
+        ws.completion(&path, Position::new(3, 6))
+            .into_iter()
+            .map(|i| i.label)
+            .collect()
+    };
+    let core = labels_in("t.yomi");
+    assert!(
+        core.contains(&"Button::Left".to_string()) && !core.contains(&"Left".to_string()),
+        "{core:?}"
+    );
+    let script = labels_in("s.script.yomi");
+    assert!(script.contains(&"Left".to_string()), "{script:?}");
+}
+
+#[test]
 fn bare_variants_are_completed_where_nothing_is_written_yet() {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let path = PathBuf::from("/virtual/t.yomi");
     let src = "enum Button { Left, Right }\nenum Mood { Happy, Sad }\nfn press(b: Button) -> bool {\n  return b == \n}\nfn other(n: int) -> int {\n  return n + \n}\n";
@@ -916,7 +1005,9 @@ fn inlay_hints_show_the_values_inexact_fixed_literals_round_to() {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         crate::session::registry(),
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let path = PathBuf::from("/virtual/t.yomi");
     let src = "const A: fixed = 0.1\nconst B: fixed = 0.5\nfn f(x: fixed) -> fixed {\n  return x * - 0.2 + 1.25\n}\nlabel start {\n  let y: float = 0.1\n}\n";
@@ -963,7 +1054,9 @@ fn completion_in_strings_offers_allowed_values_and_keys() {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         reg,
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     ws.set_document(path.clone(), src.to_string());
     let at = |line: u32| {
@@ -1019,7 +1112,7 @@ fn completion_in_strings_offers_allowed_values_and_keys() {
     assert!(key.contains("Where it was accepted"), "{key}");
 }
 
-#[allow(clippy::mutable_key_type)]
+#[expect(clippy::mutable_key_type)]
 fn replace_with(source: &str, action: &lsp_types::CodeAction) -> String {
     let changes = action.edit.as_ref().unwrap().changes.as_ref().unwrap();
     let [e] = changes.values().flatten().collect::<Vec<_>>()[..] else {
@@ -1054,7 +1147,9 @@ fn misspelled_metric_names_and_attributes_get_quick_fixes() {
     let mut ws = Workspace::new(
         Some(PathBuf::from("/virtual")),
         reg,
-        Localizer::from_env(&crate::LOCALES, Some("en")),
+        std::sync::Arc::new(Localizer::from_env(&crate::LOCALES, Some("en"))),
+        crate::project::Lints::default(),
+        false,
     );
     let mut src = "use std::metrics\nlabel start {\n  @metrics::counter(\"quest.acepted\")\n  @metrics::counter(\"quest.accepted\", 1, map { \"regon\": Str(\"east\") })\n  end\n}\n".to_string();
     for (code, from, to) in [("value_not_allowed", 20, 35), ("key_not_allowed", 47, 54)] {
@@ -1143,6 +1238,8 @@ fn old_calls_of_math_are_rewritten_into_methods() {
         ("math::abs(-a)", "(-a).abs()"),
         ("math::clamp(xs[0], 0, 10)", "xs[0].clamp(0, 10)"),
         ("a.max_f(b)", "a.max(b)"),
+        ("math::pi() * 2.0", "float::PI * 2.0"),
+        ("math::pi_fx()", "fixed::PI"),
     ] {
         let src = format!(
             "use std::math\nlabel start {{\n  let a = 1\n  let b = 2\n  let hp = 1.5\n  let xs = [1]\n  let n = {old}\n  end\n}}\n"

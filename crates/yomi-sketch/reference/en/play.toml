@@ -1,0 +1,17 @@
+[commands."play::frame"]
+doc = "Takes the game on by one frame with this input: every other flow waiting at `frame::next` or `frame::tick` gets it, with an elapsed time of 1/60 second. Only for `#[test]` labels."
+examples = ["""
+use sketch::frame
+@play::frame(frame::Input { keys_pressed: ["Space"], .. })
+"""]
+
+[commands."play::frames"]
+doc = "Takes the game on by `count` frames (0 or more), each with this input. Only for `#[test]` labels."
+examples = ["""
+use sketch::frame
+@play::frames(60, frame::Input::default())
+"""]
+
+[commands."play::recorded"]
+doc = "Gives the game the frames of the recording `tests/recordings/<name>.json`, as saved by the Playground or `yomi-bevy`. The test must have the seed of the recording (`#[test(seed = …)]`)."
+examples = ['@play::recorded("first_battle")']

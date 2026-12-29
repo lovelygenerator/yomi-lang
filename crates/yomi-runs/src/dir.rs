@@ -4,12 +4,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Group, RunId, RunKey, RunMeta, RunState, Store, Wait};
+use yomi_core::FiberId;
 
-const VERSION: u32 = 1;
+use crate::{FiberWait, Group, RunId, RunKey, RunMeta, RunState, Store, Wait};
+
+const VERSION: u32 = 2;
 
 /// A store in a directory (section 12.8.2 of `spec/host/12-runs.md`): `group`, `runs/<group>/<seq>.save`,
-/// `runs/<group>/<seq>.json`, `runs/<group>/next_seq` and `persistent.bin`. File names never contain the run's name.
+/// `runs/<group>/<seq>.json`, `runs/<group>/<seq>.journal`, `runs/<group>/next_seq` and `persistent.bin`. File names never contain the run's name.
 #[derive(Debug)]
 pub struct DirStore {
     root: PathBuf,
@@ -157,7 +159,36 @@ impl Store for DirStore {
 
     fn remove(&mut self, key: &RunKey) -> io::Result<()> {
         remove_if_exists(&self.file(key, "json"))?;
-        remove_if_exists(&self.file(key, "save"))
+        remove_if_exists(&self.file(key, "save"))?;
+        remove_if_exists(&self.file(key, "journal"))
+    }
+
+    fn append_journal(&mut self, key: &RunKey, lines: &[String]) -> io::Result<()> {
+        use std::io::Write;
+        fs::create_dir_all(self.group_dir(&key.group))?;
+        let mut text = String::new();
+        for l in lines {
+            text.push_str(l);
+            text.push('\n');
+        }
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.file(key, "journal"))?;
+        f.write_all(text.as_bytes())
+    }
+
+    fn load_journal(&self, key: &RunKey) -> io::Result<Option<String>> {
+        match fs::read_to_string(self.file(key, "journal")) {
+            // A last line cut off by a crash while writing is dropped
+            Ok(mut text) => {
+                let whole = text.rfind('\n').map_or(0, |i| i + 1);
+                text.truncate(whole);
+                Ok(Some(text))
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     fn load_persistent(&self) -> io::Result<Option<Vec<u8>>> {
@@ -197,13 +228,55 @@ struct Entry {
     saved_at: u64,
     state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    wait: Option<WaitJson>,
+    wait: Option<WaitsJson>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trace: Option<String>,
+}
+
+/// The waits of a run: a list of the flows' waits (an entry written before fibers holds one wait of the main flow).
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum WaitsJson {
+    Flows(Vec<FiberWaitJson>),
+    Main(WaitJson),
+}
+
+#[derive(Serialize, Deserialize)]
+struct FiberWaitJson {
+    #[serde(default)]
+    fiber: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    #[serde(flatten)]
+    wait: WaitJson,
+}
+
+impl WaitsJson {
+    fn from_waits(ws: &[FiberWait]) -> Self {
+        WaitsJson::Flows(
+            ws.iter()
+                .map(|w| FiberWaitJson {
+                    fiber: w.fiber.get(),
+                    key: w.key.clone(),
+                    wait: WaitJson::from_wait(&w.wait),
+                })
+                .collect(),
+        )
+    }
+
+    fn into_waits(self) -> Vec<FiberWait> {
+        match self {
+            WaitsJson::Flows(ws) => ws
+                .into_iter()
+                .map(|w| FiberWait::new(FiberId::new(w.fiber), w.wait.into_wait()).with_key(w.key))
+                .collect(),
+            WaitsJson::Main(w) => vec![FiberWait::new(FiberId::MAIN, w.into_wait())],
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -218,7 +291,14 @@ enum WaitJson {
     },
     Host {
         command: String,
+        #[serde(default = "no_args")]
+        args: serde_json::Value,
     },
+}
+
+/// The arguments of a host wait in an index written before they were kept.
+fn no_args() -> serde_json::Value {
+    serde_json::Value::Array(Vec::new())
 }
 
 impl WaitJson {
@@ -231,8 +311,9 @@ impl WaitJson {
             Wait::Timer { deadline } => WaitJson::Timer {
                 deadline: *deadline,
             },
-            Wait::Host { command } => WaitJson::Host {
+            Wait::Host { command, args } => WaitJson::Host {
                 command: command.clone(),
+                args: serde_json::from_str(args).unwrap_or_else(|_| no_args()),
             },
         }
     }
@@ -241,7 +322,10 @@ impl WaitJson {
         match self {
             WaitJson::Event { names, deadline } => Wait::Event { names, deadline },
             WaitJson::Timer { deadline } => Wait::Timer { deadline },
-            WaitJson::Host { command } => Wait::Host { command },
+            WaitJson::Host { command, args } => Wait::Host {
+                command,
+                args: args.to_string(),
+            },
         }
     }
 }
@@ -249,12 +333,12 @@ impl WaitJson {
 impl Entry {
     fn from_meta(m: &RunMeta) -> Self {
         let (state, wait, reason, error) = match &m.state {
-            RunState::Waiting(w) => ("waiting", Some(WaitJson::from_wait(w)), None, None),
+            RunState::Waiting(w) => ("waiting", Some(WaitsJson::from_waits(w)), None, None),
             RunState::Ended => ("ended", None, None, None),
             RunState::Quarantined { reason } => ("quarantined", None, Some(reason.clone()), None),
             RunState::Failed { error, wait } => (
                 "failed",
-                wait.as_ref().map(WaitJson::from_wait),
+                wait.as_deref().map(WaitsJson::from_waits),
                 None,
                 Some(error.clone()),
             ),
@@ -274,21 +358,27 @@ impl Entry {
     }
 
     fn into_meta(self) -> Result<RunMeta, String> {
-        if self.version != VERSION {
+        if self.version != 1 && self.version != VERSION {
             return Err(format!("unknown version {}", self.version));
         }
         let id = RunId::new(self.id).map_err(|e| e.to_string())?;
         let group = Group::new(self.group).map_err(|e| e.to_string())?;
         let missing = |key: &str| format!("missing {key:?} for state {:?}", self.state);
         let state = match self.state.as_str() {
-            "waiting" => RunState::Waiting(self.wait.ok_or_else(|| missing("wait"))?.into_wait()),
+            "waiting" => {
+                let waits = self.wait.ok_or_else(|| missing("wait"))?.into_waits();
+                if waits.is_empty() {
+                    return Err(missing("wait"));
+                }
+                RunState::Waiting(waits)
+            }
             "ended" => RunState::Ended,
             "quarantined" => RunState::Quarantined {
                 reason: self.reason.ok_or_else(|| missing("reason"))?,
             },
             "failed" => RunState::Failed {
                 error: self.error.ok_or_else(|| missing("error"))?,
-                wait: self.wait.map(WaitJson::into_wait),
+                wait: self.wait.map(WaitsJson::into_waits),
             },
             other => return Err(format!("unknown state {other:?}")),
         };

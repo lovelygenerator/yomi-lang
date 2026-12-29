@@ -1,14 +1,15 @@
-//! The formatter: `if` and `match` expressions (8.5b).
+//! The formatter: `if` and `match` expressions, and blocks written over several lines (15.7).
 //!
-//! The `if` and `match` expressions of a statement are replaced by markers (`__yf0__`) while the statement is written in
+//! These expressions of a statement are replaced by markers (`__yf0__`) while the statement is written in
 //! the standard form; then each line holding markers is laid out by width: on one line if everything fits, otherwise the
 //! leftmost expression is opened over several lines, and so on. The statements of a value block written over several lines
 //! are formatted from their source lines, like the statements of a block; the rest comes from the syntax tree.
 
 use super::*;
-use crate::syntax::ast::{BlockArg, ExprArm, IfExpr, MatchExpr, ValueBlock};
-use crate::syntax::expr::Seg;
+use crate::syntax::ast::{BlockArg, ExprArm, IfExpr, LoopExpr, MatchExpr, ValueBlock};
+use crate::syntax::expr::BLOCK_CALLEE;
 use crate::syntax::parser::continuation::Joined;
+use crate::syntax::visit::{Child, ChildMut, each_child, each_child_mut};
 
 /// The widest a line can be when an `if` or `match` expression is put on it.
 const WIDTH: usize = 100;
@@ -56,6 +57,12 @@ fn find_flows(line: &Line<'_>, from: usize) -> Option<Vec<(usize, usize, Expr)>>
             i = layout::string_end(text, i);
             continue;
         }
+        if c == b'\''
+            && let Some(e) = crate::syntax::parser::char_literal_end(text, i)
+        {
+            i = e;
+            continue;
+        }
         match c {
             b'(' | b'[' => depth += 1,
             b')' | b']' => depth = depth.saturating_sub(1),
@@ -71,16 +78,42 @@ fn find_flows(line: &Line<'_>, from: usize) -> Option<Vec<(usize, usize, Expr)>>
             i = end;
             continue;
         }
+        let word_goes_on = i > 0 && (is_word(b[i - 1]) || b[i - 1] == b'#');
+        if (c == b'\'' || c == b'l' && !word_goes_on || text[i..].starts_with(BLOCK_MARK))
+            && !is_name_place(text, i, i)
+        {
+            let mut ep = ExprParser::new(line, i);
+            if let Some(e) = ep.block_over_lines().ok()? {
+                out.push((i, ep.pos, e));
+                i = ep.pos;
+                continue;
+            }
+        }
         if is_word(c) {
-            let prev = i > 0 && is_word(b[i - 1]);
+            // `#` before a word makes a raw identifier (`r#match`), never a keyword
+            let prev = i > 0 && (is_word(b[i - 1]) || b[i - 1] == b'#');
             let mut end = i;
             while end < b.len() && is_word(b[end]) {
                 end += 1;
             }
             let w = &text[i..end];
-            if !prev && i != from && (w == "if" || w == "match") {
+            let keyword = (w == "if" || w == "match") && !is_name_place(text, i, end);
+            if !prev && i != from && keyword {
                 let mut ep = ExprParser::new(line, i);
-                let e = ep.parse_flow().ok()?;
+                let e = match ep.parse_flow() {
+                    Ok(e) => e,
+                    // `if a { … } else if b {`: the statement goes on, with a block that opens on this line
+                    Err(_) if header && depth == 0 && text[..i].trim_end().ends_with("else") => {
+                        i = end;
+                        continue;
+                    }
+                    // `for x in xs { if a { b } }`: a statement in a one-line block, written with its block
+                    Err(_) if in_one_line_block(&text[from..], i - from) => {
+                        i = end;
+                        continue;
+                    }
+                    Err(_) => return None,
+                };
                 out.push((i, ep.pos, e));
                 i = ep.pos;
                 continue;
@@ -93,57 +126,54 @@ fn find_flows(line: &Line<'_>, from: usize) -> Option<Vec<(usize, usize, Expr)>>
     Some(out)
 }
 
-/// The sub-expressions of an expression (not inside strings, and not those of `if` and `match`).
-fn children(e: &Expr) -> Vec<&Expr> {
-    match e {
-        Expr::List(xs, _) => xs.iter().collect(),
-        Expr::Map(kv, _) => kv.iter().flat_map(|(k, v)| [k, v]).collect(),
-        Expr::Some(x, _)
-        | Expr::Try(x, _)
-        | Expr::Field(x, ..)
-        | Expr::Unary(_, x, _)
-        | Expr::Named(_, x, _) => vec![x],
-        Expr::Index(a, b, _) | Expr::Binary(_, a, b, _) => vec![a, b],
-        Expr::Method(x, _, args, ..) | Expr::CallValue(x, args, _) => {
-            std::iter::once(&**x).chain(args).collect()
-        }
-        Expr::StructLit(_, fields, base, _) => fields
-            .iter()
-            .map(|f| &f.value)
-            .chain(base.as_deref())
-            .collect(),
-        Expr::Call(_, args, _) | Expr::QueryCall(_, _, args, ..) => args.iter().collect(),
-        Expr::LabelCall(c) => c.args.iter().collect(),
-        Expr::Command(c) | Expr::MisplacedCommand(c) => c.args.iter().collect(),
-        Expr::Lambda(l) => vec![&l.body],
-        _ => Vec::new(),
-    }
+/// Whether the word at `start..end` is a name even when it is a reserved word (15.4): after `.` or `::`, or before the `:`
+/// of a field.
+fn is_name_place(text: &str, start: usize, end: usize) -> bool {
+    let before = text[..start].trim_end();
+    let after = text[end..].trim_start();
+    before.ends_with("::")
+        || (before.ends_with('.') && !before.ends_with(".."))
+        || (after.starts_with(':') && !after.starts_with("::"))
 }
 
-fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
-    match e {
-        Expr::List(xs, _) => xs.iter_mut().collect(),
-        Expr::Map(kv, _) => kv.iter_mut().flat_map(|(k, v)| [k, v]).collect(),
-        Expr::Some(x, _)
-        | Expr::Try(x, _)
-        | Expr::Field(x, ..)
-        | Expr::Unary(_, x, _)
-        | Expr::Named(_, x, _) => vec![x],
-        Expr::Index(a, b, _) | Expr::Binary(_, a, b, _) => vec![a, b],
-        Expr::Method(x, _, args, ..) | Expr::CallValue(x, args, _) => {
-            std::iter::once(&mut **x).chain(args).collect()
-        }
-        Expr::StructLit(_, fields, base, _) => fields
-            .iter_mut()
-            .map(|f| &mut f.value)
-            .chain(base.as_deref_mut())
-            .collect(),
-        Expr::Call(_, args, _) | Expr::QueryCall(_, _, args, ..) => args.iter_mut().collect(),
-        Expr::LabelCall(c) => c.args.iter_mut().collect(),
-        Expr::Command(c) | Expr::MisplacedCommand(c) => c.args.iter_mut().collect(),
-        Expr::Lambda(l) => vec![&mut l.body],
-        _ => Vec::new(),
+/// Whether the byte position `at` of a line is inside the one-line block of a statement (`if a { return __yf0__ }`).
+fn in_one_line_block(code: &str, at: usize) -> bool {
+    if !crate::syntax::parser::starts_block_statement(code)
+        && !crate::syntax::parser::continuation::is_inline_let_else(code)
+        && !has_spawn_block(code)
+    {
+        return false;
     }
+    let b = code.as_bytes();
+    let (mut brackets, mut braces, mut i) = (0usize, 0usize, 0);
+    while i < at {
+        match b[i] {
+            b'"' => {
+                i = layout::string_end(code, i);
+                continue;
+            }
+            b'\'' => {
+                if let Some(e) = crate::syntax::parser::char_literal_end(code, i) {
+                    i = e;
+                    continue;
+                }
+            }
+            b'(' | b'[' => brackets += 1,
+            b')' | b']' => brackets = brackets.saturating_sub(1),
+            b'{' if brackets == 0 => braces += 1,
+            b'}' if brackets == 0 => braces = braces.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    braces > 0
+}
+
+/// Whether the statement is `spawn { … }`, or `let` or an assignment with it.
+fn has_spawn_block(code: &str) -> bool {
+    let value = code.split_once('=').map_or(code, |(_, v)| v).trim_start();
+    let after = value.strip_prefix("spawn");
+    after.is_some_and(|a| a.trim_start().starts_with('{'))
 }
 
 /// A block argument starting at `i` (`{`, or the mark of one read line by line, right after the `)` of a call): where it
@@ -151,14 +181,27 @@ fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
 fn block_arg_at(line: &Line<'_>, i: usize) -> Option<Option<(usize, Expr)>> {
     let text = line.text;
     let rest = &text[i..];
-    if !(rest.starts_with('{') || rest.starts_with(BLOCK_MARK))
-        || !text[..i].trim_end().ends_with(')')
-    {
+    if !(rest.starts_with('{') || rest.starts_with(BLOCK_MARK)) {
+        return Some(None);
+    }
+    // A lambda's block body read line by line (`|x| {` ending the line) is laid out as a block argument
+    let after_call = text[..i].trim_end().ends_with(')')
+        || (rest.starts_with(BLOCK_MARK) && text[..i].trim_end().ends_with('|'));
+    // `f {`: a block argument written without `( )`, unless it reads as a struct literal
+    let bare = !after_call && crate::syntax::parser::continuation::after_name(&text[..i]);
+    if !after_call && !bare {
         return Some(None);
     }
     let mut ep = ExprParser::new(line, i);
+    if bare && !ep.brace_is_block() {
+        return Some(None);
+    }
     let mut args = Vec::new();
-    ep.block_arg_after(String::new(), &mut args).ok()?;
+    match ep.block_arg_after(String::new(), &mut args) {
+        Ok(()) => {}
+        Err(_) if bare => return Some(None),
+        Err(_) => return None,
+    }
     match args.pop() {
         Some(e @ Expr::Block(_)) => Some(Some((ep.pos, e))),
         _ => None,
@@ -168,8 +211,14 @@ fn block_arg_at(line: &Line<'_>, i: usize) -> Option<Option<(usize, Expr)>> {
 /// The outermost `if` and `match` expressions and block arguments inside `e` (or `e` itself).
 fn flows_in<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
     match e {
-        Expr::If(_) | Expr::Match(_) | Expr::Block(_) => out.push(e),
-        _ => children(e).into_iter().for_each(|c| flows_in(c, out)),
+        Expr::If(_) | Expr::Match(_) | Expr::Block(_) | Expr::Loop(_) => out.push(e),
+        Expr::Lambda(l) => flows_in(&l.body, out),
+        Expr::Str(..) => {}
+        _ => each_child(e, &mut |c| {
+            if let Child::Expr(x) = c {
+                flows_in(x, out);
+            }
+        }),
     }
 }
 
@@ -183,21 +232,25 @@ fn has_flows(e: &Expr) -> bool {
 /// holding only its marker, `{ __yf0__ }`).
 fn replace_flows(e: &mut Expr, out: &mut Vec<Expr>, base: usize) {
     match e {
-        Expr::If(_) | Expr::Match(_) => {
+        Expr::If(_) | Expr::Match(_) | Expr::Loop(_) => {
             let pos = e.pos();
             let name = format!("{MARK}{}__", base + out.len());
-            out.push(std::mem::replace(e, Expr::Name(name, pos)));
+            out.push(core::mem::replace(e, Expr::Name(name, pos)));
         }
         Expr::Block(b) => {
             let name = format!("{MARK}{}__", base + out.len());
             let mut marked = (**b).clone();
             marked.params.clear();
             marked.body = vec![Stmt::Collect(Expr::Name(name, b.pos), false)];
-            out.push(std::mem::replace(e, Expr::Block(Box::new(marked))));
+            out.push(core::mem::replace(e, Expr::Block(Box::new(marked))));
         }
-        _ => children_mut(e)
-            .into_iter()
-            .for_each(|c| replace_flows(c, out, base)),
+        Expr::Lambda(l) => replace_flows(&mut l.body, out, base),
+        Expr::Str(..) => {}
+        _ => each_child_mut(e, &mut |c| {
+            if let ChildMut::Expr(x) = c {
+                replace_flows(x, out, base);
+            }
+        }),
     }
 }
 
@@ -217,17 +270,36 @@ fn tree_exprs(b: &ValueBlock) -> Vec<&Expr> {
         .iter()
         .filter_map(|st| match st {
             Stmt::Let { init, .. } => Some(init),
-            _ => None,
+            st => canon::exit_parts(st).2,
         })
-        .chain(std::iter::once(&b.value))
+        .chain(&b.value)
         .collect()
+}
+
+/// A statement that leaves, up to its value (`return `), and the value.
+fn exit_prefix(st: &Stmt) -> (String, Option<&Expr>) {
+    let (word, label, value) = canon::exit_parts(st);
+    let mut text = word.to_string();
+    if let Some(l) = label {
+        text.push(' ');
+        text.push_str(&l);
+    }
+    if value.is_some() {
+        text.push(' ');
+    }
+    (text, value)
 }
 
 /// The last line (from 1) of an `if` or `match` expression, as far as the lines of its blocks tell.
 fn flow_end(e: &Expr) -> u32 {
     let mut end = e.pos().line;
-    if let Expr::Block(b) = e {
-        return match b.src.0 {
+    let block = match e {
+        Expr::Block(b) => Some(&b.src),
+        Expr::Loop(l) => Some(&l.src),
+        _ => None,
+    };
+    if let Some(src) = block {
+        return match src.0 {
             Some(s) => end.max(s.close as u32 + 1),
             None => end,
         };
@@ -255,9 +327,21 @@ fn flow_end(e: &Expr) -> u32 {
 /// The source lines (from 0, end exclusive) of the statements of the value blocks written over several lines in `e`: they
 /// are formatted as statements, so their comments go with them.
 fn statement_ranges(e: &Expr, out: &mut Vec<(usize, usize)>) {
+    if let Expr::Loop(l) = e {
+        out.extend(l.src.0.map(|s| (s.start, s.close)));
+        return;
+    }
     if let Expr::Block(b) = e {
         if let Some(s) = b.src.0 {
             out.push((s.start, s.close));
+            return;
+        }
+        for st in &b.body {
+            if let Stmt::Let { init: x, .. } | Stmt::Collect(x, _) = st {
+                let mut v = Vec::new();
+                flows_in(x, &mut v);
+                v.into_iter().for_each(|f| statement_ranges(f, out));
+            }
         }
         return;
     }
@@ -278,12 +362,7 @@ fn statement_ranges(e: &Expr, out: &mut Vec<(usize, usize)>) {
 impl Formatter<'_> {
     /// Replaces the `if` and `match` expressions of the statement on `line` (its keyword at `off`) by markers, and collects
     /// the comments inside them.
-    pub(super) fn mark_flows(
-        &mut self,
-        line: &Line<'_>,
-        off: usize,
-        joined: Option<&Joined>,
-    ) -> Marked {
+    pub(super) fn mark_flows(&mut self, line: &Line<'_>, off: usize, joined: &Joined) -> Marked {
         let Some(flows) = find_flows(line, off) else {
             return Marked::Fail;
         };
@@ -293,7 +372,7 @@ impl Formatter<'_> {
         let base = self.flows.len();
         let mut text = String::new();
         let mut last = 0;
-        let mut shifts: Vec<(usize, usize, isize)> = Vec::new();
+        let mut changes: Vec<(usize, usize, usize)> = Vec::new();
         let mut lines = Vec::new();
         for (k, (s, e, f)) in flows.iter().enumerate() {
             text.push_str(&line.text[last..*s]);
@@ -301,7 +380,7 @@ impl Formatter<'_> {
                 Expr::Block(_) => format!("{{ {MARK}{}__ }}", base + k),
                 _ => format!("{MARK}{}__", base + k),
             };
-            shifts.push((*s, *e, marker.len() as isize - (*e - *s) as isize));
+            changes.push((*s, *e, marker.len()));
             text.push_str(&marker);
             last = *e;
             lines.push((line.pos(*s).line, line.pos(e - 1).line.max(flow_end(f))));
@@ -310,32 +389,20 @@ impl Formatter<'_> {
         if text.contains(BLOCK_MARK) {
             return Marked::Fail;
         }
-        let segs: Vec<Seg> = line
-            .segments()
-            .into_iter()
-            .filter(|g| !shifts.iter().any(|(s, e, _)| *s < g.start && g.start <= *e))
-            .map(|mut g| {
-                let delta: isize = shifts
-                    .iter()
-                    .filter(|(_, e, _)| *e < g.start)
-                    .map(|x| x.2)
-                    .sum();
-                g.start = (g.start as isize + delta) as usize;
-                g
-            })
-            .collect();
+        let mut segs = line.segments_after(&changes);
+        // What follows a marker stays on the line of the marker, so that the brackets around it are not laid out for the
+        // lines of the `if` or `match`
+        let mut moved = 0;
+        for ((s, e, len), (first, last)) in changes.iter().zip(&lines) {
+            moved += *len as isize - (*e - *s) as isize;
+            let after = (*e as isize + moved) as usize;
+            if first != last {
+                segs.retain(|g| g.start != after);
+            }
+        }
         let inside = |l: u32| lines.iter().any(|(a, b)| *a <= l && l < *b);
-        let comments = joined.map_or_else(Vec::new, |j| {
-            j.comments
-                .iter()
-                .filter(|c| !inside(c.line))
-                .map(|c| crate::syntax::parser::continuation::Cmt {
-                    line: c.line,
-                    text: c.text.clone(),
-                    only: c.only,
-                })
-                .collect()
-        });
+        let outside = joined.comments.iter().filter(|c| !inside(c.line));
+        let comments = outside.cloned().collect();
         let mut skip = Vec::new();
         for (_, _, e) in &flows {
             statement_ranges(e, &mut skip);
@@ -376,7 +443,7 @@ impl Formatter<'_> {
         })
     }
 
-    /// Writes a line that may hold markers (`d` is its depth; leading spaces from 8.5a add to it).
+    /// Writes a line that may hold markers (`d` is its depth; leading spaces from 15.6 add to it).
     pub(super) fn put(&mut self, d: usize, l: String) {
         if !strip_comment(&l).contains(MARK) {
             self.out.push(Out::Line(d, l));
@@ -442,7 +509,7 @@ impl Formatter<'_> {
     }
 
     /// The markers of a line (start, end, number), in order.
-    fn markers(code: &str) -> Vec<(usize, usize, usize)> {
+    fn markers(&self, code: &str) -> Vec<(usize, usize, usize)> {
         let mut out = Vec::new();
         let mut from = 0;
         while let Some(p) = code[from..].find(MARK) {
@@ -450,9 +517,10 @@ impl Formatter<'_> {
             let digits = &code[s + MARK.len()..];
             let n: String = digits.chars().take_while(char::is_ascii_digit).collect();
             let e = s + MARK.len() + n.len() + 2;
-            if let Ok(id) = n.parse() {
+            if let Ok(id) = n.parse::<usize>() {
                 // A block argument's marker stands with its braces
-                let (s, e) = if code[..s].ends_with("{ ") && code[e..].starts_with(" }") {
+                let block = matches!(self.flows.get(id), Some(Expr::Block(_)));
+                let (s, e) = if block && code[..s].ends_with("{ ") && code[e..].starts_with(" }") {
                     (s - 2, e + 2)
                 } else {
                     (s, e)
@@ -464,7 +532,7 @@ impl Formatter<'_> {
         out
     }
 
-    /// Lays out a line holding markers (8.5b).
+    /// Lays out a line holding markers (15.7).
     fn flow_code(
         &mut self,
         d: usize,
@@ -473,7 +541,7 @@ impl Formatter<'_> {
         mut anchor: Option<u32>,
     ) {
         loop {
-            let ms = Self::markers(&code);
+            let ms = self.markers(&code);
             let Some(&(s, e, id)) = ms.first() else {
                 self.emit(d, code, anchor, cmt);
                 return;
@@ -487,7 +555,8 @@ impl Formatter<'_> {
                     last = b;
                 }
                 one.push_str(&code[last..]);
-                if fits(d, &one) {
+                // A one-line block closes on its line, so nothing in it is written over several lines
+                if fits(d, &one) || ms.iter().any(|m| in_one_line_block(&code, m.0)) {
                     self.emit(d, one, anchor, cmt);
                     return;
                 }
@@ -518,8 +587,12 @@ impl Formatter<'_> {
         if self.has_comment(e.pos().line, flow_end(e)) {
             return false;
         }
-        if let Expr::Block(b) = e {
-            return self.block_arg_foldable(b);
+        match e {
+            Expr::Loop(_) => return false,
+            // A block expression keeps its lines
+            Expr::Block(b) if b.callee == BLOCK_CALLEE && b.src.0.is_some() => return false,
+            Expr::Block(b) => return self.block_arg_foldable(b),
+            _ => {}
         }
         blocks_of(e).iter().all(|b| self.block_foldable(b))
     }
@@ -532,13 +605,17 @@ impl Formatter<'_> {
                     Expr::Command(_) | Expr::LabelCall(_) | Expr::MisplacedCommand(_)
                 ) && self.all_foldable(init)
             }
-            _ => false,
+            st => {
+                b.value.is_none()
+                    && st.leaves()
+                    && canon::exit_parts(st).2.is_none_or(|v| self.all_foldable(v))
+            }
         });
-        lets && !self.block_has_comment(b) && self.all_foldable(&b.value)
+        lets && !self.block_has_comment(b) && b.value.as_ref().is_none_or(|v| self.all_foldable(v))
     }
 
     /// A block argument with parameters (a function block) folds like a value block; one without them (the formatter does
-    /// not know types) only when it is one expression (8.5c).
+    /// not know types) only when it is one expression (15.8).
     fn block_arg_foldable(&self, b: &BlockArg) -> bool {
         if b.params.is_empty() && b.body.is_empty() {
             return true;
@@ -580,6 +657,7 @@ impl Formatter<'_> {
             Expr::If(i) => self.if_multi(d, prefix, i, anchor),
             Expr::Match(m) => self.match_multi(d, prefix, m, anchor),
             Expr::Block(b) => self.block_arg_multi(d, prefix, b, anchor),
+            Expr::Loop(l) => self.loop_multi(d, prefix, l, anchor),
             other => {
                 self.emit(d, format!("{prefix}{}", canon::expr(other)), anchor, None);
                 (String::new(), None)
@@ -601,7 +679,7 @@ impl Formatter<'_> {
         loop {
             let at = cur.then.src.0.map(|s| s.close as u32 + 1);
             match (&cur.otherwise.stmts[..], &cur.otherwise.value) {
-                ([], Expr::If(inner)) => {
+                ([], Some(Expr::If(inner))) => {
                     let text = format!("}} else if {} {{", canon::if_cond(&inner.cond));
                     self.emit(d, text, at, None);
                     self.block_lines(d + 1, &inner.then);
@@ -667,10 +745,20 @@ impl Formatter<'_> {
         }
         for st in &b.body {
             match st {
-                Stmt::Let { name, ty, init, .. } => {
+                Stmt::Let {
+                    name,
+                    mutable,
+                    ty,
+                    init,
+                    ..
+                } => {
                     let head = match ty {
-                        Some(t) => format!("let {name}: {} = ", canon::ty(t)),
-                        None => format!("let {name} = "),
+                        Some(t) => format!(
+                            "let {}: {} = ",
+                            canon::let_name(name, *mutable),
+                            canon::ty(t)
+                        ),
+                        None => format!("let {} = ", canon::let_name(name, *mutable)),
                     };
                     self.expr_line(d + 1, head, init, "", anchor);
                 }
@@ -684,6 +772,35 @@ impl Formatter<'_> {
         ("}".to_string(), anchor)
     }
 
+    /// A `loop` expression or a labeled block: its statements from their source lines.
+    fn loop_multi(
+        &mut self,
+        d: usize,
+        prefix: &str,
+        l: &LoopExpr,
+        anchor: Option<u32>,
+    ) -> (String, Option<u32>) {
+        let label = l
+            .label
+            .as_ref()
+            .map_or(String::new(), |n| format!("'{}: ", n.0));
+        let word = if l.block { "" } else { "loop " };
+        let head = format!("{prefix}{label}{word}{{");
+        self.emit(d, head, anchor.or(Some(l.pos.line)), None);
+        let Some(s) = l.src.0 else {
+            return ("}".to_string(), anchor);
+        };
+        let args = core::mem::replace(&mut self.p.block_args, 0);
+        let fn_body = self.p.fn_body;
+        self.p.fn_body |= l.block;
+        self.run_range(s.start, s.close, d + 1);
+        self.p.fn_body = fn_body;
+        self.p.block_args = args;
+        let end = s.close as u32 + 1;
+        self.flush_before(d + 1, end);
+        ("}".to_string(), Some(end))
+    }
+
     fn arm(&mut self, d: usize, arm: &ExprArm) {
         let guard = arm
             .guard
@@ -694,11 +811,25 @@ impl Formatter<'_> {
         let b = &arm.body;
         let at = Some(arm.pos.line);
         let quiet = !self.block_has_comment(b);
-        if b.stmts.is_empty()
-            && quiet
-            && (has_flows(&b.value) || fits(d, &format!("{head}{},", canon::expr(&b.value))))
+        // One value or one statement that leaves needs no braces
+        let bare = match (&b.stmts[..], &b.value) {
+            ([], Some(v)) => Some((String::new(), Some(v), canon::expr(v))),
+            ([st], None) => {
+                let (prefix, value) = exit_prefix(st);
+                let mut text = String::new();
+                canon::write_exit(st, &mut text);
+                Some((prefix, value, text))
+            }
+            _ => None,
+        };
+        if quiet
+            && let Some((prefix, value, text)) = bare
+            && (value.is_some_and(has_flows) || fits(d, &format!("{head}{text},")))
         {
-            self.expr_line(d, head, &b.value, ",", at);
+            match value {
+                Some(v) => self.expr_line(d, head + &prefix, v, ",", at),
+                None => self.emit(d, format!("{head}{text},"), at, None),
+            }
         } else if quiet && self.block_foldable(b) && fits(d, &format!("{head}{},", canon::block(b)))
         {
             self.emit(d, format!("{head}{},", canon::block(b)), at, None);
@@ -731,15 +862,33 @@ impl Formatter<'_> {
         }
         let at = src.map(|s| s.last as u32 + 1);
         for st in &b.stmts[lets..] {
-            if let Stmt::Let { name, ty, init, .. } = st {
+            if let Stmt::Let {
+                name,
+                mutable,
+                ty,
+                init,
+                ..
+            } = st
+            {
                 let head = match ty {
-                    Some(t) => format!("let {name}: {} = ", canon::ty(t)),
-                    None => format!("let {name} = "),
+                    Some(t) => format!(
+                        "let {}: {} = ",
+                        canon::let_name(name, *mutable),
+                        canon::ty(t)
+                    ),
+                    None => format!("let {} = ", canon::let_name(name, *mutable)),
                 };
                 self.expr_line(d, head, init, "", at);
             }
         }
-        self.expr_line(d, String::new(), &b.value, "", at);
+        match (&b.value, b.stmts.last()) {
+            (Some(v), _) => self.expr_line(d, String::new(), v, "", at),
+            (None, Some(st)) => match exit_prefix(st) {
+                (prefix, Some(v)) => self.expr_line(d, prefix, v, "", at),
+                (text, None) => self.flow_code(d, text, None, at),
+            },
+            (None, None) => {}
+        }
         if let Some(s) = src {
             self.flush_before(d, s.close as u32 + 1);
         }
@@ -747,10 +896,10 @@ impl Formatter<'_> {
 
     /// Formats the source lines `a..b` (from 0) as the statements of a block at depth `d`.
     fn run_range(&mut self, a: usize, b: usize, d: usize) {
-        let ctx = std::mem::replace(&mut self.ctx, (0..d).map(|_| Ctx::Block).collect());
-        let pool = std::mem::take(&mut self.pool);
+        let ctx = core::mem::replace(&mut self.ctx, (0..d).map(|_| Ctx::Block).collect());
+        let pool = core::mem::take(&mut self.pool);
         let layout = self.layout.take();
-        let i = std::mem::replace(&mut self.p.i, a);
+        let i = core::mem::replace(&mut self.p.i, a);
         while self.p.i < b {
             if let Err(e) = self.step() {
                 self.failed.get_or_insert(e);

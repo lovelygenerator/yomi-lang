@@ -1,0 +1,5 @@
+停止 ui::say("None Some(hé) Some(llo) Some(hé) None")
+停止 ui::say("Some([2, 3]) Some([3, 4]) None")
+停止 ui::say("Some(3) Some(4) Some(3) Some(3) None")
+停止 ui::say("(hé, llo) [(0, h), (1, é), (3, l), (4, l), (5, o)]")
+実行時エラー str_index label=start line=10

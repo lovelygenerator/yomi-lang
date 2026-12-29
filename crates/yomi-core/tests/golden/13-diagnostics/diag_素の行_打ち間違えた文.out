@@ -1,0 +1,18 @@
+警告 5:5 possible_mistyped_statement name="gold"
+警告 6:5 possible_mistyped_statement name="n"
+警告 7:5 possible_mistyped_statement name="retrun" suggestions=["return"]
+警告 8:5 possible_mistyped_statement name="retrun" suggestions=["return"]
+警告 9:5 possible_mistyped_statement name="jmup" suggestions=["jump"]
+警告 10:5 possible_mistyped_statement name="edn" suggestions=["end"]
+停止 ui::say("gold + = 1")
+停止 ui::say("n ++")
+停止 ui::say("retrun")
+停止 ui::say("retrun gold")
+停止 ui::say("jmup shop")
+停止 ui::say("edn")
+停止 ui::say("gold を数える")
+停止 ui::say("n 個のりんご")
+停止 ui::say("left the room")
+停止 ui::say("gold + = 1")
+停止 ui::say("retrun")
+終了

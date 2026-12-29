@@ -107,6 +107,55 @@ pub(in crate::compile) fn is_operator_trait(name: &str) -> bool {
     OpTrait::from_name(name).is_some()
 }
 
+/// `t` with the type parameters of its `impl` named by their order (the arguments of the type an `impl` is for are its own
+/// parameters in order, so those of two `impl`s for one type correspond).
+fn by_index(t: &Ty, params: &[TypeParam]) -> Ty {
+    let named: Vec<Ty> = (0..params.len())
+        .map(|i| Ty::Param(format!("#{i}").into()))
+        .collect();
+    let pairs: Vec<(&str, &Ty)> = params.iter().map(|p| &*p.name).zip(&named).collect();
+    t.put_params(&pairs)
+}
+
+/// The key that the values of `ty` have as a right operand ([`crate::program::Program::op_entry`]). `None` for a type
+/// parameter (any value).
+fn operand_type_key(ty: &Ty) -> Option<String> {
+    match ty {
+        Ty::Tuple(ts) => crate::program::TUPLE_KEYS
+            .get(ts.len().checked_sub(1)?)
+            .map(|k| k.to_string()),
+        Ty::Unit => Some("()".to_string()),
+        _ => crate::compile::decl::traits::type_key(ty),
+    }
+}
+
+/// Whether some right operand fits both `a` and `b`, or they are of one kind: an operator on a type parameter chooses the
+/// implementation by the kind of the operand's value.
+fn overlaps(a: &Ty, b: &Ty) -> bool {
+    match (a, b) {
+        _ if a == b => true,
+        (Ty::Param(p), t) | (t, Ty::Param(p)) => !t.mentions_param(p),
+        _ => operand_type_key(a) == operand_type_key(b),
+    }
+}
+
+/// The result type of `op` on built-in types (`None` if they do not have it).
+pub(in crate::compile) fn builtin_op_type(op: OpTrait, lhs: &Ty, rhs: Option<&Ty>) -> Option<Ty> {
+    let num = matches!(lhs, Ty::Int | Ty::Float | Ty::Fixed);
+    let same = rhs == Some(lhs);
+    let ok = match op {
+        OpTrait::Add | OpTrait::Sub | OpTrait::Mul | OpTrait::Div => num && same,
+        OpTrait::Rem => matches!(lhs, Ty::Int | Ty::Fixed) && same,
+        OpTrait::BitAnd | OpTrait::BitOr | OpTrait::BitXor => {
+            matches!(lhs, Ty::Int | Ty::Bool) && same
+        }
+        OpTrait::Shl | OpTrait::Shr => *lhs == Ty::Int && same,
+        OpTrait::Neg | OpTrait::Pos => num && rhs.is_none(),
+        OpTrait::Not => matches!(lhs, Ty::Int | Ty::Bool) && rhs.is_none(),
+    };
+    ok.then(|| lhs.clone())
+}
+
 /// What computes an operator.
 #[derive(Debug, Clone)]
 pub(in crate::compile) enum OpTarget {
@@ -114,6 +163,9 @@ pub(in crate::compile) enum OpTarget {
     Fn(Option<u32>),
     /// The hidden name of a host's query.
     Native(String),
+    /// Chosen at run time by the kinds of the operands (an operand whose type is a type parameter with an operator trait
+    /// constraint).
+    Dyn(OpTrait),
 }
 
 /// An operator implementation (a script's `impl` or a host's registration).
@@ -179,7 +231,16 @@ impl Compiler<'_> {
                     (None, op) if op.is_unary() => Some(None),
                     (None, _) => Some(Some(l.clone())),
                 };
-                let out = match d.outputs.as_slice() {
+                for (n, t, _) in d.outputs.iter().filter(|(n, ..)| n != "Output") {
+                    self.error(t.pos, DiagCode::UnexpectedToken, vec![("found", s(n))]);
+                }
+                let outputs: Vec<(&TyName, &Pos)> = d
+                    .outputs
+                    .iter()
+                    .filter(|(n, ..)| n == "Output")
+                    .map(|(_, t, p)| (t, p))
+                    .collect();
+                let out = match outputs.as_slice() {
                     [] => {
                         self.error(
                             d.pos,
@@ -194,7 +255,7 @@ impl Compiler<'_> {
                     }
                     [(t, _), rest @ ..] => {
                         for (_, p) in rest {
-                            self.name_error(*p, DiagCode::DuplicateName, "Output");
+                            self.name_error(**p, DiagCode::DuplicateName, "Output");
                         }
                         resolve(self, t, l)
                     }
@@ -203,16 +264,18 @@ impl Compiler<'_> {
             }
             None => (None, None),
         };
-        let type_params = std::mem::replace(&mut self.type_params, outer);
+        let type_params = core::mem::replace(&mut self.type_params, outer);
         let (Some(lhs), Some(rhs), Some(out)) = (lhs, rhs, out) else {
             return;
         };
-        let invalid = |t: &Ty| matches!(t, Ty::Fn(..) | Ty::Dyn(_)) || t.contains_fn();
-        for t in rhs.iter().chain(std::iter::once(&out)) {
+        let invalid = |t: &Ty| {
+            matches!(t, Ty::Fn(..) | Ty::Label(..) | Ty::Dyn(_)) || t.holds_handle(&self.types)
+        };
+        for t in rhs.iter().chain(core::iter::once(&out)) {
             if invalid(t) {
                 self.error(
                     d.target.pos,
-                    DiagCode::InvalidImplTarget,
+                    DiagCode::InvalidOperatorType,
                     vec![("type", s(&t.name()))],
                 );
                 return;
@@ -221,24 +284,24 @@ impl Compiler<'_> {
         // The `impl` of a type parameterized type lists its parameters as they are (`impl<A> Add for Pair<A>`)
         if let Ty::Struct(_, args) | Ty::Enum(_, args) = &lhs
             && !(args.is_empty() && type_params.is_empty())
-            && *args != own_params
+            && **args != *own_params
         {
             self.error(
                 d.target.pos,
                 DiagCode::InvalidImplTarget,
-                vec![("type", s(&target_text))],
+                vec![("type", s(&target_text)), ("reason", s("type_args"))],
             );
             return;
         }
         let mine = |this: &Self, t: &Ty| {
             matches!(t, Ty::Struct(n, _) | Ty::Enum(n, _)
-                if this.types.iter().skip(this.registry_types).any(|x| x.name == *n)
+                if this.types.iter().skip(this.registry_types).any(|x| *x.name == n[..])
                     && n.rsplit_once("::").is_some_and(|(m, _)| m == this.md().name))
         };
         let builtin = |t: &Ty| {
             matches!(
                 t,
-                Ty::Int | Ty::Float | Ty::Fixed | Ty::Bool | Ty::Str | Ty::Identity
+                Ty::Int | Ty::Float | Ty::Fixed | Ty::Bool | Ty::Char | Ty::Str | Ty::Identity
             )
         };
         // `Pos` of a built-in type (not a number) goes with the user type it makes (`impl Pos for str { type Output = Item }`)
@@ -259,7 +322,12 @@ impl Compiler<'_> {
             o.op == op
                 && crate::compile::decl::traits::type_key(&o.lhs)
                     == crate::compile::decl::traits::type_key(&lhs)
-                && o.rhs == rhs
+                && match (&o.rhs, &rhs) {
+                    (Some(a), Some(b)) => {
+                        overlaps(&by_index(a, &o.type_params), &by_index(b, &type_params))
+                    }
+                    (a, b) => a == b,
+                }
         };
         if self.op_impls.iter().any(same) {
             self.error(
@@ -311,8 +379,11 @@ impl Compiler<'_> {
                 let Some(flat) = meth.body.map(|b| (fn_base + b) as u32) else {
                     continue;
                 };
+                if let Ty::Struct(n, _) | Ty::Enum(n, _) = &lhs {
+                    self.trait_impl_self.insert(flat, n.to_string());
+                }
                 let sig = &self.fn_sigs[flat as usize];
-                let want: Vec<Option<Ty>> = std::iter::once(Some(lhs.clone()))
+                let want: Vec<Option<Ty>> = core::iter::once(Some(lhs.clone()))
                     .chain(rhs.clone().map(Some))
                     .collect();
                 let same_params = sig.params.len() == want.len()
@@ -325,7 +396,7 @@ impl Compiler<'_> {
                 let same_ret = match &sig.ret {
                     RetTy::Ty(t) => *t == out,
                     RetTy::Bad => true,
-                    RetTy::None => false,
+                    RetTy::None | RetTy::Never => false,
                 };
                 if !same_params || !same_ret {
                     self.name_error(meth.pos, DiagCode::ImplSignatureMismatch, &meth.name);
@@ -347,6 +418,81 @@ impl Compiler<'_> {
         }
     }
 
+    /// The implementations of operators by the kinds of their operands, for operators on type parameters.
+    pub(in crate::compile) fn op_dispatch(&mut self) -> crate::program::OpDispatch {
+        let mut out = crate::program::OpDispatch::default();
+        let impls: Vec<(OpTrait, Ty, Option<Ty>, OpTarget)> = self
+            .op_impls
+            .iter()
+            .map(|o| (o.op, o.lhs.clone(), o.rhs.clone(), o.target.clone()))
+            .collect();
+        for (op, lhs, rhs, target) in impls {
+            let Some(key) = crate::compile::decl::traits::type_key(&lhs) else {
+                continue;
+            };
+            let entry = match target {
+                OpTarget::Fn(Some(f)) => crate::program::OpEntry::Fn(f),
+                OpTarget::Native(name) => crate::program::OpEntry::Native(self.native_index(&name)),
+                OpTarget::Fn(None) | OpTarget::Dyn(_) => continue,
+            };
+            let rk = rhs.as_ref().and_then(operand_type_key);
+            out.entry((op as u8, key)).or_default().push((rk, entry));
+        }
+        out
+    }
+
+    /// Whether `ty` meets the constraint `name<rhs, Output = output>` of an operator trait.
+    pub(in crate::compile) fn op_meets(
+        &self,
+        ty: &Ty,
+        name: &str,
+        rhs: Option<&Ty>,
+        output: &Ty,
+    ) -> bool {
+        let Some(op) = OpTrait::from_name(name) else {
+            return false;
+        };
+        if let Some(out) = builtin_op_type(op, ty, rhs) {
+            return out == *output;
+        }
+        self.find_op(op, ty, rhs)
+            .is_some_and(|(out, _)| out == *output)
+    }
+
+    /// The operator constraint `op` of the type parameter `ty` whose right-hand side is `rhs`: its result.
+    fn param_op(&self, op: OpTrait, ty: &Ty, rhs: Option<&Ty>) -> Option<Ty> {
+        let Ty::Param(n) = ty else {
+            return None;
+        };
+        let p = self.type_params.iter().find(|p| *p.name == n[..])?;
+        p.constraints.iter().find_map(|c| match c {
+            Constraint::Op {
+                name,
+                rhs: r,
+                output,
+            } if name == op.name() && r.as_ref() == rhs => Some(output.clone()),
+            _ => None,
+        })
+    }
+
+    /// The right-hand sides of the operator constraints `op` of the type parameter `ty`.
+    fn param_op_rhs(&self, op: OpTrait, ty: &Ty) -> Vec<Ty> {
+        let Ty::Param(n) = ty else {
+            return Vec::new();
+        };
+        self.type_params
+            .iter()
+            .filter(|p| *p.name == n[..])
+            .flat_map(|p| &p.constraints)
+            .filter_map(|c| match c {
+                Constraint::Op {
+                    name, rhs: Some(r), ..
+                } if name == op.name() => Some(r.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The result type and the implementation of `op` on operands of types `lhs` and `rhs` (`None` for `Neg`).
     pub(in crate::compile) fn find_op(
         &self,
@@ -354,6 +500,9 @@ impl Compiler<'_> {
         lhs: &Ty,
         rhs: Option<&Ty>,
     ) -> Option<(Ty, OpTarget)> {
+        if let Some(out) = self.param_op(op, lhs, rhs) {
+            return Some((out, OpTarget::Dyn(op)));
+        }
         self.op_impls.iter().find_map(|o| {
             if o.op != op {
                 return None;
@@ -376,9 +525,9 @@ impl Compiler<'_> {
                 if a == b && pa.len() == pb.len() =>
             {
                 pa.iter()
-                    .zip(pb)
+                    .zip(pb.iter())
                     .filter_map(|(p, t)| match p {
-                        Ty::Param(n) => Some((n.clone(), t.clone())),
+                        Ty::Param(n) => Some((n.to_string(), t.clone())),
                         _ => None,
                     })
                     .collect()
@@ -388,7 +537,7 @@ impl Compiler<'_> {
         };
         let ok = o.type_params.iter().all(|p| {
             map.iter()
-                .find(|(n, _)| *n == p.name)
+                .find(|(n, _)| **n == *p.name)
                 .is_none_or(|(_, t)| p.constraints.iter().all(|c| self.meets(t, c)))
         });
         ok.then_some(map)
@@ -397,6 +546,9 @@ impl Compiler<'_> {
     /// Whether some implementation of `op` takes `lhs` on the left or `rhs` on the right (otherwise the operation is checked
     /// as one of built-in types).
     pub(in crate::compile) fn has_op_for(&self, op: OpTrait, lhs: &Ty, rhs: &Ty) -> bool {
+        if !self.param_op_rhs(op, lhs).is_empty() {
+            return true;
+        }
         self.op_impls.iter().any(|o| {
             o.op == op && (self.op_binding(o, lhs).is_some() || o.rhs.as_ref() == Some(rhs))
         })
@@ -409,8 +561,16 @@ impl Compiler<'_> {
         op: OpTrait,
         known: &Ty,
         left: bool,
+        decimal: bool,
     ) -> Option<Ty> {
         let mut found: Vec<Ty> = Vec::new();
+        if left {
+            found.extend(
+                self.param_op_rhs(op, known)
+                    .into_iter()
+                    .filter(|t| matches!(t, Ty::Int | Ty::Float | Ty::Fixed)),
+            );
+        }
         for o in self.op_impls.iter().filter(|o| o.op == op) {
             let side = if left {
                 let Some(map) = self.op_binding(o, known) else {
@@ -430,6 +590,10 @@ impl Compiler<'_> {
                 found.push(t);
             }
         }
+        // a decimal literal cannot be an `int`
+        if decimal {
+            found.retain(|t| *t != Ty::Int);
+        }
         (found.len() == 1).then(|| found.remove(0))
     }
 
@@ -447,6 +611,7 @@ impl Compiler<'_> {
                 let native = self.native_index(&name);
                 self.node(ExprKind::CallQuery { native, args }, line)
             }
+            OpTarget::Dyn(op) => self.node(ExprKind::CallOp { op: op as u8, args }, line),
         }
     }
 
@@ -465,7 +630,8 @@ impl Compiler<'_> {
         self.infix_fns.insert(flat);
     }
 
-    /// `left name right`: resolved like `name(left, right)`, and the function found must be marked infix.
+    /// `left name right`: resolved like `name(left, right)` (including names brought in by `use … ::*`), and the
+    /// function found must be marked infix.
     pub(in crate::compile) fn infix_call(
         &mut self,
         name: &str,
@@ -474,18 +640,55 @@ impl Compiler<'_> {
         p: Pos,
     ) -> Typed {
         let args = [l.clone(), r.clone()];
-        let marked = if let Some(&flat) = self.md().fn_map.get(name) {
+        let marked = self.infix_marked(name, p);
+        if marked == Ok(Some(true)) {
+            return self.call(name, &args, p, None);
+        }
+        self.discard_exprs(&args);
+        match marked {
+            Ok(Some(_)) => self.name_error(p, DiagCode::NotInfix, name),
+            Ok(None) => {
+                if let Some(found) = crate::syntax::parser::foreign::logic(name) {
+                    let args = crate::syntax::parser::foreign::args(found);
+                    self.error(p, DiagCode::ForeignSyntax, args);
+                } else if !self.md().poisoned.contains(name) {
+                    self.name_error(p, DiagCode::UnknownFunction, name);
+                }
+            }
+            Err(()) => {}
+        }
+        self.failed()
+    }
+
+    /// Whether `name` is something marked `infix` (`None`: nothing has that name). `Err` if it is ambiguous (reported).
+    #[inline(never)]
+    fn infix_marked(&mut self, name: &str, p: Pos) -> Result<Option<bool>, ()> {
+        Ok(if let Some(&flat) = self.md().fn_map.get(name) {
             Some(self.infix_fns.contains(&flat))
         } else if self.lookup(name).is_none()
             && let Some(m) = self.omitted_fn(name)
         {
-            Some(match self.md().imports.get(&m) {
-                Some(&i) => self.modules[i]
+            // The module of the collected type, or the source of its package (`spec/host/03-packages.md` 3.1a).
+            let module = match self.import_or_path(&m) {
+                Some(i) => Some(i),
+                None => self.pkg_modules.get(&m).copied(),
+            };
+            Some(match module {
+                Some(i) if self.modules[i].fn_map.contains_key(name) => self.modules[i]
                     .fn_map
                     .get(name)
                     .is_some_and(|f| self.infix_fns.contains(f)),
-                None => self.registry.is_infix(&format!("{m}::{name}")),
+                _ => self.registry.is_infix(&format!("{m}::{name}")),
             })
+        } else if self.lookup(name).is_none()
+            && let Some((pkg, cmd)) = self.glob_command(name, p)
+        {
+            // A command brought in by `use package::*` or `use package::name`. An empty name: ambiguous,
+            // already reported.
+            if pkg.is_empty() {
+                return Err(());
+            }
+            Some(self.registry.is_infix(&format!("{pkg}::{cmd}")))
         } else if self.lookup(name).is_some()
             || Builtin::from_name(name).is_some()
             || self.registry.command_id(name).is_some()
@@ -493,21 +696,6 @@ impl Compiler<'_> {
             Some(false)
         } else {
             None
-        };
-        match marked {
-            Some(true) => self.call(name, &args, p),
-            Some(false) => {
-                self.discard_exprs(&args);
-                self.name_error(p, DiagCode::NotInfix, name);
-                self.failed()
-            }
-            None => {
-                self.discard_exprs(&args);
-                if !self.md().poisoned.contains(name) {
-                    self.name_error(p, DiagCode::UnknownFunction, name);
-                }
-                self.failed()
-            }
-        }
+        })
     }
 }

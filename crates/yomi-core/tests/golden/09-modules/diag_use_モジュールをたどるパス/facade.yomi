@@ -1,0 +1,11 @@
+// @packages: counter probe
+use inner
+use std::f64::consts::E
+pub use std::probe
+pub use counter
+pub fn touch() -> int {
+  return inner::g()
+}
+pub fn e2() -> float {
+  return E * 2.0
+}

@@ -1,0 +1,14 @@
+// 負荷用: 要素数 2 万の `Option` の list を、比較の関数で 10 回並べ替える（比較のたびに `Option` の値を関数に渡す）。
+struct Item { n: int, name: str }
+label start {
+    let mut xs: list<Option<Item>> = []
+    for i in 0..20000 {
+        xs.push(Some(Item { n: (i * 7919) % 10007, name: "a" }))
+    }
+    let mut total = 0
+    for round in 0..10 {
+        let ys = xs.sorted_by(|a, b| a.map(|x| x.n).unwrap_or(0).cmp(b.map(|x| x.n).unwrap_or(0)))
+        total += ys[round].map(|x| x.n).unwrap_or(0)
+    }
+    結果: ${total}
+}

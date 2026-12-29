@@ -1,0 +1,11 @@
+main:4:6 invalid_impl_target type="道具::Sword" reason="inherent"
+main:10:6 invalid_impl_target type="int" reason="inherent"
+main:16:6 invalid_impl_target type="Range" reason="inherent"
+main:22:8 duplicate_name name="Up"
+main:32:8 duplicate_name name="f"
+main:41:9 invalid_impl_target type="Box<int>" reason="type_args"
+main:44:9 arg_count name="Box" expected=1 found=0
+main:49:13 private_item name="道具::Sword::hidden" vis="private" decl_module="道具" decl_line=6 decl_col=5
+main:50:22 private_item name="道具::Sword::hidden" vis="private" decl_module="道具" decl_line=6 decl_col=5
+main:51:24 private_item name="道具::Sword::hidden" vis="private" decl_module="道具" decl_line=6 decl_col=5
+main:52:5 declaration_not_allowed what="impl"

@@ -12,6 +12,7 @@ fn with_runner<R>(app: &mut App, e: Entity, f: impl FnOnce(&mut YomiRunner) -> R
     f(&mut app.world_mut().get_mut::<YomiRunner>(e).unwrap())
 }
 
+// @spec: bevy-start-label.entries bevy-start-label.returned bevy-runner.result.returned
 #[test]
 fn an_idle_runner_starts_labels_and_reports_their_return_values() {
     let mut app = app(ENTRY);
@@ -68,6 +69,7 @@ fn an_idle_runner_starts_labels_and_reports_their_return_values() {
     );
 }
 
+// @spec: bevy-start-label.errors
 #[test]
 fn errors_of_started_labels_and_calls_leave_the_runner_idle() {
     let mut app = app(ENTRY);
@@ -147,6 +149,7 @@ fn set_args(app: &mut App, e: Entity, ask: bool, done: bool) {
     app.world_mut().get_mut::<YomiArgs>(e).unwrap().0 = vec![Value::Bool(ask), Value::Bool(done)];
 }
 
+// @spec: bevy-every-frame.when bevy-every-frame.label bevy-every-frame.args bevy-every-frame.after-end
 #[test]
 fn every_frame_starts_the_label_with_the_args_while_idle() {
     let mut app = app(FRAMES);
@@ -189,6 +192,7 @@ fn every_frame_starts_the_label_with_the_args_while_idle() {
     assert_eq!(seen(&app).returned[4], (r, Value::Int(1)));
 }
 
+// @spec: bevy-every-frame.cannot-start
 #[test]
 fn every_frame_without_args_or_with_a_bad_label_fails_once() {
     let mut app = app(FRAMES);
@@ -207,6 +211,7 @@ fn every_frame_without_args_or_with_a_bad_label_fails_once() {
     let _ = (no_args, missing);
 }
 
+// @spec: bevy-every-frame.start-label
 #[test]
 fn a_label_started_before_the_set_takes_the_place_of_the_frame() {
     let mut app = app(FRAMES);

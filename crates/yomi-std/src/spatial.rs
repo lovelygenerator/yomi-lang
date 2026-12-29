@@ -5,7 +5,9 @@
 //! sorted by cell), so that only points in the same or neighbouring cells are compared. Distances are compared exactly in 128 bits, and results are
 //! sorted, so the result does not depend on which points the grid compares.
 
-use yomi_core::{CommandError, Ctx, DiagArg, Package, PackageReg, YomiType};
+use crate::prelude::*;
+
+use yomi_core::{CommandError, Ctx, DiagArg, Fixed, Package, PackageReg, Value, YomiType};
 
 /// A pair of points, by their indices (`spatial.Pair`, `a < b`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, YomiType)]
@@ -30,105 +32,155 @@ impl Package for Spatial {
 
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.ty::<Pair>();
-        reg.query(
-            "spatial::pairs_within",
-            |_: &Ctx<Spatial>, xs: Vec<i64>, ys: Vec<i64>, r: i64| {
-                let cmd = "spatial::pairs_within";
-                same_lengths(cmd, &xs, &ys, &[])?;
-                let r = radius(cmd, r)?;
-                let limit = r * r;
-                Ok::<_, CommandError>(pairs(&xs, &ys, r, |_, _, d| d <= limit))
-            },
-        )
-        .charge_by_size()
-        .doc("距離が r 以下の点の組すべて（(a, b) の昇順）")
-        .param_names(&["xs", "ys", "r"]);
-        reg.query(
-            "spatial::overlaps",
-            |_: &Ctx<Spatial>, xs: Vec<i64>, ys: Vec<i64>, rs: Vec<i64>| {
-                let cmd = "spatial::overlaps";
-                same_lengths(cmd, &xs, &ys, &[("rs", &rs)])?;
-                let rs = rs
-                    .iter()
-                    .map(|&r| radius(cmd, r))
-                    .collect::<Result<Vec<u128>, _>>()?;
-                let cell = 2 * rs.iter().copied().max().unwrap_or(0);
-                Ok::<_, CommandError>(pairs(&xs, &ys, cell, |a, b, d| {
-                    let s = rs[a] + rs[b];
-                    d < s * s
-                }))
-            },
-        )
-        .charge_by_size()
-        .doc("半径 rs[i] の円が重なる組すべて（距離が半径の和より小さい。(a, b) の昇順）")
-        .param_names(&["xs", "ys", "rs"]);
-        reg.query(
-            "spatial::within",
-            |_: &Ctx<Spatial>, xs: Vec<i64>, ys: Vec<i64>, x: i64, y: i64, r: i64| {
-                let cmd = "spatial::within";
-                same_lengths(cmd, &xs, &ys, &[])?;
-                let r = radius(cmd, r)?;
-                Ok::<_, CommandError>(
-                    (0..xs.len())
-                        .filter(|&i| dist2(xs[i], ys[i], x, y).is_some_and(|d| d <= r * r))
-                        .map(|i| i as i64)
-                        .collect::<Vec<i64>>(),
-                )
-            },
-        )
-        .charge_by_size()
-        .doc("点 (x, y) からの距離が r 以下の点の添字（昇順）")
-        .param_names(&["xs", "ys", "x", "y", "r"]);
-        reg.query(
-            "spatial::nearest",
-            |_: &Ctx<Spatial>, xs: Vec<i64>, ys: Vec<i64>, x: i64, y: i64, r: i64| {
-                let cmd = "spatial::nearest";
-                same_lengths(cmd, &xs, &ys, &[])?;
-                let r = radius(cmd, r)?;
-                Ok::<_, CommandError>(
-                    (0..xs.len())
-                        .filter_map(|i| Some((dist2(xs[i], ys[i], x, y)?, i)))
-                        .filter(|&(d, _)| d <= r * r)
-                        .min()
-                        .map(|(_, i)| i as i64),
-                )
-            },
-        )
-        .charge_by_size()
-        .doc("点 (x, y) からの距離が r 以下で最も近い点の添字（同じ距離なら添字の小さいほう）")
-        .param_names(&["xs", "ys", "x", "y", "r"]);
-        reg.query(
-            "spatial::in_rect",
-            |_: &Ctx<Spatial>, xs: Vec<i64>, ys: Vec<i64>, x: i64, y: i64, w: i64, h: i64| {
-                let cmd = "spatial::in_rect";
-                same_lengths(cmd, &xs, &ys, &[])?;
-                size(cmd, w, h)?;
-                Ok::<_, CommandError>(
-                    (0..xs.len())
-                        .filter(|&i| spans_overlap(x, w, xs[i], 1) && spans_overlap(y, h, ys[i], 1))
-                        .map(|i| i as i64)
-                        .collect::<Vec<i64>>(),
-                )
-            },
-        )
-        .charge_by_size()
-        .doc("矩形 (x, y, w, h) が含む点の添字（昇順）")
-        .param_names(&["xs", "ys", "x", "y", "w", "h"]);
-        reg.query(
-            "spatial::rect_overlaps",
-            |_: &Ctx<Spatial>, xs: Vec<i64>, ys: Vec<i64>, ws: Vec<i64>, hs: Vec<i64>| {
-                let cmd = "spatial::rect_overlaps";
-                same_lengths(cmd, &xs, &ys, &[("ws", &ws), ("hs", &hs)])?;
-                for i in 0..xs.len() {
-                    size(cmd, ws[i], hs[i])?;
-                }
-                Ok::<_, CommandError>(rect_pairs(&xs, &ys, &ws, &hs))
-            },
-        )
-        .charge_by_size()
-        .doc("重なる矩形の組すべて（辺が接するだけの組は含まない。(a, b) の昇順）")
-        .param_names(&["xs", "ys", "ws", "hs"]);
+        register_for::<i64>(reg, "int");
+        register_for::<Fixed>(reg, "fixed");
+        reg.source(include_str!("spatial.yomi"));
     }
+}
+
+/// A coordinate type of the commands (`int` or `fixed`). `fixed` values are compared by their internal integers, which
+/// keep their order and equality.
+trait Coord:
+    yomi_core::FromValue + yomi_core::IntoValue + yomi_core::YomiType + Copy + 'static
+{
+    fn bits(self) -> i64;
+    /// The value in an error's arguments.
+    fn arg(self) -> DiagArg;
+}
+
+impl Coord for i64 {
+    fn bits(self) -> i64 {
+        self
+    }
+    fn arg(self) -> DiagArg {
+        self.into()
+    }
+}
+
+impl Coord for Fixed {
+    fn bits(self) -> i64 {
+        self.to_bits()
+    }
+    fn arg(self) -> DiagArg {
+        Value::Fixed(self).to_text().into()
+    }
+}
+
+fn bits<C: Coord>(v: &[C]) -> Vec<i64> {
+    v.iter().map(|c| c.bits()).collect()
+}
+
+/// Registers the internal commands `spatial::<name>_<suffix>` that the source's generic functions (`spatial.yomi`) call.
+fn register_for<C: Coord>(reg: &mut PackageReg<'_, Spatial>, suffix: &str) {
+    reg.query(
+        &format!("spatial::pairs_within_{suffix}"),
+        |_: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, r: C| {
+            let cmd = "spatial::pairs_within";
+            let (xs, ys) = (bits(&xs), bits(&ys));
+            same_lengths(cmd, &xs, &ys, &[])?;
+            let r = radius(cmd, r)?;
+            let limit = r * r;
+            Ok::<_, CommandError>(pairs(&xs, &ys, r, |_, _, d| d <= limit))
+        },
+    )
+    .charge_by_size()
+    .param_names(&["xs", "ys", "r"])
+    .internal();
+    reg.query(
+        &format!("spatial::overlaps_{suffix}"),
+        |_: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, rs: Vec<C>| {
+            let cmd = "spatial::overlaps";
+            let (xs, ys) = (bits(&xs), bits(&ys));
+            same_lengths(cmd, &xs, &ys, &[("rs", &bits(&rs))])?;
+            let rs = rs
+                .iter()
+                .map(|&r| radius(cmd, r))
+                .collect::<Result<Vec<u128>, _>>()?;
+            let cell = 2 * rs.iter().copied().max().unwrap_or(0);
+            Ok::<_, CommandError>(pairs(&xs, &ys, cell, |a, b, d| {
+                let s = rs[a] + rs[b];
+                d < s * s
+            }))
+        },
+    )
+    .charge_by_size()
+    .param_names(&["xs", "ys", "rs"])
+    .internal();
+    reg.query(
+        &format!("spatial::within_{suffix}"),
+        |_: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, x: C, y: C, r: C| {
+            let cmd = "spatial::within";
+            let (xs, ys, x, y) = (bits(&xs), bits(&ys), x.bits(), y.bits());
+            same_lengths(cmd, &xs, &ys, &[])?;
+            let r = radius(cmd, r)?;
+            Ok::<_, CommandError>(
+                (0..xs.len())
+                    .filter(|&i| dist2(xs[i], ys[i], x, y).is_some_and(|d| d <= r * r))
+                    .map(|i| i as i64)
+                    .collect::<Vec<i64>>(),
+            )
+        },
+    )
+    .charge_by_size()
+    .param_names(&["xs", "ys", "x", "y", "r"])
+    .internal();
+    reg.query(
+        &format!("spatial::nearest_{suffix}"),
+        |_: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, x: C, y: C, r: C| {
+            let cmd = "spatial::nearest";
+            let (xs, ys, x, y) = (bits(&xs), bits(&ys), x.bits(), y.bits());
+            same_lengths(cmd, &xs, &ys, &[])?;
+            let r = radius(cmd, r)?;
+            Ok::<_, CommandError>(
+                (0..xs.len())
+                    .filter_map(|i| Some((dist2(xs[i], ys[i], x, y)?, i)))
+                    .filter(|&(d, _)| d <= r * r)
+                    .min()
+                    .map(|(_, i)| i as i64),
+            )
+        },
+    )
+    .charge_by_size()
+    .param_names(&["xs", "ys", "x", "y", "r"])
+    .internal();
+    reg.query(
+        &format!("spatial::in_rect_{suffix}"),
+        |_: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, x: C, y: C, w: C, h: C| {
+            let cmd = "spatial::in_rect";
+            let (xs, ys) = (bits(&xs), bits(&ys));
+            same_lengths(cmd, &xs, &ys, &[])?;
+            size(cmd, w, h)?;
+            let (x, y, w, h) = (x.bits(), y.bits(), w.bits(), h.bits());
+            Ok::<_, CommandError>(
+                (0..xs.len())
+                    .filter(|&i| spans_overlap(x, w, xs[i], 1) && spans_overlap(y, h, ys[i], 1))
+                    .map(|i| i as i64)
+                    .collect::<Vec<i64>>(),
+            )
+        },
+    )
+    .charge_by_size()
+    .param_names(&["xs", "ys", "x", "y", "w", "h"])
+    .internal();
+    reg.query(
+        &format!("spatial::rect_overlaps_{suffix}"),
+        |_: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, ws: Vec<C>, hs: Vec<C>| {
+            let cmd = "spatial::rect_overlaps";
+            same_lengths(
+                cmd,
+                &bits(&xs),
+                &bits(&ys),
+                &[("ws", &bits(&ws)), ("hs", &bits(&hs))],
+            )?;
+            for i in 0..xs.len() {
+                size(cmd, ws[i], hs[i])?;
+            }
+            Ok::<_, CommandError>(rect_pairs(&bits(&xs), &bits(&ys), &bits(&ws), &bits(&hs)))
+        },
+    )
+    .charge_by_size()
+    .param_names(&["xs", "ys", "ws", "hs"])
+    .internal();
 }
 
 /// Checks that `xs`, `ys` and the `others` (named `rs`, `ws` or `hs`) have the same length.
@@ -161,13 +213,13 @@ fn same_lengths(
 }
 
 /// Checks that a rectangle's size is not negative.
-fn size(cmd: &str, w: i64, h: i64) -> Result<(), CommandError> {
-    if w >= 0 && h >= 0 {
+fn size<C: Coord>(cmd: &str, w: C, h: C) -> Result<(), CommandError> {
+    if w.bits() >= 0 && h.bits() >= 0 {
         return Ok(());
     }
     Err(CommandError::with_code(
         "spatial.negative_size",
-        [("command", cmd.into()), ("w", w.into()), ("h", h.into())],
+        [("command", cmd.into()), ("w", w.arg()), ("h", h.arg())],
     ))
 }
 
@@ -202,11 +254,11 @@ fn rect_pairs(xs: &[i64], ys: &[i64], ws: &[i64], hs: &[i64]) -> Vec<Pair> {
     out
 }
 
-fn radius(cmd: &str, r: i64) -> Result<u128, CommandError> {
-    u128::try_from(r).map_err(|_| {
+fn radius<C: Coord>(cmd: &str, r: C) -> Result<u128, CommandError> {
+    u128::try_from(r.bits()).map_err(|_| {
         CommandError::with_code(
             "spatial.negative_radius",
-            [("command", cmd.into()), ("r", r.into())],
+            [("command", cmd.into()), ("r", r.arg())],
         )
     })
 }

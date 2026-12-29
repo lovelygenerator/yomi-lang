@@ -128,7 +128,7 @@ pub(super) fn check_rollback(
 ) {
     let snap = vm.snapshot().unwrap();
     let save_then = vm.save().unwrap();
-    let persistent_then = vm.save_persistent();
+    let persistent_then = vm.save_persistent().unwrap();
     let current_then = vm.current().cloned();
     let history_then = vm.history().to_vec();
     let variables_then = vm.variables();
@@ -142,12 +142,12 @@ pub(super) fn check_rollback(
             Ok(_) => {}
         }
     }
-    let persistent_after = vm.save_persistent();
+    let persistent_after = vm.save_persistent().unwrap();
     vm.restore(&snap)
         .unwrap_or_else(|e| panic!("{what}: 停止点 {index}: 戻せない {e}"));
     // What does not go back: persistent var and passed stop points
     assert_eq!(
-        vm.save_persistent(),
+        vm.save_persistent().unwrap(),
         persistent_after,
         "{what}: 停止点 {index}: 永続データが戻ってしまった"
     );
@@ -202,11 +202,15 @@ fn persistent_data_round_trips_and_loads_wherever_saved() {
         let mut vm = Vm::new(&prog, &reg, config()).unwrap();
         for i in 0..200 {
             // It can be saved even when not stopped
-            let bytes = vm.save_persistent();
-            assert_eq!(bytes, vm.save_persistent(), "seed={seed} 手順 {i}");
+            let bytes = vm.save_persistent().unwrap();
+            assert_eq!(bytes, vm.save_persistent().unwrap(), "seed={seed} 手順 {i}");
             let mut fresh = Vm::new(&prog, &reg, config().persistent_data(bytes.clone()))
                 .unwrap_or_else(|e| panic!("seed={seed}: {e}"));
-            assert_eq!(fresh.save_persistent(), bytes, "seed={seed} 手順 {i}");
+            assert_eq!(
+                fresh.save_persistent().unwrap(),
+                bytes,
+                "seed={seed} 手順 {i}"
+            );
             assert_eq!(fresh.seen_points(), vm.seen_points());
             let persistent_vars = |v: &Vm<'_>| {
                 v.variables()
@@ -222,7 +226,7 @@ fn persistent_data_round_trips_and_loads_wherever_saved() {
             expected.from_schema_version = 1;
             expected.to_schema_version = 1;
             assert_eq!(report, expected);
-            assert_eq!(late.save_persistent(), bytes);
+            assert_eq!(late.save_persistent().unwrap(), bytes);
             fresh.load_persistent(&bytes).unwrap();
             match step(&mut vm) {
                 Ok(y @ Yield::Stop { .. }) => vm.resume(Input::Return(answer(&reg, &y))).unwrap(),
@@ -247,8 +251,8 @@ fn broken_persistent_data_does_not_panic_and_cannot_be_loaded() {
                 _ => break,
             }
         }
-        let bytes = vm.save_persistent();
-        let before = vm.save_persistent();
+        let bytes = vm.save_persistent().unwrap();
+        let before = vm.save_persistent().unwrap();
         // A 1-bit flip is always caught (CRC-32)
         for _ in 0..8 {
             let mut broken = bytes.clone();
@@ -260,7 +264,7 @@ fn broken_persistent_data_does_not_panic_and_cannot_be_loaded() {
             );
             assert!(Vm::new(&prog, &reg, config().persistent_data(broken)).is_err());
         }
-        for len in [0, 1, 4, 8, 11, bytes.len() - 1] {
+        for len in [0, 1, 4, 8, 11, 31, 32, 35, bytes.len() - 1] {
             assert!(
                 vm.load_persistent(&bytes[..len]).is_err(),
                 "seed={seed} 長さ {len}"
@@ -268,18 +272,20 @@ fn broken_persistent_data_does_not_panic_and_cannot_be_loaded() {
         }
         // Break the body and recompute the checksum: an error is fine, but no panic. On failure, the VM does not change
         for _ in 0..8 {
-            let mut body = bytes[..bytes.len() - 4].to_vec();
-            let pos = 8 + rng.below(body.len() - 8);
+            let mut body = bytes.clone();
+            let pos = 32 + rng.below(body.len() - 36);
             body[pos] ^= 1 << rng.below(8);
-            let crc = crc32(&body);
-            body.extend_from_slice(&crc.to_le_bytes());
+            reseal(&mut body);
             let r = catch_unwind(AssertUnwindSafe(|| {
                 let mut other = Vm::new(&prog, &reg, config()).unwrap();
                 let ok = other.load_persistent(&body).is_ok();
                 if !ok {
                     assert_eq!(
-                        other.save_persistent(),
-                        Vm::new(&prog, &reg, config()).unwrap().save_persistent()
+                        other.save_persistent().unwrap(),
+                        Vm::new(&prog, &reg, config())
+                            .unwrap()
+                            .save_persistent()
+                            .unwrap()
                     );
                 }
                 let _ = trace(&mut other, &reg, 300);
@@ -291,7 +297,7 @@ fn broken_persistent_data_does_not_panic_and_cannot_be_loaded() {
             );
         }
         // A failed read does not change the VM
-        assert_eq!(vm.save_persistent(), before);
+        assert_eq!(vm.save_persistent().unwrap(), before);
     }
 }
 
@@ -304,21 +310,20 @@ fn loading_random_persistent_data_does_not_panic() {
     );
     let mut rng = Rng::new(base_seed() ^ 0x99);
     for _ in 0..case_count() * 4 {
-        let len = rng.below(64);
+        let len = rng.below(96);
         let mut bytes: Vec<u8> = (0..len).map(|_| rng.below(256) as u8).collect();
         if rng.chance(1, 2) && bytes.len() >= 8 {
             bytes[..4].copy_from_slice(b"YOMP");
-            bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+            bytes[4..6].copy_from_slice(&15u16.to_le_bytes());
+            bytes[6..8].fill(0);
         }
-        if rng.chance(1, 2) && bytes.len() >= 12 {
-            let n = bytes.len() - 4;
-            let crc = crc32(&bytes[..n]);
-            bytes[n..].copy_from_slice(&crc.to_le_bytes());
+        if rng.chance(1, 2) {
+            reseal(&mut bytes);
         }
         let r = catch_unwind(AssertUnwindSafe(|| {
             let mut vm = Vm::new(&prog, &reg, config()).unwrap();
             let _ = vm.load_persistent(&bytes);
-            let _ = vm.save_persistent();
+            let _ = vm.save_persistent().unwrap();
             let _ = Vm::new(&prog, &reg, config().persistent_data(bytes.clone()));
         }));
         assert!(r.is_ok(), "{bytes:?}");
@@ -341,7 +346,7 @@ fn history_grows_per_stop_point_within_limit_and_survives_save_restore() {
             // The last record is the current stop point
             let last = vm.history().last().unwrap();
             if let Yield::Stop { args, .. } = &y {
-                assert_eq!(&last.args, args, "seed={seed}");
+                assert_eq!(&last.args.to_vec(), args, "seed={seed}");
             }
             if stops % 5 == 1 {
                 let bytes = vm.save().unwrap();
@@ -350,7 +355,7 @@ fn history_grows_per_stop_point_within_limit_and_survives_save_restore() {
                     &reg,
                     config()
                         .history_limit(limit)
-                        .persistent_data(vm.save_persistent()),
+                        .persistent_data(vm.save_persistent().unwrap()),
                     &bytes,
                 )
                 .unwrap();

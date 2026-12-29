@@ -1,6 +1,8 @@
 //! The contents of a `map` (`MapData`). Insertion order and an index, sharing and copy on write, and incremental tracking
 //! of the total size.
 
+use crate::prelude::*;
+
 use super::*;
 use hashbrown::HashTable;
 
@@ -23,8 +25,8 @@ use hashbrown::HashTable;
 pub struct MapData(Arc<MapInner>);
 
 /// Shows only the sequence of pairs (`[(key, value), …]`), without the index or holes (so the output is stable).
-impl std::fmt::Debug for MapData {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for MapData {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_list().entries(self.entries()).finish()
     }
 }
@@ -42,6 +44,9 @@ pub(super) struct MapInner {
     /// The total size of the pairs (the sum of [`Value::approx_bytes`] of keys and values, not including the 24 of the `map`
     /// itself). On each update, only the change is added or subtracted (no recounting).
     bytes: usize,
+    /// Whether `index` and the hashes of the slots are made. Until then, every key is the `int` that is the number of its
+    /// slot (keys given in the order 0, 1, 2, …), and a key is found without a hash.
+    hashed: bool,
 }
 
 #[derive(Clone)]
@@ -55,7 +60,7 @@ struct Slot {
 /// removals).
 #[derive(Clone)]
 pub struct MapEntries<'a> {
-    slots: std::slice::Iter<'a, Option<Slot>>,
+    slots: core::slice::Iter<'a, Option<Slot>>,
     remaining: usize,
 }
 
@@ -81,11 +86,11 @@ impl DoubleEndedIterator for MapEntries<'_> {
 
 impl ExactSizeIterator for MapEntries<'_> {}
 
-impl std::iter::FusedIterator for MapEntries<'_> {}
+impl core::iter::FusedIterator for MapEntries<'_> {}
 
 /// Shows the sequence of remaining pairs.
-impl std::fmt::Debug for MapEntries<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for MapEntries<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_list().entries(self.clone()).finish()
     }
 }
@@ -111,6 +116,7 @@ impl MapData {
             index: HashTable::with_capacity(pairs.len()),
             live: 0,
             bytes: 0,
+            hashed: false,
         };
         for (k, v) in pairs {
             inner.upsert(k, v);
@@ -166,12 +172,19 @@ impl MapData {
 
     /// The slot of the key's pair (passed to `value_mut` and `remove_at`; it may change on insertion and removal).
     pub(crate) fn slot(&self, key: &Value) -> Option<usize> {
+        if !self.0.hashed {
+            return self.0.find_in_order(key);
+        }
         self.0.find(hash_of(key), key)
     }
 
     /// The slot of the key's pair. If missing, returns the hash of the key (passed to [`MapData::push_hashed`], so the hash is
     /// not computed twice).
     pub(crate) fn slot_or_hash(&self, key: &Value) -> Result<usize, u64> {
+        if !self.0.hashed {
+            // The hash is made when the pair is added, if it is needed then
+            return self.0.find_in_order(key).ok_or(0);
+        }
         let hash = hash_of(key);
         self.0.find(hash, key).ok_or(hash)
     }
@@ -201,12 +214,18 @@ impl MapData {
 
     /// If the key is missing, appends it and returns `true`; otherwise does nothing and returns `false`.
     pub(crate) fn push_new(&mut self, key: Value, value: Value) -> bool {
-        let hash = hash_of(&key);
-        if self.0.find(hash, &key).is_some() {
-            return false;
+        match self.slot_or_hash(&key) {
+            Ok(_) => false,
+            Err(hash) => {
+                self.inner_mut().push_entry(hash, key, value);
+                true
+            }
         }
-        self.inner_mut().push_entry(hash, key, value);
-        true
+    }
+
+    /// Whether a change would copy the contents first.
+    pub(crate) fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
     }
 
     /// The total size of the pairs (not including the 24 of the `map` itself).
@@ -229,11 +248,13 @@ impl MapData {
         inner.bytes = inner
             .bytes
             .saturating_sub(k.approx_bytes() + v.approx_bytes());
-        inner
-            .index
-            .find_entry(hash, |&j| j == i)
-            .expect("索引にある")
-            .remove();
+        if inner.hashed {
+            inner
+                .index
+                .find_entry(hash, |&j| j == i)
+                .expect("索引にある")
+                .remove();
+        }
         while matches!(inner.slots.last(), Some(None)) {
             inner.slots.pop();
         }
@@ -265,12 +286,14 @@ impl MapData {
                 .map(|(k, v)| k.approx_bytes() + v.approx_bytes())
                 .sum::<usize>()
             && inner.slots.iter().flatten().count() == inner.live
-            && inner.index.len() == inner.live
+            && inner.index.len() == if inner.hashed { inner.live } else { 0 }
             && !matches!(inner.slots.last(), Some(None))
             && holes <= inner.live.max(COMPACT_MIN)
             && inner.slots.iter().enumerate().all(|(i, e)| {
-                e.as_ref()
-                    .is_none_or(|s| s.hash == hash_of(&s.pair.0) && self.slot(&s.pair.0) == Some(i))
+                e.as_ref().is_none_or(|s| {
+                    (!inner.hashed || s.hash == hash_of(&s.pair.0))
+                        && self.slot(&s.pair.0) == Some(i)
+                })
             })
     }
 }
@@ -281,6 +304,34 @@ const COMPACT_MIN: usize = 8;
 impl MapInner {
     fn entry(&self, i: usize) -> &(Value, Value) {
         &self.slots[i].as_ref().expect("組がある").pair
+    }
+
+    /// The slot of the key while the keys are the numbers of their slots.
+    #[inline]
+    fn find_in_order(&self, key: &Value) -> Option<usize> {
+        let Value::Int(n) = key else {
+            return None;
+        };
+        let i = usize::try_from(*n).ok()?;
+        matches!(self.slots.get(i), Some(Some(_))).then_some(i)
+    }
+
+    /// Makes the hashes and the index, from when a key is not the number of its slot.
+    #[cold]
+    fn make_index(&mut self) {
+        self.hashed = true;
+        for s in self.slots.iter_mut().flatten() {
+            s.hash = hash_of(&s.pair.0);
+        }
+        self.index.clear();
+        self.index.reserve(self.live, |_| 0);
+        let slots = &self.slots;
+        for (i, s) in slots.iter().enumerate() {
+            if let Some(s) = s {
+                self.index
+                    .insert_unique(s.hash, i, |&j| slots[j].as_ref().expect("組がある").hash);
+            }
+        }
     }
 
     fn find(&self, hash: u64, key: &Value) -> Option<usize> {
@@ -296,8 +347,13 @@ impl MapInner {
 
     /// If the key exists, replaces the value; otherwise appends it (also updates the total size).
     fn upsert(&mut self, key: Value, value: Value) {
-        let hash = hash_of(&key);
-        match self.find(hash, &key) {
+        let (hash, found) = if self.hashed {
+            let hash = hash_of(&key);
+            (hash, self.find(hash, &key))
+        } else {
+            (0, self.find_in_order(&key))
+        };
+        match found {
             Some(i) => {
                 let slot = &mut self.slots[i].as_mut().expect("組がある").pair.1;
                 self.bytes =
@@ -311,6 +367,19 @@ impl MapInner {
     /// Appends the pair of a new key to the end (the caller makes sure the key is missing).
     fn push_entry(&mut self, hash: u64, key: Value, value: Value) {
         self.bytes += key.approx_bytes() + value.approx_bytes();
+        let mut hash = hash;
+        if !self.hashed {
+            if matches!(key, Value::Int(n) if usize::try_from(n) == Ok(self.slots.len())) {
+                self.slots.push(Some(Slot {
+                    pair: (key, value),
+                    hash: 0,
+                }));
+                self.live += 1;
+                return;
+            }
+            self.make_index();
+            hash = hash_of(&key);
+        }
         let slots = &self.slots;
         self.index.insert_unique(hash, slots.len(), |&i| {
             slots[i].as_ref().expect("組がある").hash
@@ -324,6 +393,12 @@ impl MapInner {
 
     /// Compacts the holes and rebuilds the index (keeps the order; uses the stored hashes without rehashing keys).
     fn compact(&mut self) {
+        if !self.hashed {
+            // The slots move, so the keys are no longer their numbers
+            self.slots.retain(Option::is_some);
+            self.make_index();
+            return;
+        }
         self.slots.retain(Option::is_some);
         self.index.clear();
         let slots = &self.slots;
@@ -335,18 +410,19 @@ impl MapInner {
 }
 
 fn hash_of(key: &Value) -> u64 {
-    use std::hash::{BuildHasher, Hasher};
+    use core::hash::{BuildHasher, Hasher};
     let mut h = rustc_hash::FxBuildHasher.build_hasher();
     hash_key(key, &mut h);
     h.finish()
 }
 
 /// The hash of a key. Keys that are equal by [`key_eq`] have the same hash.
-fn hash_key<H: std::hash::Hasher>(v: &Value, h: &mut H) {
-    use std::hash::Hash;
+fn hash_key<H: core::hash::Hasher>(v: &Value, h: &mut H) {
+    use core::hash::Hash;
     match v {
         Value::Int(n) => (0u8, n).hash(h),
         Value::Bool(b) => (1u8, b).hash(h),
+        Value::Char(c) => (7u8, c).hash(h),
         Value::Str(t) => (2u8, &**t).hash(h),
         Value::Identity(i) => (3u8, &i.id, &i.name).hash(h),
         Value::Struct(st) | Value::Tuple(st) => {
@@ -371,6 +447,7 @@ fn key_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => x == y,
         (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Char(x), Value::Char(y)) => x == y,
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Identity(x), Value::Identity(y)) => x.id == y.id && x.name == y.name,
         (Value::Struct(s1), Value::Struct(s2)) | (Value::Tuple(s1), Value::Tuple(s2)) => {
@@ -516,7 +593,7 @@ mod tests {
     fn key_equality_matches_string_representation() {
         let s = |t: &str| Value::Str(t.into());
         let st = |name: &str, v: i64| {
-            Value::Struct(std::sync::Arc::new(StructValue::from_pairs(
+            Value::Struct(Shared::new(StructValue::from_pairs(
                 "点",
                 [(name, Value::Int(v))],
             )))
@@ -540,5 +617,130 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A sequence of pairs in insertion order, which a `map` has to behave as.
+    fn apply(model: &mut Vec<(i64, i64)>, m: &mut MapData, op: u64, key: i64, value: i64) {
+        let at = model.iter().position(|p| p.0 == key);
+        let k = Value::Int(key);
+        assert_eq!(m.slot(&k).is_some(), at.is_some());
+        match op {
+            // Sets
+            0..=5 => match m.slot_or_hash(&k) {
+                Ok(i) => {
+                    *m.value_mut(i) = Value::Int(value);
+                    model[at.unwrap()].1 = value;
+                }
+                Err(hash) => {
+                    m.push_hashed(hash, k, Value::Int(value));
+                    model.push((key, value));
+                }
+            },
+            6 => {
+                assert_eq!(m.push_new(k, Value::Int(value)), at.is_none());
+                if at.is_none() {
+                    model.push((key, value));
+                }
+            }
+            7 | 8 => {
+                if let Some(i) = m.slot(&k) {
+                    assert_eq!(m.remove_at(i), (k, Value::Int(model.remove(at.unwrap()).1)));
+                }
+            }
+            9 => m.compact_for_iteration(),
+            10 => {
+                // A copy that shares the content is not changed by what follows
+                let (kept, before) = (m.clone(), model.clone());
+                apply(model, m, value as u64 % 9, key, value);
+                assert!(kept.is_consistent());
+                let pairs: Vec<_> = kept.entries().cloned().collect();
+                let expected: Vec<_> = before
+                    .iter()
+                    .map(|&(k, v)| (Value::Int(k), Value::Int(v)))
+                    .collect();
+                assert_eq!(pairs, expected);
+            }
+            _ => {
+                let pairs = model.iter().map(|&(k, v)| (Value::Int(k), Value::Int(v)));
+                *m = MapData::from_pairs(pairs.collect());
+            }
+        }
+    }
+
+    #[test]
+    fn random_changes_keep_the_pairs_of_a_sequence_in_insertion_order() {
+        let (mut in_order, mut hashed) = (0, 0);
+        for seed in 0..300u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut next = move |n: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state % n
+            };
+            let (mut model, mut m) = (Vec::new(), MapData::new());
+            // How often a key is the next number, so that some stay in order for long
+            let ordered = next(4) * 30 + 9;
+            for _ in 0..next(120) + 5 {
+                let key = if next(100) < ordered {
+                    model.len() as i64 + m.0.slots.len() as i64 - m.len() as i64
+                } else {
+                    next(40) as i64 - 3
+                };
+                let op = if next(100) < ordered { 0 } else { next(12) };
+                apply(&mut model, &mut m, op, key, next(1000) as i64);
+                assert!(m.is_consistent(), "seed {seed}");
+                let pairs: Vec<_> = m.entries().cloned().collect();
+                let expected: Vec<_> = model
+                    .iter()
+                    .map(|&(k, v)| (Value::Int(k), Value::Int(v)))
+                    .collect();
+                assert_eq!(pairs, expected, "seed {seed}");
+                assert_eq!(m.len(), model.len());
+                for &(k, v) in &model {
+                    assert_eq!(m.get(&Value::Int(k)), Some(&Value::Int(v)), "seed {seed}");
+                }
+                for other in [
+                    Value::Int(-1),
+                    Value::Int(1 << 40),
+                    Value::Bool(true),
+                    Value::Str("0".into()),
+                ] {
+                    let known = matches!(other, Value::Int(k) if model.iter().any(|p| p.0 == k));
+                    assert_eq!(m.contains_key(&other), known, "seed {seed}");
+                }
+            }
+            in_order += usize::from(!m.0.hashed && m.len() > 3);
+            hashed += usize::from(m.0.hashed);
+        }
+        assert!(
+            in_order > 20 && hashed > 20,
+            "{in_order} in order, {hashed} with an index"
+        );
+    }
+
+    #[test]
+    fn keys_of_other_types_and_orders_make_the_index() {
+        let mut m = MapData::new();
+        for i in 0..5 {
+            m.push_new(Value::Int(i), Value::Int(i));
+        }
+        assert!(!m.0.hashed);
+        let mut other = m.clone();
+        other.push_new(Value::Int(7), Value::Int(7));
+        assert!(other.0.hashed && !m.0.hashed);
+        assert_eq!(other.get(&Value::Int(7)), Some(&Value::Int(7)));
+        assert_eq!(other.get(&Value::Int(3)), Some(&Value::Int(3)));
+        assert!(other.is_consistent() && m.is_consistent());
+        // The same pairs are equal, however they are kept
+        let mut same = MapData::from_pairs(alloc::vec![(Value::Int(4), Value::Int(4))]);
+        for i in 0..4 {
+            same.push_new(Value::Int(i), Value::Int(i));
+        }
+        assert!(same.0.hashed);
+        assert_eq!(same, m);
+        let mut texts = MapData::new();
+        texts.push_new(Value::Str("0".into()), Value::Int(1));
+        assert!(texts.0.hashed && !texts.contains_key(&Value::Int(0)));
     }
 }

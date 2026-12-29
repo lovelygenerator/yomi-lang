@@ -1,0 +1,41 @@
+[commands."frame::next"]
+doc = "Draws `shapes` and stops until the next frame. Returns the time since the last frame (seconds) and the input of the frame. While the shapes hold a `gfx::ime`, the input method is on during the frame."
+examples = ['''
+use std::color
+use sketch::gfx
+let tick = @frame::next([gfx::clear(color::BLACK)])
+let moved = tick.dt * 120.0
+''']
+
+[commands."frame::tick"]
+doc = "Stops until the next frame without drawing. Returns the same as `frame::next`. Any number of fibers may wait here; only one fiber per canvas may wait at `frame::next`."
+examples = ['''
+let { dt } = @frame::tick()
+''']
+
+[commands."frame::size"]
+doc = "Tells the host the size of the drawing area (logical pixels, 1 or more)."
+examples = ['@frame::size(320, 200)']
+
+[types."frame::Tick"]
+doc = "What `frame::next` and `frame::tick` return."
+fields.dt = "The seconds since the last frame."
+fields.input = "The input of this frame."
+
+[types."frame::Input"]
+doc = "The input of one frame."
+fields.mouse = "The cursor position on the canvas, or `None` outside the window."
+fields.mouse_down = "Mouse buttons held down (`left`, `right`, `middle`)."
+fields.mouse_pressed = "Mouse buttons pressed in this frame."
+fields.mouse_released = "Mouse buttons released in this frame."
+fields.keys_down = "Keys held down (W3C `KeyboardEvent.code` names such as `KeyA` and `Space`)."
+fields.keys_pressed = "Keys pressed in this frame."
+fields.keys_released = "Keys released in this frame."
+fields.text = "The text typed in this frame."
+fields.wheel = "The wheel movement in this frame."
+fields.pads_down = "The gamepad buttons held down, by the names of their places (`South`, `East`, `DPadUp`, `Start` and so on)."
+fields.pads_pressed = "The gamepad buttons pressed in this frame."
+fields.pads_released = "The gamepad buttons released in this frame."
+fields.left_stick = "The tilt of the left stick (-1 to 1; right and down are positive)."
+fields.right_stick = "The tilt of the right stick (-1 to 1; right and down are positive)."
+fields.preedit = "The text being composed in the input method (committed text goes to `text`)."

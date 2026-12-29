@@ -1,0 +1,17 @@
+pub fn f() -> int {
+  return 1
+}
+
+pub fn double(x: int) -> int {
+  return x * 2
+}
+
+pub const K: int = 5
+
+pub struct Item { pub a: int }
+
+pub identity 門番 = "門番"
+
+pub label greet {
+  inner の greet
+}

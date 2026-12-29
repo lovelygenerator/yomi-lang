@@ -1,8 +1,8 @@
 ## 4.1 コアが行うこと・行わないこと
 
-- コアは、**バイト列を作り、バイト列から復元する**。ファイルの読み書き、原子的な書き込み、オートセーブの時機、保存先の管理は、ホストが行う。
-- セーブは、停止点で止まっているときだけ作れる（host/01-execution.md の 1.8）。
-- セーブは、**2 種類**のバイト列に分ける。
+- **ホストの責務**：コアは、**バイト列を作り、バイト列から復元する**だけである。ファイルの読み書き、原子的な書き込み、オートセーブの時機、保存先の管理は、ホストが行う。
+- セーブは、停止点で止まっているときだけ作れる（host/01-execution/ の 1.8）。 <!-- rule: save.only-when-stopped -->
+- セーブは、**2 種類**のバイト列に分ける。 <!-- rule: save.two-kinds -->
 
 | 種類 | 内容 | 使い方 |
 | --- | --- | --- |
@@ -12,7 +12,7 @@
 ```rust
 let bytes: Vec<u8> = vm.save()?;                                   // 停止中だけ呼べる
 let (vm, report) = Vm::load(&program, &registry, cfg, &bytes)?;    // cfg: VmConfig
-let persistent: Vec<u8> = vm.save_persistent();                    // いつでも呼べる
+let persistent: Vec<u8> = vm.save_persistent()?;                   // いつでも呼べる
 let report = vm.load_persistent(&persistent)?;
 let snapshot = vm.snapshot()?;                                     // 停止中だけ。メモリ上の複製
 vm.restore(&snapshot)?;                                            // ロールバック（4.7）

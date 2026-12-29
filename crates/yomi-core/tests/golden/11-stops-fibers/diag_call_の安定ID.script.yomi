@@ -1,0 +1,13 @@
+// @spec: stable-id.call
+label start {
+  はじめ #same
+  call shop(1) #same
+  call shop(2) #buy
+  call shop(3) #buy
+  call shop(4) #Bad
+  let h = spawn shop(5) #bg
+}
+
+label shop(n: int) {
+  ${n} 枚
+}

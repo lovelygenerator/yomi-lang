@@ -62,6 +62,7 @@ fn unclosed_block_is_error() {
     );
 }
 
+// @spec: string.escapes
 #[test]
 fn invalid_escapes_are_errors() {
     assert_eq!(
@@ -70,6 +71,7 @@ fn invalid_escapes_are_errors() {
     );
 }
 
+// @spec: op.non-assoc
 #[test]
 fn chained_comparisons_are_errors() {
     assert_eq!(
@@ -78,6 +80,7 @@ fn chained_comparisons_are_errors() {
     );
 }
 
+// @spec: space.full-width
 #[test]
 fn full_width_space_stays_in_bodies_and_is_error_in_code() {
     let (m, d) = parse("label a {\n　字下げ\n}\n", "m");
@@ -90,6 +93,7 @@ fn full_width_space_stays_in_bodies_and_is_error_in_code() {
     );
 }
 
+// @spec: script-plain.stable-id
 #[test]
 fn trailing_stable_id_is_not_part_of_text() {
     let (m, _) = parse("label a {\n  朝です #m1\n  価格は\\#100 #m2\n}\n", "m");
@@ -122,6 +126,7 @@ fn lines_with_equals_and_greater_than_are_plain_lines() {
     assert_eq!(plain_text("label start {\n  a => b\n}\n"), "a => b");
 }
 
+// @spec: script-escape.leading-backslash script-line.leading-backslash
 #[test]
 fn leading_backslash_writes_plain_line_starting_with_keyword() {
     assert_eq!(
@@ -146,6 +151,7 @@ pub(super) fn init_of(src: &str) -> Expr {
     }
 }
 
+// @spec: number.float
 #[test]
 fn float_literals_can_be_parsed() {
     assert!(matches!(
@@ -162,13 +168,28 @@ fn float_literals_can_be_parsed() {
         codes("label a {\n  let x = 1.\n}\n"),
         vec![DiagCode::UnexpectedToken]
     );
-    // There is no exponent notation (the `e3` of `1.5e3` is left over)
-    assert_eq!(
-        codes("label a {\n  let x = 1.5e3\n}\n"),
-        vec![DiagCode::UnexpectedToken]
-    );
+    assert!(matches!(
+        init_of("label a {\n  let x = 1.5e3\n}\n"),
+        Expr::Float(x, ..) if x == 1500.0
+    ));
+    assert!(matches!(
+        init_of("label a {\n  let x = 1f64\n}\n"),
+        Expr::Float(x, ..) if x == 1.0
+    ));
+    assert!(matches!(
+        init_of("label a {\n  let x = 0xFFi64\n}\n"),
+        Expr::Int(255, ..)
+    ));
+    for bad in ["1e", "1u8", "1.5i64", "1_e3", "0x1f64i"] {
+        assert_eq!(
+            codes(&format!("label a {{\n  let x = {bad}\n}}\n")),
+            vec![DiagCode::InvalidNumber],
+            "{bad}"
+        );
+    }
 }
 
+// @spec: number.underscore number.float
 #[test]
 fn floats_with_edge_digit_separators_or_out_of_range_are_not_numbers() {
     for lit in ["1_.5", "1.5_", "1.5__"] {
@@ -188,7 +209,7 @@ fn floats_with_edge_digit_separators_or_out_of_range_are_not_numbers() {
 #[test]
 fn parenthesis_right_after_name_is_a_call() {
     match init_of("label a {\n  let x = to_int(1.5 + y, 2)\n}\n") {
-        Expr::Call(name, args, _) => {
+        Expr::Call(name, args, ..) => {
             assert_eq!(name, "to_int");
             assert_eq!(args.len(), 2);
         }
@@ -196,7 +217,7 @@ fn parenthesis_right_after_name_is_a_call() {
     }
     assert!(matches!(
         init_of("label a {\n  let x = f()\n}\n"),
-        Expr::Call(_, args, _) if args.is_empty()
+        Expr::Call(_, args, ..) if args.is_empty()
     ));
     // Calls can be combined with operators as part of expressions
     assert!(matches!(
@@ -237,7 +258,7 @@ fn parenthesis_right_after_name_is_a_call() {
     // The arguments are not closed
     assert_eq!(
         codes("label a {\n  let x = f(1,\n}\n"),
-        vec![DiagCode::UnclosedBracket, DiagCode::UnterminatedBlock]
+        vec![DiagCode::UnclosedBracket]
     );
     // A trailing `,` is allowed, but two are not
     assert!(codes("label a {\n  let x = f(1,)\n}\n").is_empty());
@@ -263,13 +284,17 @@ fn while_break_and_continue_can_be_parsed() {
     match only_stmt(src) {
         Stmt::While { body, .. } => {
             assert!(matches!(body[0], Stmt::If { .. }));
-            assert!(matches!(body[1], Stmt::Break(_)));
+            assert!(matches!(body[1], Stmt::Break(..)));
         }
         other => panic!("{other:?}"),
     }
-    // An error if a token follows `break`
+    // A value after `break` is parsed (whether the loop takes it is checked at compilation); a stray token is an error
     assert_eq!(
         codes("label a {\n  while true {\n    break 1\n  }\n}\n"),
+        vec![]
+    );
+    assert_eq!(
+        codes("label a {\n  while true {\n    break 1 2\n  }\n}\n"),
         vec![DiagCode::UnexpectedToken]
     );
 }
@@ -346,31 +371,25 @@ fn plain_line_ending_with_brace_does_not_skip_block() {
 
 #[test]
 fn keywords_that_cannot_start_statements_are_unexpected_tokens() {
-    for w in [
-        "true", "false", "in", "var", "Self", "dyn", "script", "spawn",
-    ] {
+    for w in ["true", "false", "in", "var", "Self", "dyn"] {
         assert_eq!(
             codes(&format!("label a {{\n  {w} x\n}}\n")),
             vec![DiagCode::UnexpectedToken],
             "{w}"
         );
     }
+    // `script` starts a block embedding, which is an item
+    assert_eq!(
+        codes("label a {\n  script x\n}\n"),
+        vec![DiagCode::DeclarationNotAllowed]
+    );
     // A `\` at the start of a line makes it a plain line
     assert!(codes("label a {\n  \\true story\n}\n").is_empty());
 }
 
 #[test]
 fn declarations_inside_labels_have_dedicated_code() {
-    for w in [
-        "save",
-        "persistent",
-        "identity",
-        "use",
-        "label",
-        "fn",
-        "enum",
-        "struct",
-    ] {
+    for w in ["save", "persistent", "identity", "label", "enum", "struct"] {
         let (_, d) = parse(&format!("label a {{\n  {w} x\n}}\n"), "m");
         assert_eq!(d.len(), 1, "{w}");
         assert_eq!(d[0].code, DiagCode::DeclarationNotAllowed, "{w}");
@@ -378,7 +397,7 @@ fn declarations_inside_labels_have_dedicated_code() {
     }
     // The block of the header's `{` is skipped
     assert_eq!(
-        codes("label a {\n  fn f() {\n    jump x\n  }\n}\n"),
+        codes("label a {\n  label f {\n    jump x\n  }\n}\n"),
         vec![DiagCode::DeclarationNotAllowed]
     );
 }
@@ -483,6 +502,7 @@ fn call_can_be_statement_let_or_assignment_rhs() {
     assert!(matches!(body[3], Stmt::Return { value: None, .. }));
 }
 
+// @spec: call.not-in-expr
 #[test]
 fn call_mid_expression_is_error() {
     for src in [
@@ -566,7 +586,7 @@ fn label_header_errors_report_one_error_and_skip_body() {
         "label a(x)",
         "label a(x:)",
         "label a(x: int",
-        "label a(x: int,) -> int",
+        "label a(x: int,,) -> int",
         "label a() ->",
         "label a() -> int int",
     ] {
@@ -576,4 +596,49 @@ fn label_header_errors_report_one_error_and_skip_body() {
         assert_eq!(m.labels.len(), 1, "{header}");
         assert_eq!(m.labels[0].name, "b");
     }
+}
+
+#[test]
+fn a_comment_where_more_was_expected_ends_the_line_early() {
+    assert_eq!(
+        codes("fn f() -> int {\n  let x = 1 + // c\n  x\n}\n"),
+        vec![DiagCode::UnexpectedEol]
+    );
+    assert_eq!(
+        codes("fn f() -> // c\nint {\n  1\n}\n")[0],
+        DiagCode::UnexpectedEol
+    );
+}
+
+#[test]
+fn the_header_of_a_declaration_goes_over_several_lines() {
+    for src in [
+        "pub const infix fn f(\n  a: int, // c\n\n  // d\n  b: int,\n) -> int {\n  a + b\n}\n",
+        "fn f<T>(a: T,\n  b: list<int> = [\n    1,\n  ]) -> int\nwhere\n  T: Eq,\n{\n  1\n}\n",
+        "label a(\n  n: int = 1,\n) -> int {\n  return n\n}\n",
+        "struct P\nimpl P {\n  pub fn f(\n    &self,\n  ) -> int { 1 }\n  fn g(\n    n: int) -> int { n };\n}\n",
+        "trait T {\n  fn f(\n    &self,\n    n: int,\n  ) -> int;\n  fn g<U>(&self, u: U) -> int\n  where U: Eq\n  fn h(&self) -> int { 1 }\n}\n",
+        "fn f() -> int { g(\n  1,\n) }\nfn g(n: int) -> int { n }\n",
+    ] {
+        assert_eq!(codes(src), vec![], "{src}");
+    }
+    // The next declaration ends the parameters, also in a script DSL file
+    for (src, m) in [
+        ("fn f(\n  a: int {\n  a\n}\nfn g() -> int {\n  1\n}\n", "g"),
+        (
+            "impl P {\n  fn f(\n    a: int {\n    a\n  }\n}\nfn g() -> int {\n  1\n}\n",
+            "g",
+        ),
+    ] {
+        let (parsed, d) = parse(src, "m");
+        assert_eq!(d.len(), 1, "{src}: {d:?}");
+        assert_eq!(d[0].code, DiagCode::UnclosedBracket);
+        assert_eq!(parsed.fns.last().map(|f| f.name.as_str()), Some(m));
+    }
+}
+
+#[test]
+fn an_if_expression_may_open_its_else_block_at_the_end_of_a_let_line() {
+    let src = "fn g(x: int) -> int {\n  let w = if x > 0 { 1 } else {\n    2\n  }\n  let v = if x > 0 {\n    1\n  } else if x < 0 { 2 } else {\n    3\n  }\n  w + v\n}\nfn k(o: Option<int>) -> int {\n  let Some(a) = if true { o } else { None } else {\n    return 0\n  }\n  a\n}\n";
+    assert_eq!(codes(src), vec![]);
 }

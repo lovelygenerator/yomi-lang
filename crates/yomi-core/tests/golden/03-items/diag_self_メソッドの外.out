@@ -1,0 +1,5 @@
+5:11 unknown_name name="self" suggestions=["self::score"]
+6:3 unknown_name name="self" suggestions=["self::score"]
+7:11 unknown_name name="self" suggestions=["self::helper"]
+8:11 unknown_name name="self"
+12:11 unknown_name name="self" suggestions=["self::score"]

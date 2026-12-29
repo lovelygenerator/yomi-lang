@@ -1,0 +1,31 @@
+// @spec: type-alias.decl type-alias.use type-alias.as-type-name
+struct Pos { x: int, y: int }
+
+type P = Pos
+type Handler<M> = fn(M) -> M
+type Table = map<str, list<int>>
+type Pair<A, B> = (A, B)
+type Hp = i64
+
+impl P {
+    fn sum(self) -> int {
+        return self.x + self.y
+    }
+}
+
+fn apply(h: Handler<int>, v: int) -> int {
+    return h(v)
+}
+
+fn swap(p: Pair<int, str>) -> Pair<str, int> {
+    let (a, b) = p
+    return (b, a)
+}
+
+label start {
+    let p: P = P { x: 1, y: 2 }
+    let hp: Hp = 10
+    let t: Table = map { "a": [1, 2] }
+    let P { x, y } = p
+    ${p.sum()} ${apply(|n| n * 3, hp)} ${t} ${swap((1, "z"))} ${x} ${y}
+}

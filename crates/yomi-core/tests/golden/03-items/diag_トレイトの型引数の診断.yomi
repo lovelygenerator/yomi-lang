@@ -1,0 +1,42 @@
+// @spec: trait.generic.args-written trait.generic.ambiguous-method
+trait Convert<T> {
+    fn convert(self) -> T
+    fn twice(self) -> list<T> {
+        [self.convert(), self.convert()]
+    }
+}
+
+struct Item { price: int }
+struct Wrap<T> { v: T }
+
+impl Convert<int> for Item {
+    fn convert(self) -> int {
+        self.price
+    }
+}
+
+impl Convert<str> for Item {
+    fn convert(self) -> str {
+        "x"
+    }
+}
+
+impl<T> Convert<T> for Wrap<T> {
+    fn convert(self) -> T {
+        self.v
+    }
+}
+
+fn pick<C: Convert<int, str>>(c: C) -> int {
+    1
+}
+
+fn make() -> impl Convert<int> {
+    Item { price: 1 }
+}
+
+label start {
+    let a = Item { price: 1 }
+    let x = a.convert()
+    end
+}

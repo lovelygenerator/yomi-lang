@@ -1,0 +1,42 @@
+// @spec: iter.save iter.range-is-not-iter
+save var bad: Iter<int> = [1].iter()
+
+struct Holder {
+    it: Iter<int>,
+}
+
+trait Describe {
+    fn d(self) -> int
+}
+
+impl Describe for Iter<int> {
+    fn d(self) -> int {
+        return 1
+    }
+}
+
+label start {
+    let it = [1, 2].iter()
+    案内人「a」
+    案内人「${it.count()}」
+    for x in [1, 2].iter() {
+        案内人「${x}」
+    }
+    let a = [1].iter()
+    let same = a == a
+    案内人「${a}」
+    let h = Iter { }
+    let s: Iter<str> = [1].iter()
+    let f = [1].iter().filter_map(|x| x)
+    let g = [1].iter().zip(5)
+    let k = [1].iter().chain(["a"])
+    let mb = [[1]].iter().min_by_key(|x| x)
+    for x in [1].iter() {
+        案内人「${x}」
+    }
+    for i, x in 0..3 {
+    }
+    end
+}
+
+save var held: Option<Holder> = None

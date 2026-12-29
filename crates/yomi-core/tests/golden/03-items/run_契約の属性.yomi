@@ -1,0 +1,25 @@
+// @spec: contract.form contract.ensures-lambda contract.invariant-form
+#![invariant(gold >= 0)]
+
+save var gold: int = 100
+
+#[requires(price > 0)]
+#[ensures(|r| r == (gold >= price))]
+fn can_buy(price: int) -> bool {
+    gold >= price
+}
+
+#[requires(price > 0 && gold >= price)]
+#[ensures(|_| gold == old(gold) - price)]
+label buy(price: int) {
+    gold -= price
+}
+
+label start {
+    if can_buy(30) {
+        call buy(30)
+    }
+    @ui::say("残り ${gold}")
+    call buy(80)
+    @ui::say("ここには来ない")
+}

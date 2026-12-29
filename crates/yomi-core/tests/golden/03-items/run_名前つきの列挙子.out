@@ -1,0 +1,5 @@
+停止 ui::say("Msg::Move { x: 1, y: 2 } Msg::Move { x: 5, y: 3 } Msg::Move { x: 7, y: 0 } Msg::Move { x: 9, y: 9 } Msg::Move { x: 0, y: 0 } Ev::Got { item: 鍵, count: 1 }")
+停止 ui::say("移動 1, 2 横に 7 やあ 終了")
+停止 ui::say("true false")
+停止 ui::say("一つ 鍵")
+終了

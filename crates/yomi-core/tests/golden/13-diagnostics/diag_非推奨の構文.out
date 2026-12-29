@@ -1,0 +1,10 @@
+警告 7:5 deprecated_syntax what="pub_self"
+警告 10:1 deprecated_syntax what="pub_super"
+警告 16:5 deprecated_syntax what="scope"
+警告 20:13 deprecated_syntax what="spawn_block"
+警告 24:50 deprecated_syntax what="broadcast"
+警告 25:19 deprecated_syntax what="subscribe"
+警告 26:21 deprecated_syntax what="lagged"
+警告 28:9 deprecated_syntax what="select_send"
+警告 29:36 deprecated_syntax what="select_guard"
+終了

@@ -1,0 +1,31 @@
+// @spec: loop.repeat loop-expr.value
+save var slots: list<str> = ["剣", "", "盾", ""]
+
+struct Enemy { name: str, hp: int }
+
+fn first_free(xs: list<str>) -> int {
+    let mut i = 0
+    return loop {
+        if xs[i] == "" { break i }
+        i += 1
+    }
+}
+
+label start {
+    let enemies = [Enemy { name: "スライム", hp: 0 }, Enemy { name: "コウモリ", hp: 3 }]
+    let hit = 'search: loop {
+        for e in enemies {
+            if e.hp > 0 { break 'search Some(e.name) }
+        }
+        break None
+    }
+    let mut n = 0
+    let total: float = loop {
+        n += 1
+        if n == 3 {
+            break to_float(n) * 1.5
+        }
+        if n > 5 { break 0 }
+    }
+    ${first_free(slots)} ${hit} ${total}
+}

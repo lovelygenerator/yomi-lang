@@ -7,22 +7,19 @@ pub(super) fn without_ids(reg: &Registry, steps: Vec<Step>) -> Vec<Step> {
     steps
         .into_iter()
         .map(|s| {
-            s.map(|y| match y {
-                Yield::Stop {
-                    command, mut args, ..
-                } => {
-                    if reg.command(command).name == "ui::choose"
+            s.map(|mut y| {
+                if let Yield::Stop {
+                    command, args, id, ..
+                } = &mut y
+                {
+                    if reg.command(*command).name == "ui::choose"
                         && let Some(Value::List(ids)) = args.get_mut(1)
                     {
-                        *ids = vec![Value::Option(None); ids.len()].into();
+                        *ids = vec![Value::none(); ids.len()].into();
                     }
-                    Yield::Stop {
-                        command,
-                        args,
-                        id: None,
-                    }
+                    *id = None;
                 }
-                other => other,
+                y
             })
         })
         .collect()
@@ -32,10 +29,10 @@ pub(super) fn without_ids(reg: &Registry, steps: Vec<Step>) -> Vec<Step> {
 pub(super) fn assign_all(
     sources: &[(String, String)],
     reg: &Registry,
-    rng: &mut yomi_core::IdRng,
+    rng: &mut yomi_core::tools::ids::IdRng,
 ) -> (Vec<(String, String)>, usize) {
     let refs = as_refs(sources);
-    let plan = yomi_core::plan_ids(
+    let plan = yomi_core::tools::ids::plan(
         &super::scripts(&refs),
         reg,
         &yomi_core::CompileOptions::default(),
@@ -46,7 +43,7 @@ pub(super) fn assign_all(
         .iter()
         .map(|(m, s)| {
             let mine: Vec<_> = plan.iter().filter(|i| &i.module == m).cloned().collect();
-            (m.clone(), yomi_core::apply_insertions(s, &mine))
+            (m.clone(), yomi_core::tools::ids::apply(s, &mine))
         })
         .collect();
     (out, plan.len())
@@ -62,7 +59,7 @@ fn assign_ids_on_random_scripts_keeps_stop_points_and_resolution_and_is_idempote
         let n = 1 + rng.below(3);
         let before = gen_program(&mut rng, n);
         let what = format!("seed={seed}");
-        let mut ids = yomi_core::IdRng::new(seed);
+        let mut ids = yomi_core::tools::ids::IdRng::new(seed);
         let (after, count) = assign_all(&before, &reg, &mut ids);
         added += count;
         // (a) Compilation passes
@@ -78,7 +75,11 @@ fn assign_ids_on_random_scripts_keeps_stop_points_and_resolution_and_is_idempote
             all_sources(&after)
         );
         // (c) Idempotent: the second time adds nothing
-        let (again, count2) = assign_all(&after, &reg, &mut yomi_core::IdRng::new(seed + 1));
+        let (again, count2) = assign_all(
+            &after,
+            &reg,
+            &mut yomi_core::tools::ids::IdRng::new(seed + 1),
+        );
         assert_eq!(count2, 0, "{what}: 2 回目に付いた");
         assert_eq!(again, after, "{what}: 冪等でない");
         // No lines remain without anything that were there before adding
@@ -166,7 +167,11 @@ fn assign_ids_on_random_scripts_without_once_ids_compiles_keeps_stop_points_and_
         assert_eq!(errors.len(), count, "{what}");
         stripped_total += count;
         // (a) Adding them makes compilation pass
-        let (after, added) = assign_all(&stripped, &reg, &mut yomi_core::IdRng::new(seed));
+        let (after, added) = assign_all(
+            &stripped,
+            &reg,
+            &mut yomi_core::tools::ids::IdRng::new(seed),
+        );
         assert!(added >= count, "{what}");
         let prog_original = compile_modules_ok(&original, &reg);
         let prog_after = compile_modules_ok(&after, &reg);
@@ -180,7 +185,11 @@ fn assign_ids_on_random_scripts_without_once_ids_compiles_keeps_stop_points_and_
             all_sources(&after)
         );
         // (c) Idempotent
-        let (again, count2) = assign_all(&after, &reg, &mut yomi_core::IdRng::new(seed + 1));
+        let (again, count2) = assign_all(
+            &after,
+            &reg,
+            &mut yomi_core::tools::ids::IdRng::new(seed + 1),
+        );
         assert_eq!(count2, 0, "{what}: 2 回目に付いた");
         assert_eq!(again, after, "{what}: 冪等でない");
         assert!(prog_after.missing_ids().is_empty(), "{what}");

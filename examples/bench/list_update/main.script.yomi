@@ -2,13 +2,13 @@
 save var xs: list<int> = []
 
 label start {
-    for i in range(0, 10000) {
+    for i in 0..10000 {
         xs.push(i)
     }
-    for i in range(0, 10000) {
+    for i in 0..10000 {
         xs[i] = xs[i] * 2 + 1
     }
-    let total = 0
+    let mut total = 0
     for x in xs {
         total += x
     }

@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: stop-position.where
 #[test]
 fn let_rhs_command_call_parses_as_receiving_return_value() {
     let src = "label start {\n  let name: str = @input::text(\"名前は？\", \"\", 8) #n\n}\n";
@@ -56,10 +57,10 @@ fn at_mid_expression_parses_but_compilation_rejects_it() {
 fn command_call_without_closing_paren_cannot_be_parsed() {
     assert_eq!(
         codes("label start {\n  let a = @game::roll(2\n}\n"),
-        vec![DiagCode::UnclosedBracket, DiagCode::UnterminatedBlock]
+        vec![DiagCode::UnclosedBracket]
     );
     assert_eq!(
         codes("label start {\n  let a = @\n}\n"),
-        vec![DiagCode::UnexpectedToken]
+        vec![DiagCode::ExpectedCallAfterAt]
     );
 }

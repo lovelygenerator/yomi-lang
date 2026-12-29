@@ -1,0 +1,8 @@
+// questions.quiz.yomi は、方言「quiz」のファイル。変換は quiz.yomi に Yomi で書いてある
+use questions
+
+label start {
+    @ui::say("クイズを ${questions::COUNT} 問 出します。")
+    let score = call questions::play()
+    @ui::say("${questions::COUNT} 問中 ${score} 問 正解でした。")
+}

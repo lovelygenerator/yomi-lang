@@ -1,0 +1,48 @@
+[package]
+name = "yomi-ui"
+description = "The package ui of the Yomi scripting language: scripts build HUDs and screens as trees of parts that go into saves, and the host lays them out, draws them as shapes and reads the input"
+version = "0.5.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["scripting", "ui", "layout", "hud", "embedded"]
+categories = ["game-development", "gui"]
+
+[lints]
+workspace = true
+
+[dependencies]
+yomi-core = { workspace = true, features = ["std"] }
+yomi-std.workspace = true
+yomi-sketch.workspace = true
+# `ui::graph` の並べ方（feature `graph`）
+yomi-diagram = { workspace = true, optional = true }
+serde = { version = "1", features = ["derive"] }
+# 配置の計算（flexbox と grid）。型は公開 API に出さない
+taffy = { version = "0.17", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid"] }
+
+# 文字の入力のカーソルを、書記素（見た目の 1 文字）ごとに動かす
+unicode-segmentation = "1"
+# デザイントークンの JSON（feature `tokens`）
+serde_json = { version = "1", optional = true }
+
+[features]
+# 毎フレーム見せる停止型 `ui::frame`。ホストは、`UiView::advance` の答えで毎フレーム再開する
+frame = []
+# 部品を線でつないで並べる `ui::graph` と `ui::link`。ホストは、線（`Polyline`・`Polygon`）も描く
+graph = ["dep:yomi-diagram"]
+# 診断・エラーの文面（`package_texts`。`yomi_core::messages` に渡す）
+messages = ["yomi-core/messages", "yomi-sketch/messages"]
+# 命令・型の説明と記載例（`reference_texts`。`yomi_core::reference` に渡す）
+reference = ["messages", "yomi-core/reference", "yomi-sketch/reference"]
+# ホストの描き方を確かめる見本（`samples`）
+samples = []
+# 色と大きさの役割（`Roles`）を、デザイントークンの JSON と CSS の変数に書き出し、読む（`tokens`）
+tokens = ["dep:serde_json"]
+
+[dev-dependencies]
+yomi-core = { workspace = true, features = ["compiler"] }
+serde_json = "1"

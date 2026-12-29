@@ -7,18 +7,18 @@ use std::path::Path;
 use std::sync::Arc;
 
 use yomi_core::{CompileOptions, Registry, Source, Sugar, Value, VmConfig, compile};
-use yomi_runs::{DirStore, ManualClock, Reply, RunId, Runs};
+use yomi_runs::{DirStore, ManualClock, Reply, RunId, Runs, Stop};
 
-type Handler = fn(&RunId, &str, &[Value], Option<&str>) -> Reply;
+type Handler = fn(&RunId, &Stop<'_>) -> Reply;
 
 /// Answers the commands other than `event::wait` and `flow::wait`. Here it prints the lines.
-fn handler(run: &RunId, command: &str, args: &[Value], _: Option<&str>) -> Reply {
-    match (command, args.first()) {
+fn handler(run: &RunId, stop: &Stop<'_>) -> Reply {
+    match (stop.command, stop.args.first()) {
         ("ui::say", Some(Value::Str(text))) => {
             println!("[{run}] {text}");
             Reply::Return(Value::Unit)
         }
-        _ => Reply::Fail(format!("unknown command {command}")),
+        _ => Reply::Fail(format!("unknown command {}", stop.command)),
     }
 }
 

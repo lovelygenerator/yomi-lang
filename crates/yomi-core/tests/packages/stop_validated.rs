@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) const ASK_SCRIPT: &str = "use cued\nlabel start {\n  @cued::ask(5) #ask\n  あと\n}\n";
 
+// @spec: command-reg.stop-validated
 #[test]
 fn checked_stop_commands_accept_values_meeting_constraints() {
     let reg = cued_registry();
@@ -38,6 +39,7 @@ fn checked_stop_commands_make_resume_with_violating_value_runtime_error_restorab
     to_stop(&mut vm);
 }
 
+// @spec: command-reg.stop-checked
 #[test]
 fn checked_stop_commands_reject_wrong_type_as_bad_input() {
     let reg = cued_registry();

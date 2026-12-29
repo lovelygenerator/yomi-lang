@@ -1,0 +1,4 @@
+main:3:5 private_item name="inner::secret" vis="private" decl_module="inner" decl_line=13 decl_col=1
+main:4:5 unknown_item name="inner::nothing"
+main:7:1 pub_not_allowed what="reexport"
+main:14:30 private_item name="facade::h" vis="private" decl_module="facade" decl_line=2 decl_col=1

@@ -1,0 +1,3 @@
+停止 ui::say("札 20 box says hi #2 Box(2)")
+停止 ui::say("札 20 box says hi 6")
+終了

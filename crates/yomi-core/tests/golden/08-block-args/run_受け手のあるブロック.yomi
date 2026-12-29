@@ -1,0 +1,95 @@
+// @spec: receiver-block.receiver receiver-block.params receiver-block.bare-methods fn-mut.block receiver-block.line-call receiver-block.nested
+// Function values with `&mut` parameters, and receiver blocks (the first parameter `&mut T` is the receiver)
+struct Pen {
+    x: int,
+    y: int,
+    trail: list<int>,
+}
+
+impl Pen {
+    fn line_to(&mut self, x: int, y: int) {
+        self.x = x
+        self.y = y
+        self.trail.push(x * 10 + y)
+    }
+
+    fn far(self) -> bool {
+        self.x + self.y > 10
+    }
+}
+
+trait Turn {
+    fn turn(&mut self);
+}
+
+impl Turn for Pen {
+    fn turn(&mut self) {
+        let x = self.x
+        self.x = self.y
+        self.y = x
+    }
+}
+
+fn path(start: int, draw: fn(&mut Pen)) -> Pen {
+    let mut pen = Pen { x: start, y: start, trail: [] }
+    draw(&mut pen)
+    pen
+}
+
+fn steps(n: int, draw: fn(&mut Pen, int) -> bool) -> (Pen, bool) {
+    let mut pen = Pen { x: 0, y: 0, trail: [] }
+    let ok = draw(&mut pen, n)
+    (pen, ok)
+}
+
+fn twice(p: &mut Pen, step: fn(&mut Pen)) {
+    step(&mut p)
+    step(&mut p)
+}
+
+fn nudge(p: &mut Pen, by: int) {
+    p.x += by
+}
+
+fn big(n: int) -> bool {
+    n > 100
+}
+
+fn run() -> list<int> {
+    let a = path(0) {
+        line_to(10, 0)
+        if !far() {
+            line_to(10, 5)
+        }
+        turn()
+    }
+    let b = path(1) { pen =>
+        line_to(pen.x + 2, pen.y)
+        pen.y = 7
+    }
+    let (c, ok) = steps(4) { n =>
+        line_to(n, n)
+        let more = [1, 2].map { k => k + if far() { 100 } else { 0 } }
+        line_to(more[0], more[1])
+        big(n * 50)
+    }
+    let mut d = Pen { x: 0, y: 0, trail: [] }
+    twice(&mut d, |q: &mut Pen| {
+        q.x += 3
+    })
+    let f = nudge
+    f(&mut d, 10)
+    let g = Pen::line_to
+    g(&mut d, d.x, 9)
+    twice(&mut d) {
+        let inner = path(0) {
+            line_to(1, 1)
+        }
+        line_to(inner.x + 20, 0)
+    }
+    [a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y, if ok { 1 } else { 0 }, a.trail.len()]
+}
+
+label start {
+    @ui::say("${run()}")
+}

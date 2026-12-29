@@ -1,9 +1,10 @@
+// @spec: pkg-input.received-with-let pkg-input.example.stop pkg-input.example.use
 use std::input
 
 label start {
-  let name = @input::text("名前は？", "ゆみ", 8) #name
-  let age: int = @input::integer("年齢は？", 10, 0, 120)
-  let ok = @input::confirm("よろしいですか？")
+  let mut name = @input::text("名前は？", "ゆみ", 8) #name
+  let mut age: int = @input::integer("年齢は？", 10, 0, 120)
+  let mut ok = @input::confirm("よろしいですか？")
   ${name}さん、${age}歳、${ok}
   age = @input::integer("もう一度、年齢は？", 10, 0, 120)
   name = @input::text("もう一度、名前は？", "ゆみ", 8)

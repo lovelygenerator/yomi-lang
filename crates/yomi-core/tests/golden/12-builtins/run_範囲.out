@@ -1,0 +1,8 @@
+停止 ui::say("合計 966 2..5 2 5 3 false true")
+停止 ui::say("部分 [20, 30] [30, 40, 50] [10, 20, 30]")
+停止 ui::say("-3負")
+停止 ui::say("0零")
+停止 ui::say("4小")
+停止 ui::say("7中")
+停止 ui::say("12大")
+実行時エラー index_out_of_range label=start line=20

@@ -1,0 +1,7 @@
+label start {
+  call again(0)
+}
+
+label again(n: int) {
+  call again(n + 1)
+}

@@ -1,0 +1,16 @@
+// @spec: for.tuple-pattern
+// 変数 1 つの for は map を (K, V) の組で回す
+label start {
+  let mut m: map<str, int> = map { "a": 1, "b": 2 }
+  for (k, v) in &m {
+    ${k}=${v}
+  }
+  for p in m {
+    m["c"] = 3
+    ${p.0}:${p.1}
+  }
+  for k, v in m {
+    ${k}${v}
+  }
+  end
+}

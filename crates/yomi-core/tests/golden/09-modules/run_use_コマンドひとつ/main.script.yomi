@@ -1,0 +1,27 @@
+// @spec: use.package-command pub-use.command
+// @packages: counter probe
+use std::probe::get
+use counter::add_total
+use facade
+use facade::seven
+use facade::get as g2
+
+fn a() -> int {
+  return get() + seven() + g2() + facade::seven() + facade::twice()
+}
+
+fn b() -> int {
+  use std::probe::get as p
+  return p() * 2
+}
+
+fn c() -> int {
+  use facade::*
+  return seven() + twice()
+}
+
+label start {
+  @add_total(5)
+  ${a()} ${b()} ${c()}
+  end
+}

@@ -1,0 +1,10 @@
+// @spec: script-embed.no-nesting
+script {
+    label q {
+        「x」
+    }
+}
+
+label start {
+    「ok」
+}

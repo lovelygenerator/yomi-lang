@@ -1,0 +1,92 @@
+// @spec: pattern.self
+trait Show {
+    fn show(self) -> str
+}
+trait Loud: self::Show {
+    fn loud(self) -> str
+}
+enum E { A, B(int), C { n: int } }
+struct P { x: int, y: int }
+struct W(int)
+struct Unit {}
+enum Tree<T> { Leaf(T), Pair(T, T) }
+
+impl E {
+    fn mk() -> Self { Self::B(1) }
+    fn v(self) -> int {
+        match self {
+            Self::A => 0,
+            Self::B(n) => n,
+            Self::C { n } => n + 100,
+        }
+    }
+    fn w(self) -> int {
+        if let Self::B(n) = self { return n }
+        let Self::C { n } = self else { return -1 }
+        return n
+    }
+}
+impl P {
+    fn sum(self) -> int { match self { Self { x: 0, y } => y, Self { x, .. } => x } }
+}
+impl W {
+    fn get(self) -> int {
+        let Self(n) = self
+        return n
+    }
+}
+impl<T> Tree<T> {
+    fn first(self) -> T {
+        match self { Self::Leaf(x) | Self::Pair(x, _) => x }
+    }
+}
+impl self::Show for E {
+    fn show(self) -> str {
+        match self {
+            Self::A => "a",
+            Self::B(_) | Self::C { .. } => {
+                if self == Self::B(1) { return "b1" }
+                return "bc"
+            }
+        }
+    }
+}
+impl self::Loud for E {
+    fn loud(self) -> str { self.show() + "!" }
+}
+impl<T: self::Show> self::Show for Tree<T> {
+    fn show(self) -> str { match self { Self::Leaf(x) => x.show(), Self::Pair(x, y) => x.show() + y.show() } }
+}
+impl self::Show for P {
+    fn show(self) -> str {
+        let z = Self { x: 9, ..self }
+        return "${z}"
+    }
+}
+impl Add for W {
+    type Output = W
+    fn add(self, other: W) -> W {
+        let Self(a) = self
+        return Self(a + other.0)
+    }
+}
+fn twice<T: self::Show + Ord>(x: T) -> str { x.show() + x.show() }
+fn both<T>(x: T) -> str where T: self::Loud { x.loud() }
+fn any(x: impl self::Show) -> str { x.show() }
+struct Boxed { inner: E }
+impl self::Show for Boxed by self.inner {}
+
+label start {
+    @ui::say("${E::A.v() + E::mk().v() + E::C { n: 1 }.v()}")
+    @ui::say("${E::mk().w()}")
+    @ui::say("${E::A.w()}")
+    @ui::say("${P { x: 0, y: 3 }.sum()}")
+    @ui::say("${(W(1) + W(2)).get()}")
+    @ui::say("${Tree::Pair(4, 5).first()}")
+    @ui::say("${E::mk().show()}")
+    @ui::say("${Tree::Pair(E::A, E::mk()).show()}")
+    @ui::say("${both(E::A)}")
+    @ui::say("${any(E::A)}")
+    @ui::say(P { x: 1, y: 2 }.show())
+    @ui::say(Boxed { inner: E::mk() }.show())
+}

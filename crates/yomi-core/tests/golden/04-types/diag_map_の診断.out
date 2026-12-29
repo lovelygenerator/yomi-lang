@@ -1,0 +1,25 @@
+2:24 invalid_map_key type="float"
+4:20 invalid_map_key type="main::E"
+7:17 invalid_map_key type="list<int>"
+8:13 arg_count name="map" expected=2 found=1
+10:40 type_mismatch expected="int" found="float"
+14:11 cannot_infer_type
+15:37 type_mismatch expected="int" found="str"
+16:32 type_mismatch expected="str" found="int"
+18:13 type_mismatch expected="str" found="int"
+19:20 type_mismatch expected="str" found="int"
+20:7 unknown_method name="push" type="map<str, int>"
+22:5 unknown_method name="push" type="map<str, int>"
+23:7 unknown_method name="nope" type="map<str, int>"
+24:7 arg_count name="get" expected=1 found=0
+25:17 invalid_map_key type="float"
+26:17 invalid_map_key type="list<int>"
+27:17 invalid_map_key type="Option<int>"
+28:23 type_mismatch expected="int" found="str"
+29:26 type_mismatch expected="map<int, int>" found="list<_>"
+30:22 type_mismatch expected="list<int>" found="map<_, _>"
+31:5 type_mismatch expected="str" found="int"
+32:12 type_mismatch expected="int" found="str"
+33:13 type_mismatch expected="int" found="float"
+34:12 type_mismatch expected="str" found="int"
+35:5 arg_count name="clear" expected=0 found=1

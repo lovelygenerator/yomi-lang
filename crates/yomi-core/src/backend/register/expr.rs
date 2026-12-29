@@ -1,6 +1,7 @@
 //! Expressions: the dispatch over expression kinds.
 
 use super::*;
+use crate::ir::LabelCallee;
 
 impl RegGen<'_> {
     /// Puts the value of `e` in register `d`.
@@ -20,20 +21,87 @@ impl RegGen<'_> {
     /// Emits instructions that compute the value of an expression and returns the register holding the value. If `want` is
     /// given, puts it there. Otherwise, it may return a local variable as is (without copying).
     pub(super) fn expr(&mut self, id: ExprId, want: Option<u32>) -> u32 {
+        let e = &self.ir.exprs[id];
+        // The kinds written one after another in long chains; the others are apart so that this frame, on the stack once
+        // per link, stays small
+        if matches!(e.kind, ExprKind::Binary { .. } | ExprKind::Unary { .. })
+            && let Some(n) = self.const_int(id)
+        {
+            let d = self.dst(want);
+            self.emit(RegOp::Int { dst: r(d), n }, e.line);
+            return d;
+        }
+        match &e.kind {
+            ExprKind::Binary { op, ty, lhs, rhs } => {
+                self.binary(*op, *ty, (*lhs, *rhs), want, e.line)
+            }
+            ExprKind::Field { base, field } => self.field(*base, *field, want, e.line),
+            ExprKind::Method { method, base, args } => {
+                self.method(*method, *base, args, want, e.line)
+            }
+            ExprKind::Builtin { builtin, args } => self.builtin(*builtin, args, want, e.line),
+            ExprKind::Text { parts, record } => self.text(parts, *record, want, e.line),
+            ExprKind::CallFn { .. } | ExprKind::CallTrait { .. } | ExprKind::CallOp { .. } => {
+                self.call_expr(id, want)
+            }
+            _ => self.other_expr(id, want),
+        }
+    }
+
+    #[inline(never)]
+    fn call_expr(&mut self, id: ExprId, want: Option<u32>) -> u32 {
+        let ir = self.ir;
+        let e = &ir.exprs[id];
+        let line = e.line;
+        match &e.kind {
+            ExprKind::CallFn { f, args, .. } => {
+                self.call_block(args, want, line, |dst, start, n| RegOp::CallFn {
+                    dst,
+                    start,
+                    n,
+                    f: *f,
+                })
+            }
+            ExprKind::CallTrait { slot, args } => {
+                self.call_block(args, want, line, |dst, start, n| RegOp::CallTrait {
+                    dst,
+                    start,
+                    n,
+                    slot: *slot,
+                })
+            }
+            ExprKind::CallOp { op, args } => {
+                self.call_block(args, want, line, |dst, start, n| RegOp::CallOp {
+                    dst,
+                    start,
+                    n,
+                    op: *op,
+                })
+            }
+            _ => unreachable!("expr が振り分ける"),
+        }
+    }
+
+    #[inline(never)]
+    fn other_expr(&mut self, id: ExprId, want: Option<u32>) -> u32 {
         let ir = self.ir;
         let e = &ir.exprs[id];
         let line = e.line;
         match &e.kind {
             ExprKind::Error => self.dst(want),
+            ExprKind::Binary { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Method { .. }
+            | ExprKind::Builtin { .. }
+            | ExprKind::Text { .. }
+            | ExprKind::CallFn { .. }
+            | ExprKind::CallTrait { .. }
+            | ExprKind::CallOp { .. } => {
+                unreachable!("expr が扱う")
+            }
             ExprKind::Const(Value::Int(n)) => {
                 let d = self.dst(want);
                 self.emit(RegOp::Int { dst: r(d), n: *n }, line);
-                d
-            }
-            ExprKind::Binary { .. } | ExprKind::Unary { .. } if self.const_int(id).is_some() => {
-                let d = self.dst(want);
-                let n = self.const_int(id).unwrap_or_default();
-                self.emit(RegOp::Int { dst: r(d), n }, line);
                 d
             }
             ExprKind::Const(v) => {
@@ -48,6 +116,7 @@ impl RegGen<'_> {
                     RegOp::Take {
                         dst: r(d),
                         src: r(*x),
+                        counted: true,
                     },
                     line,
                 );
@@ -82,7 +151,23 @@ impl RegGen<'_> {
                 d
             }
             ExprKind::RefArg { .. } => unreachable!("&mut の引数は、呼び出しの引数にだけ現れる"),
-            ExprKind::Field { base, field } => self.field(*base, *field, want, line),
+            ExprKind::Payload { base, index } => {
+                let d = self.dst(want);
+                let src = r(self.expr(*base, None));
+                self.emit(
+                    RegOp::Payload {
+                        dst: r(d),
+                        src,
+                        i: *index,
+                    },
+                    line,
+                );
+                // Do not leave the value shared in a temporary
+                if u32::from(src) >= self.locals && u32::from(src) != d {
+                    self.emit(RegOp::Clear { r: src }, line);
+                }
+                d
+            }
             ExprKind::MapField { list, path } => {
                 let d = self.dst(want);
                 let l = self.expr(*list, None);
@@ -125,9 +210,6 @@ impl RegGen<'_> {
                 );
                 d
             }
-            ExprKind::Binary { op, ty, lhs, rhs } => {
-                self.binary(*op, *ty, (*lhs, *rhs), want, line)
-            }
             ExprKind::List(items) => self.call_block(items, want, line, |dst, start, n| {
                 RegOp::MakeList { dst, start, n }
             }),
@@ -135,10 +217,14 @@ impl RegGen<'_> {
                 RegOp::MakeTuple { dst, start, n }
             }),
             ExprKind::Map(entries) => self.map_expr(entries, want, line),
-            ExprKind::Try(inner) => self.try_option(*inner, want, line),
+            ExprKind::Try(inner) => self.try_option(id, *inner, want, line),
             ExprKind::Block { stmts, value } => {
                 self.block(stmts);
-                self.expr(*value, want)
+                if self.ends_leaving(stmts) {
+                    self.dst(want)
+                } else {
+                    self.expr(*value, want)
+                }
             }
             ExprKind::If {
                 cond,
@@ -166,7 +252,7 @@ impl RegGen<'_> {
                 self.patch(skip, end);
                 d
             }
-            ExprKind::TryResult(inner) => self.try_result(*inner, want, line),
+            ExprKind::TryResult(inner) => self.try_result(id, *inner, want, line),
             ExprKind::Result { ok, value } => {
                 let d = self.dst(want);
                 let a = r(self.expr(*value, None));
@@ -279,27 +365,6 @@ impl RegGen<'_> {
                 );
                 d
             }
-            ExprKind::Method { method, base, args } => {
-                self.method(*method, *base, args, want, line)
-            }
-            ExprKind::Builtin { builtin, args } => self.builtin(*builtin, args, want, line),
-            ExprKind::Text { parts, record } => self.text(parts, *record, want, line),
-            ExprKind::CallFn { f, args, .. } => {
-                self.call_block(args, want, line, |dst, start, n| RegOp::CallFn {
-                    dst,
-                    start,
-                    n,
-                    f: *f,
-                })
-            }
-            ExprKind::CallTrait { slot, args } => {
-                self.call_block(args, want, line, |dst, start, n| RegOp::CallTrait {
-                    dst,
-                    start,
-                    n,
-                    slot: *slot,
-                })
-            }
             ExprKind::CallValue { callee, args } => {
                 let d = self.dst(want);
                 let c = self.temp();
@@ -328,11 +393,112 @@ impl RegGen<'_> {
                 label,
                 args,
                 hash,
+                id,
                 block,
+                fn_seq,
             } => {
-                let d = self.call_label(*label, args, *hash, want, line);
+                let site = (*hash, id.as_deref(), *fn_seq);
+                let d = self.call_label(label, args, site, want, line);
                 if let Some(b) = block {
                     self.label_block(b, line);
+                }
+                d
+            }
+            ExprKind::Spawn {
+                label: LabelCallee::Value { value, .. },
+                args,
+            } => {
+                let d = self.dst(want);
+                let c = self.temp();
+                self.expr(*value, Some(c));
+                let start = self.block_of(args);
+                self.emit(
+                    RegOp::SpawnValue {
+                        dst: r(d),
+                        callee: r(c),
+                        start: r(start),
+                        n: args.len() as u16,
+                    },
+                    line,
+                );
+                d
+            }
+            ExprKind::Spawn {
+                label: LabelCallee::Label(label),
+                args,
+            } => self.call_block(args, want, line, |dst, start, n| RegOp::Spawn {
+                dst,
+                start,
+                n,
+                label: *label,
+            }),
+            ExprKind::Join {
+                fiber,
+                hash,
+                fn_seq,
+            } => {
+                let src = r(self.expr(*fiber, None));
+                let d = self.dst(want);
+                let site = self.out.calls.len() as u32;
+                let pc = self.emit(
+                    RegOp::Join {
+                        dst: r(d),
+                        src,
+                        site,
+                    },
+                    line,
+                );
+                self.out.calls.push(crate::program::CallSite {
+                    pc: pc as u32,
+                    hash: *hash,
+                    id: None,
+                    target: crate::program::JOIN_SITE,
+                    line,
+                    fn_live: false,
+                    fn_seq: *fn_seq,
+                    value: None,
+                });
+                d
+            }
+            ExprKind::JoinNext {
+                items,
+                hash,
+                fn_seq,
+            } => {
+                let d = self.dst(want);
+                let dst_idx = r(self.dst(None));
+                let start = r(self.block_of(items));
+                let site = self.out.calls.len() as u32;
+                let pc = self.emit(
+                    RegOp::Select {
+                        dst_idx,
+                        dst_val: r(d),
+                        start,
+                        n: 1,
+                        has_else: false,
+                        site,
+                    },
+                    line,
+                );
+                self.out.calls.push(crate::program::CallSite {
+                    pc: pc as u32,
+                    hash: *hash,
+                    id: None,
+                    target: crate::program::JOIN_SITE,
+                    line,
+                    fn_live: false,
+                    fn_seq: *fn_seq,
+                    value: None,
+                });
+                d
+            }
+            ExprKind::FiberOp { fiber, done } => {
+                let src = r(self.expr(*fiber, None));
+                let d = self.dst(want);
+                if *done {
+                    self.emit(RegOp::FiberDone { dst: r(d), src }, line);
+                } else {
+                    self.emit(RegOp::FiberCancel { src }, line);
                 }
                 d
             }
@@ -356,6 +522,123 @@ impl RegGen<'_> {
             ExprKind::Taken => {
                 let d = self.dst(want);
                 self.emit(RegOp::Taken { dst: r(d) }, line);
+                d
+            }
+            ExprKind::FiberSelf { parent } => {
+                let d = self.dst(want);
+                self.emit(
+                    RegOp::FiberSelf {
+                        dst: r(d),
+                        parent: *parent,
+                    },
+                    line,
+                );
+                d
+            }
+            ExprKind::DropOk(e) => {
+                let d = self.dst(want);
+                let d = self.expr(*e, Some(d));
+                self.emit(RegOp::DropOk { r: r(d) }, line);
+                d
+            }
+            ExprKind::ChannelNew { cap, broadcast, ty } => {
+                let cap = cap.map(|c| r(self.expr(c, None)));
+                let d = self.dst(want);
+                self.emit(
+                    RegOp::ChannelNew {
+                        dst: r(d),
+                        cap,
+                        broadcast: *broadcast,
+                        ty: ty.clone(),
+                    },
+                    line,
+                );
+                d
+            }
+            ExprKind::ChannelSend {
+                chan,
+                value,
+                hash,
+                fn_seq,
+            } => {
+                let src = r(self.expr(*chan, None));
+                let val = r(self.expr(*value, None));
+                let d = self.dst(want);
+                let site = self.out.calls.len() as u32;
+                let pc = self.emit(
+                    RegOp::ChannelSend {
+                        dst: r(d),
+                        src,
+                        value: val,
+                        site,
+                    },
+                    line,
+                );
+                self.out.calls.push(crate::program::CallSite {
+                    pc: pc as u32,
+                    hash: *hash,
+                    id: None,
+                    target: crate::program::JOIN_SITE,
+                    line,
+                    fn_live: false,
+                    fn_seq: *fn_seq,
+                    value: None,
+                });
+                d
+            }
+            ExprKind::ContractsOn => {
+                let d = self.dst(want);
+                self.emit(RegOp::ContractsOn { dst: r(d) }, line);
+                d
+            }
+            ExprKind::ContractFail { kind, info, values } => {
+                let src = values.map(|v| r(self.expr(v, None)));
+                self.emit(
+                    RegOp::ContractFail {
+                        kind: *kind,
+                        info: info.clone(),
+                        src,
+                    },
+                    line,
+                );
+                self.dst(want)
+            }
+            ExprKind::Todo { message } => {
+                let src = message.map(|m| r(self.expr(m, None)));
+                self.emit(RegOp::Todo { src }, line);
+                self.dst(want)
+            }
+            ExprKind::AssertFail {
+                condition,
+                values,
+                message,
+            } => {
+                let values = values.map(|v| r(self.expr(v, None)));
+                let message = message.map(|m| r(self.expr(m, None)));
+                let site = crate::program::AssertSite {
+                    condition: condition.clone(),
+                    values,
+                    message,
+                };
+                self.emit(RegOp::AssertFail(Box::new(site)), line);
+                self.dst(want)
+            }
+            ExprKind::ChannelOp { chan, op, arg } => {
+                let src = r(self.expr(*chan, None));
+                let arg = match arg {
+                    Some(a) => r(self.expr(*a, None)),
+                    None => src,
+                };
+                let d = self.dst(want);
+                self.emit(
+                    RegOp::ChannelOp {
+                        dst: r(d),
+                        src,
+                        arg,
+                        op: *op,
+                    },
+                    line,
+                );
                 d
             }
         }

@@ -1,0 +1,181 @@
+[commands."store::all"]
+doc = "どの行にも当たる条件。"
+
+[commands."store::eq"]
+doc = "列 `field` が `value` と等しい行。値のない列（`None`）には当たらない。"
+
+[commands."store::ne"]
+doc = "列 `field` が `value` と違う行。値のない列（`None`）には当たらない。"
+
+[commands."store::lt"]
+doc = "列 `field` が `value` より小さい行（数は値で、文字列はバイトで比べる）。"
+
+[commands."store::le"]
+doc = "列 `field` が `value` 以下の行。"
+
+[commands."store::gt"]
+doc = "列 `field` が `value` より大きい行。"
+
+[commands."store::ge"]
+doc = "列 `field` が `value` 以上の行。"
+
+[commands."store::is_none"]
+doc = "列 `field` に値がない（`None`）行。"
+
+[commands."store::one_of"]
+doc = "列 `field` が `values` のどれかと等しい行（`values` が空なら、どの行にも当たらない）。"
+
+[commands."store::contains"]
+doc = "文字列の列 `field` が `part` を含む行（大小を区別する）。"
+
+[commands."store::and"]
+doc = "`filters` のすべてに当たる行（空なら、すべての行）。"
+
+[commands."store::or"]
+doc = "`filters` のどれかに当たる行（空なら、どの行にも当たらない）。"
+
+[commands."store::not"]
+doc = "`filter` に当たらない行。"
+
+[commands."store::asc"]
+doc = "列 `field` の昇順（値のない行が先）。"
+
+[commands."store::desc"]
+doc = "列 `field` の降順。"
+
+[commands."store::get"]
+doc = "止まって、表 `table` の `id` が `id` の行を、`table` の行の型として読む（なければ `None`）。"
+
+[commands."store::find"]
+doc = "止まって、表 `table` の `filter` に当たる行を、`order`（その後は `id` の昇順）の順に、`offset` 件を飛ばして、多くて `limit` 件（とホストの上限まで）読む。"
+
+[commands."store::count"]
+doc = "止まって、表 `table` の `filter` に当たる行を数える。"
+
+[commands."store::insert"]
+doc = "止まって、`value` を表 `table` の行として足す。`id` が 0 なら、保存先が番号を振る。`id` か、エラー（同じ `id` があれば `Conflict` など）を返す。"
+
+[commands."store::update"]
+doc = "止まって、表 `table` の、`value` と同じ `id` の行を置き換える。なければ `Ok(false)`。"
+
+[commands."store::delete"]
+doc = "止まって、表 `table` の `id` が `id` の行を消す。なければ `Ok(false)`。"
+
+[commands."store::delete_where"]
+doc = "止まって、表 `table` の `filter` に当たる行を消し、消した数を返す。"
+
+[types."store::Table"]
+doc = "表。`name` は表の名前、`T` は行の struct（`id: int` を持つ struct。台本のコンパイルで確かめる）。定数で 1 度だけ作る：`const HEROES: store::Table<Hero> = store::Table { name: \"hero\" }`。"
+fields.name = "表の名前。"
+
+[types."store::Filter"]
+doc = "行の条件。`store::eq`・`store::and` などで作る。"
+
+[types."store::FilterOp"]
+doc = "`store::Filter` の 1 つの手順（パッケージの中で使う）。"
+variants.Never = "どの行にも当たらない。"
+variants.Cmp = "列と値を比べる。"
+variants.IsNull = "列に値がない。"
+variants.OneOf = "列が値のどれかと等しい。"
+variants.Contains = "文字列の列が文字列を含む。"
+variants.And = "直前の条件のすべて。"
+variants.Or = "直前の条件のどれか。"
+variants.Not = "直前の条件でない。"
+
+[types."store::Order"]
+doc = "1 つの列による行の並び。`store::asc`・`store::desc` で作る。"
+
+[types."store::Cell"]
+doc = "列の 1 つの値（パッケージの中で使う）。"
+variants.Null = "値がない。"
+variants.Int = "整数（bool も）。"
+variants.Float = "浮動小数点数。"
+variants.Text = "文字列（引数のない列挙子の名前・JSON も）。"
+
+[types."store::Cmp"]
+doc = "列と値の比べ方（パッケージの中で使う）。"
+variants.Eq = "等しい。"
+variants.Ne = "等しくない。"
+variants.Lt = "より小さい。"
+variants.Le = "以下。"
+variants.Gt = "より大きい。"
+variants.Ge = "以上。"
+
+[types."store::Error"]
+doc = "書き込みの失敗。"
+fields.kind = "何が起きたか。"
+fields.message = "保存先の説明（人が読むためのもの。文面は決めない）。"
+
+[types."store::ErrorKind"]
+doc = "`store::Error` の種類。"
+variants.Conflict = "同じ一意の値（同じ `id` など）の行が、すでにある。"
+variants.Invalid = "値を保存できない（表の名前の誤り・`id: int` のない型・列に合わない値・読むだけの保存先）。"
+variants.Unavailable = "保存先に届かない。"
+
+[commands."store::insert_op"]
+doc = "`value` を表 `table` の行として足す書き込み（`store::apply` に渡す）。値は `id: int` を持つ struct。"
+
+[commands."store::update_op"]
+doc = "表 `table` の、`value` と同じ `id` の行を置き換える書き込み（`store::apply` に渡す）。"
+
+[commands."store::delete_op"]
+doc = "表 `table` の `id` が `id` の行を消す書き込み（`store::apply` に渡す）。"
+
+[commands."store::delete_where_op"]
+doc = "表 `table` の `filter` に当たる行を消す書き込み（`store::apply` に渡す）。"
+
+[commands."store::apply"]
+doc = "止まって、`writes` を順に、すべて行うか、どれも行わないかで行う（1 つでも失敗すれば、何も書かずにエラーを返す）。結果は書き込みごとに、足した `id`・置き換えた数（0 か 1）・消した数。"
+
+[types."store::Write"]
+doc = "値として作った書き込み（`store::apply` に渡す）。`store::insert_op` などで作る。"
+
+[types."store::WriteOp"]
+doc = "`store::Write` の 1 つの書き込み（パッケージの中で使う）。"
+variants.Insert = "行を足す。"
+variants.Update = "同じ `id` の行を置き換える。"
+variants.Delete = "`id` の行を消す。"
+variants.DeleteWhere = "条件に当たる行を消す。"
+variants.UpdateWhere = "条件に当たる行の列を変える。"
+variants.Upsert = "同じ `id` の行を置き換えるか、なければ足す。"
+
+[commands."store::set"]
+doc = "列 `field` に `value` を入れる変え方（`store::update_where` に渡す）。"
+
+[commands."store::add"]
+doc = "列 `field` に `delta`（`int` か `float`）を足す変え方（`store::update_where` に渡す）。値のない列は、値のないまま。"
+
+[commands."store::update_where"]
+doc = "止まって、表 `table` の `filter` に当たる行の列を、`assigns` の順に変え、変えた行の数を返す。"
+
+[commands."store::upsert"]
+doc = "止まって、表 `table` の、`value` と同じ `id` の行を置き換えるか、なければ足す。`id`（0 なら新しく振った番号）を返す。"
+
+[commands."store::update_where_op"]
+doc = "表 `table` の `filter` に当たる行の列を変える書き込み（`store::apply` に渡す）。"
+
+[commands."store::upsert_op"]
+doc = "`value` を表 `table` の行として置き換えるか足す書き込み（`store::apply` に渡す）。"
+
+[commands."store::sum"]
+doc = "止まって、表 `table` の `filter` に当たる行の列 `field` の合計を返す（行がなければ 0）。型（`int` か `float`）は、呼び出しの位置で求められる型。"
+
+[commands."store::min"]
+doc = "止まって、`filter` に当たる行の列 `field` の最小の値を返す（なければ `None`）。"
+
+[commands."store::max"]
+doc = "止まって、`filter` に当たる行の列 `field` の最大の値を返す（なければ `None`）。"
+
+[commands."store::avg"]
+doc = "止まって、`filter` に当たる行の列 `field` の平均を返す（値がなければ `None`）。"
+
+[commands."store::count_by"]
+doc = "止まって、`filter` に当たる行の数を、列 `field` の値ごとに、値の昇順で返す。値のない行は除く。"
+
+[types."store::Assign"]
+doc = "1 つの列の変え方（`store::update_where` に渡す）。`store::set`・`store::add` で作る。"
+
+[types."store::AssignOp"]
+doc = "`store::Assign` の変え方（パッケージの中で使う）。"
+variants.Set = "列に値を入れる。"
+variants.Add = "列に数を足す。"

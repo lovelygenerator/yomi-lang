@@ -29,6 +29,8 @@ pub(super) const FRAGMENTS: &[&str] = &[
     "jump ",
     "end",
     "save var ",
+    "pub ",
+    "private ",
     ": int = ",
     "@game::pause()",
     "@ui::say(",

@@ -1,0 +1,6 @@
+// pub のない use で入れたものは、ほかのモジュールからは使えない
+pub use inner
+use inner as hidden_mod
+use colors::Color::Blue as Hidden
+pub use colors::Color::Red
+pub use inner::g

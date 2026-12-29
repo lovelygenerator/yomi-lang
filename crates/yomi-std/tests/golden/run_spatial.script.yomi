@@ -1,3 +1,4 @@
+// @spec: pkg-spatial.deterministic-order pkg-spatial.distance
 use std::spatial
 
 fn show(ps: list<spatial::Pair>) -> str {

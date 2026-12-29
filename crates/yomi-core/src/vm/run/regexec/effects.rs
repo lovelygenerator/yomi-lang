@@ -17,13 +17,34 @@ impl Vm<'_> {
         n: u16,
         native: u32,
     ) -> OpResult {
-        let args = self.take_regs(start, n);
+        // A few arguments are passed without a list made for them
+        let mut few = [Value::Unit, Value::Unit, Value::Unit, Value::Unit];
+        let n = usize::from(n);
+        let many = if n <= few.len() {
+            let at = start as usize;
+            let regs = self.locals.get_mut(at..at + n).ok_or(Corrupt)?;
+            for (v, r) in few.iter_mut().zip(regs) {
+                *v = take_value(r);
+            }
+            None
+        } else {
+            Some(self.take_regs(start, n as u16)?)
+        };
+        let decl = &self.registry.natives()[self.native_ids[native as usize]];
+        if self.replaying && decl.skip_on_replay {
+            return Ok(());
+        }
         let meter = crate::host::package::CostMeter::new(m.left());
-        let muts = &self.registry.natives()[self.native_ids[native as usize]].muts;
+        let muts = &decl.muts;
         let out = if muts.is_empty() {
-            self.call_native(native as usize, &args, &meter)
+            let args = match &many {
+                Some(all) => all.as_slice(),
+                None => &few[..n],
+            };
+            self.call_native(native as usize, args, &meter)
         } else {
             let muts = muts.clone();
+            let args = many.unwrap_or_else(|| few.into_iter().take(n).collect());
             self.call_native_with_refs(native as usize, args, &muts, &meter)
         };
         m.charge(meter.used.get())?;
@@ -35,7 +56,7 @@ impl Vm<'_> {
 
     #[inline(never)]
     pub(super) fn op_random(&mut self, dst: Reg, a: Reg, b: Reg) -> OpResult {
-        let (min, max) = (int(&self.locals, a), int(&self.locals, b));
+        let (min, max) = (int(&self.locals, a)?, int(&self.locals, b)?);
         if min > max {
             return Err(VmErrorKind::InvalidRandomRange { min, max }.into());
         }
@@ -51,49 +72,72 @@ impl Vm<'_> {
     }
 
     #[inline(never)]
-    pub(super) fn op_seen(&mut self, dst: Reg, a: Reg, visited: bool) {
-        let Value::Str(text) = &self.locals[a as usize] else {
-            unreachable!("文字列のはず")
+    pub(super) fn op_seen(&mut self, dst: Reg, a: Reg, visited: bool) -> OpResult {
+        if let (true, Value::Label(l)) = (visited, &self.locals[a as usize]) {
+            let r = self.visited.contains(&l.0);
+            put_bool(&mut self.locals[dst as usize], r);
+            return Ok(());
+        }
+        // Share the string (not copy it): looking it up borrows the VM
+        let Value::Str(text) = self.locals[a as usize].clone() else {
+            return Err(Corrupt.into());
         };
-        let text = text.to_string();
         let r = if visited {
             self.has_visited(&text)
         } else {
             self.has_seen(&text)
         };
         put_bool(&mut self.locals[dst as usize], r);
+        Ok(())
     }
 
     #[inline(never)]
     pub(super) fn op_once_available(&mut self, at: Here<'_>, dst: Reg, key: Idx<String>) {
         let done = self
             .once_done
-            .contains(&(self.label as u32, at.code.names[key].clone()));
+            .contains(self.label as u32, &at.code.names[key]);
         put_bool(&mut self.locals[dst as usize], !done);
     }
 
     #[inline(never)]
-    pub(super) fn op_mark_seen(&mut self, at: Here<'_>, key: Idx<String>, stop: u32) {
+    pub(super) fn op_mark_seen(&mut self, at: Here<'_>, key: Idx<String>, stop: u32) -> OpResult {
+        self.check_stop(at.program, stop)?;
         let k = seen_key(at.program, self.label, &at.code.names[key]);
         let before = !self.seen.insert(k);
+        if !before {
+            self.persistent_rev += 1;
+        }
         self.entry = Some((self.label, stop, before));
+        Ok(())
+    }
+
+    /// Whether `stop` is a stop point of the current label (the entry of a stop point is read by its number later).
+    fn check_stop(&self, program: &Program, stop: u32) -> Result<(), Corrupt> {
+        if (stop as usize) < program.labels[self.label].stops.len() {
+            Ok(())
+        } else {
+            Err(Corrupt)
+        }
     }
 
     #[inline(never)]
-    pub(super) fn op_mark_read(&mut self, at: Here<'_>, stop: u32) {
+    pub(super) fn op_mark_read(&mut self, at: Here<'_>, stop: u32) -> OpResult {
+        self.check_stop(at.program, stop)?;
         let k = read_key(at.program, self.label, stop as usize);
         let before = self.read.contains_key(&k);
         if !before {
             let print = stop_print(&at.program.labels[self.label].stops[stop as usize]);
             self.read.insert(k, ReadMeta::new(stop as usize, &print));
+            self.persistent_rev += 1;
         }
         self.entry = Some((self.label, stop, before));
+        Ok(())
     }
 
     #[inline(never)]
     pub(super) fn op_mark_once(&mut self, at: Here<'_>, key: Idx<String>) {
         self.once_done
-            .insert((self.label as u32, at.code.names[key].clone()));
+            .insert(self.label as u32, &at.code.names[key]);
     }
 
     #[inline(never)]

@@ -4,7 +4,7 @@ use super::*;
 
 #[tool_router(router = texts_router, vis = "pub")]
 impl Server {
-    /// Check a text table (localization) against a yomi script: missing, unused and stale translations, and numbers in
+    /// Check a text table (localization) against a Yomi script: missing, unused and stale translations, and numbers in
     /// translations that exceed the `${expr}` of the original
     #[tool(name = "texts_check")]
     async fn texts_check(
@@ -28,7 +28,7 @@ impl Server {
             .check(&program)
             .iter()
             .map(|i| TextIssueItem {
-                severity: severity_name(i.severity).into(),
+                severity: i.severity.as_str().into(),
                 code: i.kind.code().into(),
                 key: i.key.clone(),
                 message: crate::diag::text_issue_message(&self.loc, i),
@@ -43,7 +43,7 @@ impl Server {
         }))
     }
 
-    /// Make a template text table (localization) from a yomi script: every body with its original as the value
+    /// Make a template text table (localization) from a Yomi script: every body with its original as the value
     #[tool(name = "texts_template")]
     async fn texts_template(
         &self,
@@ -81,7 +81,7 @@ impl Server {
         }))
     }
 
-    /// Rewrite a text table (localization) to match a yomi script: move the translations of edited bodies to their new
+    /// Rewrite a text table (localization) to match a Yomi script: move the translations of edited bodies to their new
     /// keys and add the missing bodies with their originals. Returns the new table; nothing is written
     #[tool(name = "texts_update")]
     async fn texts_update(
@@ -119,7 +119,7 @@ impl Server {
         }))
     }
 
-    /// List the bodies of a yomi script with their keys, originals, translations in a text table and states (missing,
+    /// List the bodies of a Yomi script with their keys, originals, translations in a text table and states (missing,
     /// stale, ok), to ask for translations
     #[tool(name = "texts_entries")]
     async fn texts_entries(

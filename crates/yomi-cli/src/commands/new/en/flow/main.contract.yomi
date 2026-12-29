@@ -1,0 +1,9 @@
+// The contract (checked by yomi verify). An invariant holds at every stop; reach names a label that can be reached.
+contract main for main {
+    invariant tries >= 0 && tries <= MAX_TRIES
+    reach ship
+    reach give_up
+    can always end
+    input review::ask = "Pass"
+    input review::ask = "Fail"
+}

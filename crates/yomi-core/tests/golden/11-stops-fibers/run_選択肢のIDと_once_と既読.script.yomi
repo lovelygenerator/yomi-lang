@@ -1,0 +1,15 @@
+// @spec: script-choice.ids
+// @choose: 0 0
+save var round: int = 0
+
+label start {
+  choice {
+    「聞く」 once #listen => 聞いた
+    「去る」 #leave => 去る
+  }
+  聞く ${seen("start#listen")} 去る ${seen("start#leave")}
+  round += 1
+  if round < 2 {
+    jump start
+  }
+}

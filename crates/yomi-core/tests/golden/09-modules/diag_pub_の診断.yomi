@@ -1,0 +1,33 @@
+// @spec: pub-use.not-allowed vis.private-keyword-removed
+// pub を書けない場所と、なくなった private
+pub use std::f64::consts
+pub impl Shape {
+}
+
+pub struct Shape { pub w: int }
+
+trait Area {
+  pub fn area(self) -> int
+}
+
+impl Area for Shape {
+  pub fn area(self) -> int {
+    return self.w
+  }
+}
+
+private fn old() -> int {
+  return 1
+}
+
+pub struct Old { private x: int }
+
+pub enum E1 { pub A, B }
+
+pub enum E2 { A { pub x: int } }
+
+pub enum E3 { A(int, pub int) }
+
+label start {
+  end
+}

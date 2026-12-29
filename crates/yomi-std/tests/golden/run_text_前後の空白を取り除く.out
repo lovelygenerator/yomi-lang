@@ -1,2 +1,6 @@
+警告 4:11 deprecated_command_name
+警告 5:11 deprecated_command_name
+警告 6:11 deprecated_command_name
+警告 7:11 deprecated_command_name
 停止 ui::say("[こんにちは] [全角] [] [中 の 空白] 0")
 終了

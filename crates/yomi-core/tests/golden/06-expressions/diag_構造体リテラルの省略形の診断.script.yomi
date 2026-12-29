@@ -1,0 +1,15 @@
+// @spec: struct-literal.shorthand
+struct P {
+    a: int,
+    end: bool = false,
+}
+
+const a: int = 1
+const C: P = P { a, .. }
+const D: P = P { b, .. }
+
+label start {
+    let p = P { b, .. }
+    let q = P { a: 1, end }
+    ${p.a} ${q.a}
+}

@@ -1,0 +1,5 @@
+10:10 cannot_infer_type
+13:23 structural_trait_impl type="Secret"
+18:11 constraint_not_met name="T" type="fn(int) -> int" constraint="Serializable" form="param"
+20:11 constraint_not_met name="T" type="map<bool, int>" constraint="Serializable" form="param"
+21:11 cannot_infer_type

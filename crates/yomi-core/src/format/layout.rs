@@ -1,4 +1,4 @@
-//! The formatter: statements whose expressions are written over several lines (8.5a).
+//! The formatter: statements whose expressions are written over several lines (15.6).
 //!
 //! The groups of brackets that span several lines are replaced by markers (`__yg0__`) while the statement is read and
 //! written in the standard form on one line; then each marker is expanded into the lines of its group.
@@ -50,6 +50,9 @@ impl Group {
 
 /// The end of the string literal that starts at `start` (the byte after the closing `"`), skipping `${ }`.
 pub(super) fn string_end(text: &str, start: usize) -> usize {
+    if let Some(end) = crate::syntax::parser::raw_string_end(text, start) {
+        return end;
+    }
     let b = text.as_bytes();
     let mut i = start + 1;
     while i < b.len() {
@@ -82,6 +85,72 @@ pub(super) fn string_end(text: &str, start: usize) -> usize {
 
 fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
+}
+
+/// Whether the arguments are one range with an end left out (`s.get(2..)`), which no `,` can follow.
+fn is_open_range(args: &str) -> bool {
+    let args = args.trim();
+    args.starts_with("..") || args.ends_with("..")
+}
+
+/// Whether `text` ends with the word `word` (`fn` and `label` before the parameters of their types).
+fn ends_with_word(text: &str, word: &str) -> bool {
+    text.strip_suffix(word)
+        .is_some_and(|before| !before.ends_with(is_word_char))
+}
+
+/// Whether `text` ends with the name of a `fn` being declared (`{ fn f(…) { … } }`).
+fn is_fn_name(text: &str) -> bool {
+    let before = text.trim_end_matches(|c| is_word_char(c) || c == '#');
+    before.len() < text.len()
+        && before.ends_with([' ', '\t'])
+        && ends_with_word(before.trim_end(), "fn")
+}
+
+/// The string literals and the comments of a text over several lines, as byte ranges.
+fn strings_and_comments(
+    text: &str,
+) -> (Vec<core::ops::Range<usize>>, Vec<core::ops::Range<usize>>) {
+    let (mut strings, mut comments) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    while let Some(c) = text[i..].chars().next() {
+        if c == '"' {
+            let end = string_end(text, i).min(text.len());
+            strings.push(i..end);
+            i = end;
+        } else if c == '\''
+            && let Some(end) = crate::syntax::parser::char_literal_end(text, i)
+        {
+            i = end;
+        } else if text[i..].starts_with("//") {
+            let end = text[i..].find('\n').map_or(text.len(), |n| i + n);
+            comments.push(i..end);
+            i = end;
+        } else {
+            i += c.len_utf8();
+        }
+    }
+    (strings, comments)
+}
+
+/// For each of `lines`, whether it starts inside a string literal.
+pub(super) fn starts_in_string(lines: &[&str]) -> Vec<bool> {
+    let (strings, _) = strings_and_comments(&lines.join("\n"));
+    let mut at = 0;
+    let mut out = Vec::with_capacity(lines.len());
+    for l in lines {
+        out.push(strings.iter().any(|s| s.start < at && at < s.end));
+        at += l.len() + 1;
+    }
+    out
+}
+
+/// The comments of `lines`, read as one text (a `//` in a string literal over several lines is none).
+pub(super) fn comments(lines: &[&str]) -> Vec<String> {
+    let text = lines.join("\n");
+    let (_, comments) = strings_and_comments(&text);
+    let trimmed = |c: core::ops::Range<usize>| text[c].trim_end().to_string();
+    comments.into_iter().map(trimmed).collect()
 }
 
 /// A multi-line statement: its text, where the lines were, and its comments.
@@ -128,28 +197,59 @@ impl Layout {
         let text = text.as_str();
         let b = text.as_bytes();
         let mut stack: Vec<(u8, usize, Option<Kind>)> = Vec::new();
+        // Where the element being read starts, for each open bracket
+        let mut starts = vec![0];
         let mut found = Vec::new();
+        // The depth of the brackets around the pattern of a `let` (and its type), which stay on one line
+        let mut pattern = None;
         let mut i = 0;
         while i < b.len() {
             let c = b[i];
+            starts.resize(stack.len() + 1, i);
             match c {
+                b',' => starts[stack.len()] = i,
+                // The pattern of an arm (and its condition) stays on one line
+                b'=' if b.get(i + 1) == Some(&b'>') => {
+                    let start = starts[stack.len()];
+                    found.retain(|g: &Group| g.open < start);
+                }
+                b'l' if first_word(&text[i..]) == "let"
+                    && !text[..i]
+                        .ends_with(|p| is_word_char(p) || matches!(p, '.' | ':' | '#')) =>
+                {
+                    pattern = Some(stack.len());
+                }
+                b'=' if pattern == Some(stack.len()) => pattern = None,
                 b'"' => {
                     i = string_end(text, i);
+                    continue;
+                }
+                b'\'' if let Some(e) = crate::syntax::parser::char_literal_end(text, i) => {
+                    i = e;
                     continue;
                 }
                 b'(' => {
                     let call = text[..i]
                         .chars()
                         .next_back()
-                        .is_some_and(|p| is_word_char(p) || p == ')' || p == ']');
+                        .is_some_and(|p| is_word_char(p) || p == ')' || p == ']')
+                        && !ends_with_word(&text[..i], "fn")
+                        && !ends_with_word(&text[..i], "label")
+                        && !is_fn_name(&text[..i]);
                     stack.push((c, i, call.then_some(Kind::Paren)));
                 }
-                b'[' => stack.push((c, i, Some(Kind::Bracket))),
+                b'[' => {
+                    // The elements of a list go on lines of their own; an index (`xs[…]`) has one expression
+                    let index = text[..i]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|p| is_word_char(p) || matches!(p, ')' | ']' | '?'));
+                    stack.push((c, i, (!index).then_some(Kind::Bracket)));
+                }
                 b'{' => {
                     let before = text[..i].trim_end();
                     let each = before.ends_with(".each");
                     if !(stack.is_empty() && (header || each)) {
-                        let word_end = before.chars().next_back().is_some_and(is_word_char);
                         let word: String = before
                             .chars()
                             .rev()
@@ -160,7 +260,7 @@ impl Layout {
                             .collect();
                         let kind = if word == "map" {
                             Some(Kind::Map)
-                        } else if word_end {
+                        } else if crate::syntax::parser::continuation::after_name(before) {
                             Some(Kind::Struct)
                         } else {
                             None
@@ -175,7 +275,10 @@ impl Layout {
                         _ => b'{',
                     };
                     if let Some((_, open, Some(kind))) = stack.pop_if(|t| t.0 == want)
+                        && pattern.is_none()
                         && self.line_of(open) != self.line_of(i)
+                        && !(kind == Kind::Paren && is_open_range(&text[open + 1..i]))
+                        && !self.is_empty_group(open, i)
                     {
                         found.push(Group {
                             open,
@@ -190,6 +293,16 @@ impl Layout {
         }
         found.sort_by_key(|g| g.open);
         self.groups = found;
+    }
+
+    /// Brackets with no element and no comment between them go on one line.
+    fn is_empty_group(&self, open: usize, close: usize) -> bool {
+        let (first, last) = (self.line_of(open), self.line_of(close));
+        self.text[open + 1..close].trim().is_empty()
+            && !self
+                .comments
+                .iter()
+                .any(|(c, _)| c.line >= first && c.line < last)
     }
 
     /// The indices of the outermost groups inside `a..b`.
@@ -219,10 +332,17 @@ impl Layout {
         s
     }
 
-    /// The text of the whole statement with the outermost groups replaced.
-    pub(super) fn marked_text(&self) -> (String, Vec<usize>) {
+    /// The text of the whole statement with the outermost groups replaced, with where its parts are written.
+    pub(super) fn marked_text(&self) -> (String, Vec<Seg>, Vec<usize>) {
         let used = self.outermost(0, self.text.len() + 1);
-        (self.substitute(0, self.text.len(), &used), used)
+        let changes: Vec<_> = used
+            .iter()
+            .map(|&k| (k, &self.groups[k]))
+            .map(|(k, g)| (g.open, g.close + 1, g.marker_text(k).len()))
+            .collect();
+        let line = Line::joined(&self.text, 0, self.segs.clone());
+        let segs = line.segments_after(&changes);
+        (self.substitute(0, self.text.len(), &used), segs, used)
     }
 
     fn take_trailing(&mut self, line: u32) -> Option<String> {
@@ -242,6 +362,20 @@ impl Layout {
             if !*used && c.only && c.line < line {
                 *used = true;
                 out.push(c.text.clone());
+            }
+        }
+        out
+    }
+
+    /// The comments not written yet on the lines `first..=last`, in order, except the comment at the end of the line
+    /// `keep` (it goes with a later element on that line).
+    fn take_within(&mut self, first: u32, last: u32, keep: Option<u32>) -> Vec<(String, bool)> {
+        let mut out = Vec::new();
+        for (c, used) in &mut self.comments {
+            let kept = !c.only && keep == Some(c.line);
+            if !*used && !kept && first <= c.line && c.line <= last {
+                *used = true;
+                out.push((c.text.clone(), c.only));
             }
         }
         out
@@ -277,7 +411,13 @@ impl Layout {
             };
             let g = self.groups[k];
             let mut head = format!("{}{}", &cur[..pos], g.opener());
-            if let Some(c) = self.take_trailing(self.line_of(g.open)) {
+            // A comment after an element on the line of the opening bracket goes with the elements
+            let open_line = self.line_of(g.open);
+            let element_there = self
+                .split_elements(g.open + 1, g.close)
+                .iter()
+                .any(|&(a, _)| self.line_of(a) == open_line);
+            if !element_there && let Some(c) = self.take_trailing(open_line) {
                 head = format!("{head}  {c}");
             }
             lines.push(head);
@@ -292,13 +432,39 @@ impl Layout {
     fn group_lines(&mut self, k: usize) -> FResult<Vec<String>> {
         let g = self.groups[k];
         let mut elems = Vec::new();
-        for (a, b) in self.split_elements(g.open + 1, g.close) {
-            let used = self.outermost(a, b);
+        let ranges = self.split_elements(g.open + 1, g.close);
+        for (n, &(a, b)) in ranges.iter().enumerate() {
+            let mut used = self.outermost(a, b);
+            // A key goes on one line, whatever is in it
+            if g.kind == Kind::Map
+                && let Some(colon) = top_level_colon(&self.text[a..b])
+            {
+                used.retain(|&k| self.groups[k].open > a + colon);
+            }
             let et = self.substitute(a, b, &used);
             let (key, value) = element_text(g.kind, &et)?;
-            let before = self.take_before(self.line_of(a));
+            let mut before = self.take_before(self.line_of(a));
             let value_lines = self.expand(&value, &used)?;
-            let end_comment = self.take_trailing(self.line_of(b - 1));
+            let (first, last) = (self.line_of(a), self.line_of(b - 1));
+            // The comment at the end of a line goes with the last element on that line (or inside it)
+            let last_on_line = ranges
+                .get(n + 1)
+                .is_none_or(|&(na, _)| self.line_of(na) != last);
+            let mut end_comment = if last_on_line {
+                self.take_trailing(last)
+            } else {
+                None
+            };
+            // The comments left inside the element (in a part that is joined into one line) stay with it
+            let keep = (!last_on_line).then_some(last);
+            let (inner_before, inner_end) =
+                split_last_trailing(self.take_within(first, last, keep));
+            before.extend(inner_before);
+            if end_comment.is_none() {
+                end_comment = inner_end;
+            } else if let Some(c) = inner_end {
+                before.push(c);
+            }
             elems.push((before, key, value_lines, end_comment));
         }
         let width = elems
@@ -317,7 +483,10 @@ impl Layout {
                 value_lines[0] = format!("{key}{pad}{}", value_lines[0]);
             }
             let last = value_lines.len() - 1;
-            value_lines[last].push(',');
+            // Nothing may follow the `..` that fills the fields left out
+            if value_lines[last] != ".." {
+                value_lines[last].push(',');
+            }
             if let Some(c) = end_comment {
                 value_lines[last] = format!("{}  {c}", value_lines[last]);
             }
@@ -354,6 +523,15 @@ impl Layout {
                     i = string_end(text, i);
                     continue;
                 }
+                b'\'' if let Some(e) = crate::syntax::parser::char_literal_end(text, i) => {
+                    i = e;
+                    continue;
+                }
+                // The commas between the parameters of a lambda split nothing
+                b'|' if depth == 0 && starts_lambda(&text[a..i]) => {
+                    i = lambda_params_end(text, i, b);
+                    continue;
+                }
                 b'(' | b'[' | b'{' => depth += 1,
                 b')' | b']' | b'}' => depth -= 1,
                 b',' if depth == 0 => {
@@ -367,6 +545,22 @@ impl Layout {
         push(start, b, &mut out);
         out
     }
+}
+
+/// Whether a `|` after `before` starts the parameters of a lambda: no operand comes before it.
+fn starts_lambda(before: &str) -> bool {
+    before
+        .trim_end()
+        .chars()
+        .next_back()
+        .is_none_or(|c| matches!(c, ',' | ':' | '='))
+}
+
+/// The byte after the `|` that closes the lambda parameters opened at `start` (before `end`).
+fn lambda_params_end(text: &str, start: usize, end: usize) -> usize {
+    text[start + 1..end]
+        .find('|')
+        .map_or(end, |p| start + 1 + p + 1)
 }
 
 /// The standard form of one element: the key part (`key:` for `map` and `struct` literals) and the value.
@@ -388,11 +582,23 @@ fn element_text(kind: Kind, et: &str) -> FResult<(Option<String>, String)> {
         }
         // `..base` at the end of a struct literal
         Kind::Struct if et.trim_start().starts_with("..") => {
-            let src = et.trim_start()[2..].to_string();
+            let src = et.trim_start()[2..].trim().to_string();
+            if src.is_empty() {
+                return Ok((None, "..".to_string()));
+            }
             let line = Line::new(&src, 1);
             let mut ep = ExprParser::new(&line, 0);
             let value = canon::expr(&ep.parse_expr().map_err(unverified)?);
             Ok((None, format!("..{value}")))
+        }
+        // a field written by its name alone (`Point { x, y }`)
+        Kind::Struct if top_level_colon(et).is_none() => {
+            let name = et.trim();
+            let bare = name.strip_prefix("r#").unwrap_or(name);
+            if bare.is_empty() || !bare.chars().all(is_word_char) {
+                return Err(FormatError::Unverified);
+            }
+            Ok((None, name.to_string()))
         }
         Kind::Map | Kind::Struct => {
             let colon = top_level_colon(et).ok_or(FormatError::Unverified)?;
@@ -423,6 +629,10 @@ fn top_level_colon(s: &str) -> Option<usize> {
                 i = string_end(s, i);
                 continue;
             }
+            b'\'' if let Some(e) = crate::syntax::parser::char_literal_end(s, i) => {
+                i = e;
+                continue;
+            }
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => depth -= 1,
             b':' if depth == 0 => return Some(i),
@@ -431,4 +641,14 @@ fn top_level_colon(s: &str) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+/// Splits comments (text, whether the line has nothing else) that lose their place when lines are joined: the last one
+/// stays at the end if it was at the end of a line; the others go before, as lines of their own.
+pub(super) fn split_last_trailing(mut cmts: Vec<(String, bool)>) -> (Vec<String>, Option<String>) {
+    let end = match cmts.last() {
+        Some((_, false)) => cmts.pop().map(|c| c.0),
+        _ => None,
+    };
+    (cmts.into_iter().map(|c| c.0).collect(), end)
 }

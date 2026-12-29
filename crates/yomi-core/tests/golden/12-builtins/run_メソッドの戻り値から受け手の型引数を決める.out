@@ -1,0 +1,2 @@
+停止 ui::say("3 2 4 Some(Msg::Quit)")
+終了

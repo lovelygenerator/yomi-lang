@@ -1,0 +1,15 @@
+4:8 recursive_type name="R"
+5:8 recursive_type name="A"
+6:8 recursive_type name="B"
+7:8 duplicate_name name="P"
+10:11 missing_field name="name" type="main::P"
+11:33 duplicate_field name="hp"
+12:33 unknown_field name="mp" type="main::P" suggestions=["hp"]
+13:11 unknown_variant name="East" type="main::Dir"
+15:13 unknown_field name="mp" type="main::P" suggestions=["hp"]
+16:16 unknown_method name="len" type="int"
+17:18 unknown_method name="foo" type="list<int>"
+18:18 mut_ref_not_place name="push"
+19:11 cannot_infer_type
+20:11 cannot_infer_type
+21:5 unknown_field name="mp" type="main::P" suggestions=["hp"]

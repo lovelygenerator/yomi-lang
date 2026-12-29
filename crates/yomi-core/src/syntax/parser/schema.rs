@@ -42,12 +42,18 @@ pub(crate) struct VarRef {
     pub pos: Pos,
 }
 
-/// A statement of a `migrate` block.
+/// A field of a type named in a `migrate` block (`v2::game::Item.hp`): the name and where it is written.
+pub(crate) type FieldRef = Option<(String, Pos)>;
+
+/// A statement of a `migrate` block. A name with a field is a field of a type; a name whose last part follows an `enum` is a
+/// variant (told apart when the block is checked).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum MigrateStmt {
     Rename {
         old: VarRef,
+        old_field: FieldRef,
         new: VarRef,
+        new_field: FieldRef,
     },
     Convert {
         old: VarRef,
@@ -56,8 +62,20 @@ pub(crate) enum MigrateStmt {
         new_ty: TyName,
         lambda: Box<Expr>,
     },
+    ConvertType {
+        old: TyName,
+        new: TyName,
+        lambda: Box<Expr>,
+    },
+    /// `rename fn` (`label` is false) or `rename label`.
+    RenameCode {
+        label: bool,
+        old: VarRef,
+        new: VarRef,
+    },
     Drop {
         old: VarRef,
+        field: FieldRef,
     },
 }
 
@@ -235,15 +253,18 @@ pub(crate) fn parse_schema_file(
                 let (name, pos) = ep.expect_name()?;
                 ep.skip_ws()?;
                 let type_params = if ep.peek() == Some('<') {
-                    super::decl::parse_type_params(&mut ep)?
+                    super::decl::no_type_defaults(super::decl::parse_type_params(&mut ep)?)?
                 } else {
                     Vec::new()
                 };
                 ep.expect_char('{')?;
+                let mut field_defaults = Vec::new();
                 let kind = if is_enum {
                     TypeDeclKind::Enum(parse_variants(&mut ep)?)
                 } else {
-                    TypeDeclKind::Struct(parse_fields(&mut ep)?)
+                    let parsed = parse_fields_private(&mut ep)?;
+                    field_defaults = parsed.defaults;
+                    TypeDeclKind::Struct(parsed.fields)
                 };
                 ep.expect_end()?;
                 m.types.push(TypeDeclAst {
@@ -251,6 +272,9 @@ pub(crate) fn parse_schema_file(
                     pos,
                     type_params,
                     kind,
+                    private_fields: Vec::new(),
+                    field_scopes: Vec::new(),
+                    field_defaults,
                 });
                 Ok(())
             }
@@ -291,8 +315,27 @@ pub(crate) fn parse_schema_file(
     (out, diags)
 }
 
+/// Reads a name in a `migrate` block with an optional field: `[v2::][a::b::]name[.field]`.
+fn parse_member_ref(ep: &mut ExprParser<'_>) -> PResult<(VarRef, FieldRef)> {
+    let save = ep.schema_names;
+    ep.schema_names = true;
+    let r = parse_name_ref(ep, true);
+    ep.schema_names = save;
+    let r = r?;
+    if ep.peek() == Some('.') {
+        ep.bump();
+        let (field, pos) = ep.expect_field_name()?;
+        return Ok((r, Some((field, pos))));
+    }
+    Ok((r, None))
+}
+
 /// Reads a variable name in a `migrate` block: `[v2::][a::b::]name`.
 pub(super) fn parse_var_ref(ep: &mut ExprParser<'_>) -> PResult<VarRef> {
+    parse_name_ref(ep, false)
+}
+
+fn parse_name_ref(ep: &mut ExprParser<'_>, field: bool) -> PResult<VarRef> {
     let (first, pos) = ep.expect_name()?;
     let mut version = None;
     let mut head = first;
@@ -310,7 +353,7 @@ pub(super) fn parse_var_ref(ep: &mut ExprParser<'_>) -> PResult<VarRef> {
         ep.pos += 2;
         segs.push(ep.expect_name()?.0);
     }
-    if ep.at_dot_ident() {
+    if !field && ep.at_dot_ident() {
         let written = match version {
             Some(v) => format!("v{v}::{}", segs.join("::")),
             None => segs.join("::"),
@@ -331,7 +374,12 @@ pub(crate) fn bracket_balance(s: &str) -> i32 {
     let mut n = 0;
     let mut in_str = false;
     let mut esc = false;
-    for c in strip_comment(s).chars() {
+    let code = strip_comment(s);
+    let mut skip = 0;
+    for (i, c) in code.char_indices() {
+        if i < skip {
+            continue;
+        }
         if in_str {
             if esc {
                 esc = false;
@@ -343,7 +391,15 @@ pub(crate) fn bracket_balance(s: &str) -> i32 {
             continue;
         }
         match c {
-            '"' => in_str = true,
+            '"' => match super::raw_string_end(code, i) {
+                Some(end) => skip = end,
+                None => in_str = true,
+            },
+            '\'' => {
+                if let Some(end) = super::char_literal_end(code, i) {
+                    skip = end;
+                }
+            }
             '(' | '[' | '{' => n += 1,
             ')' | ']' | '}' => n -= 1,
             _ => {}
@@ -453,6 +509,34 @@ pub(crate) fn parse_migrations(source: &str, module: &str) -> (MigrationsAst, Ve
                         let jl = Line::joined(&text, no, segs);
                         let mut ep = ExprParser::new(&jl, off + word.len());
                         ep.schema_names = true;
+                        ep.skip_ws()?;
+                        if decl::word_then_space(ep.rest(), "type") {
+                            ep.pos += "type".len();
+                            let old = ep.parse_type_name()?;
+                            if !ep.eat("->")? {
+                                return unexpected_char(ep.peek(), ep.here());
+                            }
+                            let new = ep.parse_type_name()?;
+                            if !ep.eat("=")? {
+                                return unexpected_char(ep.peek(), ep.here());
+                            }
+                            ep.skip_ws()?;
+                            let (start, first) = (ep.here(), ep.peek());
+                            let lambda = ep.parse_expr()?;
+                            if !matches!(lambda, Expr::Lambda(_)) {
+                                return unexpected_char(first, start);
+                            }
+                            ep.expect_end()?;
+                            open.as_mut().expect("開いている").stmts.push((
+                                pos,
+                                MigrateStmt::ConvertType {
+                                    old,
+                                    new,
+                                    lambda: Box::new(lambda),
+                                },
+                            ));
+                            return Ok(());
+                        }
                         let old = parse_var_ref(&mut ep)?;
                         ep.expect_char(':')?;
                         let old_ty = ep.parse_type_name()?;
@@ -491,17 +575,46 @@ pub(crate) fn parse_migrations(source: &str, module: &str) -> (MigrationsAst, Ve
                         }
                     } else {
                         let mut ep = ExprParser::new(&line, off + word.len());
-                        let old = parse_var_ref(&mut ep)?;
-                        if word == "rename" {
+                        ep.skip_ws()?;
+                        let code = ["fn", "label"]
+                            .into_iter()
+                            .find(|w| word == "rename" && decl::word_then_space(ep.rest(), w));
+                        ep.pos += code.map_or(0, str::len);
+                        let (old, old_field) = match code {
+                            Some(_) => (parse_name_ref(&mut ep, false)?, None),
+                            None => parse_member_ref(&mut ep)?,
+                        };
+                        if let Some(code) = code {
                             if !ep.eat("->")? {
                                 return unexpected_char(ep.peek(), ep.here());
                             }
-                            let new = parse_var_ref(&mut ep)?;
+                            ep.skip_ws()?;
+                            let new = parse_name_ref(&mut ep, false)?;
                             ep.expect_end()?;
-                            MigrateStmt::Rename { old, new }
+                            MigrateStmt::RenameCode {
+                                label: code == "label",
+                                old,
+                                new,
+                            }
+                        } else if word == "rename" {
+                            if !ep.eat("->")? {
+                                return unexpected_char(ep.peek(), ep.here());
+                            }
+                            ep.skip_ws()?;
+                            let (new, new_field) = parse_member_ref(&mut ep)?;
+                            ep.expect_end()?;
+                            MigrateStmt::Rename {
+                                old,
+                                old_field,
+                                new,
+                                new_field,
+                            }
                         } else {
                             ep.expect_end()?;
-                            MigrateStmt::Drop { old }
+                            MigrateStmt::Drop {
+                                old,
+                                field: old_field,
+                            }
                         }
                     };
                     open.as_mut().expect("開いている").stmts.push((pos, stmt));

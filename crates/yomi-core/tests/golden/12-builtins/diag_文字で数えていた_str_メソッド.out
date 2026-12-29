@@ -1,0 +1,5 @@
+警告 3:15 str_unit_changed method="len" new="graphemes().count()"
+警告 4:16 str_unit_changed method="find" new="text::find"
+警告 5:18 str_unit_changed method="rfind" new="text::rfind"
+警告 6:19 str_unit_changed method="chars" new="graphemes()"
+実行時エラー start_label_not_found (VM を作れない)

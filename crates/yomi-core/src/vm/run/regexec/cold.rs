@@ -19,6 +19,13 @@ impl From<VmErrorKind> for OpError {
     }
 }
 
+impl From<Corrupt> for OpError {
+    #[cold]
+    fn from(_: Corrupt) -> Self {
+        Self::Kind(VmErrorKind::CorruptProgram)
+    }
+}
+
 impl From<VmError> for OpError {
     fn from(e: VmError) -> Self {
         Self::Full(e)
@@ -72,7 +79,7 @@ impl Vm<'_> {
             RegOp::MapField { dst, list, path } => self.op_map_field(m, at, *dst, *list, *path),
             RegOp::IdField { dst, src, name } => self.op_id_field(at, *dst, *src, *name),
             RegOp::ToStr { dst, a } => self.op_to_str(m, at, *dst, *a),
-            RegOp::Concat { dst, start, n } => self.op_concat(m, *dst, *start, *n),
+            RegOp::Concat { dst, start, n } => self.op_concat(m, at, *dst, *start, *n),
             RegOp::Range { dst, a, b } => self.op_range(*dst, *a, *b),
             RegOp::Random { dst, a, b } => self.op_random(*dst, *a, *b),
             RegOp::RandomFloat { dst } => {
@@ -119,6 +126,21 @@ impl Vm<'_> {
                 self.op_list_contains(m, at, *dst, *list, *item)
             }
             RegOp::Num { op, dst, args } => self.op_num(*op, *dst, args),
+            RegOp::Str { op, dst, args } => self.op_str(m, *op, *dst, args),
+            RegOp::Ord { op, dst, args } => self.op_ord(at, *op, *dst, *args),
+            RegOp::Iter { op, dst, args } => self.op_iter(m, at, *op, *dst, *args),
+            RegOp::ForIter {
+                it,
+                idx,
+                var,
+                key,
+                end,
+            } => {
+                if !self.for_iter(m, at, *it, *idx, *var, *key)? {
+                    self.pc = *end as usize;
+                }
+                Ok(())
+            }
             RegOp::ListSortBy { dst, list, keys } => {
                 self.op_list_sort_by(m, at, *dst, *list, *keys)
             }
@@ -149,26 +171,27 @@ impl Vm<'_> {
                 n,
                 native,
             } => self.op_call_native(m, *dst, *start, *n, *native),
-            RegOp::Seen { dst, a } => {
-                self.op_seen(*dst, *a, false);
-                Ok(())
+            RegOp::CallOp { dst, start, n, op } => {
+                match self.op_entry_at(at.program, *op, *start, *n) {
+                    Some(crate::program::OpEntry::Native(native)) => {
+                        self.op_call_native(m, *dst, *start, *n, native)
+                    }
+                    _ => {
+                        let args = self.take_regs(*start, *n)?;
+                        let v = builtin_op(*op, &args)?;
+                        put(&mut self.locals[*dst as usize], v);
+                        Ok(())
+                    }
+                }
             }
-            RegOp::Visited { dst, a } => {
-                self.op_seen(*dst, *a, true);
-                Ok(())
-            }
+            RegOp::Seen { dst, a } => self.op_seen(*dst, *a, false),
+            RegOp::Visited { dst, a } => self.op_seen(*dst, *a, true),
             RegOp::OnceAvailable { dst, key } => {
                 self.op_once_available(at, *dst, *key);
                 Ok(())
             }
-            RegOp::MarkSeen { key, stop } => {
-                self.op_mark_seen(at, *key, *stop);
-                Ok(())
-            }
-            RegOp::MarkRead { stop } => {
-                self.op_mark_read(at, *stop);
-                Ok(())
-            }
+            RegOp::MarkSeen { key, stop } => self.op_mark_seen(at, *key, *stop),
+            RegOp::MarkRead { stop } => self.op_mark_read(at, *stop),
             RegOp::MarkOnce { key } => {
                 self.op_mark_once(at, *key);
                 Ok(())
@@ -178,6 +201,96 @@ impl Vm<'_> {
                 Ok(())
             }
             other => unreachable!("ループの外の命令ではない: {other:?}"),
+        }
+    }
+}
+
+impl Vm<'_> {
+    /// The implementation of a script or host type for the operator of a [`RegOp::CallOp`] on these registers.
+    pub(super) fn op_entry_at(
+        &self,
+        program: &Program,
+        op: u8,
+        start: Reg,
+        n: u16,
+    ) -> Option<crate::program::OpEntry> {
+        let at = start as usize;
+        let rhs = (n > 1).then(|| self.locals.get(at + 1)).flatten();
+        program.op_entry(op, self.locals.get(at)?, rhs)
+    }
+}
+
+/// An operator on built-in values (numbers, `bool`) reached through a type parameter (the compiler checked the types).
+fn builtin_op(op: u8, args: &[Value]) -> Result<Value, VmErrorKind> {
+    use crate::program::DynOp;
+    let (a, b) = match args {
+        [a] => (a.clone(), &Value::Unit),
+        [a, b] => (a.clone(), b),
+        _ => return Err(VmErrorKind::CorruptProgram),
+    };
+    match DynOp::from_index(op) {
+        DynOp::Arith(o) => crate::vm::arith(o, a, b.clone()),
+        DynOp::Bits(o) => bits(o, &a, b),
+        DynOp::Pos => Ok(a),
+        DynOp::Neg => match a {
+            Value::Float(x) => Ok(Value::Float(if x == 0.0 { 0.0 } else { -x })),
+            Value::Int(_) => crate::vm::arith(crate::base::ops::ArithOp::Sub, Value::Int(0), a),
+            Value::Fixed(_) => crate::vm::arith(
+                crate::base::ops::ArithOp::Sub,
+                Value::Fixed(crate::value::Fixed::ZERO),
+                a,
+            ),
+            _ => Err(VmErrorKind::CorruptProgram),
+        },
+        DynOp::Not => match a {
+            Value::Bool(b) => Ok(Value::Bool(!b)),
+            Value::Int(i) => Ok(Value::Int(!i)),
+            _ => Err(VmErrorKind::CorruptProgram),
+        },
+    }
+}
+
+impl Vm<'_> {
+    /// The runtime error of a broken contract, showing the elements of the tuple in `src` under `info.names`.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn assert_error(&self, site: &crate::program::AssertSite) -> VmErrorKind {
+        let values = match site.values.map(|v| &self.locals[v as usize]) {
+            Some(Value::Tuple(t)) => match t.values() {
+                [l, r] => Some((l.to_repl_text(), r.to_repl_text())),
+                _ => None,
+            },
+            _ => None,
+        };
+        VmErrorKind::AssertionFailed(Box::new(crate::vm::AssertionFailure {
+            condition: site.condition.to_string(),
+            values,
+            message: site.message.map(|m| self.locals[m as usize].to_text()),
+        }))
+    }
+
+    pub(super) fn contract_error(
+        &self,
+        kind: crate::program::ContractKind,
+        info: &crate::program::ContractInfo,
+        src: Option<Reg>,
+    ) -> VmErrorKind {
+        let shown: Vec<String> = match src.map(|s| &self.locals[s as usize]) {
+            Some(Value::Tuple(t)) => t.values().iter().map(Value::to_text).collect(),
+            Some(v) => vec![v.to_text()],
+            None => Vec::new(),
+        };
+        let breach = Box::new(crate::vm::ContractBreach {
+            name: info.name.clone(),
+            condition: info.condition.clone(),
+            line: info.line,
+            col: info.col,
+            values: info.names.iter().cloned().zip(shown).collect(),
+        });
+        match kind {
+            crate::program::ContractKind::Requires => VmErrorKind::RequiresFailed(breach),
+            crate::program::ContractKind::Ensures => VmErrorKind::EnsuresFailed(breach),
+            crate::program::ContractKind::Invariant => VmErrorKind::InvariantFailed(breach),
         }
     }
 }

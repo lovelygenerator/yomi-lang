@@ -1,0 +1,231 @@
+use std::rand
+
+pub trait Uniform {
+    fn uniform(min: Self, max: Self, stream: str) -> Self
+    fn uniform_from(rng: &mut rand::Rng, min: Self, max: Self) -> Self
+}
+
+impl Uniform for int {
+    fn uniform(min: int, max: int, stream: str) -> int {
+        return rand::between_int(min, max, stream)
+    }
+
+    fn uniform_from(rng: &mut rand::Rng, min: int, max: int) -> int {
+        let (next, v) = rand::rng_between_int(rng, min, max)
+        rng = next
+        return v
+    }
+}
+
+impl Uniform for fixed {
+    fn uniform(min: fixed, max: fixed, stream: str) -> fixed {
+        return rand::between_fixed(min, max, stream)
+    }
+
+    fn uniform_from(rng: &mut rand::Rng, min: fixed, max: fixed) -> fixed {
+        let (next, v) = rand::rng_between_fixed(rng, min, max)
+        rng = next
+        return v
+    }
+}
+
+impl Uniform for float {
+    fn uniform(min: float, max: float, stream: str) -> float {
+        return rand::between_float(min, max, stream)
+    }
+
+    fn uniform_from(rng: &mut rand::Rng, min: float, max: float) -> float {
+        let (next, v) = rand::rng_between_float(rng, min, max)
+        rng = next
+        return v
+    }
+}
+
+pub trait Real {
+    fn unit(stream: str) -> Self
+    fn gaussian(mean: Self, sd: Self, stream: str) -> Self
+    fn unit_from(rng: &mut rand::Rng) -> Self
+    fn gaussian_from(rng: &mut rand::Rng, mean: Self, sd: Self) -> Self
+}
+
+impl Real for float {
+    fn unit(stream: str) -> float {
+        return rand::unit_float(stream)
+    }
+
+    fn gaussian(mean: float, sd: float, stream: str) -> float {
+        return rand::normal_float(mean, sd, stream)
+    }
+
+    fn unit_from(rng: &mut rand::Rng) -> float {
+        let (next, v) = rand::rng_unit_float(rng)
+        rng = next
+        return v
+    }
+
+    fn gaussian_from(rng: &mut rand::Rng, mean: float, sd: float) -> float {
+        let (next, v) = rand::rng_normal_float(rng, mean, sd)
+        rng = next
+        return v
+    }
+}
+
+impl Real for fixed {
+    fn unit(stream: str) -> fixed {
+        return rand::unit_fixed(stream)
+    }
+
+    fn gaussian(mean: fixed, sd: fixed, stream: str) -> fixed {
+        return rand::normal_fixed(mean, sd, stream)
+    }
+
+    fn unit_from(rng: &mut rand::Rng) -> fixed {
+        let (next, v) = rand::rng_unit_fixed(rng)
+        rng = next
+        return v
+    }
+
+    fn gaussian_from(rng: &mut rand::Rng, mean: fixed, sd: fixed) -> fixed {
+        let (next, v) = rand::rng_normal_fixed(rng, mean, sd)
+        rng = next
+        return v
+    }
+}
+
+pub trait Weight {
+    fn pick(weights: list<Self>, stream: str) -> int
+    fn pick_from(rng: &mut rand::Rng, weights: list<Self>) -> int
+}
+
+impl Weight for int {
+    fn pick(weights: list<int>, stream: str) -> int {
+        return rand::weighted_int(weights, stream)
+    }
+
+    fn pick_from(rng: &mut rand::Rng, weights: list<int>) -> int {
+        let (next, v) = rand::rng_weighted_int(rng, weights)
+        rng = next
+        return v
+    }
+}
+
+impl Weight for float {
+    fn pick(weights: list<float>, stream: str) -> int {
+        return rand::weighted_float(weights, stream)
+    }
+
+    fn pick_from(rng: &mut rand::Rng, weights: list<float>) -> int {
+        let (next, v) = rand::rng_weighted_float(rng, weights)
+        rng = next
+        return v
+    }
+}
+
+impl Weight for fixed {
+    fn pick(weights: list<fixed>, stream: str) -> int {
+        return rand::weighted_fixed(weights, stream)
+    }
+
+    fn pick_from(rng: &mut rand::Rng, weights: list<fixed>) -> int {
+        let (next, v) = rand::rng_weighted_fixed(rng, weights)
+        rng = next
+        return v
+    }
+}
+
+pub fn weighted<T: Weight>(weights: list<T>, stream: str = "") -> int {
+    return T::pick(weights, stream)
+}
+
+pub fn between<T: Uniform>(min: T, max: T, stream: str = "") -> T {
+    return T::uniform(min, max, stream)
+}
+
+pub fn unit<T: Real = float>(stream: str = "") -> T {
+    return T::unit(stream)
+}
+
+pub fn normal<T: Real = float>(mean: T = 0.0, sd: T = 1.0, stream: str = "") -> T {
+    return T::gaussian(mean, sd, stream)
+}
+
+pub fn shuffle<T>(xs: &mut list<T>, stream: str = "") {
+    for i in (1..xs.len()).rev() {
+        let j = rand::between(0, i, stream: stream)
+        xs.swap(i, j)
+    }
+}
+
+pub fn choose<T>(xs: list<T>, stream: str = "") -> Option<T> {
+    if xs.is_empty() {
+        return None
+    }
+    return Some(xs[rand::between(0, xs.len() - 1, stream: stream)])
+}
+
+pub fn pick_by_key<T>(xs: list<T>, key: str) -> Option<T> {
+    if xs.is_empty() {
+        return None
+    }
+    return Some(xs[rand::key_index(key, xs.len())])
+}
+
+impl rand::Rng {
+    pub const fn new(seed: int) -> rand::Rng {
+        return rand::rng_new(seed)
+    }
+
+    pub fn between<T: Uniform>(&mut self, min: T, max: T) -> T {
+        return T::uniform_from(&mut self, min, max)
+    }
+
+    pub fn unit<T: Real = float>(&mut self) -> T {
+        return T::unit_from(&mut self)
+    }
+
+    pub fn normal<T: Real = float>(&mut self, mean: T = 0.0, sd: T = 1.0) -> T {
+        return T::gaussian_from(&mut self, mean, sd)
+    }
+
+    pub fn weighted<T: Weight>(&mut self, weights: list<T>) -> int {
+        return T::pick_from(&mut self, weights)
+    }
+
+    pub fn chance(&mut self, p: fixed) -> bool {
+        let (next, v) = rand::rng_chance(self, p)
+        self = next
+        return v
+    }
+
+    pub fn ratio(&mut self, n: int, d: int) -> bool {
+        let (next, v) = rand::rng_ratio(self, n, d)
+        self = next
+        return v
+    }
+
+    pub fn sample(&mut self, n: int, k: int) -> list<int> {
+        let (next, v) = rand::rng_sample(self, n, k)
+        self = next
+        return v
+    }
+
+    pub fn split(&mut self) -> rand::Rng {
+        let (next, v) = rand::rng_split(self)
+        self = next
+        return v
+    }
+
+    pub fn shuffle<T>(&mut self, xs: &mut list<T>) {
+        for i in (1..xs.len()).rev() {
+            let j = self.between(0, i)
+            xs.swap(i, j)
+        }
+    }
+
+    pub fn choose<T>(&mut self, xs: list<T>) -> Option<T> {
+        if xs.is_empty() {
+            return None
+        }
+        return Some(xs[self.between(0, xs.len() - 1)])
+    }
+}

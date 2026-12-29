@@ -1,0 +1,5 @@
+main:3:5 duplicate_import name="Common"
+main:4:11 unknown_variant name="Nope" type="main::Rank"
+main:5:5 unknown_module name="Missing::X"
+main:6:5 duplicate_import name="Common"
+main:7:5 duplicate_name name="Epic"

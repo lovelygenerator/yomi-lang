@@ -1,0 +1,36 @@
+{
+  "scopeName": "source.yomi-contract",
+  "name": "yomi-contract",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#string" },
+    { "include": "#command" },
+    { "include": "#stop-id" },
+    { "include": "#keyword" },
+    { "include": "source.yomi" }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.double-slash.yomi-contract",
+      "match": "//.*$"
+    },
+    "string": {
+      "name": "string.quoted.double.yomi-contract",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [{ "name": "constant.character.escape.yomi-contract", "match": "\\\\." }]
+    },
+    "command": {
+      "name": "support.function.command.yomi-contract",
+      "match": "@[\\p{L}_][\\p{L}\\p{N}_]*(::[\\p{L}_][\\p{L}\\p{N}_]*)*"
+    },
+    "stop-id": {
+      "name": "entity.name.tag.stable-id.yomi-contract",
+      "match": "#[\\p{L}_][\\p{L}\\p{N}_]*"
+    },
+    "keyword": {
+      "name": "keyword.other.contract.yomi-contract",
+      "match": "\\b(contract|for|invariant|ensures|requires|protocol|before|at|most|never|after|eventually|leads|to|returns|reach|where|terminates|within|can|always|end|uses|modifies|label|input|in|event)\\b"
+    }
+  }
+}

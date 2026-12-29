@@ -1,0 +1,31 @@
+[commands."frame::next"]
+doc = "`shapes` を描き、次のフレームまで止まる。前のフレームからの経過時間（秒）と、そのフレームの入力を返す。図形に `gfx::ime` があるフレームの間は IME が働く。"
+
+[commands."frame::tick"]
+doc = "描かずに、次のフレームまで止まる。`frame::next` と同じものを返す。何本の流れが待ってもよい（`frame::next` で待てるのは、1 つのキャンバスにつき 1 本）。"
+
+[commands."frame::size"]
+doc = "描く範囲の大きさ（論理ピクセル。1 以上）をホストに伝える。"
+
+[types."frame::Tick"]
+doc = "`frame::next`・`frame::tick` が返すもの。"
+fields.dt = "前のフレームからの経過時間（秒）。"
+fields.input = "このフレームの入力。"
+
+[types."frame::Input"]
+doc = "1 フレームの入力。"
+fields.mouse = "キャンバスの座標でのカーソルの位置。窓の外なら `None`。"
+fields.mouse_down = "押しているマウスのボタン（`left`・`right`・`middle`）。"
+fields.mouse_pressed = "このフレームで押したマウスのボタン。"
+fields.mouse_released = "このフレームで離したマウスのボタン。"
+fields.keys_down = "押しているキー（W3C の `KeyboardEvent.code` の名前。`KeyA`・`Space` など）。"
+fields.keys_pressed = "このフレームで押したキー。"
+fields.keys_released = "このフレームで離したキー。"
+fields.text = "このフレームで入力した文字。"
+fields.wheel = "このフレームのホイールの動き。"
+fields.pads_down = "押しているゲームパッドのボタン（位置の名前。`South`・`East`・`DPadUp`・`Start` など）。"
+fields.pads_pressed = "このフレームで押したゲームパッドのボタン。"
+fields.pads_released = "このフレームで離したゲームパッドのボタン。"
+fields.left_stick = "左のスティックの傾き（-1〜1。右・下が正）。"
+fields.right_stick = "右のスティックの傾き（-1〜1。右・下が正）。"
+fields.preedit = "IME で変換中の文字（確定した文字は `text`）。"

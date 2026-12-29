@@ -1,0 +1,39 @@
+[commands."image::alpha"]
+doc = "Changes the opacity (0.0 to 1.0) of the image in a slot over `seconds` seconds. A runtime error when the slot is empty."
+examples = ['@image::alpha("guide", 0.5, seconds: 0.3)']
+
+[commands."image::clear"]
+doc = "Empties every slot (nothing happens when they are already empty)."
+examples = ['@image::clear(fade: 0.5)']
+
+[commands."image::flip"]
+doc = "Sets whether the image in a slot is flipped left to right. A runtime error when the slot is empty."
+examples = ['@image::flip("guide", true)']
+
+[commands."image::hide"]
+doc = "Removes the image from a slot (nothing happens when the slot is empty)."
+examples = ['@image::hide("guide", fade: 0.3)']
+
+[commands."image::layer"]
+doc = "Changes the stacking value of a slot (smaller is further back; equal values keep the order added). A runtime error when the slot is empty."
+examples = ['@image::layer("guide", 10)']
+
+[commands."image::move"]
+doc = "Moves the image in a slot to `(x, y)` over `seconds` seconds. A runtime error when the slot is empty."
+examples = ['@image::move("guide", 320.0, 200.0, seconds: 0.5)']
+
+[commands."image::name"]
+doc = "The name of the image in a slot, or `None` when the slot is empty."
+examples = ['let who = image::name("guide")']
+
+[commands."image::scale"]
+doc = "Changes the scale of the image in a slot over `seconds` seconds (1.0 is the original size). A runtime error when the slot is empty."
+examples = ['@image::scale("guide", 1.2, seconds: 0.2)']
+
+[commands."image::show"]
+doc = "Puts an image in a slot (replacing the one there). It fades in over `fade` seconds."
+examples = ['@image::show("guide", "guide_smile", x: 320.0, y: 240.0, fade: 0.3)']
+
+[commands."image::shown"]
+doc = "Whether a slot has an image."
+examples = ['let visible = image::shown("guide")']

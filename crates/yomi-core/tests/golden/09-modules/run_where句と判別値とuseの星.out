@@ -1,0 +1,3 @@
+停止 ui::say_as(None, "宿屋の主人 25 9 7")
+停止 ui::say_as(None, "1.5 -1.5 2 10 true")
+終了

@@ -183,6 +183,8 @@ struct Recorded {
     function: Option<String>,
     line: Option<u32>,
     error: Option<&'static str>,
+    /// The fiber that stopped, when it is not the main flow.
+    fiber: Option<u32>,
 }
 
 impl<T: Tracer> Step<T>
@@ -240,7 +242,7 @@ where
         }
         let mut closed: Vec<u64> = Vec::new();
         for e in &cues.ended {
-            self.close(&e.span, None, false, e.time);
+            self.close(&e.span, None, false, e.time.map(SystemTime::from));
             closed.push(e.span.number);
         }
         let finished = match result {
@@ -262,16 +264,7 @@ where
             .copied()
             .collect();
         for n in gone {
-            let span = ScriptSpan {
-                number: n,
-                parent: None,
-                name: "yomi.span".to_string(),
-                attrs: Vec::new(),
-                module: String::new(),
-                function: String::new(),
-                line: 0,
-                failure: None,
-            };
+            let span = ScriptSpan::new(n, "yomi.span");
             self.close(&span, None, true, None);
         }
     }
@@ -300,7 +293,7 @@ where
                 .started
                 .iter()
                 .find(|s| s.number == n)
-                .map_or(now, |s| s.time);
+                .map_or(now, |s| s.time.into());
             self.open.insert(n, Open { id, parent, start });
         }
     }
@@ -372,6 +365,35 @@ where
 
     /// Keeps the attributes of `result`. The last one is used.
     fn record(&mut self, vm: &Vm<'_>, result: &Result<Yield, VmError>) {
+        for f in vm.failed_fibers() {
+            let mut attrs = vec![
+                KeyValue::new("exception.type", f.error.kind.code()),
+                KeyValue::new("exception.message", f.error.to_string()),
+                KeyValue::new("yomi.fiber", i64::from(f.fiber.get())),
+            ];
+            if let (Some(m), Some(l)) = (&f.error.module, &f.error.label) {
+                attrs.push(KeyValue::new("code.function.name", format!("{m}::{l}")));
+            }
+            if let Some(n) = f.error.line {
+                attrs.push(KeyValue::new("code.line.number", i64::from(n)));
+            }
+            self.cx.span().add_event("exception", attrs);
+        }
+        for w in vm.command_warnings() {
+            let mut attrs = vec![
+                KeyValue::new("yomi.warning.code", w.code.clone()),
+                KeyValue::new("yomi.warning.message", w.to_error().to_string()),
+                KeyValue::new("yomi.fiber", i64::from(w.fiber.get())),
+                KeyValue::new(
+                    "code.function.name",
+                    format!("{}::{}", w.module, w.function),
+                ),
+            ];
+            if w.line > 0 {
+                attrs.push(KeyValue::new("code.line.number", i64::from(w.line)));
+            }
+            self.cx.span().add_event("yomi.command_warning", attrs);
+        }
         let position = match result {
             Ok(Yield::Stop { .. }) => vm.stop_position(),
             _ => None,
@@ -383,6 +405,12 @@ where
                 .map(|p| format!("{}::{}", p.module, p.label)),
             line: position.map(|p| p.at.line),
             error: result.as_ref().err().map(|e| e.kind.code()),
+            fiber: match result {
+                Ok(Yield::Stop { fiber, .. }) if *fiber != yomi_core::FiberId::MAIN => {
+                    Some(fiber.get())
+                }
+                _ => None,
+            },
         });
     }
 
@@ -420,6 +448,9 @@ where
             if let Some(l) = r.line {
                 attrs.push(KeyValue::new("code.line.number", i64::from(l)));
             }
+            if let Some(f) = r.fiber {
+                attrs.push(KeyValue::new("yomi.fiber", i64::from(f)));
+            }
             if let Some(code) = r.error {
                 attrs.push(KeyValue::new("yomi.error", code));
                 status = Some(Status::error(code));
@@ -444,6 +475,7 @@ fn any_value(v: &yomi_std::log::Attr) -> opentelemetry::Value {
         Attr::Int(n) => (*n).into(),
         Attr::Float(x) => (*x).into(),
         Attr::Bool(b) => (*b).into(),
+        other => format!("{other:?}").into(),
     }
 }
 

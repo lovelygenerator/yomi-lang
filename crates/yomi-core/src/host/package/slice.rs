@@ -1,5 +1,7 @@
 //! A type-erased container for state slices.
 
+use alloc::sync::Arc;
+
 use super::*;
 
 /// A type-erased state slice.
@@ -22,7 +24,7 @@ impl<T: Clone + Serialize + Send + Sync + 'static> SliceObj for Typed<T> {
         Box::new(Typed(self.0.clone()))
     }
     fn to_bytes(&self) -> Result<Vec<u8>, ()> {
-        postcard::to_stdvec(&self.0).map_err(|_| ())
+        postcard::to_allocvec(&self.0).map_err(|_| ())
     }
     fn as_any(&self) -> &dyn Any {
         &self.0
@@ -33,15 +35,18 @@ impl<T: Clone + Serialize + Send + Sync + 'static> SliceObj for Typed<T> {
 }
 
 /// One state slice (a type-erased container that can be cloned and serialized).
+///
+/// Clones share the slice (snapshots hold the VM's slices without copying them); changing one through
+/// [`SliceBox::downcast_mut`] copies it first if it is shared.
 pub(crate) struct SliceBox {
-    pub(super) inner: Box<dyn SliceObj>,
+    pub(super) inner: Arc<dyn SliceObj>,
 }
 
 impl SliceBox {
     /// Makes a type-erased slice from a value.
     pub(crate) fn new<T: Clone + Serialize + Send + Sync + 'static>(value: T) -> Self {
         Self {
-            inner: Box::new(Typed(value)),
+            inner: Arc::new(Typed(value)),
         }
     }
 
@@ -57,20 +62,28 @@ impl SliceBox {
 
     /// Borrows it as type `T` in a mutable form. `None` if the type differs.
     pub(crate) fn downcast_mut<T: 'static>(&mut self) -> Option<&mut T> {
-        self.inner.as_any_mut().downcast_mut::<T>()
+        if !self.inner.as_any().is::<T>() {
+            return None;
+        }
+        if Arc::get_mut(&mut self.inner).is_none() {
+            self.inner = Arc::from(self.inner.clone_box());
+        }
+        Arc::get_mut(&mut self.inner)?
+            .as_any_mut()
+            .downcast_mut::<T>()
     }
 }
 
 impl Clone for SliceBox {
     fn clone(&self) -> Self {
         Self {
-            inner: self.inner.clone_box(),
+            inner: self.inner.clone(),
         }
     }
 }
 
-impl std::fmt::Debug for SliceBox {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for SliceBox {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "SliceBox(..)")
     }
 }
@@ -125,8 +138,8 @@ impl Clone for CueBox {
     }
 }
 
-impl std::fmt::Debug for CueBox {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for CueBox {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "CueBox(..)")
     }
 }
@@ -158,9 +171,21 @@ pub(crate) struct PackageEntry {
     pub new_cues: fn() -> CueBox,
     /// The script source of the package (`PackageReg::source`).
     pub source: Option<String>,
+    /// The sources of the modules under the package (`PackageReg::module`): the path from the package's module and the
+    /// source, in registration order.
+    pub modules: Vec<(String, String)>,
 }
 
 impl PackageEntry {
+    /// The path written in `use` (`std::log`, or the package name without a namespace).
+    pub(crate) fn use_path(&self) -> String {
+        match self.namespace.as_deref() {
+            Some(ns) => format!("{ns}::{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    #[cfg(feature = "json")]
     /// A package without state, made from a declaration file (only for checking; cannot run in a VM).
     pub(crate) fn decl_only(
         name: &str,
@@ -174,6 +199,7 @@ impl PackageEntry {
             persistent_version: 1,
             rules_version: 1,
             source: None,
+            modules: Vec::new(),
             depends,
             namespace,
             unit_state: true,
@@ -194,11 +220,12 @@ impl PackageEntry {
             persistent_version: P::PERSISTENT_VERSION,
             rules_version: P::RULES_VERSION,
             source: None,
+            modules: Vec::new(),
             depends: P::DEPENDS.iter().map(|d| (*d).to_string()).collect(),
             namespace: package_namespace::<P>().map(str::to_string),
-            unit_state: std::any::TypeId::of::<P::State>() == std::any::TypeId::of::<()>(),
-            unit_persistent: std::any::TypeId::of::<P::Persistent>()
-                == std::any::TypeId::of::<()>(),
+            unit_state: core::any::TypeId::of::<P::State>() == core::any::TypeId::of::<()>(),
+            unit_persistent: core::any::TypeId::of::<P::Persistent>()
+                == core::any::TypeId::of::<()>(),
             new_state: || SliceBox::new(P::State::default()),
             new_persistent: || SliceBox::new(P::Persistent::default()),
             load_state: |version, raw| {

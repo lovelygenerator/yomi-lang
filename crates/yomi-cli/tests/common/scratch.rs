@@ -4,8 +4,10 @@
 //! starting later removes the directories whose lock it can take (their process has ended), so the directories of earlier
 //! runs do not pile up.
 
-// Each test binary uses a part of it
-#![allow(dead_code)]
+#![allow(
+    dead_code,
+    reason = "テストの実行ファイルごとに、使う部分が違う（expect にすると、全部を使う実行ファイルで外れる）"
+)]
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};

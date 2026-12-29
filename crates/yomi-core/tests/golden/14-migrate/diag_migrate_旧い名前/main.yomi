@@ -1,0 +1,5 @@
+// @spec: migrate.old-names migrate.deps.file-name migrate.deps.schema-name
+save var hp: int = 1
+label start {
+  hp = 2
+}

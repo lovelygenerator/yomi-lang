@@ -8,7 +8,9 @@
 //! Spans are written with the label `log::span` of the package's source (`call log::span(name) { … }`). The open spans
 //! stay in the state (and in saves); the spans that closed are cues.
 
-use std::time::SystemTime;
+use crate::prelude::*;
+
+use yomi_core::Timestamp;
 
 use serde::{Deserialize, Serialize};
 use yomi_core::{
@@ -27,7 +29,7 @@ pub const MAX_OPEN_SPANS: usize = 64;
 
 const SOURCE: &str = "use std::log
 
-label span(name: str, attrs: map<str, log::Attr> = map {}) yields {
+pub label span(name: str, attrs: map<str, log::Attr> = map {}) yields {
     @log::span_enter(name, attrs)
     yield
     @log::span_exit()
@@ -37,6 +39,7 @@ label span(name: str, attrs: map<str, log::Attr> = map {}) yields {
 /// The value of an attribute (`log::Attr`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, YomiType)]
 #[yomi(namespace = "log")]
+#[non_exhaustive]
 pub enum Attr {
     /// A string.
     Str(String),
@@ -93,6 +96,7 @@ impl Severity {
 
 /// One record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LogRecord {
     /// The severity.
     pub severity: Severity,
@@ -109,7 +113,23 @@ pub struct LogRecord {
     /// The number of the innermost open span when the record was added.
     pub span: Option<u64>,
     /// When it was added, by the host's clock (`None` without one).
-    pub time: Option<SystemTime>,
+    pub time: Option<Timestamp>,
+}
+
+impl LogRecord {
+    /// A record of `severity` with the text `body`, with no attributes, place, span or time.
+    pub fn new(severity: Severity, body: impl Into<String>) -> LogRecord {
+        LogRecord {
+            severity,
+            body: body.into(),
+            attrs: Vec::new(),
+            module: String::new(),
+            function: String::new(),
+            line: 0,
+            span: None,
+            time: None,
+        }
+    }
 }
 
 impl LogRecord {
@@ -128,6 +148,7 @@ impl LogRecord {
 
 /// A span written with `call log::span(…) { … }`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Span {
     /// The number in the run, from 1 in the order the spans started.
     pub number: u64,
@@ -148,6 +169,20 @@ pub struct Span {
 }
 
 impl Span {
+    /// A span numbered `number` and named `name`, with no parent, attributes, place or failure.
+    pub fn new(number: u64, name: impl Into<String>) -> Span {
+        Span {
+            number,
+            parent: None,
+            name: name.into(),
+            attrs: Vec::new(),
+            module: String::new(),
+            function: String::new(),
+            line: 0,
+            failure: None,
+        }
+    }
+
     /// The OpenTelemetry `code.*` attributes of where the span started, as [`LogRecord::code_attributes`].
     pub fn code_attributes(&self) -> [(&'static str, Attr); 2] {
         [
@@ -162,26 +197,29 @@ impl Span {
 
 /// A span that closed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EndedSpan {
     /// The span.
     pub span: Span,
     /// How many records this `run`/`resume` had added (dropped ones included) when it closed.
     pub at: u64,
     /// When it closed, by the host's clock (`None` without one).
-    pub time: Option<SystemTime>,
+    pub time: Option<Timestamp>,
 }
 
 /// A span that started, with the time by the host's clock (only when the host gave one).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StartedSpan {
     /// The number of the span.
     pub number: u64,
     /// When it started.
-    pub time: SystemTime,
+    pub time: Timestamp,
 }
 
 /// The state of `log`: the open spans (kept in saves).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LogState {
     /// The open spans, outermost first.
     pub open: Vec<Span>,
@@ -191,6 +229,7 @@ pub struct LogState {
 
 /// The cues of `log`: what was added since the last `run`/`resume` (never saved).
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct LogCues {
     /// The records, oldest first.
     pub records: Vec<LogRecord>,
@@ -242,17 +281,13 @@ impl Package for Log {
     fn register(reg: &mut PackageReg<'_, Self>) {
         reg.ty::<Attr>();
         let no_attrs = || [("attrs", YomiMap::<String, Attr>(Vec::new()).into_value())];
-        for (name, severity, doc) in [
-            ("log::trace", Severity::Trace, "重大度 TRACE の記録を足す"),
-            ("log::debug", Severity::Debug, "重大度 DEBUG の記録を足す"),
-            ("log::info", Severity::Info, "重大度 INFO の記録を足す"),
-            ("log::warn", Severity::Warn, "重大度 WARN の記録を足す"),
-            ("log::error", Severity::Error, "重大度 ERROR の記録を足す"),
-            (
-                "log::fatal",
-                Severity::Fatal,
-                "重大度 FATAL の記録を足す（実行は止めない）",
-            ),
+        for (name, severity) in [
+            ("log::trace", Severity::Trace),
+            ("log::debug", Severity::Debug),
+            ("log::info", Severity::Info),
+            ("log::warn", Severity::Warn),
+            ("log::error", Severity::Error),
+            ("log::fatal", Severity::Fatal),
         ] {
             reg.effect(
                 name,
@@ -260,7 +295,6 @@ impl Package for Log {
                     add(ctx, name, severity, body, attrs)
                 },
             )
-            .doc(doc)
             .param_names(&["body", "attrs"])
             .defaults(&no_attrs());
         }
@@ -271,7 +305,6 @@ impl Package for Log {
                 None => cues.step_failure = Some(reason),
             }
         })
-        .doc("いまの区間（区間の外では 1 歩）を失敗にする")
         .param_names(&["reason"]);
         reg.effect(
             "log::span_enter",
@@ -387,12 +420,13 @@ fn add(
 
 /// The state slice as version 2 saved it (cues included).
 mod old {
+    use crate::prelude::*;
     use serde::Deserialize;
 
     use super::{Attr, Severity, Span};
 
     #[derive(Deserialize)]
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub(super) struct Record {
         severity: Severity,
         body: String,
@@ -404,14 +438,14 @@ mod old {
     }
 
     #[derive(Deserialize)]
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub(super) struct Ended {
         span: Span,
         at: u64,
     }
 
     #[derive(Deserialize)]
-    #[allow(dead_code)]
+    #[expect(dead_code)]
     pub(super) struct V2 {
         records: Vec<Record>,
         dropped: u64,

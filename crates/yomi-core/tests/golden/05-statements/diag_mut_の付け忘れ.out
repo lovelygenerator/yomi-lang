@@ -1,0 +1,4 @@
+4:3 assign_to_immutable name="n" decl_line=3 decl_col=9
+10:3 assign_to_immutable name="hp" decl_line=9 decl_col=7
+12:3 assign_to_immutable name="bag" decl_line=11 decl_col=7
+14:5 assign_to_immutable name="i" decl_line=13 decl_col=7

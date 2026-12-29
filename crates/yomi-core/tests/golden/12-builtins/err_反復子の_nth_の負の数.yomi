@@ -1,0 +1,6 @@
+// @spec: iter.negative-count
+label start {
+  let xs = [1, 2, 3]
+  let n = 0 - 1
+  let y = xs.iter().nth(n)
+}

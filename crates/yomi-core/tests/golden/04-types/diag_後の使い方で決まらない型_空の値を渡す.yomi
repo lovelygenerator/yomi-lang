@@ -1,0 +1,14 @@
+// @spec: let.infer.partial let.infer.never
+fn never() -> int {
+    let mut xs = []
+    xs.push(None)
+    xs.len()
+}
+
+fn mismatch() -> int {
+    let mut xs = []
+    xs.push([])
+    xs.push(["a"])
+    xs[0].push(1)
+    xs.len()
+}

@@ -1,0 +1,13 @@
+// @spec: use.item.unused
+// 使っていない項目の use だけを警告し、pub use は警告しない
+use inner::{f, g}
+use inner::Item
+pub use inner::K
+use colors::Color
+use colors::Color::Red
+use cast::門番
+
+label start {
+  ${f()} ${match Color::Blue { Color::Blue => 1, _ => 0 }}
+  門番「話し手として使う」
+}

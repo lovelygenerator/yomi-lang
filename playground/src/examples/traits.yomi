@@ -1,0 +1,99 @@
+// トレイトと型引数（Rust と同じ書き方）
+trait Size { fn size() -> int }
+
+struct Potion
+struct Bag<T> { item: T }
+
+// 1 行の impl
+impl Size for Potion { fn size() -> int { 1 } }
+
+impl<T: Size> Size for Bag<T> {
+    fn size() -> int { T::size() + 2 }
+}
+
+// 型引数に制約を書いたトレイト
+trait Pick<T: Ord> {
+    fn bigger(&self, a: T, b: T) -> T { if a > b { a } else { b } }
+}
+
+struct Judge
+impl Pick<int> for Judge {}
+
+// list<T> にも、型引数を並べた形で実装できる
+impl<T: Size> Size for list<T> {
+    fn size() -> int { T::size() * 3 }
+}
+
+// 型引数を持つトレイト：既定の本体から自分のメソッドを呼べ、impl<T> で型ごとにまとめて実装できる
+trait Convert<T> {
+    fn conv(&self) -> T
+    fn twice(&self) -> list<T> { [self.conv(), self.conv()] }
+}
+impl<T> Convert<T> for Bag<T> {
+    fn conv(&self) -> T { self.item }
+}
+fn take<T, C: Convert<T>>(c: C) -> T { c.conv() }
+
+// 型引数を持つトレイトを親トレイトにできる（Labeled<str> の親は Convert<str>）
+trait Labeled<T>: Convert<T> {
+    fn tagged(&self) -> str { "[${self.conv()}]" }
+}
+struct Tag { name: str }
+impl Convert<str> for Tag {
+    fn conv(&self) -> str { self.name }
+}
+impl Labeled<str> for Tag {}
+
+// self を取るメソッドの中でも、型引数の T::size() は値の型で決まる（dyn の値は表を持つ）
+trait Weigh { fn weigh(&self) -> str }
+impl<T: Size> Weigh for Bag<T> {
+    fn weigh(&self) -> str { "${T::size() + 2} 枠" }
+}
+
+// 型引数はターボフィッシュだけで決めてもよい
+fn slots<T: Size>() -> int { T::size() * 10 }
+
+// 演算子のトレイトの fn を const fn にすると、定数の式でも演算子を使える
+struct Coin { n: int }
+impl Add for Coin {
+    type Output = Coin
+    const fn add(self, o: Coin) -> Coin { Coin { n: self.n + o.n } }
+}
+const PURSE: Coin = Coin { n: 30 } + Coin { n: 12 }
+
+// 関連型を持つトレイトも、関連型の型を書けば dyn にできる
+trait Shelf {
+    type Item
+    fn top(&self) -> Option<Self::Item>
+}
+struct Books { titles: list<str> }
+impl Shelf for Books {
+    type Item = str
+    fn top(&self) -> Option<str> { self.titles.get(0) }
+}
+struct Jars { labels: list<str> }
+impl Shelf for Jars {
+    type Item = str
+    fn top(&self) -> Option<str> { self.labels.last() }
+}
+
+// struct のフィールドにも、型引数の関連型を書ける（Front<Books> の top は Option<str>）
+struct Front<S: Shelf> { shelf: S, top: Option<S::Item> }
+fn show<S: Shelf>(s: S) -> Front<S> { Front { shelf: s, top: s.top() } }
+
+label start {
+    @ui::say("財布：${PURSE.n} 枚")
+    let front = show(Books { titles: ["図鑑"] })
+    @ui::say("いちばん上：${front.top.unwrap_or("なし")}")
+    let shelves: list<dyn Shelf<Item = str>> = [Books { titles: ["地図"] }, Jars { labels: ["塩", "砂糖"] }]
+    @ui::say("棚の上：${shelves.iter().map(|s| s.top().unwrap_or("なし")).collect::<list<str>>()}")
+    let of_bag = slots::<Bag<Potion>>
+    @ui::say("薬 ${slots::<Potion>()} 枠、袋入り ${of_bag()} 枠")
+    @ui::say("大きいほう：${Judge.bigger(3, 8)}")
+    @ui::say("薬 3 本の列：${slots::<list<Potion>>()} 枠")
+    let names = Bag { item: "薬草" }
+    let got: str = take(names)
+    @ui::say("${names.twice()} ${got} ${Tag { name: "鍵" }.tagged()}")
+    let packs: list<dyn Weigh> = [Bag { item: Potion }, Bag { item: Bag { item: Potion } }]
+    @ui::say("袋の重さ：${packs.iter().map(|p| p.weigh()).collect::<list<str>>()}")
+}

@@ -1,6 +1,7 @@
 //! Compilation: the free variables of a lambda body (what a lambda captures).
 
 use super::*;
+use crate::syntax::visit::{Child, each_child};
 
 pub(super) fn add_free(n: &str, bound: &[String], out: &mut Vec<String>) {
     if !bound.iter().any(|b| b == n) && !out.iter().any(|o| o == n) {
@@ -13,24 +14,33 @@ pub(super) fn pattern_names(p: &Pattern, out: &mut Vec<String>) {
     match p {
         Pattern::Name(n, _) | Pattern::Bind(n, _) => out.push(n.clone()),
         Pattern::Type { name, .. } => out.extend(name.clone()),
-        Pattern::Some(x, _) => pattern_names(x, out),
+        Pattern::Some(x, _) | Pattern::Mut(x, _) => pattern_names(x, out),
         Pattern::Variant { args, .. } => args.iter().for_each(|a| pattern_names(a, out)),
         Pattern::Struct { fields, .. } => {
             fields.iter().for_each(|f| pattern_names(&f.pattern, out))
         }
-        Pattern::Or(alts, _) | Pattern::Tuple(alts, _) => {
+        Pattern::At(n, x, _) => {
+            out.push(n.clone());
+            pattern_names(x, out);
+        }
+        Pattern::Or(alts, _) | Pattern::Tuple(alts, _) | Pattern::List(alts, _) => {
             alts.iter().for_each(|a| pattern_names(a, out))
         }
         Pattern::Wild(_)
         | Pattern::Int(..)
+        | Pattern::IntRange(..)
         | Pattern::Str(..)
         | Pattern::Bool(..)
-        | Pattern::None(_) => {}
+        | Pattern::Char(..)
+        | Pattern::None(_)
+        | Pattern::Path { .. }
+        | Pattern::Error(_)
+        | Pattern::Rest(_) => {}
     }
 }
 
 /// [`free_names`] of statements followed by an expression, in a scope of their own.
-pub(super) fn free_block(
+pub(in crate::compile::expr) fn free_block(
     stmts: &[Stmt],
     value: Option<&Expr>,
     bound: &mut Vec<String>,
@@ -177,6 +187,30 @@ pub(super) fn free_stmt(st: &Stmt, bound: &mut Vec<String>, out: &mut Vec<String
                 bound.truncate(n);
             }
         }
+        Stmt::Select {
+            arms, else_body, ..
+        } => {
+            for arm in arms {
+                if let Some(g) = &arm.guard {
+                    free_names(g, bound, out);
+                }
+                free_names(&arm.target, bound, out);
+                if let crate::syntax::ast::SelectArmKind::Send(v) = &arm.kind {
+                    free_names(v, bound, out);
+                }
+                let n = bound.len();
+                if let Some(p) = &arm.pattern {
+                    pattern_names(p, bound);
+                }
+                free_block(&arm.body, None, bound, out);
+                bound.truncate(n);
+            }
+            if let Some(eb) = else_body {
+                free_block(eb, None, bound, out);
+            }
+        }
+        Stmt::Defer { body, .. } => free_block(body, None, bound, out),
+        Stmt::Scope { body, .. } => free_block(body, None, bound, out),
         Stmt::Return { value, .. } => {
             if let Some(v) = value {
                 free_names(v, bound, out);
@@ -185,18 +219,27 @@ pub(super) fn free_stmt(st: &Stmt, bound: &mut Vec<String>, out: &mut Vec<String
         Stmt::Command(c) => c.args.iter().for_each(|a| free_names(a, bound, out)),
         Stmt::MethodCall(e, _) => free_names(e, bound, out),
         Stmt::Collect(e, _) => free_names(e, bound, out),
-        Stmt::Call(c) => c.args.iter().for_each(|a| free_names(a, bound, out)),
+        Stmt::Tail(t) => free_names(&t.expr, bound, out),
+        Stmt::Call(c) => {
+            free_target(c, bound, out);
+            if let Some(b) = &c.block {
+                free_block(&b.body, None, bound, out);
+            }
+        }
         // Not allowed in a lambda (a diagnostic is emitted)
         Stmt::Yield { args, .. } => {
             for a in args {
                 free_names(a, bound, out);
             }
         }
-        Stmt::Break(_)
-        | Stmt::Continue(_)
+        Stmt::Break(_, _, Some(v)) => free_names(v, bound, out),
+        Stmt::Break(..)
+        | Stmt::Continue(..)
         | Stmt::Jump { .. }
         | Stmt::End(_)
         | Stmt::Sugar(_)
+        | Stmt::Use { .. }
+        | Stmt::LocalFn { .. }
         | Stmt::Choice { .. } => {}
     }
 }
@@ -207,46 +250,20 @@ pub(super) fn free_names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String
     let add = |n: &str, bound: &Vec<String>, out: &mut Vec<String>| add_free(n, bound, out);
     match e {
         Expr::Name(n, _) | Expr::Qualified(n, _, _) => add(n, bound, out),
-        Expr::Call(n, args, _) | Expr::QueryCall(n, _, args, ..) => {
+        Expr::Call(n, args, ..) | Expr::QueryCall(n, _, args, ..) => {
             add(n, bound, out);
             args.iter().for_each(|a| free_names(a, bound, out));
         }
-        Expr::List(xs, _) | Expr::Tuple(xs, _) => xs.iter().for_each(|x| free_names(x, bound, out)),
-        Expr::Map(kvs, _) => kvs.iter().for_each(|(k, v)| {
-            free_names(k, bound, out);
-            free_names(v, bound, out);
-        }),
-        Expr::Str(parts, _) => parts.iter().for_each(|p| {
-            if let StrPart::Interp(x, ..) = p {
-                free_names(x, bound, out);
-            }
-        }),
-        Expr::Some(x, _)
-        | Expr::Unary(_, x, _)
-        | Expr::Named(_, x, _)
-        | Expr::MutRef(x, _)
-        | Expr::Try(x, _)
-        | Expr::Field(x, ..) => free_names(x, bound, out),
         Expr::Infix(n, a, b, _) => {
             add(n, bound, out);
             free_names(a, bound, out);
             free_names(b, bound, out);
         }
-        Expr::Index(a, b, _) | Expr::Binary(_, a, b, _) => {
-            free_names(a, bound, out);
-            free_names(b, bound, out);
-        }
-        Expr::Method(x, _, args, ..) | Expr::CallValue(x, args, _) => {
-            free_names(x, bound, out);
-            args.iter().for_each(|a| free_names(a, bound, out));
-        }
-        Expr::StructLit(_, inits, base, _) => {
-            inits.iter().for_each(|i| free_names(&i.value, bound, out));
-            base.iter().for_each(|b| free_names(b, bound, out));
-        }
-        Expr::LabelCall(c) => c.args.iter().for_each(|a| free_names(a, bound, out)),
-        Expr::Command(c) | Expr::MisplacedCommand(c) => {
-            c.args.iter().for_each(|a| free_names(a, bound, out))
+        Expr::LabelCall(c) => {
+            free_target(c, bound, out);
+            if let Some(b) = &c.block {
+                free_block(&b.body, None, bound, out);
+            }
         }
         Expr::Lambda(l) => {
             let n = bound.len();
@@ -260,6 +277,11 @@ pub(super) fn free_names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String
             free_block(&b.body, None, bound, out);
             bound.truncate(n);
         }
+        Expr::Loop(l) => {
+            let n = bound.len();
+            free_block(&l.body, None, bound, out);
+            bound.truncate(n);
+        }
         Expr::If(i) => {
             let n = bound.len();
             match &i.cond {
@@ -270,9 +292,9 @@ pub(super) fn free_names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String
                 }
                 IfCond::Chain(terms) => free_terms(terms, bound, out),
             }
-            free_block(&i.then.stmts, Some(&i.then.value), bound, out);
+            free_block(&i.then.stmts, i.then.value.as_ref(), bound, out);
             bound.truncate(n);
-            free_block(&i.otherwise.stmts, Some(&i.otherwise.value), bound, out);
+            free_block(&i.otherwise.stmts, i.otherwise.value.as_ref(), bound, out);
         }
         Expr::Match(m) => {
             free_names(&m.scrutinee, bound, out);
@@ -282,15 +304,22 @@ pub(super) fn free_names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String
                 if let Some(g) = &arm.guard {
                     free_names(g, bound, out);
                 }
-                free_block(&arm.body.stmts, Some(&arm.body.value), bound, out);
+                free_block(&arm.body.stmts, arm.body.value.as_ref(), bound, out);
                 bound.truncate(n);
             }
         }
-        Expr::Int(..)
-        | Expr::Float(..)
-        | Expr::Bool(..)
-        | Expr::None(_)
-        | Expr::Default(..)
-        | Expr::Compiled(..) => {}
+        // Binds no name and has no name of its own
+        _ => each_child(e, &mut |c| match c {
+            Child::Expr(x) => free_names(x, bound, out),
+            Child::Held(body, _) => free_block(body, None, bound, out),
+        }),
     }
+}
+
+/// The names a label call reads: its target (which can be a variable that holds a label value) and its arguments.
+fn free_target(c: &crate::syntax::ast::LabelCall, bound: &mut Vec<String>, out: &mut Vec<String>) {
+    if c.place.is_none() && c.target.module.is_none() && !c.is_inline_spawn() {
+        add_free(&c.target.name, bound, out);
+    }
+    c.exprs().for_each(|a| free_names(a, bound, out));
 }

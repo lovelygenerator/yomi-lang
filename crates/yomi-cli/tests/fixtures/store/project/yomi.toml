@@ -1,0 +1,10 @@
+[project]
+name = "quest"
+version = "0.1.0"
+
+[modules]
+entry = "main.yomi"
+
+[store]
+path = "world.sqlite"
+migrations = ["store/001_hero.sql"]

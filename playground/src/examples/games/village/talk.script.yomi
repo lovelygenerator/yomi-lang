@@ -1,0 +1,42 @@
+identity 長老 = "長老"
+identity 鍛冶屋 = "鍛冶屋"
+
+pub save var ore: int = 0
+pub save var has_sword: bool = false
+save var quest: bool = false
+
+label elder {
+    if has_sword {
+        長老「その剣があれば、北の洞くつにも行けるじゃろう。」
+        return
+    }
+    長老「北の洞くつに魔物が住みついた。」
+    choice {
+        「行ってみます」   => {
+            quest = true
+            長老「鍛冶屋で剣を作ってもらうとよい。鉱石は川辺で拾える。」
+            ore += 3
+            「川辺で鉱石を 3 つ拾った。」
+        }
+        「今はやめておく」 => 長老「気が向いたら、また来なさい。」
+    }
+}
+
+label smith {
+    if !quest {
+        鍛冶屋「いらっしゃい。今日は静かだね。」
+        return
+    }
+    if has_sword {
+        鍛冶屋「剣の調子はどうだい？」
+        return
+    }
+    if ore < 3 {
+        鍛冶屋「剣には鉱石が 3 つ要るよ。」
+        return
+    }
+    鍛冶屋「鉱石 3 つで剣を打とう。」
+    ore -= 3
+    has_sword = true
+    「剣を手に入れた！」
+}

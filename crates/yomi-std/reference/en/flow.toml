@@ -1,0 +1,7 @@
+[commands."flow::wait"]
+doc = "Stops for `seconds` seconds. A negative number of seconds is a runtime error."
+examples = ['@flow::wait(1.5)']
+
+[commands."flow::wait_input"]
+doc = "Stops until there is some input."
+examples = ['@flow::wait_input()']

@@ -1,0 +1,14 @@
+// @spec: test-attr.shape
+#[test]
+fn takes_an_argument(n: int) {
+    assert(n > 0)
+}
+
+#[test]
+fn returns_a_value() -> int {
+    1
+}
+
+label start {
+    end
+}

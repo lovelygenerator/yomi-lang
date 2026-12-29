@@ -1,0 +1,63 @@
+// @spec: trait.assoc-fn.impl trait.assoc-fn.type-param builtin-trait.default impl.assoc-fn
+struct Gold { amount: int }
+struct Stats { hp: int = 10, mp: int = 3 }
+struct Slot<T> { item: T }
+
+impl Default for Gold {
+    fn default() -> Gold {
+        return Gold { amount: 100 }
+    }
+}
+
+trait Summon {
+    fn summon() -> Self
+    fn kind() -> str {
+        return "敵"
+    }
+    fn wave() -> list<Self> {
+        return [Self::summon(), Self::summon()]
+    }
+}
+
+impl Summon for Stats {
+    fn summon() -> Stats {
+        return Stats { hp: 30, .. }
+    }
+}
+
+impl<T: Default> Default for Slot<T> {
+    fn default() -> Slot<T> {
+        return Slot { item: T::default() }
+    }
+}
+
+fn fresh<T: Default>() -> T {
+    return T::default()
+}
+
+fn pair<T: Default>() -> (T, T) {
+    let make = || T::default()
+    return (fresh(), make())
+}
+
+fn waves<S: Summon>() -> list<S> {
+    return S::wave()
+}
+
+label start {
+    let n: int = fresh()
+    let g: Gold = fresh()
+    let s = Stats::default()
+    ${n} ${g.amount} ${s.hp} ${s.mp} '${str::default()}' ${float::default()} ${bool::default()}
+    let (a, b, c): (int, Option<int>, list<str>) = fresh()
+    ${a} ${b} ${c}
+    let (x, y): (Gold, Gold) = pair()
+    ${x.amount + y.amount}
+    let w: list<Stats> = waves()
+    ${w.len()} ${w[0].hp} ${Stats::kind()}
+    let slot: Slot<Gold> = Slot::default()
+    ${slot.item.amount}
+    let d: Gold = Default::default()
+    let e: Stats = Summon::summon()
+    ${d.amount} ${e.hp}
+}

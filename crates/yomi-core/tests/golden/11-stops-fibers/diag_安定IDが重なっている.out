@@ -1,0 +1,3 @@
+4:5 duplicate_stable_id id="same"
+5:18 duplicate_stable_id id="same"
+警告 8:7 label_falls_through name="other"

@@ -1,0 +1,10 @@
+// @spec: migrate.convert-type.generic migrate.convert-type.recursive
+struct Item { id: str, count: str }
+struct Box<T> { v: T }
+enum Tree { Leaf, Node(list<Tree>) }
+save var bag: list<Item> = []
+save var b: Box<int> = Box { v: 0 }
+save var t: Tree = Tree::Leaf
+label start {
+  bag = []
+}

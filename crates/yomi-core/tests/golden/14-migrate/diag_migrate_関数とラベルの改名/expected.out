@@ -1,0 +1,6 @@
+migrations:13:30 unknown_function name="main::recovers" suggestions=["main::recover"]
+migrations:14:30 unknown_function name="main::village"
+migrations:15:33 unknown_label name="main::villag" suggestions=["main::village"]
+migrations:16:18 duplicate_migrate_target name="v2::main::town"
+migrations:17:30 duplicate_migrate_target name="main::recover"
+migrations:18:15 unknown_schema_name name="main::e" version=2

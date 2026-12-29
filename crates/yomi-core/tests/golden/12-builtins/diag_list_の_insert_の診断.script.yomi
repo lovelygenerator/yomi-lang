@@ -1,0 +1,10 @@
+label start {
+  let mut xs = [1, 2]
+  xs.insert(0)
+  xs.insert("a", 1)
+  xs.insert(0, "a")
+  let n = xs.insert(0, 1)
+  let mut m: map<int, int> = map {}
+  m.insert(0, "a")
+  ${xs.insert(0, 1)}
+}

@@ -1,3 +1,5 @@
+//! Unit test that the descriptions of the MCP tools and their arguments have every translation key.
+
 use super::*;
 
 fn server() -> Server {
@@ -177,4 +179,77 @@ async fn allowed_values_lists_declared_metrics() {
         .err()
         .expect("an error");
     assert!(err.message.contains("nope"), "{}", err.message);
+}
+
+#[tokio::test]
+async fn reference_describes_commands_types_and_packages_with_examples() {
+    let s = server();
+    let one = |name: &str| ReferenceParams {
+        name: name.into(),
+        decls: None,
+    };
+    let r = s.reference(Parameters(one("color::rgb"))).await.unwrap().0;
+    assert_eq!(r.items.len(), 1);
+    let c = &r.items[0];
+    assert_eq!(c.kind, "command");
+    assert_eq!(
+        c.signature,
+        "color::rgb(r: float, g: float, b: float) -> color::Color"
+    );
+    assert!(!c.doc.is_empty());
+    assert!(!c.examples.is_empty());
+
+    let r = s.reference(Parameters(one("tween::Ease"))).await.unwrap().0;
+    assert_eq!(r.items[0].kind, "type");
+    assert!(r.items[0].parts.iter().any(|p| p.name == "OutBack"));
+
+    let r = s.reference(Parameters(one("tween::to"))).await.unwrap().0;
+    assert_eq!(r.items[0].kind, "command");
+    assert!(!r.items[0].examples.is_empty());
+
+    let r = s.reference(Parameters(one("time"))).await.unwrap().0;
+    assert!(r.items.iter().any(|i| i.name == "time::date"));
+    assert!(r.items.iter().any(|i| i.name == "time::Weekday"));
+
+    let r = s.reference(Parameters(one("list::push"))).await.unwrap().0;
+    assert_eq!(r.items.len(), 1);
+    assert_eq!(r.items[0].kind, "method");
+    assert_eq!(r.items[0].signature, "list.push(x: T)");
+    assert!(!r.items[0].examples.is_empty());
+
+    let r = s.reference(Parameters(one("str"))).await.unwrap().0;
+    assert!(r.items.iter().any(|i| i.name == "str::split"));
+
+    assert!(
+        s.reference(Parameters(one("nothing::here")))
+            .await
+            .unwrap()
+            .0
+            .items
+            .is_empty()
+    );
+}
+
+// @spec: mcp.internal-error
+#[test]
+fn a_panic_in_a_tool_ends_its_call_only() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let broken = async {
+        if std::hint::black_box(true) {
+            panic!("a bug for the test");
+        }
+        1
+    };
+    assert_eq!(runtime.block_on(CatchUnwind(Box::pin(broken))), None);
+    assert_eq!(
+        runtime.block_on(CatchUnwind(Box::pin(async { 2 }))),
+        Some(2)
+    );
+    // The text of the error is in both languages
+    for lang in ["en", "ja"] {
+        let loc = Localizer::from_env(&crate::LOCALES, Some(lang));
+        assert!(!loc.fmt("mcp-error-panic", None).contains("mcp-error-panic"));
+    }
 }

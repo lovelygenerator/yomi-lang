@@ -68,6 +68,7 @@ fn attrs<'a>(kvs: impl Iterator<Item = &'a KeyValue>) -> Vec<String> {
     v
 }
 
+// @spec: otel-meter.record-step otel-meter.record-wait otel-meter.metric.step-duration otel-meter.metric.wait-duration otel-meter.new
 #[test]
 fn step_meter_records_steps_and_waits() {
     let (provider, exporter) = meter();
@@ -155,6 +156,7 @@ fn script_points(metrics: &[ResourceMetrics]) -> Vec<(String, String, Vec<String
     out
 }
 
+// @spec: pkg-metrics.decl.attributes otel-script-metrics.declare otel-script-metrics.record
 #[test]
 fn script_metrics_keep_declared_attributes_only() {
     use yomi_std::metrics::{self, MetricDecl, Metrics};
@@ -220,7 +222,7 @@ mod runs {
     use opentelemetry_sdk::trace::SdkTracerProvider;
     use yomi_core::Value;
     use yomi_otel::{IdGenerator, LogBridge, RunsObserver, StepTracer};
-    use yomi_runs::{ManualClock, MemoryStore, Reply, RunId, Runs};
+    use yomi_runs::{ManualClock, MemoryStore, Reply, RunId, Runs, Stop};
 
     /// (group, state, count) of the gauge `yomi.runs`.
     fn gauge(metrics: &[ResourceMetrics]) -> Vec<(Vec<String>, u64)> {
@@ -241,6 +243,7 @@ mod runs {
         out
     }
 
+    // @spec: otel-meter.runs-gauge otel-meter.metric.runs otel-script-metrics.with-runs
     #[test]
     fn runs_observer_records_steps_waits_and_counts() {
         let (provider, exporter) = meter();
@@ -268,7 +271,7 @@ mod runs {
             reg.clone(),
             VmConfig::default(),
             MemoryStore::new().unwrap(),
-            |_: &RunId, _: &str, args: &[Value], _: Option<&str>| match &args[0] {
+            |_: &RunId, stop: &Stop<'_>| match &stop.args[0] {
                 Value::Str(s) if s.as_ref() == "y" => Reply::Fail("断られた".into()),
                 _ => Reply::Return(Value::Unit),
             },
@@ -342,4 +345,185 @@ mod runs {
             .collect();
         assert_eq!(done, [(vec![group.clone()], 1.0)]);
     }
+
+    #[test]
+    fn runs_observer_records_step_aborted_and_timer_and_host_wait_kinds() {
+        use std::sync::Arc;
+        use yomi_core::{FiberId, Value};
+        use yomi_runs::{ManualClock, MemoryStore, Reply, RunId, Runs, Stop};
+
+        let (provider, exporter) = meter();
+        let ids = IdGenerator::new();
+        let tracer = SdkTracerProvider::builder()
+            .with_id_generator(ids.clone())
+            .build();
+        let logs = SdkLoggerProvider::builder().build();
+        let observer = RunsObserver::new(StepTracer::new(&tracer, &ids), LogBridge::new(&logs))
+            .with_meter(StepMeter::new(&provider));
+        let mut reg = Registry::new();
+        reg.stop::<(String,), ()>("ui::show").unwrap();
+        reg.stop::<(String,), i64>("host::ask").unwrap();
+        yomi_std::register_all(&mut reg).unwrap();
+        let reg = Arc::new(reg);
+        let clock = ManualClock::new(10_000);
+        let src = "use std::flow\nlabel timer {\n    @flow::wait(2.0)\n    end\n}\nlabel ask {\n    let _ = @host::ask(\"q\")\n    end\n}\n";
+        let mut runs = Runs::new(
+            program(&reg, src),
+            reg.clone(),
+            VmConfig::default(),
+            MemoryStore::new().unwrap(),
+            |_: &RunId, stop: &Stop<'_>| {
+                if stop.command == "host::ask" {
+                    Reply::Suspend
+                } else {
+                    Reply::Return(Value::Unit)
+                }
+            },
+        )
+        .unwrap()
+        .clock(clock.clone())
+        .with_observer(observer);
+
+        // Missing start label triggers step_aborted -> yomi.yield=error.
+        let _ = runs.start(RunId::new("bad").unwrap(), Some("missing_label"));
+
+        // Timer wait and host wait emit yomi.wait.kind=timer and yomi.wait.kind=host.
+        runs.start(RunId::new("t").unwrap(), Some("timer")).unwrap();
+        runs.start(RunId::new("h").unwrap(), Some("ask")).unwrap();
+        clock.advance(2_500);
+        runs.tick().unwrap();
+        runs.resume(&RunId::new("h").unwrap(), FiberId::MAIN, Value::Int(1))
+            .unwrap();
+
+        provider.force_flush().unwrap();
+        let metrics = exporter.get_finished_metrics().unwrap();
+        let steps = histogram(&metrics, "yomi.step.duration");
+        assert!(
+            steps
+                .iter()
+                .any(|(attrs, _, _)| attrs.iter().any(|a| a == "yomi.yield=error")),
+            "{steps:?}"
+        );
+        let waits = histogram(&metrics, "yomi.run.wait.duration");
+        assert!(
+            waits
+                .iter()
+                .any(|(attrs, _, _)| attrs.iter().any(|a| a == "yomi.wait.kind=timer")),
+            "{waits:?}"
+        );
+        assert!(
+            waits
+                .iter()
+                .any(|(attrs, _, _)| attrs.iter().any(|a| a == "yomi.wait.kind=host")),
+            "{waits:?}"
+        );
+    }
+}
+
+#[test]
+fn step_meter_handles_dropped_non_string_attrs_and_all_yield_kinds() {
+    let (provider, exporter) = meter();
+    let decls = [yomi_std::metrics::MetricDecl::counter("quest.done")
+        .description("completed quests")
+        .attributes(&["n", "f", "ok"])];
+    let step_meter = StepMeter::new(&provider).with_script_metrics(&decls);
+    let mut cues = yomi_std::metrics::MetricsCues::default();
+    cues.dropped = 3;
+    let mut m = yomi_std::metrics::Measurement::new(
+        yomi_std::metrics::MetricKind::Counter,
+        "quest.done",
+        1.0,
+    );
+    m.attrs = vec![
+        ("n".into(), yomi_std::metrics::Attr::Int(2)),
+        ("f".into(), yomi_std::metrics::Attr::Float(0.5)),
+        ("ok".into(), yomi_std::metrics::Attr::Bool(true)),
+    ];
+    cues.measurements.push(m);
+    // Undeclared metric name must be ignored cleanly.
+    cues.measurements.push(yomi_std::metrics::Measurement::new(
+        yomi_std::metrics::MetricKind::Counter,
+        "undeclared.metric",
+        1.0,
+    ));
+    step_meter.record_script(&cues, &[opentelemetry::KeyValue::new("n", "override")]);
+    step_meter.record_step(
+        "run",
+        &Ok(yomi_core::Yield::End),
+        std::time::Duration::from_millis(5),
+        &[],
+    );
+    step_meter.record_step(
+        "run",
+        &Ok(yomi_core::Yield::Returned(yomi_core::Value::Int(1))),
+        std::time::Duration::from_millis(5),
+        &[],
+    );
+    provider.force_flush().unwrap();
+    let metrics = exporter.get_finished_metrics().unwrap();
+    let steps = histogram(&metrics, "yomi.step.duration");
+    assert!(
+        steps
+            .iter()
+            .any(|(a, _, _)| a.iter().any(|k| k == "yomi.yield=end")),
+        "{steps:?}"
+    );
+    assert!(
+        steps
+            .iter()
+            .any(|(a, _, _)| a.iter().any(|k| k == "yomi.yield=returned")),
+        "{steps:?}"
+    );
+    let dropped_points = script_points(&metrics);
+    assert!(
+        dropped_points
+            .iter()
+            .any(|(name, _, _, v)| name == "yomi.metrics.dropped" && *v == 3.0),
+        "{dropped_points:?}"
+    );
+    assert!(
+        !dropped_points
+            .iter()
+            .any(|(name, _, _, _)| name == "undeclared.metric"),
+        "{dropped_points:?}"
+    );
+}
+
+/// The first and the last bucket boundary of the histogram `name`.
+fn bounds(metrics: &[ResourceMetrics], name: &str) -> (f64, f64) {
+    let metric = metrics
+        .iter()
+        .flat_map(|rm| rm.scope_metrics())
+        .flat_map(|sm| sm.metrics())
+        .find(|m| m.name() == name)
+        .unwrap_or_else(|| panic!("{name} was not recorded"));
+    let AggregatedMetrics::F64(MetricData::Histogram(h)) = metric.data() else {
+        panic!("{name} is not an f64 histogram");
+    };
+    let b: Vec<f64> = h.data_points().next().unwrap().bounds().collect();
+    (b[0], b[b.len() - 1])
+}
+
+// @spec: otel-meter.buckets
+#[test]
+fn the_histograms_advise_buckets_from_a_step_to_a_month() {
+    let (provider, exporter) = meter();
+    let meter = StepMeter::new(&provider);
+    let reg = registry();
+    let mut vm = Vm::new_shared(
+        program(&reg, "label start {\n    @ui::show(\"x\")\n}\n"),
+        reg,
+        VmConfig::default(),
+    )
+    .unwrap();
+    let r = vm.run();
+    meter.record_step("run", &r, Duration::from_millis(3), &[]);
+    meter.record_wait("resume", "host", Duration::from_secs(90), &[]);
+    provider.force_flush().unwrap();
+    let metrics = exporter.get_finished_metrics().unwrap();
+    assert_eq!(bounds(&metrics, "yomi.step.duration"), (0.0001, 10.0));
+    assert_eq!(
+        bounds(&metrics, "yomi.run.wait.duration"),
+        (1.0, 30.0 * 24.0 * 3600.0)
+    );
 }

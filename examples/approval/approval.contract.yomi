@@ -1,0 +1,32 @@
+// 購入申請の承認フローの契約（yomi verify examples/approval/approval.script.yomi）
+contract approval for approval {
+    // 停止点と終わりのたびに成り立つこと
+    invariant amount >= 0
+    invariant auto_limit > 0
+    // 終わりで成り立つこと
+    ensures request != "" || amount == 0
+
+    // 着けること（where は、着いたときに成り立つこと）
+    reach approved
+    reach wait_approval where amount > auto_limit
+    reach wait_approval#expired
+    // どの経路も 6 個以内の答えで終わり、どの状態からも終わりに着ける
+    terminates within 6
+    can always end
+
+    // 書いてよいモジュール変数
+    modifies request, amount
+
+    label review {
+        uses json::get_int
+        modifies amount
+    }
+
+    // event::wait で試すイベント
+    event submitted = {"amount": 0}
+    event submitted = {"amount": 10000}
+    event submitted = {"amount": 600000}
+    event submitted = {}
+    event approved
+    event rejected = {"reason": "予算超過"}
+}

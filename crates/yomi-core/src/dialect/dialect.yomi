@@ -1,0 +1,408 @@
+// The types of the package `dialect` (spec/host/20-dialects.md 20.2).
+
+// A new field can be added to the structs in a later version: outside this package they are made with `new` (the fields
+// in their order) or the other functions here, not with literals.
+
+// What a converter's functions are given: the text of the dialect file (the content, for a block embedding) and the
+// name of its module (that of the file the embedding is written in).
+#[non_exhaustive]
+pub struct Input {
+    pub src: str,
+    pub module: str,
+}
+
+impl Input {
+    pub fn new(src: str, module: str) -> Input {
+        return Input { src, module }
+    }
+}
+
+// What a converter's `lower` returns: the core source, the dialect line of each core line, the column mapping, and
+// the problems.
+#[non_exhaustive]
+pub struct Lowered {
+    pub core: str,
+    pub lines: list<int>,
+    pub spans: list<Span>,
+    pub problems: list<Problem>,
+}
+
+// `core_len` characters from `core_col` of the core line `core_line` came from `len` characters from `col` of the
+// dialect line `line` (1-based, in characters).
+#[non_exhaustive]
+pub struct Span {
+    pub core_line: int,
+    pub core_col: int,
+    pub core_len: int,
+    pub line: int,
+    pub col: int,
+    pub len: int,
+}
+
+impl Span {
+    pub fn new(core_line: int, core_col: int, core_len: int, line: int, col: int, len: int) -> Span {
+        return Span { core_line, core_col, core_len, line, col, len }
+    }
+}
+
+// A syntax problem or a warning in a dialect file (1-based line and column, in characters), and the fixes the editor offers for it.
+#[non_exhaustive]
+pub struct Problem {
+    pub line: int,
+    pub col: int,
+    pub message: str,
+    pub severity: Severity,
+    pub fixes: list<Action>,
+}
+
+// An `Error` stops the compilation; with a `Warning` it goes on.
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+impl Problem {
+    pub fn error(line: int, col: int, message: str) -> Problem {
+        return Problem { line, col, message, severity: Severity::Error, fixes: [] }
+    }
+
+    pub fn warning(line: int, col: int, message: str) -> Problem {
+        return Problem { line, col, message, severity: Severity::Warning, fixes: [] }
+    }
+
+    // The problem with one more fix.
+    pub fn with_fix(self, title: str, edits: list<Edit>) -> Problem {
+        let mut p = self
+        p.fixes.push(Action { title, edits })
+        return p
+    }
+}
+
+// A code action: the title shown in the editor, and the edits of the dialect file.
+#[non_exhaustive]
+pub struct Action {
+    pub title: str,
+    pub edits: list<Edit>,
+}
+
+impl Action {
+    pub fn new(title: str, edits: list<Edit>) -> Action {
+        return Action { title, edits }
+    }
+}
+
+// Replaces `len` characters from `col` of `line` with `text` (an insertion when `len` is 0; 1-based, in characters).
+#[non_exhaustive]
+pub struct Edit {
+    pub line: int,
+    pub col: int,
+    pub len: int,
+    pub text: str,
+}
+
+impl Edit {
+    pub fn new(line: int, col: int, len: int, text: str) -> Edit {
+        return Edit { line, col, len, text }
+    }
+}
+
+// A range to highlight: `len` characters from `col` of `line`.
+#[non_exhaustive]
+pub struct Token {
+    pub line: int,
+    pub col: int,
+    pub len: int,
+    pub kind: TokenKind,
+}
+
+impl Token {
+    pub fn new(line: int, col: int, len: int, kind: TokenKind) -> Token {
+        return Token { line, col, len, kind }
+    }
+}
+
+pub enum TokenKind {
+    Keyword,
+    Name,
+    Str,
+    Number,
+    Operator,
+    Comment,
+}
+
+// A completion candidate of a word only the dialect has (`detail` is not shown when empty).
+#[non_exhaustive]
+pub struct Completion {
+    pub label: str,
+    pub kind: CompletionKind,
+    pub detail: str,
+}
+
+impl Completion {
+    // `text` is the label (`label` is a word of the language)
+    pub fn new(text: str, kind: CompletionKind, detail: str) -> Completion {
+        return Completion { label: text, kind, detail }
+    }
+}
+
+pub enum CompletionKind {
+    Keyword,
+    Name,
+    Value,
+    Snippet,
+}
+
+// Helpers for writing a converter (spec/host/20-dialects.md 20.2a).
+
+// One line of a dialect file: its number (1-based, as `Lowered.lines` and `Problem` count lines), its text, the text
+// without the spaces at both ends (`body`), and the column where `body` starts (`col`, 1-based, in characters; the
+// length of the text + 1 for a blank line).
+#[non_exhaustive]
+pub struct Line {
+    pub number: int,
+    pub text: str,
+    pub body: str,
+    pub col: int,
+}
+
+// The lines of a dialect file.
+pub fn lines(src: str) -> list<Line> {
+    let mut out: list<Line> = []
+    let mut number = 0
+    for text in src.lines() {
+        number += 1
+        let body = text.trim()
+        let col = text.graphemes().count() - text.trim_start().graphemes().count() + 1
+        out.push(Line { number, text, body, col })
+    }
+    return out
+}
+
+impl Line {
+    pub fn new(number: int, text: str, body: str, col: int) -> Line {
+        return Line { number, text, body, col }
+    }
+
+    // The column (1-based) of the first `part` in the line, or `None`.
+    pub fn find(self, part: str) -> Option<int> {
+        let Some(i) = self.text.find(part) else {
+            return None
+        }
+        // `find` gives a byte position; columns are in characters
+        return Some(self.text[..i].graphemes().count() + 1)
+    }
+
+    // `len` characters from column `col` (1-based) of the line (fewer at the end of the line).
+    pub fn part(self, col: int, len: int) -> str {
+        let r: str = self.text.graphemes().skip(col - 1).take(len).collect()
+        return r
+    }
+}
+
+// Builds a `Lowered`: the core source line by line with the dialect line each core line came from, the column
+// mapping and the problems.
+#[non_exhaustive]
+pub struct Builder {
+    pub core: str,
+    pub lines: list<int>,
+    pub spans: list<Span>,
+    pub problems: list<Problem>,
+}
+
+impl Builder {
+    pub fn new() -> Builder {
+        return Builder { core: "", lines: [], spans: [], problems: [] }
+    }
+
+    // Appends `text` to the core as one line, or as several when it has line breaks, each from the dialect line
+    // `from`.
+    pub fn line(&mut self, from: int, text: str) {
+        let mut parts = text.lines()
+        if parts.is_empty() {
+            parts.push("")
+        }
+        for part in parts {
+            self.core.push_str(part)
+            self.core.push_str("\n")
+            self.lines.push(from)
+        }
+    }
+
+    // The number of core lines written so far: the core line the last `line` wrote.
+    pub fn core_lines(self) -> int {
+        return self.lines.len()
+    }
+
+    // Maps `len` characters from `core_col` of the last core line to `len` characters from `col` of the dialect line
+    // it came from (does nothing before the first `line`).
+    pub fn mark(&mut self, core_col: int, col: int, len: int) {
+        let n = self.lines.len()
+        if n > 0 {
+            self.mark_at(core_col, len, self.lines[n - 1], col, len)
+        }
+    }
+
+    // Maps `core_len` characters from `core_col` of the last core line to `len` characters from `col` of the dialect
+    // line `line` (does nothing before the first `line`).
+    pub fn mark_at(&mut self, core_col: int, core_len: int, line: int, col: int, len: int) {
+        let n = self.lines.len()
+        if n > 0 {
+            self.spans.push(Span { core_line: n, core_col, core_len, line, col, len })
+        }
+    }
+
+    // Adds an error without fixes.
+    pub fn problem(&mut self, line: int, col: int, message: str) {
+        self.report(Problem::error(line, col, message))
+    }
+
+    // Adds a problem (a warning, or an error with fixes).
+    pub fn report(&mut self, problem: Problem) {
+        self.problems.push(problem)
+    }
+
+    pub fn finish(self) -> Lowered {
+        return Lowered { core: self.core, lines: self.lines, spans: self.spans, problems: self.problems }
+    }
+}
+
+// `s` as a core string literal: in `"…"`, with `\`, `"` and `$` escaped and line breaks, carriage returns and tabs as
+// `\n`, `\r` and `\t`.
+pub fn quote(s: str) -> str {
+    let body = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return "\"${body}\""
+}
+
+// A configurable splitter of a dialect line into words (opt-in; a converter can split lines its own way).
+// Words are letters, digits and `_` starting with a letter or `_`; numbers start with a digit and go on with
+// letters, digits, `_` and `.`; strings run from a quote to the same quote (a `\` skips the next character);
+// `operators` are matched longest first, and any other character is an operator of its own; `comment` starts a
+// comment to the end of the line. Spaces separate words and are not kept.
+#[non_exhaustive]
+pub struct Lexer {
+    pub keywords: list<str> = [],
+    pub operators: list<str> = [],
+    pub quotes: list<str> = ["\""],
+    pub comment: str = "",
+    pub unclosed: str = "the string is not closed",
+}
+
+// A word of a line: its text, the column where it starts (1-based, in characters), its length in characters, and its
+// kind.
+#[non_exhaustive]
+pub struct Lexeme {
+    pub text: str,
+    pub col: int,
+    pub len: int,
+    pub kind: TokenKind,
+}
+
+impl Lexeme {
+    pub fn new(text: str, col: int, len: int, kind: TokenKind) -> Lexeme {
+        return Lexeme { text, col, len, kind }
+    }
+
+    // The highlight of the word on the dialect line `line`.
+    pub fn token(self, line: int) -> Token {
+        return Token { line, col: self.col, len: self.len, kind: self.kind }
+    }
+}
+
+fn starts_with_at(gs: list<str>, at: int, part: str) -> bool {
+    let n = part.graphemes().count()
+    if at + n > gs.len() {
+        return false
+    }
+    let got: str = gs.iter().skip(at).take(n).collect()
+    return got == part
+}
+
+fn first_char(g: str) -> char {
+    return g.chars().next().unwrap_or(' ')
+}
+
+impl Lexer {
+    // The words of `line`, or a problem at the first string that is not closed.
+    pub fn split(self, line: Line) -> Result<list<Lexeme>, Problem> {
+        let gs: list<str> = line.text.graphemes().collect()
+        let mut out: list<Lexeme> = []
+        let mut i = 0
+        while i < gs.len() {
+            let c = first_char(gs[i])
+            if c.is_whitespace() {
+                i += 1
+                continue
+            }
+            let start = i
+            if self.comment != "" && starts_with_at(gs, i, self.comment) {
+                let text: str = gs.iter().skip(i).collect()
+                out.push(Lexeme { text, col: i + 1, len: gs.len() - i, kind: TokenKind::Comment })
+                break
+            }
+            let mut quote = ""
+            for q in self.quotes {
+                if q != "" && quote == "" && starts_with_at(gs, i, q) {
+                    quote = q
+                }
+            }
+            if quote != "" {
+                let qn = quote.graphemes().count()
+                i += qn
+                let mut closed = false
+                while i < gs.len() {
+                    if gs[i] == "\\" {
+                        i += 2
+                    } else if starts_with_at(gs, i, quote) {
+                        i += qn
+                        closed = true
+                        break
+                    } else {
+                        i += 1
+                    }
+                }
+                if !closed {
+                    return Err(Problem::error(line.number, start + 1, self.unclosed))
+                }
+                let i2 = i.min(gs.len())
+                let text: str = gs.iter().skip(start).take(i2 - start).collect()
+                out.push(Lexeme { text, col: start + 1, len: i2 - start, kind: TokenKind::Str })
+                continue
+            }
+            if c.is_alphabetic() || c == '_' || c.is_numeric() {
+                let number = c.is_numeric()
+                i += 1
+                while i < gs.len() {
+                    let d = first_char(gs[i])
+                    if d.is_alphanumeric() || d == '_' || (number && d == '.') {
+                        i += 1
+                    } else {
+                        break
+                    }
+                }
+                let text: str = gs.iter().skip(start).take(i - start).collect()
+                let kind = if number {
+                    TokenKind::Number
+                } else if self.keywords.contains(text) {
+                    TokenKind::Keyword
+                } else {
+                    TokenKind::Name
+                }
+                out.push(Lexeme { text, col: start + 1, len: i - start, kind })
+                continue
+            }
+            let mut best = ""
+            for op in self.operators {
+                if op.graphemes().count() > best.graphemes().count() && starts_with_at(gs, i, op) {
+                    best = op
+                }
+            }
+            if best == "" {
+                best = gs[i]
+            }
+            let n = best.graphemes().count()
+            i += n
+            out.push(Lexeme { text: best, col: start + 1, len: n, kind: TokenKind::Operator })
+        }
+        return Ok(out)
+    }
+}

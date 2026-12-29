@@ -1,3 +1,7 @@
+警告 10:13 deprecated_command_name
+警告 11:14 deprecated_command_name
+警告 12:5 deprecated_command_name
+警告 12:26 deprecated_command_name
 停止 ui::say("001. ゆみ")
 停止 ui::say("002. ひろ")
 停止 ui::say("003. さく")

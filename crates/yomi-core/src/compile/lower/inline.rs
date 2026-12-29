@@ -1,10 +1,12 @@
-//! Expands calls of small `fn`s that call nothing else into the code of their callers (`spec/host/01-execution.md`, 1.7a).
+//! Expands calls of small `fn`s that call nothing else into the code of their callers (`spec/host/01-execution/`, 1.7a).
 //!
 //! The body of the `fn` is copied after the code of the caller, with its registers placed after those of the caller. The
 //! call becomes `InlineCall` (which jumps into the copy) and each return `InlineReturn` (which jumps back). The positions of
 //! the caller's own instructions do not move, so jump targets, stop points and `call` positions stay as they are.
 
-use std::sync::Arc;
+use crate::prelude::*;
+
+use alloc::sync::Arc;
 
 use crate::backend::register::MAX_REGS;
 use crate::base::pool::{Idx, Pool};
@@ -14,12 +16,25 @@ use crate::program::{InlineSite, PlaceRef, Program, Reg, RegCode, RegOp};
 const MAX_OPS: usize = 32;
 
 /// Expands the calls of every label and `fn` of `program`.
+///
+/// A `fn` with a loop that has a typed form ([`crate::program::typed`]) is expanded only into code that has one too: in
+/// other code its loop would run in the ordinary, slower form.
 pub(in crate::compile) fn expand(program: &mut Program) {
     let fns: Vec<Arc<crate::program::FnCode>> = program.fns.clone();
     let small: Vec<bool> = fns.iter().map(|f| expandable(f)).collect();
     if !small.contains(&true) {
         return;
     }
+    let loops = |f: usize| small[f] && fns[f].reg.has_loop();
+    let typed = if (0..fns.len()).any(loops) {
+        program.make_typed()
+    } else {
+        Vec::new()
+    };
+    let is_typed = |f: usize| typed.get(f).is_some_and(Option::is_some);
+    let apart: Vec<bool> = (0..fns.len())
+        .map(|f| small[f] && !(loops(f) && is_typed(f)))
+        .collect();
     let wanted = |code: &RegCode| {
         code.ops
             .iter()
@@ -28,21 +43,25 @@ pub(in crate::compile) fn expand(program: &mut Program) {
     for label in &mut program.labels {
         if wanted(&label.reg) {
             let l = Arc::make_mut(label);
-            expand_into((&mut l.reg, &mut l.lines, 0), &fns, &small);
+            expand_into((&mut l.reg, &mut l.lines, 0), &fns, &apart);
         }
     }
-    for f in &mut program.fns {
+    for (i, f) in program.fns.iter_mut().enumerate() {
+        let small = if is_typed(i) { &small } else { &apart };
         if wanted(&f.reg) {
             let c = Arc::make_mut(f);
             let own = c.refs.len() as u32;
-            expand_into((&mut c.reg, &mut c.lines, own), &fns, &small);
+            expand_into((&mut c.reg, &mut c.lines, own), &fns, small);
         }
     }
 }
 
-/// Whether calls of `f` are expanded: a short body that calls no script code.
+/// Whether calls of `f` are expanded: a short body that calls no script code and has no `defer`.
 fn expandable(f: &crate::program::FnCode) -> bool {
-    f.captures == 0 && f.reg.ops.len() <= MAX_OPS && f.reg.ops.iter().all(allowed)
+    f.captures == 0
+        && f.reg.defers.is_empty()
+        && f.reg.ops.len() <= MAX_OPS
+        && f.reg.ops.iter().all(allowed)
 }
 
 /// `own_refs` is the number of `&mut` parameters of the code (`0` for a label): the places of an expanded call follow
@@ -186,9 +205,10 @@ impl Copy<'_> {
                 dst: r(dst),
                 src: r(src),
             },
-            Take { dst, src } => Take {
+            Take { dst, src, counted } => Take {
                 dst: r(dst),
                 src: r(src),
+                counted,
             },
             Set { dst, src } => Set {
                 dst: r(dst),

@@ -1,0 +1,20 @@
+// @spec: type-decl.field-default
+fn one() -> int {
+    return 1
+}
+
+struct P {
+    a: int = "x",
+    b: int,
+    c: int = one(),
+}
+
+struct Q<T> {
+    v: T = 0,
+}
+
+label start {
+    let p = P { .. }
+    let q = P { b: 1 }
+    ${p.a} ${q.b}
+}

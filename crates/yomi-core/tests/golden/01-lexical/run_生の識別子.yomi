@@ -1,0 +1,30 @@
+// @spec: ident.raw
+// @packages: counter
+use counter
+
+struct Body {
+    y: int,
+    r#match: int,
+}
+
+fn r#jump(body: &mut Body, power: int) -> bool {
+    body.y += power
+    return true
+}
+
+save var b: Body = Body { y: 1, r#match: 2 }
+
+label start {
+    let r#end = 3
+    r#jump(&mut b, r#end)
+    let _ok = b.jump(4)
+    @r#jump(&mut b, b.r#match)
+    let r#in = Some(b.y)
+    match r#in {
+        Some(r#loop) => @counter::wait(r#loop)
+        None => {}
+    }
+    match b {
+        Body { y: _, r#match } => @counter::wait(r#match)
+    }
+}

@@ -1,0 +1,12 @@
+//! The module MODULE_NAME. Write calculations without stop points (hit tests, damage formulas, board moves) as `pub fn`.
+//! Other modules use it with `use MODULE_USE` and then `MODULE_LAST::add(1, 2)`.
+
+/// Adds a and b. Replace it with the calculation of this module, and fix the test below to match.
+pub fn add(a: int, b: int) -> int {
+    a + b
+}
+
+#[test]
+fn add_returns_the_sum() {
+    assert_eq(add(2, 3), 5)
+}

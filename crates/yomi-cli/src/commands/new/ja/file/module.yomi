@@ -1,0 +1,12 @@
+//! モジュール MODULE_NAME。停止点のない計算（当たり判定・ダメージの式・盤の操作など）を `pub fn` で書く。
+//! ほかのモジュールからは `use MODULE_USE` のあと `MODULE_LAST::add(1, 2)` のように使う。
+
+/// a と b を足す。このモジュールの計算に書き換え、下のテストも合わせて直す。
+pub fn add(a: int, b: int) -> int {
+    a + b
+}
+
+#[test]
+fn add_returns_the_sum() {
+    assert_eq(add(2, 3), 5)
+}

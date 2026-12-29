@@ -1,0 +1,10 @@
+// @module: story::ch1
+use story
+
+pub(super) fn up() -> int {
+    return story::own() + story::mine() + story::here()
+}
+pub fn uses() -> int {
+    let x = story::make()
+    return x.b + x.c
+}

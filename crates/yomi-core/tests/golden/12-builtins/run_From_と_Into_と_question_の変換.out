@@ -1,0 +1,3 @@
+停止 ui::say("Err(AppError::Io(3))")
+停止 ui::say("4 7 2 9")
+終了

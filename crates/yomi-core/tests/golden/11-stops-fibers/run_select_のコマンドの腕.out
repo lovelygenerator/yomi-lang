@@ -1,0 +1,5 @@
+警告 7:35 deprecated_syntax what="select_guard"
+停止 ui::say("案内人を待つ") #wait
+停止 ui::say("待った")
+停止 ui::say("鐘が先に鳴った")
+終了

@@ -1,0 +1,38 @@
+// The values of a game. `data.yomi` is the converter, written in Yomi
+use field::Field
+use model::{Goods, Room, Tile}
+
+// The keys become `enum Item`. An empty cell is the default value of the field
+table Item: Goods
+    key    | name     | price | note
+    Potion | "回復薬" | 400   | "傷を治す"
+    Ration | "携帯食" | 250   |
+    Amulet | "護符"   | 500   | "魔除け"
+
+// A cell can name a map of this file
+table Place: Room
+    key    | title    | field
+    Cellar | "地下室" | cellar
+    Shrine | "祠"     | shrine
+
+// `Field` is a struct with `width`, `height` and `cells`, one list with the rows one after another
+map cellar: Field<Tile>
+    # = Tile::Wall
+    . = Tile::Floor
+    p = Tile::Chest(Item::Potion)
+    r = Tile::Chest(Item::Ration)
+
+    ########
+    #p.#..r#
+    #......#
+    ########
+
+map shrine: Field<Tile>
+    # = Tile::Wall
+    . = Tile::Floor
+    a = Tile::Chest(Item::Amulet)
+
+    #####
+    #.a.#
+    #...#
+    #####

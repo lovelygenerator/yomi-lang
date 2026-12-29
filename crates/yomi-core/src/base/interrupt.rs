@@ -1,9 +1,9 @@
 //! The token to interrupt a running VM from another thread.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use alloc::sync::Arc;
+use core::sync::atomic::{AtomicBool, Ordering};
 
-/// The token to interrupt a `run` from another thread (`spec/host/01-execution.md`, 1.9a).
+/// The token to interrupt a `run` from another thread (`spec/host/01-execution/`, 1.9a).
 ///
 /// Cloning it gives another handle to the same token, so one token can stop many VMs. An interrupt stays requested until
 /// [`InterruptHandle::reset`] is called.

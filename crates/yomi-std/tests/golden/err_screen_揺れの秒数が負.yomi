@@ -1,5 +1,0 @@
-use std::screen
-
-label start {
-  @screen::shake(0.5, -1.0)
-}

@@ -3,14 +3,14 @@
 save var m: map<int, int> = map {}
 
 label start {
-    for i in range(0, 40000) {
+    for i in 0..40000 {
         m[i] = i
     }
-    for i in range(0, 40000) {
+    for i in 0..40000 {
         m[i] += 1
     }
-    let total = 0
-    for i in range(0, 40000) {
+    let mut total = 0
+    for i in 0..40000 {
         total += m[i]
     }
     要素数: ${m.len()}、合計: ${total}

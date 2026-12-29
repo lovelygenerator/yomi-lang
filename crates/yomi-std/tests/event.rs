@@ -1,7 +1,8 @@
-//! The `event` package: `event::wait` runs as a stop command, and the host returns an `event::Outcome`.
+//! The `event` package: `event::wait` runs as a stop command, and the host returns an `event::Outcome`; `event::emit`
+//! hands events to the host as cues.
 
 use yomi_core::{Input, IntoValue, Registry, Sugar, Value, Vm, VmConfig, VmErrorKind, Yield};
-use yomi_std::event::Outcome;
+use yomi_std::event::{Emitted, Event, Outcome};
 
 fn registry() -> Registry {
     let mut r = Registry::new();
@@ -20,7 +21,10 @@ fn names(items: &[&str]) -> Value {
 /// Starts the script and returns the VM stopped at `event::wait`.
 fn stopped_at_wait<'a>(prog: &'a yomi_core::Program, reg: &'a Registry) -> (Vm<'a>, Vec<Value>) {
     let mut vm = Vm::new(prog, reg, VmConfig::default()).unwrap();
-    let Yield::Stop { command, args, id } = vm.run().unwrap() else {
+    let Yield::Stop {
+        command, args, id, ..
+    } = vm.run().unwrap()
+    else {
         panic!("止まるはず")
     };
     assert_eq!(Some(command), reg.command_id("event::wait"));
@@ -39,6 +43,7 @@ fn say(vm: &mut Vm<'_>) -> String {
     }
 }
 
+// @spec: pkg-event.wait.arrived pkg-event.wait.match pkg-event.use
 #[test]
 fn wait_stops_with_names_and_timeout_and_returns_the_outcome() {
     let reg = registry();
@@ -46,12 +51,13 @@ fn wait_stops_with_names_and_timeout_and_returns_the_outcome() {
     let (mut vm, args) = stopped_at_wait(&prog, &reg);
     assert_eq!(args.len(), 2);
     assert_eq!(args[0], names(&["ok", "no"]));
-    assert_eq!(args[1], Value::Option(Some(Box::new(Value::Float(60.0)))));
+    assert_eq!(args[1], Value::some(Value::Float(60.0)));
     let outcome = Outcome::Arrived("ok".into(), "{\"by\":1}".into()).into_value();
     vm.resume(Input::Return(outcome)).unwrap();
     assert_eq!(say(&mut vm), "届いた ok {\"by\":1}");
 }
 
+// @spec: pkg-event.wait.timed-out
 #[test]
 fn timed_out_is_returned_when_a_timeout_was_given() {
     let reg = registry();
@@ -62,6 +68,7 @@ fn timed_out_is_returned_when_a_timeout_was_given() {
     assert_eq!(say(&mut vm), "期限切れ");
 }
 
+// @spec: pkg-event.wait.no-timeout
 #[test]
 fn timeout_defaults_to_none() {
     let reg = registry();
@@ -71,7 +78,7 @@ fn timeout_defaults_to_none() {
     let Yield::Stop { args, .. } = vm.run().unwrap() else {
         panic!()
     };
-    assert_eq!(args[1], Value::Option(None));
+    assert_eq!(args[1], Value::none());
     // Without a time limit, `TimedOut` cannot come back
     let e = vm
         .resume(Input::Return(Outcome::TimedOut.into_value()))
@@ -98,6 +105,7 @@ fn an_event_outside_the_names_is_a_runtime_error() {
     assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::Poisoned);
 }
 
+// @spec: pkg-event.wait.names
 #[test]
 fn bad_arguments_are_runtime_errors_before_stopping() {
     let reg = registry();
@@ -126,6 +134,7 @@ fn bad_arguments_are_runtime_errors_before_stopping() {
     assert!(matches!(vm.run().unwrap(), Yield::Stop { .. }));
 }
 
+// @spec: pkg-event.wait.save
 #[test]
 fn a_waiting_save_can_be_read_without_the_vm_and_resumed_later() {
     let reg = registry();
@@ -140,10 +149,7 @@ fn a_waiting_save_can_be_read_without_the_vm_and_resumed_later() {
     assert_eq!(pending.key.as_deref(), Some("main::start#w"));
     assert_eq!(pending.label, "main::start");
     assert_eq!(pending.args[0], names(&["ok", "no"]));
-    assert_eq!(
-        pending.args[1],
-        Value::Option(Some(Box::new(Value::Float(60.0))))
-    );
+    assert_eq!(pending.args[1], Value::some(Value::Float(60.0)));
     // Later: load and return the event
     let (mut vm, _) = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap();
     // The loaded VM is stopped at the same wait
@@ -160,6 +166,45 @@ fn a_waiting_save_can_be_read_without_the_vm_and_resumed_later() {
 }
 
 /// Test helper: compiles one script module, with the warnings.
+const EMIT: &str = "use std::event\n\nlabel start {\n  @event::emit(\"quest_cleared\", \"q-017\")\n  @event::emit(\"ping\")\n  報告した\n  報告の後\n}\n";
+
+// @spec: pkg-event.emit.cues
+#[test]
+fn emit_adds_cues_in_order_without_stopping_and_they_are_cleared_by_resume() {
+    let reg = registry();
+    let prog = compile_script(EMIT, "main", &reg).unwrap();
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    let Yield::Stop { args, .. } = vm.run().unwrap() else {
+        panic!("止まるはず")
+    };
+    assert_eq!(args[0], Value::Str("報告した".into()));
+    assert_eq!(
+        vm.package_cues::<Event>().unwrap(),
+        &vec![
+            Emitted::new("quest_cleared", "q-017"),
+            Emitted::new("ping", String::new()),
+        ]
+    );
+    vm.resume(Input::Return(Value::Unit)).unwrap();
+    let Yield::Stop { .. } = vm.run().unwrap() else {
+        panic!("止まるはず")
+    };
+    assert!(vm.package_cues::<Event>().unwrap().is_empty());
+}
+
+// @spec: pkg-event.emit.empty-name
+#[test]
+fn emit_with_an_empty_name_is_a_runtime_error() {
+    let reg = registry();
+    let src = "use std::event\n\nlabel start {\n  @event::emit(\"\")\n}\n";
+    let prog = compile_script(src, "main", &reg).unwrap();
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    let e = vm.run().unwrap_err();
+    let (code, args) = e.kind.command_error().expect("コマンドの失敗");
+    assert_eq!(code, "event.empty_emit_name");
+    assert!(args.is_empty());
+}
+
 fn compile_script_with_warnings(
     source: &str,
     module: &str,
@@ -179,4 +224,17 @@ fn compile_script(
     registry: &yomi_core::Registry,
 ) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
     compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
+}
+
+// @spec: pkg-event.use
+#[test]
+fn the_outcome_is_matched_with_its_type_name_in_a_core_script() {
+    let reg = registry();
+    let src = "use std::event\n\nfn who(o: event::Outcome) -> str {\n    return match o {\n        event::Outcome::Arrived(name, data) => name\n        event::Outcome::TimedOut => \"\"\n    }\n}\n\nlabel start {\n    let r = @event::wait([\"ok\"], None)\n    let name = who(r)\n}\n";
+    yomi_core::compile(
+        &[yomi_core::Source::core("main", src)],
+        &reg,
+        &Default::default(),
+    )
+    .unwrap_or_else(|e| panic!("{e:?}"));
 }

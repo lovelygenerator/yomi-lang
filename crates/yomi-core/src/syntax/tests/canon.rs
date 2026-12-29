@@ -12,6 +12,7 @@ fn canon(expr: &str) -> String {
     }
 }
 
+// @spec: position.hash.whitespace
 #[test]
 fn spaces_and_redundant_parentheses_disappear() {
     assert_eq!(canon("1+2"), "1 + 2");
@@ -20,6 +21,14 @@ fn spaces_and_redundant_parentheses_disappear() {
     assert_eq!(canon("1 + (2 * 3)"), "1 + 2 * 3");
     assert_eq!(canon("((x))"), "x");
     assert_eq!(canon("f( a ,b )"), "f(a, b)");
+}
+
+// @spec: position.hash.paths
+#[test]
+fn paths_are_joined_with_double_colons() {
+    assert_eq!(canon("shop::price( x )"), "shop::price(x)");
+    assert_eq!(canon("( Kind::Sword )"), "Kind::Sword");
+    assert_eq!(canon("f(geom::Vec2::ZERO)"), "f(geom::Vec2::ZERO)");
 }
 
 #[test]
@@ -66,8 +75,15 @@ fn lambdas_and_strings_are_written_in_the_standard_form() {
     );
 }
 
+// @spec: position.hash.nfc ident.nfc-position-hash
 #[test]
 fn identifiers_are_nfc() {
     let decomposed = "\u{304B}\u{3099}";
     assert_eq!(canon(&format!("x{decomposed} + 1")), "x\u{304C} + 1");
+}
+
+#[test]
+fn struct_literal_short_fields_keep_their_form() {
+    assert_eq!(canon("P {x,y:y ,..}"), "P { x, y: y, .. }");
+    assert_eq!(canon("P { r#end, ..q }"), "P { r#end, ..q }");
 }

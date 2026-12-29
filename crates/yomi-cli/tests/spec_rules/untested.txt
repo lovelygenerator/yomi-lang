@@ -1,0 +1,2 @@
+# Rules of the spec that no test carries yet: there is no test, or the test has not been given the name.
+# This list only shrinks: write or name the test, then take the name off.

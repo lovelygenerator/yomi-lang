@@ -1,0 +1,4 @@
+main:2:14 private_item name="facade::hidden_mod" vis="private" decl_module="facade" decl_line=3 decl_col=1
+main:2:26 private_item name="facade::Hidden" vis="private" decl_module="facade" decl_line=4 decl_col=1
+main:9:12 private_item name="facade::Hidden" vis="private" decl_module="facade" decl_line=4 decl_col=1
+main:10:33 private_item name="facade::Hidden" vis="private" decl_module="facade" decl_line=4 decl_col=1

@@ -1,0 +1,18 @@
+[commands."event::emit"]
+doc = "名前つきのイベントを、止まらずにホストへ渡す（合図）。`data` の形はホストと台本で決める。"
+
+[commands."event::wait"]
+doc = "`names` のどれかのイベントが届くまで止まる。`Some(秒)` なら、その秒数で期限が切れる。"
+examples = ['''
+use std::log
+let r = @event::wait(["approved", "rejected"], Some(60.0))
+match r {
+    Arrived(name, data) => @log::info(name)
+    TimedOut => @log::warn("返事がない")
+}
+''']
+
+[types."event::Outcome"]
+doc = "`event::wait` の結果。"
+variants.Arrived = "イベントが届いた（名前とデータ）。"
+variants.TimedOut = "期限が切れた。"

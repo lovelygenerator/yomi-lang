@@ -1,0 +1,128 @@
+[commands."rand::between"]
+doc = "A value from `min` to `max`, both included: an `int`, a `float`, or a `fixed` in steps of 1/65536. `stream` names the random stream to draw from."
+examples = ['let damage = rand::between(3, 8)', 'let x: fixed = rand::between(-1.5, 1.5, stream: "spawn")']
+
+
+[commands."rand::choose"]
+doc = "An element picked at random, or `None` if the list is empty. Draws like `xs.choose()`, from `stream`."
+examples = ['let reward = rand::choose(["herb", "potion", "key"], stream: "loot")']
+
+[commands."rand::key_index"]
+doc = "An index from 0 up to (not including) `len`, decided by `key` alone (no random number is drawn)."
+examples = ['let slot = rand::key_index("merchant-42", 5)']
+
+[commands."rand::normal"]
+doc = "A number from the normal distribution with mean `mean` and standard deviation `sd`, in the type of `mean` and `sd` (`float` when nothing decides it). A `fixed` result is the `float` result rounded to the nearest `fixed`."
+examples = ['let height = rand::normal(170.0, 6.0)', 'let jitter = rand::normal(0.0fx, 0.25fx, stream: "aim")']
+
+[commands."rand::pick_by_key"]
+doc = "The element at `key_index(key, len)`: the same `key` always picks the same element. `None` if the list is empty."
+examples = ['let line = rand::pick_by_key(["Hello.", "Fine day.", "Safe travels."], "villager-3")']
+
+[commands."rand::ratio"]
+doc = "`true` with probability `n / d`."
+examples = ['let critical = rand::ratio(1, 16, "battle")']
+
+
+[commands."rand::sample"]
+doc = "`k` different integers from 0 up to (not including) `n`, in the order drawn."
+examples = ['let picks = rand::sample(10, 3) // e.g. [7, 2, 5]']
+
+
+[commands."rand::shuffle"]
+doc = "Shuffles a list in place, drawing from `stream` (like `xs.shuffle()` on the main stream)."
+examples = ['''
+let mut deck = ["sword", "shield", "herb", "key"]
+@rand::shuffle(&mut deck, stream: "deck")
+''']
+
+[commands."rand::unit"]
+doc = "A number from 0 up to (not including) 1, in the type that the place where it is written asks for (`float` or `fixed`; `float` when nothing decides it)."
+examples = ['let roll = rand::unit()', 'let r: fixed = rand::unit()']
+
+
+[commands."rand::weighted"]
+doc = "Chooses an index with probability proportional to its weight (`int` or `fixed` weights)."
+examples = ['let drop = rand::weighted([70, 25, 5]) // 0: herb, 1: potion, 2: elixir']
+
+[commands."rand::chance"]
+doc = "`true` with probability `p` (0 to 1), from one draw of `stream`."
+examples = ['let dodged = rand::chance(0.25, stream: "battle")']
+
+[types."rand::Rng"]
+doc = "A random generator held as a value: kept in a state, it can be drawn from in pure `fn`s. Make it with `rand::Rng::new(seed)`."
+
+[commands."rand::Rng::new"]
+doc = "A generator made from `seed`. The same seed always gives the same sequence."
+examples = ['let mut rng = rand::Rng::new(42)']
+
+[commands."rand::Rng::between"]
+doc = "A value from `min` to `max` (both included), drawn as `rand::between` does."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let v = rng.between(1, 6)
+''']
+
+[commands."rand::Rng::chance"]
+doc = "`true` with probability `p` (0 to 1)."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let dodged = rng.chance(0.25)
+''']
+
+[commands."rand::Rng::ratio"]
+doc = "`true` with probability `n / d`."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let critical = rng.ratio(1, 16)
+''']
+
+[commands."rand::Rng::unit"]
+doc = "A number from 0 up to (not including) 1, in the type that the place where it is written asks for (`float` or `fixed`; `float` when nothing decides it)."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let roll = rng.unit()
+''']
+
+[commands."rand::Rng::normal"]
+doc = "A number of the normal distribution with mean `mean` and standard deviation `sd`."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let height = rng.normal(170.0, 6.0)
+''']
+
+[commands."rand::Rng::weighted"]
+doc = "Chooses an index with probability proportional to its weight."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let drop = rng.weighted([70, 25, 5])
+''']
+
+[commands."rand::Rng::sample"]
+doc = "`k` different integers from 0 up to (not including) `n`, in the order drawn."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let picks = rng.sample(10, 3)
+''']
+
+[commands."rand::Rng::shuffle"]
+doc = "Shuffles a list in place."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let mut deck = [1, 2, 3, 4]
+rng.shuffle(&mut deck)
+''']
+
+[commands."rand::Rng::choose"]
+doc = "A random element, or `None` if the list is empty."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let card = rng.choose([1, 2, 3])
+''']
+
+[commands."rand::Rng::split"]
+doc = "A generator of another sequence, seeded with the next 64 bits of this one, which advances by one draw."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let mut other = rng.split()
+''']

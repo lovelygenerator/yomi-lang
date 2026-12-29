@@ -106,7 +106,7 @@ fn incomplete_input_at_eof_is_reported_and_discarded_with_exit_0() {
 
 #[test]
 fn expressions_and_declarations_work_in_empty_environment_without_script() {
-    let o = repl_empty("1 + 2\nlet x = 10\nx * 2\nuse std::math\nmath::pi().round()\n:vars\n");
+    let o = repl_empty("1 + 2\nlet x = 10\nx * 2\nfloat::PI.round()\n:vars\n");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "3\nx = 10\n20\n3\n-- REPL variables --\nx = 10\n");
     assert_eq!(o.stderr, "");

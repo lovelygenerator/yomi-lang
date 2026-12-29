@@ -1,0 +1,6 @@
+3:5 empty_range_pattern start="5" end="1"
+4:5 empty_range_pattern start="3" end="3"
+8:16 type_mismatch expected="list<_> | map<_, _> | Iter<_>" found="Range"
+9:18 type_mismatch expected="int" found="float"
+10:7 type_mismatch expected="int" found="Range"
+10:14 type_mismatch expected="int" found="list<_>"

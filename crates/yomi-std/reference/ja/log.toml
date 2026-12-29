@@ -1,0 +1,37 @@
+[commands."log::debug"]
+doc = "重大度 DEBUG の記録を足す。"
+
+[commands."log::error"]
+doc = "重大度 ERROR の記録を足す。"
+
+[commands."log::fail"]
+doc = "いまの区間（区間の外では、いまの 1 歩）を失敗にする。"
+examples = ['@log::fail("店が閉まっていた")']
+
+[commands."log::fatal"]
+doc = "重大度 FATAL の記録を足す（実行は止めない）。"
+
+[commands."log::info"]
+doc = "重大度 INFO の記録を足す。"
+examples = ['@log::info("クエストを受けた", map { "quest": Str("herbs"), "reward": Int(50) })']
+
+[commands."log::trace"]
+doc = "重大度 TRACE の記録を足す。"
+
+[commands."log::warn"]
+doc = "重大度 WARN の記録を足す。"
+
+[commands."log::span"]
+doc = "ブロックを、名前 `name`・属性 `attrs` の区間として実行する。区間はセーブをまたいで開いたままでもよい。"
+examples = ['''
+call log::span("battle", map { "enemy": Str("slime") }) {
+    @log::info("戦闘を始めた")
+}
+''']
+
+[types."log::Attr"]
+doc = "記録・区間の属性の値。"
+variants.Str = "文字列。"
+variants.Int = "整数。"
+variants.Float = "小数。"
+variants.Bool = "真偽。"

@@ -1,0 +1,6 @@
+2:19 unexpected_token found=")"
+3:21 unexpected_token found="3"
+4:13 unexpected_eol
+6:11 unclosed_bracket open="("
+17:12 unclosed_bracket open="("
+21:3 script_syntax_in_core what="jump"

@@ -1,0 +1,35 @@
+// @spec: mut.not-needed lambda.break-continue lambda.no-stop
+fn apply(f: fn(int) -> int, x: int) -> int {
+    return f(x)
+}
+
+label start {
+    let xs = [1, 2, 3]
+    let total = 0
+    for x in xs {
+        let a = apply(|v| {
+            if v > 1 {
+                break
+            }
+            v
+        }, x)
+    }
+    let b = apply(|v| {
+        let w = v + 1
+    }, 1)
+    let c = |v: int| {
+        if v > 0 {
+            return "正"
+        }
+        v
+    }
+    let d = |v: int| {
+        total = v
+        v
+    }
+    let e = apply(|v| {
+        @ui::say("やあ")
+        v
+    }, 1)
+    let f = apply(|v| { x => v }, 1)
+}

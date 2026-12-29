@@ -1,15 +1,19 @@
+//! Helpers shared by the unit tests of the plugin (the tests are in `tests/`).
+
 use std::time::Duration;
 
 use bevy_app::{App, TaskPoolPlugin, Update};
-use bevy_asset::AssetPlugin;
+use bevy_asset::{AssetApp, AssetPlugin};
 use bevy_time::{Time, Virtual};
-use yomi_core::{Sugar, Value, VmConfig};
+use yomi_core::{FiberId, Sugar, Value, VmConfig};
 
 use super::*;
 
+mod dialects;
 mod idle;
 mod programs;
 mod runner;
+mod steps;
 mod texts;
 
 /// Everything the game side received, in order.
@@ -19,32 +23,54 @@ struct Seen {
     ended: Vec<Entity>,
     returned: Vec<(Entity, Value)>,
     failed: Vec<String>,
+    fiber_failed: Vec<(FiberId, String)>,
+    warned: Vec<(String, u32)>,
     diagnostics: usize,
     diagnostic_programs: Vec<String>,
     reloaded: Vec<Result<(), String>>,
     loaded: Vec<Result<(), String>>,
     audio: usize,
+    image: usize,
+    screen: usize,
+    emitted: Vec<(String, String)>,
     added: Vec<(String, Result<(), String>)>,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn collect(
     mut seen: ResMut<Seen>,
     mut commands: MessageReader<YomiCommand>,
     mut ended: MessageReader<YomiEnded>,
     mut returned: MessageReader<YomiReturned>,
-    mut failed: MessageReader<YomiFailed>,
+    (mut failed, mut fiber_failed, mut warned): (
+        MessageReader<YomiFailed>,
+        MessageReader<YomiFiberFailed>,
+        MessageReader<YomiCommandWarning>,
+    ),
     mut diagnostics: MessageReader<YomiDiagnostics>,
     mut reloaded: MessageReader<YomiReloaded>,
     mut loaded: MessageReader<YomiLoaded>,
     mut audio: MessageReader<YomiAudioCue>,
+    mut image: MessageReader<YomiImageCue>,
+    mut screen: MessageReader<YomiScreenCue>,
     mut added: MessageReader<YomiProgramAdded>,
+    mut emitted: MessageReader<YomiEmitted>,
 ) {
     seen.commands.extend(commands.read().cloned());
     seen.ended.extend(ended.read().map(|e| e.runner));
     seen.returned
         .extend(returned.read().map(|e| (e.runner, e.value.clone())));
     seen.failed.extend(failed.read().map(|e| e.error.clone()));
+    seen.fiber_failed.extend(
+        fiber_failed
+            .read()
+            .map(|e| (e.fiber, e.error.kind.code().to_string())),
+    );
+    seen.warned.extend(
+        warned
+            .read()
+            .map(|w| (w.warning.code.clone(), w.warning.line)),
+    );
     for d in diagnostics.read() {
         seen.diagnostics += 1;
         seen.diagnostic_programs.push(d.program.clone());
@@ -53,6 +79,10 @@ fn collect(
         .extend(reloaded.read().map(|e| e.result.clone()));
     seen.loaded.extend(loaded.read().map(|e| e.result.clone()));
     seen.audio += audio.read().count();
+    seen.image += image.read().count();
+    seen.screen += screen.read().count();
+    seen.emitted
+        .extend(emitted.read().map(|e| (e.name.clone(), e.data.clone())));
     seen.added
         .extend(added.read().map(|e| (e.program.clone(), e.result.clone())));
 }
@@ -62,11 +92,19 @@ fn app(source: &str) -> App {
 }
 
 fn build_app(source: &str, immediate: &[&str]) -> App {
+    build_app_with(source, immediate, |p| p)
+}
+
+fn build_app_with(
+    source: &str,
+    immediate: &[&str],
+    configure: impl FnOnce(YomiPlugin) -> YomiPlugin,
+) -> App {
     let mut app = App::new();
     app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
         .insert_resource(Time::<Virtual>::default())
         .init_resource::<Seen>()
-        .add_plugins(
+        .add_plugins(configure(
             YomiPlugin::new(|reg| {
                 reg.stop::<(String,), ()>("ui::say")?;
                 reg.stop::<(String,), i64>("ui::ask")?;
@@ -75,7 +113,7 @@ fn build_app(source: &str, immediate: &[&str]) -> App {
             })
             .script("main.script.yomi")
             .immediate(immediate.iter().copied()),
-        )
+        ))
         .add_systems(Update, collect.after(YomiSet));
     set_source(&mut app, source);
     app

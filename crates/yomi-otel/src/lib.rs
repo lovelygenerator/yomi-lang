@@ -1,4 +1,4 @@
-//! Passes the log records of yomi scripts (the `log` package of `yomi-std`) to OpenTelemetry through the Logs Bridge
+//! Passes the log records of Yomi scripts (the `log` package of `yomi-std`) to OpenTelemetry through the Logs Bridge
 //! API, and makes one span for each step of a run.
 //!
 //! The host reads the state slice of `log` at stop points and at the end of a run, and hands it to a [`LogBridge`]. Where
@@ -42,6 +42,8 @@
 //! resumed later becomes one trace: keep the context each step returns and pass it when the next step starts. The SDK must
 //! use this crate's `IdGenerator`. With the feature `runs`, `RunsObserver` does this for every run of `yomi-runs` and keeps
 //! the context in the index.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 #[cfg(feature = "metrics")]
 mod metrics;
@@ -156,7 +158,7 @@ impl<L: Logger> LogBridge<L> {
     fn emit_record(&self, r: &LogRecord, run: Option<&str>) {
         let mut rec = self.logger.create_log_record();
         if let Some(t) = r.time {
-            rec.set_timestamp(t);
+            rec.set_timestamp(t.into());
         }
         rec.set_severity_number(severity(r.severity));
         rec.set_severity_text(r.severity.text());
@@ -202,6 +204,7 @@ fn any(v: &Attr) -> AnyValue {
         Attr::Int(n) => AnyValue::Int(*n),
         Attr::Float(x) => AnyValue::Double(*x),
         Attr::Bool(b) => AnyValue::Boolean(*b),
+        other => AnyValue::String(format!("{other:?}").into()),
     }
 }
 

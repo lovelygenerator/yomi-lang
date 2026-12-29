@@ -101,11 +101,18 @@ pub(super) fn slice(s: &str, start: i64, end: i64) -> Result<String, CommandErro
 
 /// `text::find`: the position where `part` first appears (counted in grapheme clusters). `None` if not found.
 pub(super) fn find(s: &str, part: &str) -> Option<i64> {
-    let at = s.find(part)?;
-    // The position of the cluster containing the start of the match (if the start is in the middle of a cluster, that
-    // cluster)
+    Some(cluster_at(s, s.find(part)?))
+}
+
+/// `text::rfind`: the position where `part` last appears (counted in grapheme clusters). `None` if not found.
+pub(super) fn rfind(s: &str, part: &str) -> Option<i64> {
+    Some(cluster_at(s, s.rfind(part)?))
+}
+
+/// The position of the cluster containing the byte `at` (if `at` is in the middle of a cluster, that cluster).
+fn cluster_at(s: &str, at: usize) -> i64 {
     let offsets = grapheme_offsets(s);
-    Some((offsets.partition_point(|&o| o <= at) - 1) as i64)
+    (offsets.partition_point(|&o| o <= at) - 1) as i64
 }
 
 /// `text::repeat`: repeats `s` `n` times. A runtime error if `n` is negative or the result exceeds the limit.
@@ -130,7 +137,7 @@ pub(super) fn pad(
     left: bool,
 ) -> Result<String, CommandError> {
     let width = non_negative(command, "width", width)?;
-    let mut fill_clusters = Clusters { rest: fill };
+    let mut fill_clusters = graphemes(fill);
     match (fill_clusters.next(), fill_clusters.next()) {
         (Some(_), None) => {}
         _ => {

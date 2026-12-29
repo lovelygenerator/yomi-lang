@@ -1,0 +1,19 @@
+// 台本DSL：本文の行・選択肢・ラベル。行の後ろの `#…` は安定 ID（yomi assign-ids が付ける）。
+/// プレイヤーに話しかける案内人
+identity guide = "案内人"
+
+label start {
+    guide「ようこそ。どちらへ行きますか？」 #welcome
+    choice {
+        「町へ」 #to_town   => jump town
+        「森へ」 #to_forest => jump forest
+    }
+}
+
+label town {
+    町はにぎやかだ。 #town
+}
+
+label forest {
+    森は静かだ。 #forest
+}

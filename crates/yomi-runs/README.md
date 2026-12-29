@@ -2,7 +2,7 @@
 
 English | [日本語](https://github.com/lovelygenerator/yomi-lang/blob/main/crates/yomi-runs/README.ja.md)
 
-Keeps many sleeping runs of yomi scripts in a store and resumes them when events arrive or time limits pass: approval flows, support tickets, bots and other scripts that wait for days.
+Keeps many sleeping runs of Yomi scripts in a store and resumes them when answers or events arrive or time limits pass: production flows that hand requests to agents and wait for people's decisions, and other scripts that wait for days.
 
 ```rust
 let mut runs = Runs::new(program, registry, VmConfig::default(), DirStore::open("data")?, handler)?;
@@ -11,7 +11,9 @@ runs.deliver("approved", "{}", None)?;           // resumes the runs waiting for
 runs.tick()?;                                    // resumes the runs whose time limit passed
 ```
 
-- `event::wait` and `flow::wait` (`yomi-std`) are handled by `Runs`. Other stop commands go to your `Handler`, which answers at once, puts the run to sleep (`Runs::resume` later) or makes it fail.
+- `event::wait` and `flow::wait` (`yomi-std`) are handled by `Runs`. Other stop commands go to your `Handler` (with the flow that stopped), which answers at once, puts the flow to sleep (`Runs::resume` later) or makes the run fail.
+- The index keeps what each flow waits for, with the command's arguments and the stable ID of the stop point, so it can be read as a task board (`yomi runs` and the MCP `runs_*` tools of `yomi-cli` do).
+- With `Runs::with_journal`, each run keeps a journal of where it stopped and what it was answered; `Runs::replay` runs the current script with those answers and tells whether it stops at the same places.
 - Time limits are absolute times kept in the index; saves and scripts do not change. The clock can be replaced (`ManualClock` for tests).
 - Each run has your name for it (`RunId`, any text) and a number (`RunKey`: a group and a sequence number). Stores can be moved or merged without number collisions.
 - A save that cannot be loaded after the script changed is quarantined (`retry`); a failed run can go back to its wait (`revive`). Other runs go on.

@@ -1,0 +1,10 @@
+// @spec: use.in-body
+fn a() -> int {
+  use inner::secret
+  use inner::f
+  return secret()
+}
+
+fn b() -> int {
+  return f()
+}

@@ -1,7 +1,7 @@
 // 村の依頼 ― 見習い冒険者が、相棒と森の祠へ向かうまでのミニゲーム。
 // 実行: yomi run examples/mini-game/main.yomi --seed 7
-use std::audio
-use std::image
+use present::audio
+use present::image
 use std::input
 use chara
 use shop
@@ -44,7 +44,7 @@ label register {
         jump register
     }
     相棒「${player}さん、っと。さあ、行こう！」 #6io7qk
-    call quest::accept()
+    call quest::accept() #3vedta
     @image::hide("bg", 0.5)
     @image::show("bg", "village_square", 0.0, 0.0, 1.0)
     @audio::play("bgm", "village_evening", fade: 1.5)
@@ -68,24 +68,24 @@ label square {
         }
         choice {
             「道具屋で買い物をする」 #ewtm2h                      => {
-                let gain = call shop::store()
+                let gain = call shop::store() #7u0qky
                 chara::trust += gain
                 turns -= 1
             }
             「弓の練習場に行く」 once #archery                    => {
-                let prizes = call game::archery()
+                let prizes = call game::archery() #7683b7
                 for name in prizes {
-                    call shop::give(name)
+                    call shop::give(name) #84f8wf
                     chara::trust += 2
                 }
                 turns -= 1
             }
             「村の長老に挨拶する」 once #elder                    => {
-                call greet_elder()
+                call greet_elder() #ycrmhz
                 turns -= 1
             }
             「池で釣りをする」 once if shop::money >= 300 #fishing => {
-                let ok = call shop::buy("釣り竿")
+                let ok = call shop::buy("釣り竿") #rnu8b3
                 if ok {
                     相棒「大物だ！　今夜のごはんにしよう」 #t9z0ys
                     chara::trust += 2
@@ -95,7 +95,7 @@ label square {
             「そろそろ森へ向かう」 #83j1e2                        => {
                 turns = 0
             }
-            「受付で依頼を確かめる」 #board                       => call quest::board()
+            「受付で依頼を確かめる」 #board                       => call quest::board() #jvk9o3
         }
     }
     jump forest
@@ -126,7 +126,7 @@ label forest {
             相棒「……そっか」 #xb5a3h
         }
     }
-    if visited("greet_elder") {
+    if visited(greet_elder) {
         長老の言葉を思い出して、杖を握り直した。 #drokaa
     }
     jump decide
@@ -134,14 +134,14 @@ label forest {
 
 // 信頼度と持ち物で、結末を決める
 label decide {
-    let e = ending::Ending::Quiet
+    let mut e = ending::Ending::Quiet
     if chara::trust <= 2 {
         e = ending::Ending::Lost
-    } else if chara::trust >= 6 && shop::bag.has("護符") {
+    } else if chara::trust >= 6 && shop::bag.contains_key("護符") {
         e = ending::Ending::Sealed
         if promised && ending::has_cleared(ending::Ending::Sealed) {
             e = ending::Ending::Promise
         }
     }
-    call ending::finish(e)
+    call ending::finish(e) #lluwi6
 }

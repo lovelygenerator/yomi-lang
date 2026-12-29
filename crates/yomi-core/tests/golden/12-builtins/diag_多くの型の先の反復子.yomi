@@ -1,0 +1,90 @@
+// @spec: iter.save
+// 40 種の型の欄の最後だけが反復子を持つ型も、セーブする変数にできない
+
+struct F0 { v: int }
+struct F1 { v: int }
+struct F2 { v: int }
+struct F3 { v: int }
+struct F4 { v: int }
+struct F5 { v: int }
+struct F6 { v: int }
+struct F7 { v: int }
+struct F8 { v: int }
+struct F9 { v: int }
+struct F10 { v: int }
+struct F11 { v: int }
+struct F12 { v: int }
+struct F13 { v: int }
+struct F14 { v: int }
+struct F15 { v: int }
+struct F16 { v: int }
+struct F17 { v: int }
+struct F18 { v: int }
+struct F19 { v: int }
+struct F20 { v: int }
+struct F21 { v: int }
+struct F22 { v: int }
+struct F23 { v: int }
+struct F24 { v: int }
+struct F25 { v: int }
+struct F26 { v: int }
+struct F27 { v: int }
+struct F28 { v: int }
+struct F29 { v: int }
+struct F30 { v: int }
+struct F31 { v: int }
+struct F32 { v: int }
+struct F33 { v: int }
+struct F34 { v: int }
+struct F35 { v: int }
+struct F36 { v: int }
+struct F37 { v: int }
+struct F38 { v: int }
+struct F39 { v: int }
+struct F40 { it: Iter<int> }
+
+struct Wide {
+    f0: F0,
+    f1: F1,
+    f2: F2,
+    f3: F3,
+    f4: F4,
+    f5: F5,
+    f6: F6,
+    f7: F7,
+    f8: F8,
+    f9: F9,
+    f10: F10,
+    f11: F11,
+    f12: F12,
+    f13: F13,
+    f14: F14,
+    f15: F15,
+    f16: F16,
+    f17: F17,
+    f18: F18,
+    f19: F19,
+    f20: F20,
+    f21: F21,
+    f22: F22,
+    f23: F23,
+    f24: F24,
+    f25: F25,
+    f26: F26,
+    f27: F27,
+    f28: F28,
+    f29: F29,
+    f30: F30,
+    f31: F31,
+    f32: F32,
+    f33: F33,
+    f34: F34,
+    f35: F35,
+    f36: F36,
+    f37: F37,
+    f38: F38,
+    f39: F39,
+    f40: F40,
+}
+
+save var wide: Option<Wide> = None

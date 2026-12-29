@@ -1,0 +1,8 @@
+13:13 invalid_dyn trait="Bag" reason="associated_type" name="Item"
+14:33 type_mismatch expected="dyn main::Bag<Item = int>" found="main::Words"
+15:17 unknown_impl_method trait="Bag" name="Size"
+16:29 duplicate_name name="Item"
+17:13 constraint_not_met name="Self::Item" type="main::Hidden" constraint="Eq" form="param"
+18:49 type_mismatch expected="Option<int>" found="Option<str>"
+19:13 invalid_dyn trait="Iterator" reason="associated_type" name="Item"
+20:45 type_mismatch expected="dyn Iterator<Item = int>" found="Iter<int>"

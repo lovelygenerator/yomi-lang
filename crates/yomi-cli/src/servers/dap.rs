@@ -8,7 +8,7 @@ mod inspect;
 mod wire;
 
 use crate::motion::Motion;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -17,20 +17,24 @@ use wire::{Incoming, Io, spawn_reader};
 
 use lingokit::{FluentArgs, Localizer};
 use serde_json::{Value as Json, json};
-use yomi_core::{
-    DebugHook, DebugYield, Debugger, HookAction, Input, LineEvent, Program, Registry, SnapshotLog,
-    StepMode, Value, Vm, VmConfig, VmError, Yield,
-};
-use yomi_std::audio::Audio;
-use yomi_std::image::Image;
-use yomi_std::screen::Screen;
+use yomi_core::tools::clock;
+use yomi_core::tools::debug::DebugHook;
+use yomi_core::tools::debug::DebugYield;
+use yomi_core::tools::debug::Debugger;
+use yomi_core::tools::debug::HookAction;
+use yomi_core::tools::debug::LineEvent;
+use yomi_core::tools::debug::StepMode;
+use yomi_core::{Input, Program, Registry, Snapshot, Value, Vm, VmError, Yield};
+use yomi_present::audio::Audio;
+use yomi_present::image::Image;
+use yomi_present::screen::Screen;
 
 use crate::commands::texts;
 use crate::diag::{error_line, vm_error_message};
 use crate::modules::{self, SourceFile};
 use crate::session::{
-    self, Answer, AnswerError, Expect, expectation, one_arg, parse_answer, write_cues, write_stop,
-    write_vars,
+    self, Answer, AnswerError, Expect, expectation, one_arg, parse_answer, resume_stop, to_front,
+    write_cues, write_stop, write_vars, write_wait_over,
 };
 
 pub(crate) mod cond;
@@ -42,15 +46,30 @@ use hit::HitCondition;
 use logmsg::LogMessage;
 use setvalue::{ValueError, evaluate_value};
 use std::cell::RefCell;
-use yomi_core::{EvalCache, EvalError};
+use yomi_core::FiberId;
+use yomi_core::tools::repl::EvalCache;
+use yomi_core::tools::repl::EvalError;
 
-const THREAD_ID: i64 = 1;
+/// The DAP thread of a fiber (thread ids start at 1).
+fn thread_of(fiber: FiberId) -> i64 {
+    i64::from(fiber.get()) + 1
+}
+
+/// Marks the stop of a fiber other than the main flow, as `yomi run` does.
+fn fiber_prefix(buf: &mut Vec<u8>, fiber: FiberId) {
+    if fiber != FiberId::MAIN {
+        let _ = write!(buf, "[fiber {fiber}] ");
+    }
+}
+
+/// The first frame id of the frames of a fiber that is not paused; their variables are not shown.
+const OTHER_FRAMES: i64 = 1 << 20;
 
 /// The exception filter that stops at runtime errors.
 const ERROR_FILTER: &str = "error";
 
 /// Where the script is while the adapter waits for requests.
-#[allow(clippy::enum_variant_names)]
+#[expect(clippy::enum_variant_names)]
 enum Stop {
     /// Not started, or finished.
     Idle,
@@ -135,6 +154,8 @@ struct Launched {
     reg: Arc<Registry>,
     vm: Vm<'static>,
     start_module: String,
+    /// Answers the stop points of `store`.
+    store: crate::store::Host,
 }
 
 struct Server<'a, O> {
@@ -158,8 +179,13 @@ struct Server<'a, O> {
     last_motion: Motion,
     /// Where the last reported pause was (module, line, name, depth).
     last_pause: Option<(String, u32, String, usize)>,
+    /// The fibers that runtime errors ended (with one, the exit code is 1).
+    failures: crate::diag::ToldFailures,
+    /// The warnings of commands shown already.
+    told: crate::diag::ToldWarnings,
     /// A snapshot at each stop point passed (the last one is the latest), for `stepBack`.
-    history: SnapshotLog,
+    /// The last stop points, the oldest first. Not a `SnapshotLog`: the debugger also goes back into labels left.
+    history: VecDeque<Snapshot>,
     stop: Stop,
     entry_pending: bool,
     /// Whether to stop at a runtime error (the `error` exception filter).
@@ -183,7 +209,9 @@ pub fn run<R: Read + Send + 'static, O: Write>(loc: &Localizer, input: R, out: O
         dbg: Debugger::new(),
         last_motion: Motion::Step,
         last_pause: None,
-        history: SnapshotLog::new(crate::session::ROLLBACK_LIMIT),
+        failures: Default::default(),
+        told: Default::default(),
+        history: VecDeque::new(),
         stop: Stop::Idle,
         break_on_error: true,
         entry_pending: false,
@@ -216,8 +244,22 @@ impl<'a, O: Write> Server<'a, O> {
                 }
                 Err(_) => return Ok(0),
             };
-            if let Flow::Quit = self.handle(&request)? {
-                return Ok(0);
+            let handled =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.handle(&request)));
+            match handled {
+                Ok(flow) => {
+                    if let Flow::Quit = flow? {
+                        return Ok(0);
+                    }
+                }
+                // A bug of Yomi: the run cannot be trusted any more, so the session ends with a message
+                Err(_) => {
+                    let message = self.msg("dap-error-panic");
+                    self.io.respond(&request, Err(message.clone()))?;
+                    self.io.output("stderr", &format!("{message}\n"))?;
+                    self.io.event("terminated", json!({}))?;
+                    return Ok(1);
+                }
             }
         }
     }
@@ -280,12 +322,14 @@ impl<'a, O: Write> Server<'a, O> {
                 }
             }
             "restart" => return self.restart(request, &args),
-            "threads" => self.io.respond(
-                request,
-                Ok(json!({ "threads": [{ "id": THREAD_ID, "name": "main" }] })),
-            )?,
+            "threads" => {
+                let threads = self.threads();
+                self.io
+                    .respond(request, Ok(json!({ "threads": threads })))?;
+            }
             "stackTrace" => {
-                let r = self.stack_trace();
+                let thread = args["threadId"].as_i64();
+                let r = self.stack_trace(thread);
                 self.io.respond(request, r)?;
             }
             "scopes" => {
@@ -369,7 +413,7 @@ impl<'a, O: Write> Server<'a, O> {
                 for (_, _, count) in self.hits.values_mut() {
                     *count = 0;
                 }
-                self.history = SnapshotLog::new(crate::session::ROLLBACK_LIMIT);
+                self.history.clear();
                 self.last_pause = None;
                 self.stop = Stop::Idle;
                 self.io.respond(request, Ok(json!({})))?;
@@ -403,7 +447,33 @@ impl<'a, O: Write> Server<'a, O> {
         let Some(program_path) = arg_str(args, "program") else {
             return Err(self.msg("dap-launch-needs-program"));
         };
-        let root = arg_str(args, "root").map(Path::new);
+        // `yomi.toml` gives the default root and the lint levels (section 6.22.6). The first launch decides it.
+        if crate::project::current().is_none() {
+            match crate::project::load_for(
+                self.loc,
+                None,
+                Some(Path::new(program_path)),
+                &mut io::stderr().lock(),
+            ) {
+                Ok(Some(project)) => {
+                    match crate::deps::resolve(&project, &crate::deps::Options::for_tools()) {
+                        Ok(loaded) => crate::deps::set_current(loaded),
+                        Err(problems) => {
+                            for p in &problems {
+                                eprintln!("{}", crate::project::problem_line(self.loc, p));
+                            }
+                            return Err(self.msg("dap-launch-failed"));
+                        }
+                    }
+                    crate::project::set_current(project)
+                }
+                Ok(None) => {}
+                Err(_) => return Err(self.msg("dap-launch-failed")),
+            }
+        }
+        let root = arg_str(args, "root")
+            .map(Path::new)
+            .or_else(|| crate::project::current().map(|p| p.root.as_path()));
         let (files, entry) = match modules::collect(Path::new(program_path), root) {
             Ok(found) => found,
             Err(errors) => {
@@ -435,12 +505,12 @@ impl<'a, O: Write> Server<'a, O> {
         let mut vm = Vm::new_shared(
             program.clone(),
             reg.clone(),
-            crate::start_args::config(VmConfig::default(), &start, &start_args).seed(seed),
+            crate::start_args::config(crate::project::vm_config(), &start, &start_args).seed(seed),
         )
         .map_err(|e| self.describe(&files, &start, &e))?;
         crate::start_args::begin(&mut vm, &program, &start, &start_args).map_err(|kind| {
             let module = start.split_once("::").map_or("", |(m, _)| m);
-            let message = crate::diag::vm_kind_message(self.loc, &kind, (None, None), None);
+            let message = crate::diag::vm_kind_message(self.loc, &kind);
             error_line(self.loc, &modules::path_of(&files, module), &message)
         })?;
         if let Some(path) = arg_str(args, "texts") {
@@ -454,12 +524,18 @@ impl<'a, O: Write> Server<'a, O> {
             })?;
         }
         let start_module = start.rsplit_once("::").map_or("", |(m, _)| m).to_string();
+        let store = crate::store::open(
+            self.loc,
+            arg_str(args, "store").map(Path::new),
+            Some(program.types()),
+        )?;
         Ok(Launched {
             files,
             program,
             reg,
             vm,
             start_module,
+            store,
         })
     }
 
@@ -617,14 +693,22 @@ impl<'a, O: Write> Server<'a, O> {
         if let Err(e) = l.vm.restore(&target) {
             return self.fail(&e);
         }
-        self.history.push(target);
+        self.history.push_back(target);
         self.io.respond(request, Ok(json!({})))?;
         let l = self.launched.as_ref().expect("確かめた");
-        let Some(Yield::Stop { command, args, .. }) = l.vm.current().cloned() else {
+        let Some(Yield::Stop {
+            command,
+            args,
+            fiber,
+            ..
+        }) = l.vm.current().cloned()
+        else {
             return Ok(Flow::Stay);
         };
+        let thread = thread_of(fiber);
         let mut buf: Vec<u8> = Vec::new();
         cues(self.loc, &l.vm, &mut buf);
+        fiber_prefix(&mut buf, fiber);
         let _ = write_stop(self.loc, &l.reg, &mut buf, false, command, &args);
         let expect = expectation(&l.reg, command, &args);
         self.last_pause = None;
@@ -636,7 +720,7 @@ impl<'a, O: Write> Server<'a, O> {
             json!({
                 "reason": "step",
                 "description": self.loc.fmt("dap-stop-point", None),
-                "threadId": THREAD_ID,
+                "threadId": thread,
                 "allThreadsStopped": true,
             }),
         )?;
@@ -657,6 +741,7 @@ impl<'a, O: Write> Server<'a, O> {
         let text = format!("{}\n", error_line(self.loc, &file, &message));
         self.io.output("stderr", &text)?;
         if self.break_on_error && l.vm.call_stack().is_ok() {
+            let thread = thread_of(l.vm.current_fiber());
             self.stop = Stop::Failed(e.clone());
             self.last_pause = None;
             self.io.event(
@@ -665,7 +750,7 @@ impl<'a, O: Write> Server<'a, O> {
                     "reason": "exception",
                     "description": self.msg("dap-stopped-error"),
                     "text": message,
-                    "threadId": THREAD_ID,
+                    "threadId": thread,
                     "allThreadsStopped": true,
                 }),
             )?;
@@ -700,7 +785,7 @@ impl<'a, O: Write> Server<'a, O> {
                 quit: None,
                 failure: None,
             };
-            let outcome = l.vm.run_debug(&mut hook);
+            let outcome = to_front(&mut l.vm, |vm| vm.run_debug(&mut hook));
             let (pause_requested, at_breakpoint, quit, failure) = (
                 hook.pause_requested,
                 hook.at_breakpoint,
@@ -715,6 +800,16 @@ impl<'a, O: Write> Server<'a, O> {
                     self.io.respond(&request, Ok(json!({})))?;
                 }
                 return Ok(Flow::Quit);
+            }
+            let paused = matches!(outcome, Ok(DebugYield::Paused));
+            let new = self.failures.new_of(l.vm.failed_fibers(), paused);
+            let mut lines = crate::diag::fiber_failure_lines(self.loc, new, |module| {
+                modules::path_of(&l.files, module.unwrap_or(l.start_module.as_str()))
+            });
+            let warned = l.vm.command_warnings();
+            lines.extend((self.told).lines(self.loc, warned, |m| modules::path_of(&l.files, m)));
+            for line in lines {
+                self.io.output("stderr", &format!("{line}\n"))?;
             }
             match outcome {
                 Err(e) => return self.fail(&e),
@@ -787,19 +882,62 @@ impl<'a, O: Write> Server<'a, O> {
                     };
                     self.entry_pending = false;
                     self.stop = Stop::Paused;
+                    let thread = self
+                        .launched
+                        .as_ref()
+                        .map_or(thread_of(FiberId::MAIN), |l| {
+                            thread_of(l.vm.current_fiber())
+                        });
                     self.io.event(
                         "stopped",
-                        json!({ "reason": reason, "threadId": THREAD_ID, "allThreadsStopped": true }),
+                        json!({ "reason": reason, "threadId": thread, "allThreadsStopped": true }),
                     )?;
                     return Ok(Flow::Stay);
                 }
-                Ok(DebugYield::Stop(Yield::Stop { command, args, .. })) => {
+                Ok(DebugYield::Stop(y)) if l.store.handles(&l.reg, &y) => {
+                    let Some(answer) = l.store.answer(&l.reg, &y) else {
+                        continue;
+                    };
+                    match answer {
+                        Ok(input) => {
+                            if let Err(e) = l.vm.resume(input) {
+                                return self.fail(&e);
+                            }
+                        }
+                        Err(e) => {
+                            let file = modules::path_of(&l.files, l.vm.module_name());
+                            let message = crate::store::failure(self.loc, &e);
+                            let text = format!("{}\n", error_line(self.loc, &file, &message));
+                            self.io.output("stderr", &text)?;
+                            return self.end_failed();
+                        }
+                    }
+                }
+                Ok(DebugYield::Stop(Yield::Stop {
+                    command,
+                    args,
+                    fiber,
+                    ..
+                })) => {
+                    let thread = thread_of(fiber);
                     let mut buf: Vec<u8> = Vec::new();
                     cues(self.loc, &l.vm, &mut buf);
+                    fiber_prefix(&mut buf, fiber);
+                    if clock::is_over(&l.vm) {
+                        let _ = write_wait_over(self.loc, &mut buf, &args);
+                        self.io.output("stdout", &String::from_utf8_lossy(&buf))?;
+                        if let Err(e) = clock::resume(&mut l.vm, Input::Return(Value::Unit)) {
+                            return self.fail(&e);
+                        }
+                        continue;
+                    }
                     let _ = write_stop(self.loc, &l.reg, &mut buf, false, command, &args);
                     let expect = expectation(&l.reg, command, &args);
                     if let Ok(snapshot) = l.vm.snapshot() {
-                        self.history.push(snapshot);
+                        if self.history.len() >= crate::session::ROLLBACK_LIMIT {
+                            self.history.pop_front();
+                        }
+                        self.history.push_back(snapshot);
                     }
                     self.entry_pending = false;
                     self.stop = Stop::AtStop(expect);
@@ -809,7 +947,7 @@ impl<'a, O: Write> Server<'a, O> {
                         json!({
                             "reason": "step",
                             "description": self.loc.fmt("dap-stop-point", None),
-                            "threadId": THREAD_ID,
+                            "threadId": thread,
                             "allThreadsStopped": true,
                         }),
                     )?;
@@ -822,10 +960,12 @@ impl<'a, O: Write> Server<'a, O> {
                     self.stop = Stop::Idle;
                     self.io.output("stdout", &String::from_utf8_lossy(&buf))?;
                     self.io.event("terminated", json!({}))?;
-                    self.io.event("exited", json!({ "exitCode": 0 }))?;
+                    self.io.event(
+                        "exited",
+                        json!({ "exitCode": i32::from(self.failures.any) }),
+                    )?;
                     return Ok(Flow::Stay);
                 }
-                #[allow(unreachable_patterns)]
                 Ok(_) => return Ok(Flow::Stay),
             }
         }
@@ -841,6 +981,8 @@ fn cues(loc: &Localizer, vm: &Vm<'static>, buf: &mut Vec<u8>) {
         vm.package_cues::<Screen>(),
         vm.package_cues::<yomi_std::log::Log>(),
         vm.package_cues::<yomi_std::metrics::Metrics>(),
+        vm.package_cues::<yomi_std::event::Event>()
+            .map(Vec::as_slice),
     );
 }
 
@@ -857,11 +999,20 @@ fn answer_error_message(loc: &Localizer, expect: &Expect, e: AnswerError) -> Str
         AnswerError::BadConfirm(text) => {
             loc.fmt("run-input-invalid-confirm", Some(&one_arg("text", &text)))
         }
+        AnswerError::BadHost(text, reason) => {
+            let mut a = one_arg("text", &text);
+            a.set("reason", reason);
+            loc.fmt("run-host-invalid", Some(&a))
+        }
         AnswerError::UnknownEvent(text) => {
             let mut a = one_arg("name", &text);
             a.set("names", session::event_names(expect));
             loc.fmt("run-event-unknown", Some(&a))
         }
+        AnswerError::BadPart(text) => loc.fmt(
+            "run-ui-unknown",
+            Some(&session::bad_part_args(expect, &text)),
+        ),
         AnswerError::EmptyEvent => loc.fmt(
             "run-event-empty",
             Some(&one_arg("names", &session::event_names(expect))),

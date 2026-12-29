@@ -1,6 +1,8 @@
 //! The correspondence between script types and Rust types (`YomiType`, `IntoValue`, `FromValue`), and argument lists
 //! (`YomiArgs`, `FromArgs`).
 
+use crate::value::OptionValue;
+
 use super::*;
 
 /// The script type corresponding to a Rust type.
@@ -21,6 +23,12 @@ pub trait YomiDecl: YomiType {
     /// The type declaration (the name is `namespace.TypeName`; the types of fields and variants refer by name to types
     /// registered first).
     fn decl() -> TypeDecl;
+
+    /// The fields that scripts outside the package's source cannot use (`#[yomi(private)]`; `spec/host/02-registry.md`
+    /// 2.5).
+    fn private_fields() -> &'static [&'static str] {
+        &[]
+    }
 }
 
 impl YomiType for i64 {
@@ -41,6 +49,11 @@ impl YomiType for crate::value::Fixed {
 impl YomiType for bool {
     fn ty() -> Ty {
         Ty::Bool
+    }
+}
+impl YomiType for char {
+    fn ty() -> Ty {
+        Ty::Char
     }
 }
 impl YomiType for String {
@@ -66,17 +79,17 @@ impl<T: YomiType> YomiType for Box<T> {
 }
 impl<T: YomiType> YomiType for Vec<T> {
     fn ty() -> Ty {
-        Ty::List(Box::new(T::ty()))
+        Ty::list(T::ty())
     }
 }
 impl<T: YomiType> YomiType for Option<T> {
     fn ty() -> Ty {
-        Ty::Option(Box::new(T::ty()))
+        Ty::option(T::ty())
     }
 }
 impl<T: YomiType, E: YomiType> YomiType for Result<T, E> {
     fn ty() -> Ty {
-        Ty::Result(Box::new(T::ty()), Box::new(E::ty()))
+        Ty::result(T::ty(), E::ty())
     }
 }
 
@@ -88,20 +101,57 @@ pub struct YomiMap<K, V>(pub Vec<(K, V)>);
 
 impl<K: YomiType, V: YomiType> YomiType for YomiMap<K, V> {
     fn ty() -> Ty {
-        Ty::Map(Box::new(K::ty()), Box::new(V::ty()))
+        Ty::map(K::ty(), V::ty())
     }
 }
 
 /// Conversion from Rust values to script values (command return values, initial values of host-declared variables).
-pub trait IntoValue: YomiType {
+///
+/// [`Value`] itself converts to itself. It has no fixed script type (no [`YomiType`]), so it cannot be the return type of a
+/// command.
+pub trait IntoValue {
     /// Makes a script value.
     fn into_value(self) -> Value;
 }
 
 /// Conversion from script values to Rust values (command arguments).
-pub trait FromValue: YomiType + Sized {
+///
+/// [`Value`] itself takes any value as it is, also inside other types: `<(Value, Vec<Event>)>::from_value(&v)`. It has no
+/// fixed script type (no [`YomiType`]), so it cannot be the argument type of a command.
+///
+/// Of the integer types, only `i64` converts (the `int` of scripts):
+///
+/// ```
+/// let mut registry = yomi_core::Registry::new();
+/// registry.stop::<(i64,), ()>("game::roll").unwrap();
+/// ```
+///
+/// A command cannot take `i32`, `usize` or the other integer types:
+///
+/// ```compile_fail
+/// let mut registry = yomi_core::Registry::new();
+/// registry.stop::<(i32,), ()>("game::roll").unwrap();
+/// ```
+///
+/// ```compile_fail
+/// let mut registry = yomi_core::Registry::new();
+/// registry.stop::<(usize,), ()>("game::roll").unwrap();
+/// ```
+// @spec: host-type.unsupported-ints
+pub trait FromValue: Sized {
     /// `None` if the type does not match.
     fn from_value(v: &Value) -> Option<Self>;
+}
+
+impl IntoValue for Value {
+    fn into_value(self) -> Value {
+        self
+    }
+}
+impl FromValue for Value {
+    fn from_value(v: &Value) -> Option<Self> {
+        Some(v.clone())
+    }
 }
 
 impl IntoValue for i64 {
@@ -152,6 +202,19 @@ impl FromValue for bool {
     fn from_value(v: &Value) -> Option<Self> {
         match v {
             Value::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+}
+impl IntoValue for char {
+    fn into_value(self) -> Value {
+        Value::Char(self)
+    }
+}
+impl FromValue for char {
+    fn from_value(v: &Value) -> Option<Self> {
+        match v {
+            Value::Char(c) => Some(*c),
             _ => None,
         }
     }
@@ -210,7 +273,7 @@ impl<T: IntoValue> IntoValue for Vec<T> {
 impl<T: FromValue> FromValue for Vec<T> {
     fn from_value(v: &Value) -> Option<Self> {
         match v {
-            Value::List(items) => items.iter().map(T::from_value).collect(),
+            Value::List(items) => items.as_slice().iter().map(T::from_value).collect(),
             _ => None,
         }
     }
@@ -239,30 +302,30 @@ impl<K: FromValue, V: FromValue> FromValue for YomiMap<K, V> {
 }
 impl<T: IntoValue> IntoValue for Option<T> {
     fn into_value(self) -> Value {
-        Value::Option(self.map(|v| Box::new(v.into_value())))
+        Value::Option(OptionValue(self.map(|v| Shared::new(v.into_value()))))
     }
 }
 impl<T: FromValue> FromValue for Option<T> {
     fn from_value(v: &Value) -> Option<Self> {
         match v {
-            Value::Option(None) => Some(None),
-            Value::Option(Some(inner)) => T::from_value(inner).map(Some),
+            Value::Option(OptionValue(None)) => Some(None),
+            Value::Option(OptionValue(Some(inner))) => T::from_value(inner).map(Some),
             _ => None,
         }
     }
 }
 impl<T: IntoValue, E: IntoValue> IntoValue for Result<T, E> {
     fn into_value(self) -> Value {
-        Value::Result(Box::new(match self {
+        Value::result(match self {
             Ok(v) => Ok(v.into_value()),
             Err(e) => Err(e.into_value()),
-        }))
+        })
     }
 }
 impl<T: FromValue, E: FromValue> FromValue for Result<T, E> {
     fn from_value(v: &Value) -> Option<Self> {
         match v {
-            Value::Result(r) => match &**r {
+            Value::Result(r) => match r.get() {
                 Ok(v) => T::from_value(v).map(Ok),
                 Err(e) => E::from_value(e).map(Err),
             },
@@ -274,16 +337,16 @@ impl<T: FromValue, E: FromValue> FromValue for Result<T, E> {
 /// An argument of a command that rewrites the caller's place: scripts pass it with `&mut place` (`spec/host/02-registry.md`,
 /// 2.4). The function reads and changes the value through [`Mut::borrow`] and [`Mut::borrow_mut`]; after it returns, the
 /// value is written back to the place (not when it returns an error).
-pub struct Mut<T>(std::rc::Rc<std::cell::RefCell<T>>);
+pub struct Mut<T>(alloc::rc::Rc<core::cell::RefCell<T>>);
 
 impl<T> Mut<T> {
     /// Reads the value.
-    pub fn borrow(&self) -> std::cell::Ref<'_, T> {
+    pub fn borrow(&self) -> core::cell::Ref<'_, T> {
         self.0.borrow()
     }
 
     /// Changes the value.
-    pub fn borrow_mut(&self) -> std::cell::RefMut<'_, T> {
+    pub fn borrow_mut(&self) -> core::cell::RefMut<'_, T> {
         self.0.borrow_mut()
     }
 
@@ -322,14 +385,14 @@ impl<T: FromValue + IntoValue + YomiType + Clone + 'static> ArgOf for Mut<T> {
         true
     }
     fn from_arg(v: &Value, back: &mut Vec<Box<dyn FnOnce() -> Value>>) -> Option<Self> {
-        let cell = std::rc::Rc::new(std::cell::RefCell::new(T::from_value(v)?));
-        let kept = std::rc::Rc::clone(&cell);
+        let cell = alloc::rc::Rc::new(core::cell::RefCell::new(T::from_value(v)?));
+        let kept = alloc::rc::Rc::clone(&cell);
         back.push(Box::new(move || kept.borrow().clone().into_value()));
         Some(Mut(cell))
     }
 }
 
-/// A list of parameter types (a tuple of 0 to 6).
+/// A list of parameter types (a tuple of 0 to 10).
 pub trait YomiArgs {
     /// The list of types in scripts.
     fn types() -> Vec<Ty>;
@@ -341,7 +404,7 @@ pub trait FromArgs: YomiArgs + Sized {
     fn from_values(args: &[Value]) -> Option<Self>;
 }
 
-/// A macro that implements `YomiArgs` for argument tuples (0 to 6 elements).
+/// A macro that implements `YomiArgs` for argument tuples (0 to 10 elements).
 macro_rules! impl_args {
     ($n:expr; $($A:ident $i:tt),*) => {
         impl<$($A: YomiType),*> YomiArgs for ($($A,)*) {
@@ -349,7 +412,7 @@ macro_rules! impl_args {
                 vec![$($A::ty()),*]
             }
         }
-        impl<$($A: FromValue),*> FromArgs for ($($A,)*) {
+        impl<$($A: FromValue + YomiType),*> FromArgs for ($($A,)*) {
             fn from_values(args: &[Value]) -> Option<Self> {
                 if args.len() != $n {
                     return None;
@@ -367,14 +430,18 @@ impl_args!(3; A 0, B 1, C 2);
 impl_args!(4; A 0, B 1, C 2, D 3);
 impl_args!(5; A 0, B 1, C 2, D 3, E 4);
 impl_args!(6; A 0, B 1, C 2, D 3, E 4, F 5);
+impl_args!(7; A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+impl_args!(8; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+impl_args!(9; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8);
+impl_args!(10; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9);
 
-/// A macro that implements `YomiType`, `IntoValue` and `FromValue` for Rust tuples (2 to 12 elements), which are tuples
-/// in scripts.
+/// A macro that implements `YomiType`, `IntoValue` and `FromValue` for Rust tuples (1 to 12 elements), which are tuples
+/// in scripts (`()` is the unit type, implemented above).
 macro_rules! impl_tuple {
     ($n:expr; $($A:ident $i:tt),*) => {
         impl<$($A: YomiType),*> YomiType for ($($A,)*) {
             fn ty() -> Ty {
-                Ty::Tuple(vec![$($A::ty()),*])
+                Ty::Tuple(vec![$($A::ty()),*].into())
             }
         }
         impl<$($A: IntoValue),*> IntoValue for ($($A,)*) {
@@ -397,6 +464,7 @@ macro_rules! impl_tuple {
     };
 }
 
+impl_tuple!(1; A 0);
 impl_tuple!(2; A 0, B 1);
 impl_tuple!(3; A 0, B 1, C 2);
 impl_tuple!(4; A 0, B 1, C 2, D 3);

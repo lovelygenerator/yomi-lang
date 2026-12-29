@@ -101,8 +101,8 @@ mod tests {
     #[test]
     fn windows_paths_become_uri_paths_keeping_drive_letter() {
         assert_eq!(
-            uri_path_from_windows_path("C:\\Users\\yoshi\\台本 1\\main.yomi"),
-            "/C:/Users/yoshi/%E5%8F%B0%E6%9C%AC%201/main.yomi"
+            uri_path_from_windows_path("C:\\Users\\user\\台本 1\\main.yomi"),
+            "/C:/Users/user/%E5%8F%B0%E6%9C%AC%201/main.yomi"
         );
     }
 
@@ -122,11 +122,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn paths_and_uris_round_trip_on_windows() {
-        let path = Path::new("C:\\Users\\yoshi\\台本 1\\main.yomi");
+        let path = Path::new("C:\\Users\\user\\台本 1\\main.yomi");
         let uri = path_to_uri(path).unwrap();
         assert_eq!(
             uri.as_str(),
-            "file:///C:/Users/yoshi/%E5%8F%B0%E6%9C%AC%201/main.yomi"
+            "file:///C:/Users/user/%E5%8F%B0%E6%9C%AC%201/main.yomi"
         );
         assert_eq!(uri_to_path(&uri).as_deref(), Some(path));
     }

@@ -16,7 +16,19 @@ function activate(context) {
     "yomi",
     "yomi",
     { command, args },
-    { documentSelector: [{ scheme: "file", language: "yomi" }] },
+    {
+      documentSelector: [
+        { scheme: "file", language: "yomi" },
+        { scheme: "file", language: "yomi-contract" },
+      ],
+      // yomi.toml と宣言ファイルが変わったら、サーバーが読み直す
+      synchronize: {
+        fileEvents: [
+          vscode.workspace.createFileSystemWatcher("**/yomi.toml"),
+          vscode.workspace.createFileSystemWatcher("**/*.json"),
+        ],
+      },
+    },
   );
   context.subscriptions.push(client);
   client.start();

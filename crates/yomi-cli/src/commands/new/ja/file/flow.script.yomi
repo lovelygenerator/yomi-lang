@@ -1,0 +1,11 @@
+// 作業の流れの台本DSLのモジュール MODULE_NAME。ほかの台本からは `use MODULE_USE` のあと `jump MODULE_LAST::start` で入る。
+// ホストの停止型コマンド（宣言ファイルにあるもの）を `@` で呼び、結果で分かれる。
+// 本文の行と選択肢には、宣言ファイルで束ねたコマンドが要る。
+
+label start {
+    jump finish
+}
+
+/// 流れの終わり
+label finish {
+}

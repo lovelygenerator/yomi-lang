@@ -1,0 +1,5 @@
+停止 ui::say("2 Some(3) 5")
+停止 ui::say("1 Some(9) 10")
+停止 ui::say("ints Some(7)")
+停止 ui::say("Some(2) 1")
+終了

@@ -1,0 +1,33 @@
+// @spec: fn.read-only-ref-form
+// Rust の &self・引数の &T・&式（値と同じ意味）
+struct Hero { name: str, hp: int }
+impl Hero {
+  fn show(&self) -> str {
+    "${self.name}(${self.hp})"
+  }
+  fn stronger(&self, other: &Hero) -> bool {
+    self.hp > other.hp
+  }
+}
+trait Named {
+  fn title(&self) -> str
+}
+impl Named for Hero {
+  fn title(&self) -> str {
+    self.show()
+  }
+}
+fn total(xs: &list<int>, f: fn(&int) -> int) -> int {
+  let mut t = 0
+  for x in &xs {
+    t += f(&x)
+  }
+  t
+}
+label start {
+  let a = Hero { name: "a", hp: 3 }
+  let b = Hero { name: "b", hp: 2 }
+  let s = total(&[1, 2], |x| x * 2)
+  ${a.title()} ${a.stronger(&b)} ${s} ${a.hp.cmp(&b.hp)}
+  end
+}

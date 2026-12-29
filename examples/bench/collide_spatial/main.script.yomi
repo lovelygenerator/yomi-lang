@@ -11,12 +11,12 @@ fn hits(bodies: list<Body>) -> int {
 }
 
 label start {
-    let bodies: list<Body> = []
-    for i in range(0, 200) {
+    let mut bodies: list<Body> = []
+    for i in 0..200 {
         bodies.push(Body { x: i * 7919 % 3200, y: i * 104729 % 2400, r: 40 + i % 20 })
     }
-    let t = 0
-    for _ in range(0, 20) {
+    let mut t = 0
+    for _ in 0..20 {
         t += hits(bodies)
     }
     当たり: ${t}

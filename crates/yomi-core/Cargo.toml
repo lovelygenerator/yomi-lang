@@ -1,6 +1,6 @@
 [package]
 name = "yomi-core"
-description = "Core of the yomi scripting language: parser, type checker, VM and resumable saves"
+description = "Core of the Yomi scripting language: parser, type checker, VM and resumable saves"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,15 +15,49 @@ categories = ["compilers", "game-development"]
 workspace = true
 
 [dependencies]
-serde_json = { version = "1", features = ["float_roundtrip", "unbounded_depth"] }
-serde = { version = "1", features = ["derive", "rc"] }
-postcard = { version = "1", features = ["use-std"] }
+serde_json = { version = "1", default-features = false, features = ["alloc", "float_roundtrip", "unbounded_depth"], optional = true }
+serde = { version = "1", default-features = false, features = ["derive", "rc", "alloc"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
 yomi-derive.workspace = true
 unicode-normalization = { version = "0.1", default-features = false }
 unicode-ident = { version = "1", default-features = false }
-unicode-width = { version = "0.2", default-features = false }
+unicode-width = { version = "0.2", default-features = false, optional = true }
 hashbrown = { version = "0.17", default-features = false, features = ["inline-more"] }
-rustc-hash = "2"
+rustc-hash = { version = "2", default-features = false }
 rand_core = { version = "0.10", default-features = false }
-rand_xoshiro = "0.8"
+rand_xoshiro = { version = "0.8", default-features = false }
 libm = "0.2.16"
+# `std` なしで型の形・名前を使い回すための、待たないロック（`try_lock` だけ使う）
+spin = { version = "0.12", default-features = false, features = ["spin_mutex"] }
+fluent-bundle = { version = "0.16", optional = true }
+unic-langid = { version = "0.9", optional = true }
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"], optional = true }
+fixed = { version = "1", default-features = false, optional = true }
+
+[features]
+default = ["std", "compiler"]
+# 標準ライブラリを使う。外すと no_std + alloc でビルドする（時刻の SystemTime との変換などは std だけ）
+std = ["serde/std", "postcard/use-std", "rustc-hash/std", "serde_json?/std"]
+# コンパイラ（`compile`・`ProgramCache` など）。外すと、`Program::from_bytes` で読んだプログラムだけを実行する
+compiler = []
+# 診断・エラーの文面（`yomi_core::messages`）
+messages = ["std", "dep:fluent-bundle", "dep:unic-langid"]
+# 命令・型の説明と記載例（`yomi_core::reference`）
+reference = ["messages", "compiler", "dep:toml"]
+# エディタ向けの問い合わせ（`yomi_core::tools::editor`）
+editor = ["fmt"]
+# 整形（`format_source`）
+fmt = ["compiler", "dep:unicode-width"]
+# REPL のコア API と式の評価（`Repl`・`Vm::evaluate`）
+repl = ["compiler"]
+# 開発向けの道具（探索・安定 ID の付与・スキーマの関数・デバッグ）。今後の開発向けの機能も原則ここに入れる
+dev = ["repl"]
+# 宣言ファイルの読み書きと値の JSON
+json = ["dep:serde_json"]
+# `fixed` クレートの `I48F16` との相互の `From`（spec/host/02-registry.md の 2.1）
+fixed = ["dep:fixed"]
+# 方言（Yomi で書いた変換でコアのソースに変える DSL。spec/host/20-dialects.md）。不安定で、semver の約束の外
+unstable-dialect = ["compiler"]
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip", "unbounded_depth"] }

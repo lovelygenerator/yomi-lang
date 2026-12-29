@@ -1,0 +1,6 @@
+7:14 type_mismatch expected="int" found="str"
+9:14 not_constant
+13:12 type_mismatch expected="T" found="int"
+17:13 missing_field name="b" type="main::P"
+18:13 missing_field name="a" type="main::P"
+18:13 missing_field name="c" type="main::P"

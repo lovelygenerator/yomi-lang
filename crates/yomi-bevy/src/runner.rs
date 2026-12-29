@@ -1,19 +1,20 @@
 //! The component that runs a script, and the logic that drives it (independent of the schedule).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::time::Duration;
 
 use bevy_asset::{Assets, Handle};
 use bevy_ecs::component::Component;
 use bevy_ecs::entity::Entity;
 use yomi_core::{
-    CommandId, FnEntry, Input, IntoValue, LabelEntry, LoadPolicy, Program, Registry, TextTable,
-    Value, Vm, VmConfig, VmError, Yield,
+    CommandId, FiberId, FnEntry, Input, IntoValue, LabelEntry, LoadPolicy, Program, Registry,
+    StepRate, TextTable, Value, Vm, VmConfig, VmError, Yield,
 };
-use yomi_std::audio::Audio;
+use yomi_present::audio::Audio;
+use yomi_present::image::Image;
+use yomi_present::screen::Screen;
 use yomi_std::event::Outcome;
-use yomi_std::image::Image;
-use yomi_std::screen::Screen;
 
 use crate::YomiTexts;
 use crate::messages::*;
@@ -25,19 +26,74 @@ pub(crate) enum Wait {
     Starting,
     /// The runner moves on in this frame.
     Running,
-    /// A stop command was sent to the game; waits for `YomiResume`.
-    Command,
-    /// `flow::wait`, in seconds of virtual time.
-    Timer(f64),
-    /// `event::wait`: the names, and the seconds left (`None` waits for ever).
-    Event {
-        names: Vec<String>,
-        remaining: Option<f64>,
-    },
+    /// Every flow waits at a stop point (`YomiRunner::waits`).
+    Stopped,
     /// Nothing runs: made without a start label, or a started label returned. `start_label` moves on.
     Idle,
     Ended,
     Failed,
+}
+
+/// What one flow stopped at waits for.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum On {
+    /// A stop command was sent to the game with these arguments; waits for `YomiResume`.
+    Command(Vec<Value>),
+    /// `flow::wait`.
+    Timer(Left),
+    /// `event::wait`: the names, and the time left (`None` waits for ever).
+    Event {
+        names: Vec<String>,
+        remaining: Option<Left>,
+    },
+}
+
+/// The virtual time left of a wait.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Left {
+    Seconds(f64),
+    /// With [`VmConfig::step_rate`].
+    Steps(u64),
+}
+
+impl Left {
+    fn new(rate: Option<StepRate>, seconds: f64, waited: Duration) -> Self {
+        match rate {
+            Some(rate) => Left::Steps(rate.steps_left(seconds, waited)),
+            None => Left::Seconds(seconds - waited.as_secs_f64()),
+        }
+    }
+
+    fn is_over(self) -> bool {
+        match self {
+            Left::Seconds(s) => s <= 0.0,
+            Left::Steps(n) => n == 0,
+        }
+    }
+
+    fn pass(&mut self, time: Passed) {
+        match self {
+            Left::Seconds(s) => *s -= time.seconds,
+            Left::Steps(n) => *n = n.saturating_sub(time.steps),
+        }
+    }
+}
+
+/// The virtual time that passes at once for the waits: a whole frame, or one step (none when only the answers of the
+/// frame are given).
+#[derive(Debug, Clone, Copy)]
+struct Passed {
+    seconds: f64,
+    steps: u64,
+}
+
+/// A flow waiting at a stop point, not answered yet.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FlowWait {
+    pub fiber: FiberId,
+    pub on: On,
+    /// The seconds of virtual time it has waited, kept in the VM (`Vm::set_waited`) so that a save goes on from there.
+    pub waited: f64,
 }
 
 /// One program: the compiled one, and a counter bumped when a new one is compiled.
@@ -60,6 +116,8 @@ pub(crate) struct Shared {
     pub policy: Option<LoadPolicy>,
     pub config: VmConfig,
     pub max_steps_per_frame: usize,
+    /// Set only when [`crate::YomiPlugin::steps_per_second`] is called; it then replaces the rate of every config.
+    pub step_rate: Option<StepRate>,
 }
 
 /// The arguments of the label of [`YomiRunner::every_frame`], on the runner's entity. Game systems set them before
@@ -74,14 +132,16 @@ pub struct YomiArgs(pub Vec<Value>);
 /// ```
 #[derive(Component)]
 pub struct YomiRunner {
-    start: String,
+    pub(crate) start: String,
     /// The label started in every frame while idle (`every_frame`); the start label is not used then.
     every_frame: Option<String>,
-    seed: u64,
+    pub(crate) seed: u64,
     config: Option<VmConfig>,
     /// The persistent data for the next `Vm` this runner makes (given with `persistent`, or kept over a restart).
     persistent: Option<Vec<u8>>,
     pub(crate) vm: Option<Vm<'static>>,
+    /// Added to the VM's `persistent_revision` so that the runner's number keeps going up when the VM is replaced.
+    pub(crate) persistent_base: u64,
     pub(crate) wait: Wait,
     pub(crate) generation: u64,
     pub(crate) pending_load: Option<Vec<u8>>,
@@ -95,8 +155,13 @@ pub struct YomiRunner {
     pub(crate) texts_request: Option<Option<TextTable>>,
     /// The table set in the VM. A VM made by a reload or a load gets it again.
     pub(crate) texts_table: Option<TextTable>,
-    /// The arguments of the last `YomiCommand` the game has not answered.
-    pub(crate) shown: Option<Vec<Value>>,
+    /// The flows waiting at a stop point and not answered yet, in fiber order. Kept while other flows run, so that a
+    /// stop is handled once.
+    pub(crate) waits: Vec<FlowWait>,
+    /// The virtual time not made into steps yet, in nanoseconds times the steps in a second (so that nothing is rounded).
+    carried: u128,
+    /// The answers of the last step not given yet (counting in steps, the flows are answered one at a time).
+    ready: VecDeque<(FiberId, Value)>,
 }
 
 impl Default for YomiRunner {
@@ -115,6 +180,7 @@ impl YomiRunner {
             config: None,
             persistent: None,
             vm: None,
+            persistent_base: 0,
             wait: Wait::Starting,
             generation: 0,
             pending_load: None,
@@ -124,7 +190,9 @@ impl YomiRunner {
             texts_waiting: false,
             texts_request: None,
             texts_table: None,
-            shown: None,
+            waits: Vec::new(),
+            carried: 0,
+            ready: VecDeque::new(),
         }
     }
 
@@ -284,13 +352,19 @@ impl YomiRunner {
         vm.call_fn_entry(f, args).map_err(|e| e.to_string())
     }
 
+    /// The seconds of virtual time the stop point of `fiber` has waited (0 when it does not wait).
+    pub(crate) fn waited(&self, fiber: FiberId) -> f64 {
+        self.waits
+            .iter()
+            .find(|w| w.fiber == fiber)
+            .map_or(0.0, |w| w.waited)
+    }
+
     /// Makes the save. Only while the script is stopped (waiting for a command, `flow::wait` or `event::wait`) or idle.
     pub fn save(&self) -> Result<Vec<u8>, SaveError> {
         match (&self.vm, &self.wait) {
             (None, _) => Err(SaveError::NotStarted),
-            (Some(vm), Wait::Command | Wait::Timer(_) | Wait::Event { .. }) => {
-                vm.save().map_err(SaveError::Vm)
-            }
+            (Some(vm), Wait::Stopped) => vm.save().map_err(SaveError::Vm),
             (Some(vm), _) if self.is_idle() => vm.save().map_err(SaveError::Vm),
             _ => Err(SaveError::NotStopped),
         }
@@ -299,9 +373,25 @@ impl YomiRunner {
     /// Makes the data that persists across saves (`persistent var`, passed stop points).
     pub fn save_persistent(&self) -> Result<Vec<u8>, String> {
         match &self.vm {
-            Some(vm) => Ok(vm.save_persistent()),
+            Some(vm) => vm.save_persistent().map_err(|e| e.to_string()),
             None => Err(NOT_STARTED.to_string()),
         }
+    }
+
+    /// A number that goes up whenever the persistent data may have changed (`Vm::persistent_revision`; it also goes up when
+    /// the run's VM is replaced by a restart, a reload or a load). `None` before the run starts. Keep the number from when
+    /// the persistent data was last written ([`YomiRunner::save_persistent`]) and write it again only when the number
+    /// differs.
+    pub fn persistent_revision(&self) -> Option<u64> {
+        self.vm
+            .as_ref()
+            .map(|vm| self.persistent_base + vm.persistent_revision())
+    }
+
+    /// Replaces the run's VM, keeping [`YomiRunner::persistent_revision`] going up.
+    pub(crate) fn set_vm(&mut self, vm: Option<Vm<'static>>) {
+        self.persistent_base += self.vm.as_ref().map_or(0, Vm::persistent_revision) + 1;
+        self.vm = vm;
     }
 
     /// Loads a save. It happens in the next update; the result comes as [`YomiLoaded`].
@@ -348,18 +438,22 @@ pub(crate) enum Out {
     Ended(YomiEnded),
     Returned(YomiReturned),
     Failed(YomiFailed),
+    FiberFailed(YomiFiberFailed),
+    Warned(YomiCommandWarning),
     Reloaded(YomiReloaded),
     Loaded(YomiLoaded),
     TextsApplied(YomiTextsApplied),
     Audio(YomiAudioCue),
     Image(YomiImageCue),
     Screen(YomiScreenCue),
+    Emitted(YomiEmitted),
 }
 
 /// What an arrived resume or event is, for one runner in one frame.
 #[derive(Default)]
 pub(crate) struct Inbox {
-    pub resumes: Vec<Input>,
+    /// The answers, in order: (flow, input).
+    pub resumes: Vec<(FiberId, Input)>,
     /// The arguments for `every_frame` (the entity's `YomiArgs`).
     pub args: Option<Vec<Value>>,
     /// The events for this runner (`runner` was `None` or this one), in order: (name, data).
@@ -376,10 +470,7 @@ fn emit_cues(out: &mut Vec<Out>, runner: Entity, vm: &Vm<'static>) {
     for cue in vm.cue_order() {
         match cue.package {
             "audio" => {
-                if let Some(c) = vm
-                    .package_cues::<Audio>()
-                    .and_then(|c| c.get(cue.index))
-                {
+                if let Some(c) = vm.package_cues::<Audio>().and_then(|c| c.get(cue.index)) {
                     out.push(Out::Audio(YomiAudioCue {
                         runner,
                         cue: c.clone(),
@@ -387,10 +478,7 @@ fn emit_cues(out: &mut Vec<Out>, runner: Entity, vm: &Vm<'static>) {
                 }
             }
             "image" => {
-                if let Some(c) = vm
-                    .package_cues::<Image>()
-                    .and_then(|c| c.get(cue.index))
-                {
+                if let Some(c) = vm.package_cues::<Image>().and_then(|c| c.get(cue.index)) {
                     out.push(Out::Image(YomiImageCue {
                         runner,
                         cue: c.clone(),
@@ -398,13 +486,22 @@ fn emit_cues(out: &mut Vec<Out>, runner: Entity, vm: &Vm<'static>) {
                 }
             }
             "screen" => {
-                if let Some(c) = vm
-                    .package_cues::<Screen>()
-                    .and_then(|c| c.get(cue.index))
-                {
+                if let Some(c) = vm.package_cues::<Screen>().and_then(|c| c.get(cue.index)) {
                     out.push(Out::Screen(YomiScreenCue {
                         runner,
                         cue: c.clone(),
+                    }));
+                }
+            }
+            "event" => {
+                if let Some(e) = vm
+                    .package_cues::<yomi_std::event::Event>()
+                    .and_then(|c| c.get(cue.index))
+                {
+                    out.push(Out::Emitted(YomiEmitted {
+                        runner,
+                        name: e.name.clone(),
+                        data: e.data.clone(),
                     }));
                 }
             }
@@ -413,62 +510,93 @@ fn emit_cues(out: &mut Vec<Out>, runner: Entity, vm: &Vm<'static>) {
     }
 }
 
-/// Sets the wait from a stop the VM is at. `emit` sends `YomiCommand` for a command that waits for the game.
-/// Returns whether the runner can go on at once (a command that resumes with `()` is not resumed here).
-fn enter_stop(
-    shared: &Shared,
-    out: &mut Vec<Out>,
-    runner: Entity,
-    state: &mut YomiRunner,
-    stop: &Yield,
-    emit: bool,
-) {
-    let Yield::Stop { command, args, id } = stop else {
-        state.wait = Wait::Ended;
+/// Handles the stops the VM waits at that are not in `state.waits` yet: `flow::wait` and `event::wait` start their
+/// wait, a stop command is sent to the game as `YomiCommand` when `emit` (a command that resumes with `()` is resumed
+/// at once). Sets `Running` when a flow was resumed, otherwise `Stopped`.
+fn settle(shared: &Shared, out: &mut Vec<Out>, runner: Entity, state: &mut YomiRunner, emit: bool) {
+    let Some(vm) = state.vm.as_ref() else {
         return;
     };
-    if Some(*command) == shared.flow_wait {
-        let seconds = match args.first() {
-            Some(Value::Float(s)) => *s,
-            _ => 0.0,
+    let rate = vm.step_rate();
+    let mut stops = vm.waiting();
+    stops.sort_by_key(|y| match y {
+        Yield::Stop { fiber, .. } => fiber.get(),
+        _ => 0,
+    });
+    // The wait of a flow that was cancelled (such as an arm of `select` not chosen) goes with it
+    state.waits.retain(|w| {
+        stops
+            .iter()
+            .any(|y| matches!(y, Yield::Stop { fiber, .. } if *fiber == w.fiber))
+    });
+    let mut resumed = false;
+    for stop in stops {
+        let Yield::Stop {
+            command,
+            args,
+            id,
+            fiber,
+            ..
+        } = stop
+        else {
+            continue;
         };
-        state.wait = if seconds <= 0.0 {
-            Wait::Running
-        } else {
-            Wait::Timer(seconds)
-        };
-        if state.wait == Wait::Running {
-            resume_with(state, out, runner, Value::Unit);
+        if state.waits.iter().any(|w| w.fiber == fiber) {
+            continue;
         }
-    } else if Some(*command) == shared.event_wait {
-        let names = match args.first() {
-            Some(Value::List(list)) => list.iter().map(|v| v.to_text()).collect(),
-            _ => Vec::new(),
-        };
-        let remaining = match args.get(1) {
-            Some(Value::Option(Some(v))) => match **v {
-                Value::Float(s) => Some(s.max(0.0)),
+        let waited = state
+            .vm
+            .as_ref()
+            .and_then(|vm| vm.waited(fiber))
+            .unwrap_or_default();
+        let on = if Some(command) == shared.flow_wait {
+            match args.first() {
+                Some(Value::Float(s)) => {
+                    let left = Left::new(rate, *s, waited);
+                    (!left.is_over()).then_some(On::Timer(left))
+                }
                 _ => None,
-            },
-            _ => None,
+            }
+        } else if Some(command) == shared.event_wait {
+            let names = match args.first() {
+                Some(Value::List(list)) => list.iter().map(|v| v.to_text()).collect(),
+                _ => Vec::new(),
+            };
+            let remaining = args
+                .get(1)
+                .and_then(Value::as_option)
+                .and_then(|o| o.get())
+                .and_then(Value::as_float)
+                .map(|s| Left::new(rate, s, waited));
+            Some(On::Event { names, remaining })
+        } else {
+            if emit {
+                out.push(Out::Command(command_message(
+                    shared, runner, command, &args, &id, fiber,
+                )));
+            }
+            (!shared.immediate.contains(&command)).then(|| On::Command(args))
         };
-        state.wait = Wait::Event { names, remaining };
-    } else if shared.immediate.contains(command) {
-        if emit {
-            out.push(Out::Command(command_message(
-                shared, runner, *command, args, id,
-            )));
+        match on {
+            Some(on) => state.waits.push(FlowWait {
+                fiber,
+                on,
+                waited: waited.as_secs_f64(),
+            }),
+            None => {
+                if !resume_with(state, out, runner, fiber, Value::Unit) {
+                    return;
+                }
+                resumed = true;
+            }
         }
-        resume_with(state, out, runner, Value::Unit);
-    } else {
-        if emit {
-            out.push(Out::Command(command_message(
-                shared, runner, *command, args, id,
-            )));
-        }
-        state.shown = Some(args.clone());
-        state.wait = Wait::Command;
     }
+    state.waits.sort_by_key(|w| w.fiber.get());
+    state.wait = if resumed {
+        Wait::Running
+    } else {
+        Wait::Stopped
+    };
 }
 
 fn command_message(
@@ -477,23 +605,35 @@ fn command_message(
     command: CommandId,
     args: &[Value],
     id: &Option<String>,
+    fiber: FiberId,
 ) -> YomiCommand {
     YomiCommand {
         runner,
         command: shared.registry.command(command).name.clone(),
         args: args.to_vec(),
         id: id.clone(),
+        fiber,
     }
 }
 
-/// Resumes the VM and marks the runner as running. A failed resume stops the runner.
-fn resume_with(state: &mut YomiRunner, out: &mut Vec<Out>, runner: Entity, value: Value) {
+/// Resumes the flow `fiber` and drops its wait. A failed resume stops the runner and returns false.
+fn resume_with(
+    state: &mut YomiRunner,
+    out: &mut Vec<Out>,
+    runner: Entity,
+    fiber: FiberId,
+    value: Value,
+) -> bool {
     let Some(vm) = state.vm.as_mut() else {
-        return;
+        return false;
     };
-    match vm.resume(Input::Return(value)) {
-        Ok(()) => state.wait = Wait::Running,
-        Err(e) => fail(out, runner, state, e.to_string()),
+    state.waits.retain(|w| w.fiber != fiber);
+    match vm.resume_fiber(fiber, Input::Return(value)) {
+        Ok(()) => true,
+        Err(e) => {
+            fail(out, runner, state, e.to_string());
+            false
+        }
     }
 }
 
@@ -523,21 +663,39 @@ fn describe(issues: &[yomi_core::TextIssue]) -> String {
         .join("; ")
 }
 
-/// Rebuilds the current command with the table of the VM, and sends it again when its arguments changed.
+/// Rebuilds the waiting commands with the table of the VM, and sends again those whose arguments changed.
 fn resend_if_changed(out: &mut Vec<Out>, shared: &Shared, runner: Entity, state: &mut YomiRunner) {
-    if state.wait != Wait::Command {
+    if state.wait != Wait::Stopped {
         return;
     }
     let Some(vm) = state.vm.as_mut() else {
         return;
     };
-    if let Ok(Yield::Stop { command, args, id }) = vm.refresh_current()
-        && state.shown.as_ref() != Some(&args)
-    {
-        out.push(Out::Command(command_message(
-            shared, runner, command, &args, &id,
-        )));
-        state.shown = Some(args);
+    let Ok(stops) = vm.refresh_waiting() else {
+        return;
+    };
+    for stop in stops {
+        let Yield::Stop {
+            command,
+            args,
+            id,
+            fiber,
+            ..
+        } = stop
+        else {
+            continue;
+        };
+        if let Some(FlowWait {
+            on: On::Command(shown),
+            ..
+        }) = state.waits.iter_mut().find(|w| w.fiber == fiber)
+            && *shown != args
+        {
+            out.push(Out::Command(command_message(
+                shared, runner, command, &args, &id, fiber,
+            )));
+            *shown = args;
+        }
     }
 }
 
@@ -579,35 +737,59 @@ fn config(state: &YomiRunner, shared: &Shared) -> VmConfig {
     if let Some(policy) = shared.policy {
         cfg = cfg.load_policy(policy);
     }
+    if shared.step_rate.is_some() {
+        cfg = cfg.step_rate(shared.step_rate);
+    }
     cfg
 }
 
-/// Runs the script until it waits for something, or the cap of this frame is reached.
-fn run_until_wait(shared: &Shared, out: &mut Vec<Out>, runner: Entity, state: &mut YomiRunner) {
-    let mut steps = 0;
+/// Runs the script until it waits for something, or `budget` (the `run`s left in this frame) is used up.
+fn run_until_wait(
+    shared: &Shared,
+    out: &mut Vec<Out>,
+    runner: Entity,
+    state: &mut YomiRunner,
+    budget: &mut usize,
+) {
     while state.wait == Wait::Running {
-        if steps >= shared.max_steps_per_frame {
+        if *budget == 0 {
             return;
         }
-        steps += 1;
+        *budget -= 1;
         let Some(vm) = state.vm.as_mut() else {
             return;
         };
-        match vm.run() {
+        let ran = vm.run();
+        out.extend(vm.failed_fibers().iter().map(|f| {
+            Out::FiberFailed(YomiFiberFailed {
+                runner,
+                fiber: f.fiber,
+                error: f.error.clone(),
+            })
+        }));
+        out.extend(vm.command_warnings().iter().map(|w| {
+            Out::Warned(YomiCommandWarning {
+                runner,
+                warning: w.clone(),
+            })
+        }));
+        match ran {
             Ok(y) => {
                 if let Some(vm) = state.vm.as_ref() {
                     emit_cues(out, runner, vm);
                 }
                 match y {
                     Yield::End => {
+                        state.waits.clear();
                         state.wait = Wait::Ended;
                         out.push(Out::Ended(YomiEnded { runner }));
                     }
                     Yield::Returned(value) => {
+                        state.waits.clear();
                         state.wait = Wait::Idle;
                         out.push(Out::Returned(YomiReturned { runner, value }));
                     }
-                    stop => enter_stop(shared, out, runner, state, &stop, true),
+                    _ => settle(shared, out, runner, state, true),
                 }
             }
             Err(e) => fail(out, runner, state, e.to_string()),
@@ -622,7 +804,7 @@ pub(crate) fn step(
     runner: Entity,
     state: &mut YomiRunner,
     inbox: Inbox,
-    dt: f64,
+    dt: Duration,
 ) {
     let inbox_args = inbox.args.clone();
     let Some(slot) = shared.programs.get(&state.program_name) else {
@@ -641,33 +823,30 @@ pub(crate) fn step(
     };
     if state.restart {
         state.restart = false;
-        if let Some(vm) = state.vm.take() {
-            state.persistent = Some(vm.save_persistent());
+        if let Some(vm) = state.vm.as_ref() {
+            state.persistent = vm.save_persistent().ok();
+            state.set_vm(None);
         }
+        state.waits.clear();
         state.wait = Wait::Starting;
     }
     // A new program: replace the one of a runner that is stopped.
     if state.generation != slot.generation {
         state.generation = slot.generation;
-        let stopped = matches!(
-            state.wait,
-            Wait::Command | Wait::Timer(_) | Wait::Event { .. }
-        ) || state.is_idle();
+        let stopped = state.wait == Wait::Stopped || state.is_idle();
         if let (Some(vm), true) = (state.vm.as_ref(), stopped) {
             let result = match vm.reload_shared(program.clone()) {
                 Ok((mut new, _)) => {
                     reapply_table(out, runner, &mut new, &mut state.texts_table);
-                    state.vm = Some(new);
+                    state.set_vm(Some(new));
                     Ok(())
                 }
                 Err(e) => Err(e.to_string()),
             };
-            if result.is_ok() && state.wait != Wait::Command {
-                // The command stays as it is; a timer or an event wait starts counting again
-                let stop = state.vm.as_ref().and_then(|v| v.current()).cloned();
-                if let Some(stop) = stop {
-                    enter_stop(shared, out, runner, state, &stop, false);
-                }
+            if result.is_ok() && state.wait == Wait::Stopped {
+                // The commands stay as they are; timers and event waits go on from what they waited
+                state.waits.retain(|w| matches!(w.on, On::Command(_)));
+                settle(shared, out, runner, state, false);
             }
             if result.is_ok() {
                 resend_if_changed(out, shared, runner, state);
@@ -675,24 +854,28 @@ pub(crate) fn step(
             out.push(Out::Reloaded(YomiReloaded { runner, result }));
         }
     }
+    // Whether the run begins, or is loaded, in this frame
+    let mut fresh = false;
     if let Some(bytes) = state.pending_load.take() {
-        let persistent = state.vm.as_ref().map(|v| v.save_persistent());
+        let persistent = state.vm.as_ref().and_then(|v| v.save_persistent().ok());
         let mut cfg = config(state, shared);
         if let Some(p) = persistent {
             cfg = cfg.persistent_data(p);
         }
         match Vm::load_shared(program.clone(), shared.registry.clone(), cfg, &bytes) {
             Ok((mut vm, _)) => {
+                fresh = true;
                 reapply_table(out, runner, &mut vm, &mut state.texts_table);
-                // The stop of a load is made without the table
-                let stop = vm.refresh_current().ok().or_else(|| vm.current().cloned());
-                state.vm = Some(vm);
+                // The stops of a load are made without the table
+                let stopped = vm.refresh_waiting().is_ok();
+                state.set_vm(Some(vm));
+                state.waits.clear();
                 out.push(Out::Loaded(YomiLoaded {
                     runner,
                     result: Ok(()),
                 }));
-                if let Some(stop) = stop {
-                    enter_stop(shared, out, runner, state, &stop, true);
+                if stopped {
+                    settle(shared, out, runner, state, true);
                 } else if state.vm.as_ref().is_some_and(Vm::is_idle) {
                     state.wait = Wait::Idle;
                 } else {
@@ -712,7 +895,8 @@ pub(crate) fn step(
         }
         match Vm::new_shared(program, shared.registry.clone(), cfg) {
             Ok(vm) => {
-                state.vm = Some(vm);
+                fresh = true;
+                state.set_vm(Some(vm));
                 state.wait = if state.start.is_empty() || state.every_frame.is_some() {
                     Wait::Idle
                 } else {
@@ -727,41 +911,34 @@ pub(crate) fn step(
     {
         apply_request(shared, out, runner, state, table);
     }
-    match state.wait.clone() {
-        Wait::Command => {
-            if let Some(Input::Return(v)) = inbox.resumes.into_iter().next() {
-                resume_with(state, out, runner, v);
+    let mut budget = shared.max_steps_per_frame;
+    match state.vm.as_ref().and_then(Vm::step_rate) {
+        Some(rate) => {
+            let mut dt = dt;
+            if fresh {
+                // The time before the run began (or was loaded) is not counted
+                state.carried = 0;
+                state.ready.clear();
+                dt = Duration::ZERO;
             }
+            answer_in_steps(shared, out, runner, state, inbox, rate, dt, &mut budget);
         }
-        Wait::Timer(left) => {
-            let left = left - dt;
-            if left <= 0.0 {
-                resume_with(state, out, runner, Value::Unit);
-            } else {
-                state.wait = Wait::Timer(left);
-            }
-        }
-        Wait::Event { names, remaining } => {
-            if let Some((name, data)) = inbox.events.into_iter().find(|(n, _)| names.contains(n)) {
-                resume_with(
-                    state,
-                    out,
-                    runner,
-                    Outcome::Arrived(name, data).into_value(),
-                );
-            } else if let Some(left) = remaining {
-                let left = left - dt;
-                if left <= 0.0 {
-                    resume_with(state, out, runner, Outcome::TimedOut.into_value());
-                } else {
-                    state.wait = Wait::Event {
-                        names,
-                        remaining: Some(left),
-                    };
+        None => {
+            let passed = Passed {
+                seconds: dt.as_secs_f64(),
+                steps: 0,
+            };
+            if state.wait == Wait::Stopped {
+                let mut answers = answers(state, &inbox, passed);
+                answers.sort_by_key(|(f, _)| f.get());
+                for (fiber, v) in answers {
+                    if !resume_with(state, out, runner, fiber, v) {
+                        break;
+                    }
+                    state.wait = Wait::Running;
                 }
             }
         }
-        _ => {}
     }
     if state.wait == Wait::Idle
         && let Some(label) = state.every_frame.clone()
@@ -772,5 +949,111 @@ pub(crate) fn step(
             Err(e) => fail(out, runner, state, e.to_string()),
         }
     }
-    run_until_wait(shared, out, runner, state);
+    run_until_wait(shared, out, runner, state, &mut budget);
+}
+
+/// Gives the waiting flows the answers and events of this frame at its first step, and lets the steps of the frame pass one
+/// at a time, so that a wait that begins at a step counts the steps after it. Steps that the budget leaves no time for
+/// are kept for the next frame.
+#[expect(clippy::too_many_arguments)]
+fn answer_in_steps(
+    shared: &Shared,
+    out: &mut Vec<Out>,
+    runner: Entity,
+    state: &mut YomiRunner,
+    inbox: Inbox,
+    rate: StepRate,
+    dt: Duration,
+    budget: &mut usize,
+) {
+    const STEP: u128 = Duration::from_secs(1).as_nanos();
+    state.carried += dt.as_nanos() * u128::from(rate.per_second());
+    let mut inbox = (state.wait == Wait::Stopped).then_some(inbox);
+    loop {
+        run_until_wait(shared, out, runner, state, budget);
+        if state.wait != Wait::Stopped {
+            break;
+        }
+        if let Some((fiber, v)) = state.ready.pop_front() {
+            // A flow answered before may have cancelled this one
+            if state.waits.iter().any(|w| w.fiber == fiber)
+                && resume_with(state, out, runner, fiber, v)
+            {
+                state.wait = Wait::Running;
+            }
+            continue;
+        }
+        let steps = u64::from(state.carried >= STEP);
+        if inbox.is_none() && steps == 0 {
+            break;
+        }
+        state.carried -= STEP * u128::from(steps);
+        let passed = Passed {
+            seconds: rate.duration(steps).as_secs_f64(),
+            steps,
+        };
+        let mut answers = answers(state, &inbox.take().unwrap_or_default(), passed);
+        // In the order the flows stopped, as `yomi run` and the tests do
+        let stopped: Vec<FiberId> = (state.vm.iter().flat_map(Vm::waiting))
+            .filter_map(|y| match y {
+                Yield::Stop { fiber, .. } => Some(fiber),
+                _ => None,
+            })
+            .collect();
+        answers.sort_by_key(|(f, _)| stopped.iter().position(|s| s == f));
+        state.ready = answers.into();
+    }
+    if state.wait != Wait::Running {
+        // Nothing waits: the steps left pass without anything to count them
+        state.carried %= STEP;
+        state.ready.clear();
+    }
+}
+
+/// Lets the time pass for the waiting flows, and gives those to resume with their values: the game's answers, the events
+/// that arrived and the waits that are over.
+fn answers(state: &mut YomiRunner, inbox: &Inbox, passed: Passed) -> Vec<(FiberId, Value)> {
+    let mut resumes: Vec<(FiberId, Value)> = Vec::new();
+    for (fiber, input) in &inbox.resumes {
+        let (fiber, Input::Return(v)) = (*fiber, input) else {
+            continue;
+        };
+        let waits = state
+            .waits
+            .iter()
+            .any(|w| w.fiber == fiber && matches!(w.on, On::Command(_)));
+        if waits && !resumes.iter().any(|(f, _)| *f == fiber) {
+            resumes.push((fiber, v.clone()));
+        }
+    }
+    for w in &mut state.waits {
+        w.waited += passed.seconds;
+        if let Some(vm) = state.vm.as_mut() {
+            // Every waiting flow has a stop point here
+            let _ = vm.set_waited(w.fiber, Duration::from_secs_f64(w.waited.max(0.0)));
+        }
+        match &mut w.on {
+            On::Command(_) => {}
+            On::Timer(left) => {
+                left.pass(passed);
+                if left.is_over() {
+                    resumes.push((w.fiber, Value::Unit));
+                }
+            }
+            On::Event { names, remaining } => {
+                if let Some((name, data)) = inbox.events.iter().find(|(n, _)| names.contains(n)) {
+                    resumes.push((
+                        w.fiber,
+                        Outcome::Arrived(name.clone(), data.clone()).into_value(),
+                    ));
+                } else if let Some(left) = remaining {
+                    left.pass(passed);
+                    if left.is_over() {
+                        resumes.push((w.fiber, Outcome::TimedOut.into_value()));
+                    }
+                }
+            }
+        }
+    }
+    resumes
 }

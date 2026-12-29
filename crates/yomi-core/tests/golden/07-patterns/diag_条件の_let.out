@@ -1,0 +1,4 @@
+3:22 invalid_let_condition
+6:7 invalid_let_condition
+9:14 invalid_let_condition
+12:34 duplicate_name name="v"

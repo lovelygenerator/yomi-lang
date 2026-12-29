@@ -1,0 +1,19 @@
+[commands."event::emit"]
+doc = "Hands a named event to the host without stopping (as a cue). `data` is decided by the host and the script."
+examples = ['@event::emit("quest_cleared", "herbs")']
+
+[commands."event::wait"]
+doc = "Stops until one of the events named in `names` arrives. With `Some(seconds)`, it times out after that many seconds."
+examples = ['''
+use std::log
+let r = @event::wait(["approved", "rejected"], Some(60.0))
+match r {
+    Arrived(name, data) => @log::info(name)
+    TimedOut => @log::warn("no answer")
+}
+''']
+
+[types."event::Outcome"]
+doc = "The result of `event::wait`."
+variants.Arrived = "An event arrived: its name and data."
+variants.TimedOut = "The time ran out."

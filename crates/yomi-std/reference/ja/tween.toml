@@ -1,0 +1,167 @@
+[commands."tween::from"]
+doc = "`value` から始まる、区間のないトゥイーン。`float` で動かすときは `from(0.0)` と書く。"
+
+[commands."tween::to"]
+doc = "区間を足す：`secs` 秒かけて、`ease` で `value` へ動く。"
+
+[commands."tween::by"]
+doc = "区間を足す：`secs` 秒かけて、いまの終わりの値 `e` から `e + delta` へ動く。"
+
+[commands."tween::hold"]
+doc = "区間を足す：`secs` 秒、いまの終わりの値のまま止まる。"
+
+[commands."tween::delay"]
+doc = "始まるまでの遅れを `secs` 秒にする（繰り返しの前に 1 回だけ。全体の長さに含む）。"
+
+[commands."tween::repeat"]
+doc = "全体を `n` 回（1 以上）繰り返す。"
+
+[commands."tween::forever"]
+doc = "全体を、終わりなく繰り返す。"
+
+[commands."tween::yoyo"]
+doc = "1 回を「進んでから、同じ道を戻る」にする（1 回の長さは 2 倍）。"
+
+[commands."tween::at"]
+doc = "時刻 `t`（始まりからの秒）の値。始まりより前は、始まりの値。"
+
+[commands."tween::length"]
+doc = "全体の長さ（秒）。終わらないトゥイーンは実行時エラー。"
+
+[commands."tween::done"]
+doc = "`t` が全体の長さ以上か（終わらないトゥイーンは常に `false`）。"
+
+[commands."tween::track"]
+doc = "名前をつけたトゥイーン 1 本の、時刻 0 に始まるタイムライン。"
+
+[commands."tween::wait"]
+doc = "何も動かない、長さ `secs` のタイムライン。"
+
+[commands."tween::mark"]
+doc = "時刻 0 に目印 `name` だけを置いた、長さ 0 のタイムライン（`seq` の中では、その位置の目印）。"
+
+[commands."tween::seq"]
+doc = "タイムラインを順に並べる。ブロックで書ける。"
+
+[commands."tween::par"]
+doc = "タイムラインを同時に始める。ブロックで書ける。"
+
+[commands."tween::stagger"]
+doc = "`i` 番目（0 から）の要素を、時刻 `i × step` に始める。ブロックで書ける。"
+
+[commands."tween::then"]
+doc = "`a` の後に `b` を再生する（`seq([a, b])` と同じ）。"
+
+[commands."tween::with"]
+doc = "`a` と `b` を同時に再生する（`par([a, b])` と同じ）。"
+
+[commands."tween::cycle"]
+doc = "全体を `n` 回（1 以上）繰り返す。"
+
+[commands."tween::cycle_forever"]
+doc = "全体を、終わりなく繰り返す。"
+
+[commands."tween::mirror"]
+doc = "タイムラインを再生したあと、終わりから逆に再生する（長さは 2 倍）。"
+
+[commands."tween::get"]
+doc = "時刻 `t` の、名前 `name` のトゥイーンの値。"
+
+[commands."tween::marks"]
+doc = "時刻 `t0` より後・`t1` 以下の目印を、時刻の順に返す（`at` はタイムラインの始まりからの時刻）。"
+
+[commands."tween::span"]
+doc = "全体の長さ（秒）。終わらないタイムラインは実行時エラー。"
+
+[commands."tween::finished"]
+doc = "`t` が全体の長さ以上か（終わらないタイムラインは常に `false`）。"
+
+[commands."tween::names"]
+doc = "タイムラインのトゥイーンの名前の一覧（重複なし、最初に足した順。目印は含まない）。"
+
+[commands."tween::ease"]
+doc = "イージングの関数の値（`x` は 0〜1 に収めてから計算する）。`x` が `fixed` なら、`float` で同じ計算をした値に最も近い `fixed`（`fixed` の割合の `lerp` に使う）。"
+
+[commands."tween::ease_name"]
+doc = "イージングの名前（`out_back`・`steps(4)`・`cubic_bezier(0.25, 0.1, 0.25, 1)`）。"
+
+[commands."tween::ease_named"]
+doc = "名前からイージングを引く。名前が違えば `None`。"
+
+[types."tween::Ease"]
+doc = "イージング：区間の速さの変え方。式は easings.net の同じ名前のもの。"
+variants.Linear = "一定の速さ。"
+variants.InQuad = "ゆっくり始まる（2 次）。"
+variants.OutQuad = "ゆっくり終わる（2 次）。"
+variants.InOutQuad = "ゆっくり始まり、ゆっくり終わる（2 次）。"
+variants.InCubic = "ゆっくり始まる（3 次）。"
+variants.OutCubic = "ゆっくり終わる（3 次）。"
+variants.InOutCubic = "ゆっくり始まり、ゆっくり終わる（3 次）。"
+variants.InQuart = "ゆっくり始まる（4 次）。"
+variants.OutQuart = "ゆっくり終わる（4 次）。"
+variants.InOutQuart = "ゆっくり始まり、ゆっくり終わる（4 次）。"
+variants.InQuint = "ゆっくり始まる（5 次）。"
+variants.OutQuint = "ゆっくり終わる（5 次）。"
+variants.InOutQuint = "ゆっくり始まり、ゆっくり終わる（5 次）。"
+variants.InSine = "ゆっくり始まる（正弦）。"
+variants.OutSine = "ゆっくり終わる（正弦）。"
+variants.InOutSine = "ゆっくり始まり、ゆっくり終わる（正弦）。"
+variants.InExpo = "ゆっくり始まる（指数）。"
+variants.OutExpo = "ゆっくり終わる（指数）。"
+variants.InOutExpo = "ゆっくり始まり、ゆっくり終わる（指数）。"
+variants.InCirc = "ゆっくり始まる（円）。"
+variants.OutCirc = "ゆっくり終わる（円）。"
+variants.InOutCirc = "ゆっくり始まり、ゆっくり終わる（円）。"
+variants.InBack = "ゆっくり始まる（行き過ぎて戻る）。"
+variants.OutBack = "ゆっくり終わる（行き過ぎて戻る）。"
+variants.InOutBack = "ゆっくり始まり、ゆっくり終わる（行き過ぎて戻る）。"
+variants.InElastic = "ゆっくり始まる（弾む（ばね））。"
+variants.OutElastic = "ゆっくり終わる（弾む（ばね））。"
+variants.InOutElastic = "ゆっくり始まり、ゆっくり終わる（弾む（ばね））。"
+variants.InBounce = "ゆっくり始まる（跳ねる）。"
+variants.OutBounce = "ゆっくり終わる（跳ねる）。"
+variants.InOutBounce = "ゆっくり始まり、ゆっくり終わる（跳ねる）。"
+variants.CubicBezier = "3 次ベジェ曲線 `(x1, y1, x2, y2)`。CSS の `cubic-bezier()` と同じ。"
+variants.Steps = "`n` 段に飛ぶ。CSS の `steps(n, jump-end)` と同じ。"
+
+[types."tween::Timing"]
+doc = "トゥイーンの時間の割り振り：区間ごとの長さとイージング、遅れ、繰り返しの回数（0 は終わらない）、往復、逆再生。"
+fields.secs = "区間ごとの長さ（秒）。"
+fields.eases = "区間ごとのイージング。"
+fields.delay = "最初の再生の前の遅れ（秒）。"
+fields.plays = "再生の回数（0 は終わらない）。"
+fields.yoyo = "1 回ごとに進んでから戻るか。"
+fields.reverse = "逆に再生するか。"
+
+[types."tween::Track"]
+doc = "トゥイーン：時間とともに `start` から `ends` の値を順にたどる値。`tween::from` で作る。"
+fields.start = "始まりの値。"
+fields.ends = "区間ごとの終わりの値。"
+fields.timing = "時間の割り振り。"
+
+[types."tween::Timeline"]
+doc = "名前のついたトゥイーンを時間の上に並べたもの。`track`・`seq`・`par` などで作る。"
+fields.tracks = "トゥイーン（足した順。`Slot` の `track` の番号）。"
+fields.layout = "時間の上の並び。"
+
+[types."tween::Mark"]
+doc = "タイムラインの上の、名前つきの時刻の目印。"
+fields.name = "目印の名前。"
+fields.at = "時刻（秒。`marks` の結果では、タイムラインの始まりから）。"
+
+[types."tween::Slot"]
+doc = "タイムラインに置いた、名前つきのトゥイーン 1 本。"
+fields.name = "トゥイーンの名前。"
+fields.at = "始まる時刻。"
+fields.track = "タイムラインの `tracks` の番号。"
+fields.flip = "逆に再生するか。"
+fields.length = "長さ（終わらないなら `None`）。"
+
+[types."tween::Layout"]
+doc = "タイムラインのトゥイーンの、時間の上の並び。"
+fields.slots = "置いたトゥイーン。"
+fields.marks = "目印。"
+fields.tracks = "トゥイーンの数。"
+fields.span = "1 回分の長さ（秒）。"
+fields.endless = "終わらないか。"
+fields.looped = "`cycle_forever` で繰り返したか。"

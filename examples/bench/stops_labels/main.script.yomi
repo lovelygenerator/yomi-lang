@@ -1,0 +1,1810 @@
+// 負荷用: 300 個のラベルを巡りながら停止点を 1 万 8 千回通る。入ったラベルの記録が大きいときの、停止点ごとの記録（ロールバックのスナップショット）の重さを見る。
+save var round: int = 0
+
+label start {
+    jump l0
+}
+
+label l0 {
+    行 0 - ${round}
+    行 もう一行
+    jump l1
+}
+
+label l1 {
+    行 1 - ${round}
+    行 もう一行
+    jump l2
+}
+
+label l2 {
+    行 2 - ${round}
+    行 もう一行
+    jump l3
+}
+
+label l3 {
+    行 3 - ${round}
+    行 もう一行
+    jump l4
+}
+
+label l4 {
+    行 4 - ${round}
+    行 もう一行
+    jump l5
+}
+
+label l5 {
+    行 5 - ${round}
+    行 もう一行
+    jump l6
+}
+
+label l6 {
+    行 6 - ${round}
+    行 もう一行
+    jump l7
+}
+
+label l7 {
+    行 7 - ${round}
+    行 もう一行
+    jump l8
+}
+
+label l8 {
+    行 8 - ${round}
+    行 もう一行
+    jump l9
+}
+
+label l9 {
+    行 9 - ${round}
+    行 もう一行
+    jump l10
+}
+
+label l10 {
+    行 10 - ${round}
+    行 もう一行
+    jump l11
+}
+
+label l11 {
+    行 11 - ${round}
+    行 もう一行
+    jump l12
+}
+
+label l12 {
+    行 12 - ${round}
+    行 もう一行
+    jump l13
+}
+
+label l13 {
+    行 13 - ${round}
+    行 もう一行
+    jump l14
+}
+
+label l14 {
+    行 14 - ${round}
+    行 もう一行
+    jump l15
+}
+
+label l15 {
+    行 15 - ${round}
+    行 もう一行
+    jump l16
+}
+
+label l16 {
+    行 16 - ${round}
+    行 もう一行
+    jump l17
+}
+
+label l17 {
+    行 17 - ${round}
+    行 もう一行
+    jump l18
+}
+
+label l18 {
+    行 18 - ${round}
+    行 もう一行
+    jump l19
+}
+
+label l19 {
+    行 19 - ${round}
+    行 もう一行
+    jump l20
+}
+
+label l20 {
+    行 20 - ${round}
+    行 もう一行
+    jump l21
+}
+
+label l21 {
+    行 21 - ${round}
+    行 もう一行
+    jump l22
+}
+
+label l22 {
+    行 22 - ${round}
+    行 もう一行
+    jump l23
+}
+
+label l23 {
+    行 23 - ${round}
+    行 もう一行
+    jump l24
+}
+
+label l24 {
+    行 24 - ${round}
+    行 もう一行
+    jump l25
+}
+
+label l25 {
+    行 25 - ${round}
+    行 もう一行
+    jump l26
+}
+
+label l26 {
+    行 26 - ${round}
+    行 もう一行
+    jump l27
+}
+
+label l27 {
+    行 27 - ${round}
+    行 もう一行
+    jump l28
+}
+
+label l28 {
+    行 28 - ${round}
+    行 もう一行
+    jump l29
+}
+
+label l29 {
+    行 29 - ${round}
+    行 もう一行
+    jump l30
+}
+
+label l30 {
+    行 30 - ${round}
+    行 もう一行
+    jump l31
+}
+
+label l31 {
+    行 31 - ${round}
+    行 もう一行
+    jump l32
+}
+
+label l32 {
+    行 32 - ${round}
+    行 もう一行
+    jump l33
+}
+
+label l33 {
+    行 33 - ${round}
+    行 もう一行
+    jump l34
+}
+
+label l34 {
+    行 34 - ${round}
+    行 もう一行
+    jump l35
+}
+
+label l35 {
+    行 35 - ${round}
+    行 もう一行
+    jump l36
+}
+
+label l36 {
+    行 36 - ${round}
+    行 もう一行
+    jump l37
+}
+
+label l37 {
+    行 37 - ${round}
+    行 もう一行
+    jump l38
+}
+
+label l38 {
+    行 38 - ${round}
+    行 もう一行
+    jump l39
+}
+
+label l39 {
+    行 39 - ${round}
+    行 もう一行
+    jump l40
+}
+
+label l40 {
+    行 40 - ${round}
+    行 もう一行
+    jump l41
+}
+
+label l41 {
+    行 41 - ${round}
+    行 もう一行
+    jump l42
+}
+
+label l42 {
+    行 42 - ${round}
+    行 もう一行
+    jump l43
+}
+
+label l43 {
+    行 43 - ${round}
+    行 もう一行
+    jump l44
+}
+
+label l44 {
+    行 44 - ${round}
+    行 もう一行
+    jump l45
+}
+
+label l45 {
+    行 45 - ${round}
+    行 もう一行
+    jump l46
+}
+
+label l46 {
+    行 46 - ${round}
+    行 もう一行
+    jump l47
+}
+
+label l47 {
+    行 47 - ${round}
+    行 もう一行
+    jump l48
+}
+
+label l48 {
+    行 48 - ${round}
+    行 もう一行
+    jump l49
+}
+
+label l49 {
+    行 49 - ${round}
+    行 もう一行
+    jump l50
+}
+
+label l50 {
+    行 50 - ${round}
+    行 もう一行
+    jump l51
+}
+
+label l51 {
+    行 51 - ${round}
+    行 もう一行
+    jump l52
+}
+
+label l52 {
+    行 52 - ${round}
+    行 もう一行
+    jump l53
+}
+
+label l53 {
+    行 53 - ${round}
+    行 もう一行
+    jump l54
+}
+
+label l54 {
+    行 54 - ${round}
+    行 もう一行
+    jump l55
+}
+
+label l55 {
+    行 55 - ${round}
+    行 もう一行
+    jump l56
+}
+
+label l56 {
+    行 56 - ${round}
+    行 もう一行
+    jump l57
+}
+
+label l57 {
+    行 57 - ${round}
+    行 もう一行
+    jump l58
+}
+
+label l58 {
+    行 58 - ${round}
+    行 もう一行
+    jump l59
+}
+
+label l59 {
+    行 59 - ${round}
+    行 もう一行
+    jump l60
+}
+
+label l60 {
+    行 60 - ${round}
+    行 もう一行
+    jump l61
+}
+
+label l61 {
+    行 61 - ${round}
+    行 もう一行
+    jump l62
+}
+
+label l62 {
+    行 62 - ${round}
+    行 もう一行
+    jump l63
+}
+
+label l63 {
+    行 63 - ${round}
+    行 もう一行
+    jump l64
+}
+
+label l64 {
+    行 64 - ${round}
+    行 もう一行
+    jump l65
+}
+
+label l65 {
+    行 65 - ${round}
+    行 もう一行
+    jump l66
+}
+
+label l66 {
+    行 66 - ${round}
+    行 もう一行
+    jump l67
+}
+
+label l67 {
+    行 67 - ${round}
+    行 もう一行
+    jump l68
+}
+
+label l68 {
+    行 68 - ${round}
+    行 もう一行
+    jump l69
+}
+
+label l69 {
+    行 69 - ${round}
+    行 もう一行
+    jump l70
+}
+
+label l70 {
+    行 70 - ${round}
+    行 もう一行
+    jump l71
+}
+
+label l71 {
+    行 71 - ${round}
+    行 もう一行
+    jump l72
+}
+
+label l72 {
+    行 72 - ${round}
+    行 もう一行
+    jump l73
+}
+
+label l73 {
+    行 73 - ${round}
+    行 もう一行
+    jump l74
+}
+
+label l74 {
+    行 74 - ${round}
+    行 もう一行
+    jump l75
+}
+
+label l75 {
+    行 75 - ${round}
+    行 もう一行
+    jump l76
+}
+
+label l76 {
+    行 76 - ${round}
+    行 もう一行
+    jump l77
+}
+
+label l77 {
+    行 77 - ${round}
+    行 もう一行
+    jump l78
+}
+
+label l78 {
+    行 78 - ${round}
+    行 もう一行
+    jump l79
+}
+
+label l79 {
+    行 79 - ${round}
+    行 もう一行
+    jump l80
+}
+
+label l80 {
+    行 80 - ${round}
+    行 もう一行
+    jump l81
+}
+
+label l81 {
+    行 81 - ${round}
+    行 もう一行
+    jump l82
+}
+
+label l82 {
+    行 82 - ${round}
+    行 もう一行
+    jump l83
+}
+
+label l83 {
+    行 83 - ${round}
+    行 もう一行
+    jump l84
+}
+
+label l84 {
+    行 84 - ${round}
+    行 もう一行
+    jump l85
+}
+
+label l85 {
+    行 85 - ${round}
+    行 もう一行
+    jump l86
+}
+
+label l86 {
+    行 86 - ${round}
+    行 もう一行
+    jump l87
+}
+
+label l87 {
+    行 87 - ${round}
+    行 もう一行
+    jump l88
+}
+
+label l88 {
+    行 88 - ${round}
+    行 もう一行
+    jump l89
+}
+
+label l89 {
+    行 89 - ${round}
+    行 もう一行
+    jump l90
+}
+
+label l90 {
+    行 90 - ${round}
+    行 もう一行
+    jump l91
+}
+
+label l91 {
+    行 91 - ${round}
+    行 もう一行
+    jump l92
+}
+
+label l92 {
+    行 92 - ${round}
+    行 もう一行
+    jump l93
+}
+
+label l93 {
+    行 93 - ${round}
+    行 もう一行
+    jump l94
+}
+
+label l94 {
+    行 94 - ${round}
+    行 もう一行
+    jump l95
+}
+
+label l95 {
+    行 95 - ${round}
+    行 もう一行
+    jump l96
+}
+
+label l96 {
+    行 96 - ${round}
+    行 もう一行
+    jump l97
+}
+
+label l97 {
+    行 97 - ${round}
+    行 もう一行
+    jump l98
+}
+
+label l98 {
+    行 98 - ${round}
+    行 もう一行
+    jump l99
+}
+
+label l99 {
+    行 99 - ${round}
+    行 もう一行
+    jump l100
+}
+
+label l100 {
+    行 100 - ${round}
+    行 もう一行
+    jump l101
+}
+
+label l101 {
+    行 101 - ${round}
+    行 もう一行
+    jump l102
+}
+
+label l102 {
+    行 102 - ${round}
+    行 もう一行
+    jump l103
+}
+
+label l103 {
+    行 103 - ${round}
+    行 もう一行
+    jump l104
+}
+
+label l104 {
+    行 104 - ${round}
+    行 もう一行
+    jump l105
+}
+
+label l105 {
+    行 105 - ${round}
+    行 もう一行
+    jump l106
+}
+
+label l106 {
+    行 106 - ${round}
+    行 もう一行
+    jump l107
+}
+
+label l107 {
+    行 107 - ${round}
+    行 もう一行
+    jump l108
+}
+
+label l108 {
+    行 108 - ${round}
+    行 もう一行
+    jump l109
+}
+
+label l109 {
+    行 109 - ${round}
+    行 もう一行
+    jump l110
+}
+
+label l110 {
+    行 110 - ${round}
+    行 もう一行
+    jump l111
+}
+
+label l111 {
+    行 111 - ${round}
+    行 もう一行
+    jump l112
+}
+
+label l112 {
+    行 112 - ${round}
+    行 もう一行
+    jump l113
+}
+
+label l113 {
+    行 113 - ${round}
+    行 もう一行
+    jump l114
+}
+
+label l114 {
+    行 114 - ${round}
+    行 もう一行
+    jump l115
+}
+
+label l115 {
+    行 115 - ${round}
+    行 もう一行
+    jump l116
+}
+
+label l116 {
+    行 116 - ${round}
+    行 もう一行
+    jump l117
+}
+
+label l117 {
+    行 117 - ${round}
+    行 もう一行
+    jump l118
+}
+
+label l118 {
+    行 118 - ${round}
+    行 もう一行
+    jump l119
+}
+
+label l119 {
+    行 119 - ${round}
+    行 もう一行
+    jump l120
+}
+
+label l120 {
+    行 120 - ${round}
+    行 もう一行
+    jump l121
+}
+
+label l121 {
+    行 121 - ${round}
+    行 もう一行
+    jump l122
+}
+
+label l122 {
+    行 122 - ${round}
+    行 もう一行
+    jump l123
+}
+
+label l123 {
+    行 123 - ${round}
+    行 もう一行
+    jump l124
+}
+
+label l124 {
+    行 124 - ${round}
+    行 もう一行
+    jump l125
+}
+
+label l125 {
+    行 125 - ${round}
+    行 もう一行
+    jump l126
+}
+
+label l126 {
+    行 126 - ${round}
+    行 もう一行
+    jump l127
+}
+
+label l127 {
+    行 127 - ${round}
+    行 もう一行
+    jump l128
+}
+
+label l128 {
+    行 128 - ${round}
+    行 もう一行
+    jump l129
+}
+
+label l129 {
+    行 129 - ${round}
+    行 もう一行
+    jump l130
+}
+
+label l130 {
+    行 130 - ${round}
+    行 もう一行
+    jump l131
+}
+
+label l131 {
+    行 131 - ${round}
+    行 もう一行
+    jump l132
+}
+
+label l132 {
+    行 132 - ${round}
+    行 もう一行
+    jump l133
+}
+
+label l133 {
+    行 133 - ${round}
+    行 もう一行
+    jump l134
+}
+
+label l134 {
+    行 134 - ${round}
+    行 もう一行
+    jump l135
+}
+
+label l135 {
+    行 135 - ${round}
+    行 もう一行
+    jump l136
+}
+
+label l136 {
+    行 136 - ${round}
+    行 もう一行
+    jump l137
+}
+
+label l137 {
+    行 137 - ${round}
+    行 もう一行
+    jump l138
+}
+
+label l138 {
+    行 138 - ${round}
+    行 もう一行
+    jump l139
+}
+
+label l139 {
+    行 139 - ${round}
+    行 もう一行
+    jump l140
+}
+
+label l140 {
+    行 140 - ${round}
+    行 もう一行
+    jump l141
+}
+
+label l141 {
+    行 141 - ${round}
+    行 もう一行
+    jump l142
+}
+
+label l142 {
+    行 142 - ${round}
+    行 もう一行
+    jump l143
+}
+
+label l143 {
+    行 143 - ${round}
+    行 もう一行
+    jump l144
+}
+
+label l144 {
+    行 144 - ${round}
+    行 もう一行
+    jump l145
+}
+
+label l145 {
+    行 145 - ${round}
+    行 もう一行
+    jump l146
+}
+
+label l146 {
+    行 146 - ${round}
+    行 もう一行
+    jump l147
+}
+
+label l147 {
+    行 147 - ${round}
+    行 もう一行
+    jump l148
+}
+
+label l148 {
+    行 148 - ${round}
+    行 もう一行
+    jump l149
+}
+
+label l149 {
+    行 149 - ${round}
+    行 もう一行
+    jump l150
+}
+
+label l150 {
+    行 150 - ${round}
+    行 もう一行
+    jump l151
+}
+
+label l151 {
+    行 151 - ${round}
+    行 もう一行
+    jump l152
+}
+
+label l152 {
+    行 152 - ${round}
+    行 もう一行
+    jump l153
+}
+
+label l153 {
+    行 153 - ${round}
+    行 もう一行
+    jump l154
+}
+
+label l154 {
+    行 154 - ${round}
+    行 もう一行
+    jump l155
+}
+
+label l155 {
+    行 155 - ${round}
+    行 もう一行
+    jump l156
+}
+
+label l156 {
+    行 156 - ${round}
+    行 もう一行
+    jump l157
+}
+
+label l157 {
+    行 157 - ${round}
+    行 もう一行
+    jump l158
+}
+
+label l158 {
+    行 158 - ${round}
+    行 もう一行
+    jump l159
+}
+
+label l159 {
+    行 159 - ${round}
+    行 もう一行
+    jump l160
+}
+
+label l160 {
+    行 160 - ${round}
+    行 もう一行
+    jump l161
+}
+
+label l161 {
+    行 161 - ${round}
+    行 もう一行
+    jump l162
+}
+
+label l162 {
+    行 162 - ${round}
+    行 もう一行
+    jump l163
+}
+
+label l163 {
+    行 163 - ${round}
+    行 もう一行
+    jump l164
+}
+
+label l164 {
+    行 164 - ${round}
+    行 もう一行
+    jump l165
+}
+
+label l165 {
+    行 165 - ${round}
+    行 もう一行
+    jump l166
+}
+
+label l166 {
+    行 166 - ${round}
+    行 もう一行
+    jump l167
+}
+
+label l167 {
+    行 167 - ${round}
+    行 もう一行
+    jump l168
+}
+
+label l168 {
+    行 168 - ${round}
+    行 もう一行
+    jump l169
+}
+
+label l169 {
+    行 169 - ${round}
+    行 もう一行
+    jump l170
+}
+
+label l170 {
+    行 170 - ${round}
+    行 もう一行
+    jump l171
+}
+
+label l171 {
+    行 171 - ${round}
+    行 もう一行
+    jump l172
+}
+
+label l172 {
+    行 172 - ${round}
+    行 もう一行
+    jump l173
+}
+
+label l173 {
+    行 173 - ${round}
+    行 もう一行
+    jump l174
+}
+
+label l174 {
+    行 174 - ${round}
+    行 もう一行
+    jump l175
+}
+
+label l175 {
+    行 175 - ${round}
+    行 もう一行
+    jump l176
+}
+
+label l176 {
+    行 176 - ${round}
+    行 もう一行
+    jump l177
+}
+
+label l177 {
+    行 177 - ${round}
+    行 もう一行
+    jump l178
+}
+
+label l178 {
+    行 178 - ${round}
+    行 もう一行
+    jump l179
+}
+
+label l179 {
+    行 179 - ${round}
+    行 もう一行
+    jump l180
+}
+
+label l180 {
+    行 180 - ${round}
+    行 もう一行
+    jump l181
+}
+
+label l181 {
+    行 181 - ${round}
+    行 もう一行
+    jump l182
+}
+
+label l182 {
+    行 182 - ${round}
+    行 もう一行
+    jump l183
+}
+
+label l183 {
+    行 183 - ${round}
+    行 もう一行
+    jump l184
+}
+
+label l184 {
+    行 184 - ${round}
+    行 もう一行
+    jump l185
+}
+
+label l185 {
+    行 185 - ${round}
+    行 もう一行
+    jump l186
+}
+
+label l186 {
+    行 186 - ${round}
+    行 もう一行
+    jump l187
+}
+
+label l187 {
+    行 187 - ${round}
+    行 もう一行
+    jump l188
+}
+
+label l188 {
+    行 188 - ${round}
+    行 もう一行
+    jump l189
+}
+
+label l189 {
+    行 189 - ${round}
+    行 もう一行
+    jump l190
+}
+
+label l190 {
+    行 190 - ${round}
+    行 もう一行
+    jump l191
+}
+
+label l191 {
+    行 191 - ${round}
+    行 もう一行
+    jump l192
+}
+
+label l192 {
+    行 192 - ${round}
+    行 もう一行
+    jump l193
+}
+
+label l193 {
+    行 193 - ${round}
+    行 もう一行
+    jump l194
+}
+
+label l194 {
+    行 194 - ${round}
+    行 もう一行
+    jump l195
+}
+
+label l195 {
+    行 195 - ${round}
+    行 もう一行
+    jump l196
+}
+
+label l196 {
+    行 196 - ${round}
+    行 もう一行
+    jump l197
+}
+
+label l197 {
+    行 197 - ${round}
+    行 もう一行
+    jump l198
+}
+
+label l198 {
+    行 198 - ${round}
+    行 もう一行
+    jump l199
+}
+
+label l199 {
+    行 199 - ${round}
+    行 もう一行
+    jump l200
+}
+
+label l200 {
+    行 200 - ${round}
+    行 もう一行
+    jump l201
+}
+
+label l201 {
+    行 201 - ${round}
+    行 もう一行
+    jump l202
+}
+
+label l202 {
+    行 202 - ${round}
+    行 もう一行
+    jump l203
+}
+
+label l203 {
+    行 203 - ${round}
+    行 もう一行
+    jump l204
+}
+
+label l204 {
+    行 204 - ${round}
+    行 もう一行
+    jump l205
+}
+
+label l205 {
+    行 205 - ${round}
+    行 もう一行
+    jump l206
+}
+
+label l206 {
+    行 206 - ${round}
+    行 もう一行
+    jump l207
+}
+
+label l207 {
+    行 207 - ${round}
+    行 もう一行
+    jump l208
+}
+
+label l208 {
+    行 208 - ${round}
+    行 もう一行
+    jump l209
+}
+
+label l209 {
+    行 209 - ${round}
+    行 もう一行
+    jump l210
+}
+
+label l210 {
+    行 210 - ${round}
+    行 もう一行
+    jump l211
+}
+
+label l211 {
+    行 211 - ${round}
+    行 もう一行
+    jump l212
+}
+
+label l212 {
+    行 212 - ${round}
+    行 もう一行
+    jump l213
+}
+
+label l213 {
+    行 213 - ${round}
+    行 もう一行
+    jump l214
+}
+
+label l214 {
+    行 214 - ${round}
+    行 もう一行
+    jump l215
+}
+
+label l215 {
+    行 215 - ${round}
+    行 もう一行
+    jump l216
+}
+
+label l216 {
+    行 216 - ${round}
+    行 もう一行
+    jump l217
+}
+
+label l217 {
+    行 217 - ${round}
+    行 もう一行
+    jump l218
+}
+
+label l218 {
+    行 218 - ${round}
+    行 もう一行
+    jump l219
+}
+
+label l219 {
+    行 219 - ${round}
+    行 もう一行
+    jump l220
+}
+
+label l220 {
+    行 220 - ${round}
+    行 もう一行
+    jump l221
+}
+
+label l221 {
+    行 221 - ${round}
+    行 もう一行
+    jump l222
+}
+
+label l222 {
+    行 222 - ${round}
+    行 もう一行
+    jump l223
+}
+
+label l223 {
+    行 223 - ${round}
+    行 もう一行
+    jump l224
+}
+
+label l224 {
+    行 224 - ${round}
+    行 もう一行
+    jump l225
+}
+
+label l225 {
+    行 225 - ${round}
+    行 もう一行
+    jump l226
+}
+
+label l226 {
+    行 226 - ${round}
+    行 もう一行
+    jump l227
+}
+
+label l227 {
+    行 227 - ${round}
+    行 もう一行
+    jump l228
+}
+
+label l228 {
+    行 228 - ${round}
+    行 もう一行
+    jump l229
+}
+
+label l229 {
+    行 229 - ${round}
+    行 もう一行
+    jump l230
+}
+
+label l230 {
+    行 230 - ${round}
+    行 もう一行
+    jump l231
+}
+
+label l231 {
+    行 231 - ${round}
+    行 もう一行
+    jump l232
+}
+
+label l232 {
+    行 232 - ${round}
+    行 もう一行
+    jump l233
+}
+
+label l233 {
+    行 233 - ${round}
+    行 もう一行
+    jump l234
+}
+
+label l234 {
+    行 234 - ${round}
+    行 もう一行
+    jump l235
+}
+
+label l235 {
+    行 235 - ${round}
+    行 もう一行
+    jump l236
+}
+
+label l236 {
+    行 236 - ${round}
+    行 もう一行
+    jump l237
+}
+
+label l237 {
+    行 237 - ${round}
+    行 もう一行
+    jump l238
+}
+
+label l238 {
+    行 238 - ${round}
+    行 もう一行
+    jump l239
+}
+
+label l239 {
+    行 239 - ${round}
+    行 もう一行
+    jump l240
+}
+
+label l240 {
+    行 240 - ${round}
+    行 もう一行
+    jump l241
+}
+
+label l241 {
+    行 241 - ${round}
+    行 もう一行
+    jump l242
+}
+
+label l242 {
+    行 242 - ${round}
+    行 もう一行
+    jump l243
+}
+
+label l243 {
+    行 243 - ${round}
+    行 もう一行
+    jump l244
+}
+
+label l244 {
+    行 244 - ${round}
+    行 もう一行
+    jump l245
+}
+
+label l245 {
+    行 245 - ${round}
+    行 もう一行
+    jump l246
+}
+
+label l246 {
+    行 246 - ${round}
+    行 もう一行
+    jump l247
+}
+
+label l247 {
+    行 247 - ${round}
+    行 もう一行
+    jump l248
+}
+
+label l248 {
+    行 248 - ${round}
+    行 もう一行
+    jump l249
+}
+
+label l249 {
+    行 249 - ${round}
+    行 もう一行
+    jump l250
+}
+
+label l250 {
+    行 250 - ${round}
+    行 もう一行
+    jump l251
+}
+
+label l251 {
+    行 251 - ${round}
+    行 もう一行
+    jump l252
+}
+
+label l252 {
+    行 252 - ${round}
+    行 もう一行
+    jump l253
+}
+
+label l253 {
+    行 253 - ${round}
+    行 もう一行
+    jump l254
+}
+
+label l254 {
+    行 254 - ${round}
+    行 もう一行
+    jump l255
+}
+
+label l255 {
+    行 255 - ${round}
+    行 もう一行
+    jump l256
+}
+
+label l256 {
+    行 256 - ${round}
+    行 もう一行
+    jump l257
+}
+
+label l257 {
+    行 257 - ${round}
+    行 もう一行
+    jump l258
+}
+
+label l258 {
+    行 258 - ${round}
+    行 もう一行
+    jump l259
+}
+
+label l259 {
+    行 259 - ${round}
+    行 もう一行
+    jump l260
+}
+
+label l260 {
+    行 260 - ${round}
+    行 もう一行
+    jump l261
+}
+
+label l261 {
+    行 261 - ${round}
+    行 もう一行
+    jump l262
+}
+
+label l262 {
+    行 262 - ${round}
+    行 もう一行
+    jump l263
+}
+
+label l263 {
+    行 263 - ${round}
+    行 もう一行
+    jump l264
+}
+
+label l264 {
+    行 264 - ${round}
+    行 もう一行
+    jump l265
+}
+
+label l265 {
+    行 265 - ${round}
+    行 もう一行
+    jump l266
+}
+
+label l266 {
+    行 266 - ${round}
+    行 もう一行
+    jump l267
+}
+
+label l267 {
+    行 267 - ${round}
+    行 もう一行
+    jump l268
+}
+
+label l268 {
+    行 268 - ${round}
+    行 もう一行
+    jump l269
+}
+
+label l269 {
+    行 269 - ${round}
+    行 もう一行
+    jump l270
+}
+
+label l270 {
+    行 270 - ${round}
+    行 もう一行
+    jump l271
+}
+
+label l271 {
+    行 271 - ${round}
+    行 もう一行
+    jump l272
+}
+
+label l272 {
+    行 272 - ${round}
+    行 もう一行
+    jump l273
+}
+
+label l273 {
+    行 273 - ${round}
+    行 もう一行
+    jump l274
+}
+
+label l274 {
+    行 274 - ${round}
+    行 もう一行
+    jump l275
+}
+
+label l275 {
+    行 275 - ${round}
+    行 もう一行
+    jump l276
+}
+
+label l276 {
+    行 276 - ${round}
+    行 もう一行
+    jump l277
+}
+
+label l277 {
+    行 277 - ${round}
+    行 もう一行
+    jump l278
+}
+
+label l278 {
+    行 278 - ${round}
+    行 もう一行
+    jump l279
+}
+
+label l279 {
+    行 279 - ${round}
+    行 もう一行
+    jump l280
+}
+
+label l280 {
+    行 280 - ${round}
+    行 もう一行
+    jump l281
+}
+
+label l281 {
+    行 281 - ${round}
+    行 もう一行
+    jump l282
+}
+
+label l282 {
+    行 282 - ${round}
+    行 もう一行
+    jump l283
+}
+
+label l283 {
+    行 283 - ${round}
+    行 もう一行
+    jump l284
+}
+
+label l284 {
+    行 284 - ${round}
+    行 もう一行
+    jump l285
+}
+
+label l285 {
+    行 285 - ${round}
+    行 もう一行
+    jump l286
+}
+
+label l286 {
+    行 286 - ${round}
+    行 もう一行
+    jump l287
+}
+
+label l287 {
+    行 287 - ${round}
+    行 もう一行
+    jump l288
+}
+
+label l288 {
+    行 288 - ${round}
+    行 もう一行
+    jump l289
+}
+
+label l289 {
+    行 289 - ${round}
+    行 もう一行
+    jump l290
+}
+
+label l290 {
+    行 290 - ${round}
+    行 もう一行
+    jump l291
+}
+
+label l291 {
+    行 291 - ${round}
+    行 もう一行
+    jump l292
+}
+
+label l292 {
+    行 292 - ${round}
+    行 もう一行
+    jump l293
+}
+
+label l293 {
+    行 293 - ${round}
+    行 もう一行
+    jump l294
+}
+
+label l294 {
+    行 294 - ${round}
+    行 もう一行
+    jump l295
+}
+
+label l295 {
+    行 295 - ${round}
+    行 もう一行
+    jump l296
+}
+
+label l296 {
+    行 296 - ${round}
+    行 もう一行
+    jump l297
+}
+
+label l297 {
+    行 297 - ${round}
+    行 もう一行
+    jump l298
+}
+
+label l298 {
+    行 298 - ${round}
+    行 もう一行
+    jump l299
+}
+
+label l299 {
+    行 299 - ${round}
+    行 もう一行
+    round += 1
+    if round < 30 {
+        jump l0
+    }
+    おわり
+}

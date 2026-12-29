@@ -1,0 +1,11 @@
+pub trait Describe {
+    fn name(self) -> str
+}
+
+pub struct Sword {
+    power: int,
+}
+
+pub fn show<T: Describe>(x: T) -> str {
+    return x.name()
+}

@@ -1,0 +1,6 @@
+[commands."hash::of"]
+doc = "A 64-bit hash of the value's contents (FNV-1a), the same on every machine and version. Compare the hashes of the states on each side to find where a replay or a networked game drifted. Not for security."
+examples = ['''
+let a = hash::of(map { "hp": 10, "mp": 3 })
+let b = hash::of(map { "mp": 3, "hp": 10 }) // same as a
+''']

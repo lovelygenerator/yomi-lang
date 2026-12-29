@@ -1,0 +1,5 @@
+停止 ui::say("1 5 105 8")
+停止 ui::say("108")
+停止 ui::say_as(Some(Identity(門番, "門番")), "「facade から再公開した identity」")
+停止 ui::say("inner の greet")
+終了

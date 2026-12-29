@@ -1,0 +1,24 @@
+use std::json
+
+struct Secret { key: int, x: int }
+
+fn dump<T: Serializable>(x: T) -> str {
+  return json::to_string(x)
+}
+
+fn load<T: Serializable>(s: str) -> Result<T, json::Error> {
+  return json::from_str(s)
+}
+
+impl Serializable for Secret {
+}
+
+label start {
+  let f = |x: int| x
+  let a = json::to_string(f)
+  let m: map<bool, int> = map {}
+  let b = json::to_string(m)
+  let c = json::from_str("1")
+  let d = dump(1)
+  let e = json::to_string(Secret { key: 1, x: 2 })
+}

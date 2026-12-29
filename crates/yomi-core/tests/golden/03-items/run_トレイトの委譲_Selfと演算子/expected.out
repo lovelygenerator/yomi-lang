@@ -1,0 +1,3 @@
+停止 ui::say("3a 12a 4b true false made")
+停止 ui::say("5 14 6 -12 123 true")
+終了

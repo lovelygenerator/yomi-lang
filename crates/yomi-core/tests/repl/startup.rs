@@ -24,7 +24,7 @@ fn from_program_reads_initial_values_of_declared_persistent_vars() {
     let mut vm = Vm::new(&prog, &reg, config()).unwrap();
     vm.run().unwrap();
     // Pass persistent data (best stays 0; it can be read)
-    let bytes = vm.save_persistent();
+    let bytes = vm.save_persistent().unwrap();
     let mut repl = Repl::from_program(&prog, &reg, config().persistent_data(bytes)).unwrap();
     repl.set_source_kind(SourceKind::Script);
     assert_eq!(eval(&mut repl, "best"), "0");

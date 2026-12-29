@@ -1,37 +1,37 @@
 //! The contents of `struct` and `enum` values (`StructShape`, `StructValue`, `EnumValue`).
 
+use crate::prelude::*;
+
 use super::*;
 
 /// The shape of a `struct` type: its name and its field names in declaration order. Values of the same type share one
 /// shape, so building a value does not copy the names.
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct StructShape {
-    name: Arc<str>,
-    fields: Box<[String]>,
+    name: Shared<str>,
+    fields: Shared<[Shared<str>]>,
 }
 
 impl StructShape {
     /// A shape with the type name (`namespace::Name`) and the field names in declaration order.
     pub fn new(
-        name: impl Into<Arc<str>>,
-        fields: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Arc<StructShape> {
-        Arc::new(StructShape {
-            name: name.into(),
-            fields: fields.into_iter().map(Into::into).collect(),
-        })
+        name: impl Into<Shared<str>>,
+        fields: impl IntoIterator<Item = impl Into<Shared<str>>>,
+    ) -> Shared<StructShape> {
+        StructShape::shared(name.into(), fields.into_iter().map(Into::into).collect())
+    }
+
+    /// A shape sharing the name and the list of field names (saves hold the same `Arc`s).
+    pub(crate) fn shared(name: Shared<str>, fields: Shared<[Shared<str>]>) -> Shared<StructShape> {
+        Shared::new(StructShape { name, fields })
     }
 
     /// The shape of tuples of `n` elements (`MIN_TUPLE..=MAX_TUPLE`): no type name, and fields `0`, `1`, ... . One shape
     /// per size is shared by every tuple.
-    pub fn tuple(n: usize) -> Arc<StructShape> {
-        static SHAPES: std::sync::OnceLock<Vec<Arc<StructShape>>> = std::sync::OnceLock::new();
-        let shapes = SHAPES.get_or_init(|| {
-            (0..=MAX_TUPLE)
-                .map(|n| StructShape::new("", (0..n).map(|i| i.to_string())))
-                .collect()
-        });
-        shapes[n].clone()
+    pub fn tuple(n: usize) -> Shared<StructShape> {
+        static SHAPES: [crate::base::shape_cell::OnceShared<Shared<StructShape>>; MAX_TUPLE + 1] =
+            [const { crate::base::shape_cell::OnceShared::new() }; MAX_TUPLE + 1];
+        SHAPES[n].get(|| StructShape::new("", (0..n).map(|i| i.to_string())))
     }
 
     /// Whether this is the shape of a tuple.
@@ -45,13 +45,23 @@ impl StructShape {
     }
 
     /// The field names in declaration order.
-    pub fn fields(&self) -> &[String] {
+    pub fn fields(&self) -> &[Shared<str>] {
+        &self.fields
+    }
+
+    /// The shared type name.
+    pub(crate) fn shared_name(&self) -> &Shared<str> {
+        &self.name
+    }
+
+    /// The shared list of field names.
+    pub(crate) fn shared_fields(&self) -> &Shared<[Shared<str>]> {
         &self.fields
     }
 
     /// The position of a field.
     pub fn index_of(&self, field: &str) -> Option<usize> {
-        self.fields.iter().position(|f| f == field)
+        self.fields.iter().position(|f| **f == *field)
     }
 }
 
@@ -61,7 +71,7 @@ impl StructShape {
 /// [`StructValue::set`].
 #[derive(Clone)]
 pub struct StructValue {
-    shape: Arc<StructShape>,
+    shape: Shared<StructShape>,
     values: Vec<Value>,
     /// The total size of `values` (not including the 24 of the `struct` itself).
     bytes: usize,
@@ -76,7 +86,7 @@ impl StructValue {
     /// # Panics
     ///
     /// If the number of values differs from the number of fields.
-    pub fn new(shape: Arc<StructShape>, values: Vec<Value>) -> StructValue {
+    pub fn new(shape: Shared<StructShape>, values: Vec<Value>) -> StructValue {
         assert_eq!(
             shape.fields.len(),
             values.len(),
@@ -93,7 +103,7 @@ impl StructValue {
     }
 
     /// `new` for a value whose fields the compiler has checked against the declaration.
-    pub(crate) fn new_typed(shape: Arc<StructShape>, values: Vec<Value>) -> StructValue {
+    pub(crate) fn new_typed(shape: Shared<StructShape>, values: Vec<Value>) -> StructValue {
         StructValue {
             typed: true,
             ..StructValue::new(shape, values)
@@ -107,10 +117,10 @@ impl StructValue {
     /// A value made from the type name and pairs of field names and values (in declaration order). Makes a new shape;
     /// to build many values of a type, make its shape once and use [`StructValue::new`].
     pub fn from_pairs(
-        ty: impl Into<Arc<str>>,
-        pairs: impl IntoIterator<Item = (impl Into<String>, Value)>,
+        ty: impl Into<Shared<str>>,
+        pairs: impl IntoIterator<Item = (impl Into<Shared<str>>, Value)>,
     ) -> StructValue {
-        let (names, values): (Vec<String>, Vec<Value>) =
+        let (names, values): (Vec<Shared<str>>, Vec<Value>) =
             pairs.into_iter().map(|(n, v)| (n.into(), v)).unzip();
         StructValue::new(StructShape::new(ty, names), values)
     }
@@ -121,7 +131,7 @@ impl StructValue {
     }
 
     /// The shape.
-    pub fn shape(&self) -> &Arc<StructShape> {
+    pub fn shape(&self) -> &Shared<StructShape> {
         &self.shape
     }
 
@@ -140,7 +150,7 @@ impl StructValue {
         self.shape
             .fields
             .iter()
-            .map(String::as_str)
+            .map(|f| &**f)
             .zip(self.values.iter())
     }
 
@@ -157,7 +167,7 @@ impl StructValue {
     /// `set` with a value of the declared type of the field.
     pub(crate) fn set_typed(&mut self, i: usize, value: Value) -> Value {
         self.bytes += value.approx_bytes();
-        let old = std::mem::replace(&mut self.values[i], value);
+        let old = core::mem::replace(&mut self.values[i], value);
         self.bytes = self.bytes.saturating_sub(old.approx_bytes());
         old
     }
@@ -184,10 +194,17 @@ impl StructValue {
     }
 
     /// A value with the same shape whose fields are mapped by `f` (`None` if `f` gives `None` for any).
-    pub(crate) fn try_map(self, f: impl FnMut(Value) -> Option<Value>) -> Option<StructValue> {
-        let values = self.values.into_iter().map(f).collect::<Option<Vec<_>>>()?;
+    pub(crate) fn try_map<E>(
+        self,
+        f: impl FnMut(Value) -> Result<Value, E>,
+    ) -> Result<StructValue, E> {
+        let values = self
+            .values
+            .into_iter()
+            .map(f)
+            .collect::<Result<Vec<_>, E>>()?;
         let typed = self.typed;
-        Some(StructValue {
+        Ok(StructValue {
             typed,
             ..StructValue::new(self.shape, values)
         })
@@ -196,14 +213,14 @@ impl StructValue {
 
 impl PartialEq for StructValue {
     fn eq(&self, other: &Self) -> bool {
-        (Arc::ptr_eq(&self.shape, &other.shape) || self.shape == other.shape)
+        (Shared::ptr_eq(&self.shape, &other.shape) || self.shape == other.shape)
             && self.values == other.values
     }
 }
 
 /// The same as the form before shapes were shared (`StructValue { ty, fields: [(name, value), …] }`).
-impl std::fmt::Debug for StructValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for StructValue {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("StructValue")
             .field("ty", &self.shape.name)
             .field("fields", &self.fields().collect::<Vec<_>>())
@@ -246,20 +263,22 @@ impl<'de> Deserialize<'de> for StructValue {
 /// The contents of an `enum` value: the type name, the variant name and the arguments.
 #[derive(Clone)]
 pub struct EnumValue {
-    ty: Arc<str>,
-    variant: Arc<str>,
+    ty: Shared<str>,
+    variant: Shared<str>,
     args: Vec<Value>,
     /// The total size of `args` (not including the 24 of the `enum` itself).
     bytes: usize,
     /// Made by the VM from a typed script (as `StructValue`).
     typed: bool,
+    /// The field names of a variant with named fields (in declaration order, one for each of `args`).
+    names: Option<Shared<[Shared<str>]>>,
 }
 
 impl EnumValue {
     /// A value of the variant `variant` of the type `ty` (`namespace::Name`) with the arguments.
     pub fn new(
-        ty: impl Into<Arc<str>>,
-        variant: impl Into<Arc<str>>,
+        ty: impl Into<Shared<str>>,
+        variant: impl Into<Shared<str>>,
         args: Vec<Value>,
     ) -> EnumValue {
         let bytes = args.iter().map(Value::approx_bytes).sum();
@@ -269,11 +288,44 @@ impl EnumValue {
             args,
             bytes,
             typed: false,
+            names: None,
         }
     }
 
+    /// A value of the variant `variant` (with named fields) of the type `ty`, with the fields in declaration order.
+    pub fn named<N: Into<Shared<str>>>(
+        ty: impl Into<Shared<str>>,
+        variant: impl Into<Shared<str>>,
+        fields: impl IntoIterator<Item = (N, Value)>,
+    ) -> EnumValue {
+        let (names, args): (Vec<Shared<str>>, Vec<Value>) =
+            fields.into_iter().map(|(n, v)| (n.into(), v)).unzip();
+        EnumValue::new(ty, variant, args).with_names(Some(names.into()))
+    }
+
+    pub(crate) fn with_names(mut self, names: Option<Shared<[Shared<str>]>>) -> EnumValue {
+        self.names = names;
+        self
+    }
+
+    /// The field names of a variant with named fields (in the order of [`EnumValue::args`]); `None` for a variant with
+    /// positional arguments.
+    pub fn field_names(&self) -> Option<&[Shared<str>]> {
+        self.names.as_deref()
+    }
+
+    /// The shared list of field names ([`EnumValue::field_names`]).
+    pub(crate) fn shared_names(&self) -> Option<&Shared<[Shared<str>]>> {
+        self.names.as_ref()
+    }
+
+    /// The shared variant name.
+    pub(crate) fn variant_arc(&self) -> &Shared<str> {
+        &self.variant
+    }
+
     /// `new` for a value whose arguments the compiler has checked against the declaration.
-    pub(crate) fn new_typed(ty: Arc<str>, variant: Arc<str>, args: Vec<Value>) -> EnumValue {
+    pub(crate) fn new_typed(ty: Shared<str>, variant: Shared<str>, args: Vec<Value>) -> EnumValue {
         EnumValue {
             typed: true,
             ..EnumValue::new(ty, variant, args)
@@ -284,7 +336,7 @@ impl EnumValue {
         self.typed
     }
 
-    pub(crate) fn ty_arc(&self) -> &Arc<str> {
+    pub(crate) fn ty_arc(&self) -> &Shared<str> {
         &self.ty
     }
 
@@ -303,6 +355,16 @@ impl EnumValue {
         &self.args
     }
 
+    /// The `i`-th argument, to change in place ([`EnumValue::adjust_bytes`] when its size changes).
+    pub(crate) fn arg_mut(&mut self, i: usize) -> Option<&mut Value> {
+        self.args.get_mut(i)
+    }
+
+    /// Corrects the total size of the arguments after one of them changed in place.
+    pub(crate) fn adjust_bytes(&mut self, shrink: usize, grow: usize) {
+        self.bytes = self.bytes + grow - shrink;
+    }
+
     /// Takes the arguments out.
     pub fn into_args(self) -> Vec<Value> {
         self.args
@@ -313,11 +375,19 @@ impl EnumValue {
     }
 
     /// A value of the same variant whose arguments are mapped by `f` (`None` if `f` gives `None` for any).
-    pub(crate) fn try_map(self, f: impl FnMut(Value) -> Option<Value>) -> Option<EnumValue> {
-        let args = self.args.into_iter().map(f).collect::<Option<Vec<_>>>()?;
-        let typed = self.typed;
-        Some(EnumValue {
+    pub(crate) fn try_map<E>(
+        self,
+        f: impl FnMut(Value) -> Result<Value, E>,
+    ) -> Result<EnumValue, E> {
+        let args = self
+            .args
+            .into_iter()
+            .map(f)
+            .collect::<Result<Vec<_>, E>>()?;
+        let (typed, names) = (self.typed, self.names);
+        Ok(EnumValue {
             typed,
+            names,
             ..EnumValue::new(self.ty, self.variant, args)
         })
     }
@@ -329,8 +399,8 @@ impl PartialEq for EnumValue {
     }
 }
 
-impl std::fmt::Debug for EnumValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for EnumValue {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("EnumValue")
             .field("ty", &self.ty)
             .field("variant", &self.variant)
@@ -345,6 +415,7 @@ struct EnumOut<'a> {
     ty: &'a str,
     variant: &'a str,
     args: &'a [Value],
+    fields: Option<&'a [Shared<str>]>,
 }
 
 #[derive(Deserialize)]
@@ -353,6 +424,8 @@ struct EnumIn {
     ty: String,
     variant: String,
     args: Vec<Value>,
+    #[serde(default)]
+    fields: Option<Vec<String>>,
 }
 
 impl Serialize for EnumValue {
@@ -361,6 +434,7 @@ impl Serialize for EnumValue {
             ty: &self.ty,
             variant: &self.variant,
             args: &self.args,
+            fields: self.field_names(),
         }
         .serialize(s)
     }
@@ -368,19 +442,32 @@ impl Serialize for EnumValue {
 
 impl<'de> Deserialize<'de> for EnumValue {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let EnumIn { ty, variant, args } = EnumIn::deserialize(d)?;
-        Ok(EnumValue::new(ty, variant, args))
+        let EnumIn {
+            ty,
+            variant,
+            args,
+            fields,
+        } = EnumIn::deserialize(d)?;
+        if fields.as_ref().is_some_and(|f| f.len() != args.len()) {
+            return Err(serde::de::Error::custom(
+                "the field names and the arguments differ in number",
+            ));
+        }
+        let names = fields.map(|f| f.into_iter().map(Shared::from).collect());
+        Ok(EnumValue::new(ty, variant, args).with_names(names))
     }
 }
 
 /// The names a value of one declared type carries.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ValueNames {
-    pub ty: Arc<str>,
+    pub ty: Shared<str>,
     /// The shape of a `struct` (`None` for an `enum`).
-    pub shape: Option<Arc<StructShape>>,
+    pub shape: Option<Shared<StructShape>>,
     /// The variant names of an `enum` (empty for a `struct`).
-    pub variants: Vec<Arc<str>>,
+    pub variants: Vec<Shared<str>>,
+    /// The field names of each variant (`None` for positional ones; as `variants`).
+    pub variant_fields: Vec<Option<Shared<[Shared<str>]>>>,
 }
 
 impl ValueNames {
@@ -399,6 +486,17 @@ impl ValueNames {
                     }
                     _ => Vec::new(),
                 },
+                variant_fields: match &d.kind {
+                    TypeKind::Enum { variants } => variants
+                        .iter()
+                        .map(|v| {
+                            v.fields
+                                .as_ref()
+                                .map(|fs| fs.iter().map(|f| cache.name(f)).collect())
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                },
             })
             .collect()
     }
@@ -407,31 +505,31 @@ impl ValueNames {
 /// The names and shapes made while compiling, so that constants and the values the VM builds share them.
 #[derive(Debug, Default)]
 pub(crate) struct NameCache {
-    names: std::collections::HashMap<String, Arc<str>>,
-    shapes: std::collections::HashMap<String, Arc<StructShape>>,
+    names: crate::base::hash::HashMap<String, Shared<str>>,
+    shapes: crate::base::hash::HashMap<String, Shared<StructShape>>,
 }
 
 impl NameCache {
-    pub(crate) fn name(&mut self, s: &str) -> Arc<str> {
+    pub(crate) fn name(&mut self, s: &str) -> Shared<str> {
         if let Some(a) = self.names.get(s) {
             return a.clone();
         }
-        let a: Arc<str> = s.into();
+        let a: Shared<str> = s.into();
         self.names.insert(s.to_string(), a.clone());
         a
     }
 
     /// The shape of a `struct` declaration (the field names do not depend on type arguments).
-    pub(crate) fn shape(&mut self, d: &TypeDecl) -> Arc<StructShape> {
-        if let Some(s) = self.shapes.get(&d.name) {
+    pub(crate) fn shape(&mut self, d: &TypeDecl) -> Shared<StructShape> {
+        if let Some(s) = self.shapes.get(&*d.name) {
             return s.clone();
         }
-        let fields: Vec<&str> = match &d.kind {
-            TypeKind::Struct { fields } => fields.iter().map(|(n, _)| n.as_str()).collect(),
+        let fields: Vec<Shared<str>> = match &d.kind {
+            TypeKind::Struct { fields } => fields.iter().map(|(n, _)| n.clone()).collect(),
             _ => Vec::new(),
         };
         let s = StructShape::new(self.name(&d.name), fields);
-        self.shapes.insert(d.name.clone(), s.clone());
+        self.shapes.insert(d.name.to_string(), s.clone());
         s
     }
 }
@@ -448,7 +546,7 @@ mod tests {
             vec![Value::Int(1), Value::List(ListData::new())],
         );
         let q = StructValue::new(shape, vec![Value::Int(2), Value::List(ListData::new())]);
-        assert!(Arc::ptr_eq(p.shape(), q.shape()));
+        assert!(Shared::ptr_eq(p.shape(), q.shape()));
         let old = p.set(1, Value::List(vec![Value::Int(1), Value::Int(2)].into()));
         assert_eq!(old, Value::List(ListData::new()));
         let recount: usize = p.values().iter().map(Value::approx_bytes).sum();
@@ -478,7 +576,7 @@ mod tests {
         let j = serde_json::to_value(&e).unwrap();
         assert_eq!(
             j,
-            serde_json::json!({"ty": "a::E", "variant": "V", "args": [{"Bool": true}]})
+            serde_json::json!({"ty": "a::E", "variant": "V", "args": [{"Bool": true}], "fields": null})
         );
         assert_eq!(serde_json::from_value::<EnumValue>(j).unwrap(), e);
     }

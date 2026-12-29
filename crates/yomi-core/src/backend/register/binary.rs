@@ -103,6 +103,13 @@ impl RegGen<'_> {
             }
         }
         let b = r(self.expr(rhs, None));
+        self.binary_op(op, ty, (d, a, b), line);
+        d
+    }
+
+    /// Emits the operation itself. Apart from `binary`, which is on the stack once per nesting level.
+    #[inline(never)]
+    fn binary_op(&mut self, op: BinOp, ty: Operand, (d, a, b): (u32, Reg, Reg), line: u32) {
         let dst = r(d);
         // The order of the other types (`str`, `bool`, `impl Ord`) is that of sort keys; `a <= b` is `!(a > b)`
         if ty == Operand::Other && matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge) {
@@ -119,7 +126,7 @@ impl RegGen<'_> {
             if matches!(op, BinOp::Le | BinOp::Ge) {
                 self.emit(RegOp::Not { dst, a: dst }, line);
             }
-            return d;
+            return;
         }
         let code = match (op, ty) {
             (BinOp::Eq, _) => RegOp::Eq { dst, a, b },
@@ -216,16 +223,20 @@ impl RegGen<'_> {
             },
         };
         self.emit(code, line);
-        d
+    }
+
+    /// The last two instructions, unless a jump goes between or after them.
+    fn last_two(&self) -> Option<(&RegOp, &RegOp)> {
+        match self.out.code.ops.as_slice() {
+            [first @ .., x, y] if self.landed as usize <= first.len() => Some((x, y)),
+            _ => None,
+        }
     }
 
     /// If the last two instructions read the operands `a` and `b` (temporaries) through fields of the same local
     /// variable, that variable and the two paths.
     pub(super) fn fields_of(&self, a: Reg, b: Reg) -> Option<(Reg, PathIdx, PathIdx)> {
-        let [.., x, y] = self.out.code.ops.as_slice() else {
-            return None;
-        };
-        match (x, y) {
+        match self.last_two()? {
             (
                 &RegOp::LoadField {
                     dst: da,
@@ -257,9 +268,7 @@ impl RegGen<'_> {
         a: Reg,
         b: Reg,
     ) -> Option<(bool, Reg, Reg, Reg, u16, u16)> {
-        let [.., x, y] = self.out.code.ops.as_slice() else {
-            return None;
-        };
+        let (x, y) = self.last_two()?;
         let read = |op: &RegOp| match *op {
             RegOp::LoadIndexField {
                 dst,

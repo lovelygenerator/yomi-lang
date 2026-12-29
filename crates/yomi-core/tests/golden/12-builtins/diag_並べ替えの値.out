@@ -1,0 +1,2 @@
+5:15 legacy_sort_value method="sort" new="sorted"
+6:15 legacy_sort_value method="reverse" new="reversed"

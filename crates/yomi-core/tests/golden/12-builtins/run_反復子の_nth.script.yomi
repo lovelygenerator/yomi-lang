@@ -1,0 +1,9 @@
+// @spec: iter.advance
+label start {
+    let xs = ["剣", "盾", "薬草", "鍵"]
+    案内人「${xs.iter().nth(0)} ${xs.iter().nth(2)} ${xs.iter().nth(4)}」
+    案内人「${xs.iter().filter(|x| x != "盾").nth(1)} ${"こんにちは".chars().nth(2)}」
+    案内人「${(10..20).nth(3)} ${(0..3).nth(3)} ${(0..10).rev().nth(1)}」
+    let third = (0..100).map(|x| x * x).nth(2)
+    案内人「${third}」
+}

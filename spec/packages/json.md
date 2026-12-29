@@ -1,8 +1,12 @@
 # パッケージ `json`（yomi-std）
 
-JSON の文字列から値を取り出す・書き換える。JSON は `str` のまま扱い、`save var` にそのまま置ける。木構造の型は持たない。
+安定度：`stable`（[host の 21.6](../host/21-stability.md#216-パッケージの安定度)）。
+
+JSON の文字列から値を取り出す・書き換える（パスの関数）。また、台本の値を JSON にし、JSON から型の決まった値を作る（型つきの読み書き）。JSON は `str` のまま扱い、`save var` にそのまま置ける。JSON の木構造の型は持たない。
 
 状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。すべて問い合わせ型で、同じ引数なら同じ結果を返す。
+
+- **定数式**：パスの関数（下の「関数」の表）は、定数の問い合わせ型（host/02-registry.md の 2.4）で、`const` の右辺などの定数式と `const fn` の本体でも呼べる（[language の 3.2](../language/03-items/02-constants.md)）。型つきの読み書きは呼べない。 <!-- rule: pkg-json.const-expr -->
 
 ## パス
 
@@ -15,8 +19,8 @@ JSON の文字列から値を取り出す・書き換える。JSON は `str` の
 | `[0]` | 配列の添字（0 から。10 進の数字だけ） |
 | `["a.b"]` | キーを引用符で書く。`.` などを含むキー・空のキーに使う。中のエスケープは JSON と同じ |
 
-- つなげて書く：`items[0].name`・`a["x.y"][2]`。先頭のキーの前に `.` は付けない。
-- 形が正しくないパス（`a..b`・`a[`・`[-1]`・`[x]`）は、どの値にも当たらない（`None`・`false`）。エラーにはしない。
+- つなげて書く：`items[0].name`・`a["x.y"][2]`。先頭のキーの前に `.` は付けない。 <!-- rule: pkg-json.path.chaining -->
+- 形が正しくないパス（`a..b`・`a[`・`[-1]`・`[x]`）は、どの値にも当たらない（`None`・`false`）。エラーにはしない。 <!-- rule: pkg-json.path.malformed -->
 
 ## 関数
 
@@ -40,14 +44,80 @@ JSON の文字列から値を取り出す・書き換える。JSON は `str` の
 
 ### `set` と `remove` の規則
 
-- `value` は、正しい JSON の値でなければならない（`valid` と同じ）。違えば `None`。文字列を入れるときは、`json::quote` で包む：`json::set(doc, "name", json::quote("太郎"))`。
-- パスの最後の要素が、オブジェクトのキーなら、なければ足す。配列の添字なら、`0 <= 添字 < 長さ` の既存の要素を置き換え、`添字 == 長さ` なら末尾に足す（それより大きい添字は `None`）。途中の要素は、すでにある値でなければならない（途中を自動では作らない）。当てはまらなければ `None`。
-- パスが `""` の `set` は、文書の全体を `value` に置き換える。`remove` は `None`。
-- `remove` は、キーまたは添字の要素を取り除く（配列では、後ろの要素が前へ詰まる）。なければ `None`。
+- `value` は、正しい JSON の値でなければならない（`valid` と同じ）。違えば `None`。文字列を入れるときは、`json::quote` で包む：`json::set(doc, "name", json::quote("太郎"))`。 <!-- rule: pkg-json.set.value -->
+- パスの最後の要素が、オブジェクトのキーなら、なければ足す。配列の添字なら、`0 <= 添字 < 長さ` の既存の要素を置き換え、`添字 == 長さ` なら末尾に足す（それより大きい添字は `None`）。途中の要素は、すでにある値でなければならない（途中を自動では作らない）。当てはまらなければ `None`。 <!-- rule: pkg-json.set.last-segment -->
+- パスが `""` の `set` は、文書の全体を `value` に置き換える。`remove` は `None`。 <!-- rule: pkg-json.set.whole-document -->
+- `remove` は、キーまたは添字の要素を取り除く（配列では、後ろの要素が前へ詰まる）。なければ `None`。 <!-- rule: pkg-json.remove -->
 
 ### 出力の形
 
 `get_raw`・`set`・`remove` が返す文書は、コンパクトな形：要素の間に空白と改行を入れない。オブジェクトのキーは、コードポイント順に並べる。キーが重なる入力は、あとのものが勝つ。数は、整数はそのまま、小数は、読み戻して同じ値になる最短の書き方。`u64` を超える整数と、`float` で表せない桁の多い数は、`float` として読む（桁が落ちうる）。
+
+## 型つきの読み書き
+
+`Serializable` を満たす型（[language の 3.1](../language/03-items/01-functions.md)）の値を、JSON にする・JSON から作る。形は Rust の `serde_json` の既定（`#[derive(Serialize, Deserialize)]`）と同じで、Rust のホストの型と JSON でやりとりできる。
+
+### 型
+
+| 型 | 種類 | 中身 |
+| --- | --- | --- |
+| `json::Error` | `struct` | `kind: json::ErrorKind`, `path: str`（誤りの場所。上の「パス」の書き方。文書の全体なら `""`） |
+| `json::ErrorKind` | `enum` | `Syntax`・`TooLarge`・`TooDeep`・`WrongType`・`MissingField`・`UnknownVariant`・`OutOfRange`・`DuplicateKey` |
+
+### 関数
+
+| 関数 | 戻り値 | 意味 |
+| --- | --- | --- |
+| `to_string<T: Serializable>(value: T)` | `str` | 値を、空白と改行のない JSON にする（下の「形」） |
+| `to_string_pretty<T: Serializable>(value: T)` | `str` | 同じ値を、2 つの空白で字下げし、改行 `\n` で区切った JSON にする（`serde_json::to_string_pretty` と同じ形。空の配列・オブジェクトは `[]`・`{}`、キーの後ろは `": "`） |
+| `from_str<T: Serializable>(s: str)` | `Result<T, json::Error>` | JSON から型 `T` の値を作る。`T` は位置の型から決める（`let c: Config = json::from_str(s)?`。host/02-registry.md の 2.4b） |
+
+- `x.to_string()` のメソッドの形では呼べない。`json::to_string(x)` と書く。 <!-- rule: pkg-json.to-string-form -->
+
+### 形
+
+| 型 | 書き出す形 | 読むとき |
+| --- | --- | --- |
+| `int` | 整数 | 整数の書き方だけ（`1.0`・`1e3` は `WrongType`）。`int` の範囲の外は `OutOfRange` |
+| `float` | 数。整数の値も `.0` を付ける（`1.0`）。読み戻して同じ値になる最短の 10 進 | 数（整数の書き方も） |
+| `fixed` | 10 進の文字列（`"1.5"`。`${}` と同じ書き方） | 10 進の文字列か数。いちばん近い `fixed` にする。範囲の外は `OutOfRange` |
+| `()` | `null` | `null`（ほかは `WrongType`） |
+| `bool`・`str` | そのまま | そのまま |
+| `list<T>`・タプル | 配列 | 配列。タプルは、要素の数が違えば `WrongType` |
+| `map<str, V>` | オブジェクト（挿入順） | オブジェクト（文書の順に挿入） |
+| `map<int, V>` | オブジェクト。キーは 10 進の文字列（`"-3"`） | キーが整数の書き方（`-` と数字。先頭の余分な `0` なし）でなければ `WrongType`。同じ数になるキーは `DuplicateKey` |
+| `Option<T>` | `None` は `null`、`Some(v)` は `v` の形 | `null` は `None`、ほかは `Some`。`Option<Option<T>>` の `Some(None)` は `null` になり、読むと `None`（`serde_json` と同じ） |
+| `Result<T, E>` | `{"Ok": 値}`・`{"Err": 値}` | 同じ。キーが 1 つのオブジェクトでなければ `WrongType`、`Ok`・`Err` 以外のキーは `UnknownVariant` |
+| `struct` | フィールドの名前をキーにしたオブジェクト（宣言の順） | 足りないフィールドは、既定値（3.7）があればそれ、`Option` なら `None`、ほかは `MissingField`。知らないキーは無視する |
+| タプル構造体 | フィールド 1 つは中の値の形（`struct Id(int)` の `Id(1)` は `1`）、2 つ以上は配列 | 同じ。要素の数が違えば `WrongType` |
+| `enum` | 引数なし `"名前"`、引数 1 つ `{"名前": 値}`、2 つ以上 `{"名前": [値, …]}`、名前つきフィールド `{"名前": {"フィールド": 値, …}}` | 同じ。知らない名前は `UnknownVariant`、引数の形が違えば `WrongType`。名前つきフィールドの足りないものは、`Option` なら `None`、ほかは `MissingField` |
+
+- 読むとき、JSON の値の種類が型と合わなければ `WrongType`。`s` が、ちょうど 1 つの正しい JSON の値でなければ `Syntax`（`path` は `""`）。 <!-- rule: pkg-json.typed.wrong-type -->
+- オブジェクトに同じキーが 2 つあれば `DuplicateKey`（`path` は 2 つ目のキー）。 <!-- rule: pkg-json.typed.duplicate-key -->
+- 深さ：文書の入れ子が 128 段を超えるか、作る値の入れ子が値の深さの上限（host/01-execution/ の 1.9。64 段）を超えると `TooDeep`。作る値が値の大きさの上限（1.9）を超えると `TooLarge`。 <!-- rule: pkg-json.typed.depth -->
+- 書き出す結果が値の大きさの上限を超えると、実行時エラー（`ValueTooLarge`）。 <!-- rule: pkg-json.typed.size-limit -->
+- `path` は、誤りの見つかった値の場所（`items[0].price`）。足りないフィールドは、そのフィールドの場所。 <!-- rule: pkg-json.typed.error-path -->
+- Rust からは、`yomi_std::json::to_string(&Value) -> String` と `yomi_std::json::from_str(s, &TypeArg, 上限のバイト数) -> Result<Value, json::Error>` で、同じ形の読み書きを使える（型引数を持つコマンドを作るホストのため。host/02-registry.md の 2.4b・2.4c）。 <!-- rule: pkg-json.typed.rust -->
+
+### 例
+
+```
+use std::json
+
+struct Item { name: str, price: int, tags: list<str> = [] }
+enum Rarity { Common, Rare(int) }
+struct Shop { items: list<Item>, rarity: Rarity, note: Option<str> }
+
+fn load(s: str) -> Result<Shop, json::Error> {
+    let shop: Shop = json::from_str(s)?
+    return Ok(shop)
+}
+
+// {"items":[{"name":"薬草","price":10,"tags":[]}],"rarity":{"Rare":2},"note":null}
+fn dump() -> str {
+    return json::to_string(Shop { items: [Item { name: "薬草", price: 10, .. }], rarity: Rare(2), note: None })
+}
+```
 
 ## 使い方
 
@@ -72,12 +142,10 @@ label start {
 }
 ```
 
-- 戻り値の `Option` は、`match` で分ける（language/03-statements/ の 3.6）。
-
 ## コスト
 
-すべての関数（`valid`・`has`・`kind`・`get_str`・`get_int`・`get_float`・`get_bool`・`get_raw`・`len`・`keys`・`quote`・`set`・`remove`）は、`charge_by_size` の印を持ち、引数と結果の大きさに応じたコスト（文字列のバイト数 ÷ 16 と、`list` の要素の数 ÷ 16 の合計）を、`run` の仕事の量に足す（host/01-execution.md の 1.9、host/02-registry.md の 2.4）。
+すべての関数（`valid`・`has`・`kind`・`get_str`・`get_int`・`get_float`・`get_bool`・`get_raw`・`len`・`keys`・`quote`・`set`・`remove`・`to_string`・`to_string_pretty`・`from_str`）は、`charge_by_size` の印を持ち、引数と結果の大きさに応じたコスト（文字列のバイト数 ÷ 16 と、`list` の要素の数 ÷ 16 の合計）を、`run` の仕事の量に足す（host/01-execution/ の 1.9、host/02-registry.md の 2.4）。
 
 ## エラーコード
 
-実行時エラーは、ない（取り出せないときは `None`・`false`）。
+実行時エラーは、ない（取り出せないときは `None`・`false`、`from_str` は `Err(json::Error)`）。

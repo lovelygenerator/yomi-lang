@@ -5,6 +5,8 @@
 //! constraints are runtime errors before stopping. When a value returned by the host does not satisfy the constraints
 //! (`max_len`, range), `resume` returns a runtime error (`PackageReg::stop_validated`).
 
+use crate::prelude::*;
+
 use yomi_core::{CommandError, Package, PackageReg};
 
 use crate::text::grapheme_count;
@@ -51,7 +53,6 @@ impl Package for Input {
                 }
             },
         )
-        .doc("文字列を入力させる（max_len は書記素の上限）")
         .param_names(&["prompt", "default", "max_len"])
         .text_param(0);
         reg.stop_validated::<(String, i64, i64, i64), i64, _, _>(
@@ -90,11 +91,9 @@ impl Package for Input {
                 }
             },
         )
-        .doc("整数を入力させる（min 以上 max 以下。default は範囲の中）")
         .param_names(&["prompt", "default", "min", "max"])
         .text_param(0);
         reg.stop::<(String,), bool>("input::confirm")
-            .doc("はい・いいえを尋ねる")
             .param_names(&["prompt"])
             .text_param(0);
     }

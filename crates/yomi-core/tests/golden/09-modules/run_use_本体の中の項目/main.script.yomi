@@ -1,0 +1,53 @@
+// @spec: use.in-body
+// @packages: probe
+fn a() -> int {
+  use inner::f
+  use inner::Item as It
+  let i: It = It { n: 5 }
+  return f() + i.n
+}
+
+fn b() -> int {
+  use inner::*
+  let c = Color::Blue
+  let d = match c {
+    Color::Red => 100,
+    Color::Blue => 200,
+  }
+  return f() + g() + K + Item { n: 1 }.n + d
+}
+
+fn c() -> int {
+  use std::probe::*
+  return get()
+}
+
+fn f() -> int {
+  return 1000
+}
+
+fn shadow() -> int {
+  let mut total = f()
+  if true {
+    use inner::f
+    total = total + f()
+  }
+  return total + f()
+}
+
+// `use` in a block that gives a value, and in a lambda's block
+fn v() -> int {
+  let x = {
+    use inner::g
+    g() + 1
+  }
+  let times = |n: int| {
+    use inner::*
+    n * K
+  }
+  return x + times(2)
+}
+
+label start {
+  ${a()} ${b()} ${c()} ${shadow()} ${v()}
+}

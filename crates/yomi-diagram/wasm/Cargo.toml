@@ -1,0 +1,20 @@
+[package]
+name = "yomi-diagram-wasm"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "WebAssembly renderer for Yomi diagrams and label transition graphs"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+yomi-diagram = { workspace = true }
+serde_json = "1"
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+
+[lints]
+workspace = true

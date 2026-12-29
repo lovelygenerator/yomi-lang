@@ -1,0 +1,8 @@
+pub use self::sub::h
+pub use inner::*
+use inner::Item as It
+
+pub fn g() -> int {
+  let i = It { a: 2 }
+  return f() + i.a + h()
+}

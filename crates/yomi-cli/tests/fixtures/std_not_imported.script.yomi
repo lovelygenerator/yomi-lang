@@ -1,4 +1,4 @@
 label start {
-  let x = math::pi()
+  let x = text::len("abc")
   ${x}
 }

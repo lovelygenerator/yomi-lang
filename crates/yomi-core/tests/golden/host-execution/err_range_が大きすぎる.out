@@ -1,0 +1,2 @@
+警告 3:13 deprecated_builtin name="range" new="a..b"
+実行時エラー value_too_large label=start line=3

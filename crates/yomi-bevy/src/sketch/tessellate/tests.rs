@@ -1,3 +1,5 @@
+//! Unit tests of turning the shapes of a sketch into meshes: coordinates, fills, strokes and empty shapes.
+
 use super::*;
 
 const RED: Color = Color {
@@ -6,6 +8,10 @@ const RED: Color = Color {
     b: 0.0,
     a: 1.0,
 };
+
+fn text(s: &str, x: f64, y: f64) -> Shape {
+    Shape::Text(Label::new(s, x, y, 10.0))
+}
 
 const FILL: Paint = Paint {
     fill: Some(RED),
@@ -28,6 +34,7 @@ fn bounds(g: &Geometry) -> [f32; 4] {
     ]
 }
 
+// @spec: sketch-draw.size
 #[test]
 fn clear_covers_the_canvas_centered_with_y_up() {
     let g = tessellate(&[Shape::Clear(RED)], 200.0, 100.0);
@@ -36,6 +43,7 @@ fn clear_covers_the_canvas_centered_with_y_up() {
     assert!(g.colors.iter().all(|c| *c == [1.0, 0.0, 0.0, 1.0]));
 }
 
+// @spec: sketch-draw.unset-paint
 #[test]
 fn a_paint_that_is_not_specified_fills_white() {
     let shapes = [
@@ -57,6 +65,7 @@ fn a_paint_that_is_not_specified_fills_white() {
     }
 }
 
+// @spec: sketch-draw.unset-paint
 #[test]
 fn a_line_and_text_color_that_are_not_specified_draw_white() {
     let line = tessellate(
@@ -68,9 +77,6 @@ fn a_line_and_text_color_that_are_not_specified_draw_white() {
     assert!(line.colors.iter().all(|c| *c == [1.0, 1.0, 1.0, 1.0]));
     let [_, y0, _, y1] = bounds(&line);
     assert!((y1 - y0 - 1.0).abs() < 1e-3);
-    let text = Shape::Text("a".into(), 0.0, 0.0, 10.0, Color::UNSET, Anchor::TopLeft);
-    let layers = split_layers(std::slice::from_ref(&text));
-    assert!(matches!(layers[0], Layer::Text(_, _, _, _, c, ..) if c == Color::WHITE));
 }
 
 #[test]
@@ -121,8 +127,8 @@ fn lines_have_their_width_and_empty_shapes_draw_nothing() {
 
 #[test]
 fn text_and_images_split_runs_of_other_shapes() {
-    let t = Shape::Text("a".into(), 0.0, 0.0, 10.0, RED, Anchor::TopLeft);
-    let img = Shape::Image("i.png".into(), 0.0, 0.0, None, None, 1.0);
+    let t = text("a", 0.0, 0.0);
+    let img = Shape::Image(Sprite::new("i.png", 0.0, 0.0));
     let c = Shape::Clear(RED);
     let shapes = [c.clone(), c.clone(), t, c.clone(), img, img_free()];
     let kinds: Vec<&str> = split_layers(&shapes)
@@ -132,6 +138,7 @@ fn text_and_images_split_runs_of_other_shapes() {
             Layer::Mesh(_) => "mesh1",
             Layer::Text(..) => "text",
             Layer::Image(..) => "image",
+            Layer::Clip(..) => "clip",
         })
         .collect();
     assert_eq!(kinds, ["mesh2", "text", "mesh1", "image", "mesh1"]);
@@ -143,6 +150,7 @@ fn img_free() -> Shape {
     Shape::Line(0.0, 0.0, 1.0, 1.0, Stroke::new(RED, 1.0))
 }
 
+// @spec: sketch-draw.alpha
 #[test]
 fn later_shapes_come_later_and_colors_are_clamped() {
     let over = Color {
@@ -258,7 +266,7 @@ fn affine_maps_compose_and_decompose() {
 
 #[test]
 fn layers_take_groups_apart_and_keep_their_maps() {
-    let t = Shape::Text("a".into(), 1.0, 2.0, 10.0, RED, Anchor::Center);
+    let t = text("a", 1.0, 2.0);
     let shapes = [
         Shape::Clear(RED),
         group(vec![img_free(), t], 10.0, 0.0, 0.0, 1.0, 1.0),
@@ -271,7 +279,7 @@ fn layers_take_groups_apart_and_keep_their_maps() {
     };
     assert_eq!(run.len(), 2);
     assert_eq!(run[1].1.e, 10.0);
-    let Layer::Text(_, _, _, _, _, _, m) = &layers[1] else {
+    let Layer::Text(_, m) = &layers[1] else {
         panic!("{layers:?}");
     };
     assert_eq!(m.apply((1.0, 2.0)), (11.0, 2.0));
@@ -704,4 +712,70 @@ fn lines_take_their_ends_and_corners_from_the_stroke() {
         pen(Cap::Round, Join::Round),
     );
     assert!(!tessellate(&[curve], 100.0, 100.0).indices.is_empty());
+}
+
+#[test]
+fn clips_hold_their_layers_and_nested_clips_are_cut_by_the_outer_one() {
+    let r = |x, y, w, h| Rect { x, y, w, h };
+    let rect = Shape::Rect(0.0, 0.0, 5.0, 5.0, FILL);
+    let inner = Shape::Clip(
+        r(5.0, 5.0, 100.0, 100.0),
+        vec![rect.clone(), text("b", 0.0, 0.0)],
+    );
+    let shapes = [
+        rect.clone(),
+        Shape::Clip(r(0.0, 0.0, 20.0, 10.0), vec![rect.clone(), inner]),
+        rect.clone(),
+    ];
+    let layers = split_layers(&shapes);
+    assert_eq!(layers.len(), 3);
+    let Layer::Clip(outer, inside) = &layers[1] else {
+        panic!("{layers:?}");
+    };
+    assert_eq!(*outer, r(0.0, 0.0, 20.0, 10.0));
+    assert!(matches!(inside[0], Layer::Mesh(ref run) if run.len() == 1));
+    let Layer::Clip(cut, deeper) = &inside[1] else {
+        panic!("{inside:?}");
+    };
+    assert_eq!(*cut, r(5.0, 5.0, 15.0, 5.0));
+    assert!(matches!(deeper[..], [Layer::Mesh(_), Layer::Text(..)]));
+}
+
+// @spec: sketch-draw.clear-in-clip
+#[test]
+fn a_clip_takes_the_box_of_its_mapped_corners_and_a_clear_inside_fills_the_canvas() {
+    let clip = Shape::Clip(
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 2.0,
+            h: 2.0,
+        },
+        vec![text("a", 0.0, 0.0), Shape::Clear(RED), text("b", 0.0, 0.0)],
+    );
+    let shapes = [group(
+        vec![clip],
+        10.0,
+        0.0,
+        std::f64::consts::FRAC_PI_4,
+        1.0,
+        1.0,
+    )];
+    let layers = split_layers(&shapes);
+    let kinds: Vec<&str> = layers
+        .iter()
+        .map(|l| match l {
+            Layer::Clip(..) => "clip",
+            Layer::Mesh(..) => "mesh",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["clip", "mesh", "clip"]);
+    let Layer::Clip(range, _) = &layers[0] else {
+        panic!("{layers:?}");
+    };
+    let d = 2.0 * std::f64::consts::FRAC_1_SQRT_2;
+    assert!((range.x - (10.0 - d)).abs() < 1e-9 && range.y.abs() < 1e-9);
+    assert!((range.w - 2.0 * d).abs() < 1e-9 && (range.h - 2.0 * d).abs() < 1e-9);
+    assert!(matches!(&layers[2], Layer::Clip(again, _) if again == range));
 }

@@ -1,3 +1,0 @@
-label start(n: int, m: int = 2) {
-  end
-}

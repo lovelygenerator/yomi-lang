@@ -45,22 +45,6 @@ pub(super) fn compile_ok(src: &str, reg: &Registry) -> Program {
     }
 }
 
-/// The codes of compile_script errors (empty on success; warnings are not included).
-pub(super) fn error_codes(src: &str, reg: &Registry) -> Vec<&'static str> {
-    match crate::tests::script(src, "main", reg) {
-        Ok(_) => Vec::new(),
-        Err(d) => d.iter().map(|d| d.code.as_str()).collect(),
-    }
-}
-
-/// The codes of compile_script diagnostics (warnings on success; errors and warnings on failure).
-pub(super) fn diag_codes(src: &str, reg: &Registry) -> Vec<&'static str> {
-    match crate::tests::script_with_warnings(src, "main", reg) {
-        Ok((_, w)) => w.iter().map(|d| d.code.as_str()).collect(),
-        Err(d) => d.iter().map(|d| d.code.as_str()).collect(),
-    }
-}
-
 /// The body of a stop point (the string of the last argument). The end is `<end>`.
 pub(super) fn text_of(y: &Yield) -> String {
     match y {

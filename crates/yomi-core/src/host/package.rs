@@ -8,8 +8,10 @@
 //! cloning and serialization), and only the functions made at registration (captured by `Registry::package`) know the
 //! types.
 
-use std::any::Any;
-use std::marker::PhantomData;
+use crate::prelude::*;
+
+use core::any::Any;
+use core::marker::PhantomData;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -27,6 +29,7 @@ mod functions;
 mod reg;
 mod slice;
 
+pub use crate::value::TypeArg;
 pub use ctx::*;
 pub use error::*;
 pub use functions::*;

@@ -25,6 +25,7 @@ impl<'a> ExprParser<'a> {
 
     /// Reads an `if` expression after the word `if` (at `pos`).
     /// Reads an `if` or `match` expression that starts here (used by the formatter).
+    #[cfg(feature = "fmt")]
     pub(crate) fn parse_flow(&mut self) -> PResult<Expr> {
         self.skip_ws()?;
         let pos = self.here();
@@ -44,7 +45,7 @@ impl<'a> ExprParser<'a> {
     }
 
     fn if_expr_inner(&mut self, pos: Pos) -> PResult<IfExpr> {
-        let saved = std::mem::replace(&mut self.no_struct, true);
+        let saved = core::mem::replace(&mut self.no_struct, true);
         let cond = self.if_cond();
         self.no_struct = saved;
         let cond = cond?;
@@ -57,7 +58,7 @@ impl<'a> ExprParser<'a> {
         let otherwise = if self.eat_word("if")? {
             ValueBlock {
                 stmts: Vec::new(),
-                value: self.parse_if_expr(at)?,
+                value: Some(self.parse_if_expr(at)?),
                 pos: at,
                 src: Src::default(),
             }
@@ -73,12 +74,13 @@ impl<'a> ExprParser<'a> {
     }
 
     fn if_cond(&mut self) -> PResult<IfCond> {
-        self.parse_condition()
+        self.parse_condition(false)
     }
 
     /// Reads the condition of an `if` or `while`: an expression, or terms joined with `&&` of which some are
     /// `let pattern = expr` (the expression of a `let` has no `&&` or `||` outside parentheses).
-    pub(crate) fn parse_condition(&mut self) -> PResult<IfCond> {
+    /// `stmt`: the condition of a statement, whose only term can be a `let` of a call that can stop.
+    pub(crate) fn parse_condition(&mut self, stmt: bool) -> PResult<IfCond> {
         let (start, budget, nest) = (self.pos, self.budget, self.nest);
         let mut terms = Vec::new();
         let mut has_let = false;
@@ -92,7 +94,17 @@ impl<'a> ExprParser<'a> {
                     return unexpected("==", self.here());
                 }
                 self.expect_char('=')?;
-                terms.push(CondTerm::Let(pattern, self.parse_eq_level()?));
+                if stmt
+                    && terms.is_empty()
+                    && let Some(e) = self.let_head_call()?
+                {
+                    return Ok(IfCond::Let(pattern, e));
+                }
+                let subject = match self.mut_ref_prefix()? {
+                    Some(at) => Expr::MutRef(Box::new(self.parse_eq_level()?), at),
+                    None => self.parse_eq_level()?,
+                };
+                terms.push(CondTerm::Let(pattern, subject));
             } else {
                 terms.push(CondTerm::Bool(self.parse_eq_level()?));
             }
@@ -117,6 +129,20 @@ impl<'a> ExprParser<'a> {
         Ok(IfCond::Chain(terms))
     }
 
+    /// The call that can stop written as the whole subject of `if let` or `while let`. `None` (nothing read) for other
+    /// expressions, and when another term follows it.
+    #[inline(never)]
+    fn let_head_call(&mut self) -> PResult<Option<Expr>> {
+        let (start, budget, nest) = (self.pos, self.budget, self.nest);
+        let call = crate::syntax::parser::parse_head_call(self)?;
+        self.skip_ws()?;
+        if call.is_some() && !self.rest().starts_with("&&") {
+            return Ok(call);
+        }
+        (self.pos, self.budget, self.nest) = (start, budget, nest);
+        Ok(None)
+    }
+
     /// Reads a `match` expression after the word `match` (at `pos`).
     pub(super) fn parse_match_expr(&mut self, pos: Pos) -> PResult<Expr> {
         self.node(pos)?;
@@ -127,8 +153,8 @@ impl<'a> ExprParser<'a> {
     }
 
     fn match_expr_inner(&mut self, pos: Pos) -> PResult<MatchExpr> {
-        let saved = std::mem::replace(&mut self.no_struct, true);
-        let scrutinee = self.parse_expr();
+        let saved = core::mem::replace(&mut self.no_struct, true);
+        let scrutinee = self.parse_subject();
         self.no_struct = saved;
         let scrutinee = scrutinee?;
         self.skip_ws()?;
@@ -145,7 +171,7 @@ impl<'a> ExprParser<'a> {
             });
         }
         self.expect_char('{')?;
-        let saved = std::mem::replace(&mut self.no_struct, false);
+        let saved = core::mem::replace(&mut self.no_struct, false);
         let arms = self.inline_arms();
         self.no_struct = saved;
         Ok(MatchExpr {
@@ -193,7 +219,7 @@ impl<'a> ExprParser<'a> {
         }
     }
 
-    /// One arm: `pattern [if cond] => value`.
+    /// One arm: `pattern [if cond] => value`, or a statement that leaves in place of the value.
     fn expr_arm(&mut self) -> PResult<ExprArm> {
         self.skip_ws()?;
         let pos = self.here();
@@ -211,9 +237,14 @@ impl<'a> ExprParser<'a> {
             self.value_block()?
         } else {
             let at = self.here();
+            let exit = crate::syntax::parser::parse_exit(self)?;
+            let value = match exit {
+                Some(_) => None,
+                None => Some(self.parse_expr()?),
+            };
             ValueBlock {
-                stmts: Vec::new(),
-                value: self.parse_expr()?,
+                stmts: exit.into_iter().collect(),
+                value,
                 pos: at,
                 src: Src::default(),
             }
@@ -224,6 +255,32 @@ impl<'a> ExprParser<'a> {
             body,
             pos,
         })
+    }
+
+    /// Reads a `loop` expression after the word `loop` (`pos` is `loop`, or the label before it). Its body is always read
+    /// line by line (a `{` that ends the line).
+    #[inline(never)]
+    pub(super) fn parse_loop_expr(
+        &mut self,
+        pos: Pos,
+        label: Option<Box<crate::syntax::ast::LoopLabel>>,
+    ) -> PResult<Expr> {
+        self.node(pos)?;
+        self.skip_ws()?;
+        if self.peek() == Some(BLOCK_MARK)
+            && let Some(VBlock::Arg(b)) = self.line.block_at(self.pos)
+        {
+            let b = b.clone();
+            self.bump();
+            return Ok(Expr::Loop(Box::new(crate::syntax::ast::LoopExpr {
+                body: b.body,
+                label,
+                block: false,
+                pos,
+                src: b.src,
+            })));
+        }
+        unexpected_char(self.peek(), self.here())
     }
 
     /// Reads a value block (`{ … }` on this line, or the mark of one read line by line).
@@ -238,7 +295,7 @@ impl<'a> ExprParser<'a> {
             return Ok(b);
         }
         self.expect_char('{')?;
-        let saved = std::mem::replace(&mut self.no_struct, false);
+        let saved = core::mem::replace(&mut self.no_struct, false);
         let r = self.block_items(pos);
         self.no_struct = saved;
         let b = r?;
@@ -246,8 +303,8 @@ impl<'a> ExprParser<'a> {
         Ok(b)
     }
 
-    /// The contents of a value block on one line: `let` statements separated by `;`, then the expression. Stops before `}`
-    /// (or the end of the line).
+    /// The contents of a value block on one line: `let` statements separated by `;`, then the expression (or a
+    /// statement that leaves). Stops before `}` (or the end of the line).
     pub(crate) fn block_items(&mut self, pos: Pos) -> PResult<ValueBlock> {
         let mut stmts = Vec::new();
         loop {
@@ -268,16 +325,24 @@ impl<'a> ExprParser<'a> {
                 self.bump();
                 continue;
             }
+            let exit = crate::syntax::parser::parse_exit(self)?;
             let w = first_word(self.rest());
-            if is_reserved(w)
+            if exit.is_none()
+                && is_reserved(w)
                 && !matches!(
                     w,
-                    "if" | "match" | "true" | "false" | "None" | "Some" | "map"
+                    "if" | "match" | "true" | "false" | "None" | "Some" | "map" | "Self"
                 )
             {
                 return unexpected(w, start);
             }
-            let value = self.parse_expr()?;
+            let value = match exit {
+                Some(st) => {
+                    stmts.push(st);
+                    None
+                }
+                None => Some(self.parse_expr()?),
+            };
             self.skip_ws()?;
             if self.peek() == Some(';') {
                 self.bump();
@@ -293,6 +358,8 @@ impl<'a> ExprParser<'a> {
 
     /// `let name [: type] = expr` in a one-line value block (after `let`).
     fn block_let(&mut self, pos: Pos) -> PResult<Stmt> {
+        let mutable = self.eat_mut()?;
+        self.skip_ws()?;
         let (name, name_pos) = self.expect_name()?;
         let ty = if self.eat(":")? {
             Some(self.parse_type_name()?)
@@ -308,6 +375,7 @@ impl<'a> ExprParser<'a> {
         Ok(Stmt::Let {
             name,
             name_pos,
+            mutable,
             ty,
             init,
             pos,
@@ -351,6 +419,30 @@ impl ExprParser<'_> {
         self.nest -= 1;
         args.push(Expr::Block(Box::new(r?)));
         Ok(())
+    }
+
+    /// After a callee written without `( )`: reads a block argument if one follows (`f { … }`), marked as written without
+    /// `( )`. Not read in a head, where `{` opens the body.
+    pub(crate) fn bare_block_arg(&mut self, callee: String) -> PResult<Option<Expr>> {
+        if self.no_struct {
+            return Ok(None);
+        }
+        let mut args = Vec::new();
+        let save = self.pos;
+        self.skip_ws()?;
+        if !matches!(self.peek(), Some('{' | BLOCK_MARK)) {
+            self.pos = save;
+            return Ok(None);
+        }
+        self.pos = save;
+        self.block_arg_after(callee, &mut args)?;
+        Ok(args.pop().map(|e| match e {
+            Expr::Block(mut b) => {
+                b.bare = true;
+                Expr::Block(b)
+            }
+            e => e,
+        }))
     }
 
     /// In a head: a block argument closed on this line and followed by the `{` that opens the body (or by `else` in the
@@ -412,8 +504,8 @@ impl ExprParser<'_> {
 
     /// A block argument on one line, after `{` and up to and including `}`: `let` statements and expressions separated by
     /// `;`.
-    fn inline_block_arg(&mut self, pos: Pos, callee: String) -> PResult<BlockArg> {
-        let saved = std::mem::replace(&mut self.no_struct, false);
+    pub(super) fn inline_block_arg(&mut self, pos: Pos, callee: String) -> PResult<BlockArg> {
+        let saved = core::mem::replace(&mut self.no_struct, false);
         let r = self.inline_block_items();
         self.no_struct = saved;
         let (params, body) = r?;
@@ -424,6 +516,7 @@ impl ExprParser<'_> {
             pos,
             src: Src::default(),
             value: false,
+            bare: false,
         })
     }
 

@@ -29,7 +29,7 @@ label remember(role: str, text: str) {
 label start {
     let request = @agent::request() #request
     call remember("user", request)
-    let turn = 0
+    let mut turn = 0
     while turn < MAX_TURNS {
         turn += 1
         let reply = @llm::ask(history) #ask

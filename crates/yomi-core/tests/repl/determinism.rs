@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: determinism.same-result
 #[test]
 fn same_input_sequences_give_same_results() {
     let reg = registry();
@@ -28,6 +29,7 @@ fn same_input_sequences_give_same_results() {
     assert_eq!(run(), run());
 }
 
+// @spec: repl-copy.dropped repl-api.host-duty.attached-vm
 #[test]
 fn script_vm_is_unchanged_by_using_repl() {
     let reg = registry();

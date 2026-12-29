@@ -1,0 +1,12 @@
+3:11 arg_type_mismatch name="yield" arg="1" expected="int" found="str"
+4:5 arg_count name="yield" expected=1 found=2
+5:18 unexpected_label_block name="plain"
+11:5 yield_outside_yields_label
+15:5 not_allowed_in_fn what="yield"
+20:5 missing_label_block name="frame"
+22:9 not_allowed_in_label_block what="jump"
+25:9 not_allowed_in_label_block what="return"
+28:22 arg_count name="frame" expected=1 found=2
+29:13 not_allowed_in_label_block what="break"
+36:9 not_allowed_in_label_block what="yield"
+38:5 jump_to_callable_label name="frame"

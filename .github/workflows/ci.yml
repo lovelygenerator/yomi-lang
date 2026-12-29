@@ -1,50 +1,184 @@
-# 無料枠を節約するため、手動実行のみ（push・PR のトリガーを足さない）。
+# 公開リポジトリでは main への push ごとに動かす（公開リポジトリのランナーは無料）。
+# 開発用のリポジトリでは手動のときだけ動かす（push では、どのジョブも動かず実行時間を使わない）。
 name: ci
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+# The runner's disk is small: no incremental build files and no debug info (the whole workspace's tests filled it)
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 jobs:
   check:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      # 既定の feature（CLI の `lsp`・`mcp`）を外した構成
-      - run: cargo clippy -p yomi-cli --all-targets --no-default-features -- -D warnings
-      - run: cargo test -p yomi-cli --no-default-features
+      # `yomi-ui` を、feature `frame`・`graph` のあり・なしの両方で確かめる
+      - run: cargo clippy -p yomi-ui --all-targets --features samples,tokens -- -D warnings
+      - run: cargo clippy -p yomi-ui --all-targets --all-features -- -D warnings
+      - run: cargo test -p yomi-ui --features samples,tokens
+      - run: cargo test -p yomi-ui --all-features
+      # 既定の feature（CLI の `lsp`・`mcp`、コアの `std`・`compiler`、yomi-std の `std`）を外した構成
+      - run: cargo clippy -p yomi-cli -p yomi-std -p yomi-store --all-targets --no-default-features -- -D warnings
+      - run: cargo test -p yomi-cli -p yomi-std -p yomi-store --no-default-features
+      - run: cargo clippy -p yomi-core -p yomi-std -p yomi-present -p yomi-sketch -p yomi-ui -p yomi-runs --lib --no-default-features -- -D warnings
       # `yomi-otel` の feature（`trace`・`metrics`・`runs`）は既定で無効なので、すべて有効にして確かめる
       - run: cargo clippy -p yomi-otel --all-targets --all-features -- -D warnings
       - run: cargo test -p yomi-otel --all-features
+      - run: cargo test -p yomi-std --features angle-table --lib geom
+      - run: cargo test -p yomi-core --features fixed --lib fixed_crate
+      - run: cargo test -p yomi-core --no-default-features --features std,compiler --test language source_kind --no-fail-fast
+      # 1 MiB のスタックで深い入れ子を確かめるテストを、640 KB で動かす（フレームが大きくなったことに、フレームの大きい
+      # 環境があふれる前に気づく。いちばん深いものは Linux x86_64 のデバッグビルドで約 440 KB 要る）
+      - run: cargo test -p yomi-core --test language on_1_mib_stack --no-fail-fast
+        env:
+          YOMI_TEST_STACK_KB: 640
       - run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-  # 最小の Rust（ワークスペースの `rust-version`）でビルドできるか
-  msrv:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: editors/vscode
+      - run: npm test
+        working-directory: editors/vscode
+      # Marketplace に出せる形か（.vsix を作れるか）
+      - run: npx --yes @vscode/vsce@3 package -o yomi.vsix
+        working-directory: editors/vscode
+  # 既定・全有効・全無効だけでなく、単独および部分的な feature の組み合わせが壊れていないか確かめる
+  features:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.91
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Single and partial feature checks
+        run: |
+          for f in lsp mcp; do
+            cargo check -p yomi-cli --all-targets --no-default-features --features "$f"
+          done
+          for f in trace metrics runs trace,metrics; do
+            cargo test -p yomi-otel --features "$f" --no-fail-fast
+          done
+          for f in std compiler messages reference fmt editor repl dev json fixed unstable-dialect; do
+            cargo check -p yomi-core --lib --no-default-features --features "$f"
+          done
+          for f in frame graph samples tokens; do
+            cargo check -p yomi-ui --lib --features "$f"
+          done
+          for f in messages reference; do
+            cargo check -p yomi-present --lib --features "$f"
+            cargo check -p yomi-sketch --lib --features "$f"
+            cargo check -p yomi-ui --lib --features "$f"
+            cargo check -p yomi-store --lib --no-default-features --features "$f"
+            cargo check -p yomi-store --lib --features "$f"
+            cargo check -p yomi-std --lib --features "$f"
+          done
+          cargo check -p yomi-std --lib --no-default-features --features angle-table
+  # float の結果が環境によらず同じビット列になるか（決まった入力の結果を固定した試験を、各環境で動かす）
+  float-bits:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            target: i686-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: matrix.target == 'i686-unknown-linux-gnu'
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo test -p yomi-std --test float_bits --target ${{ matrix.target }}
+  # 最小の Rust（ワークスペースの `rust-version`）でビルドできるか
+  msrv:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.95
+      - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets
       - run: cargo check --workspace --all-targets --no-default-features
   # Bevy 連携のクレート（別のワークスペース。Bevy の求める Rust で）
   bevy:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/yomi-bevy
       - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libudev-dev libasound2-dev libfontconfig1-dev
-      - run: cargo clippy --all-targets --features window -- -D warnings
+      - run: cargo clippy --all-targets --features window,unstable-dialect -- -D warnings
         working-directory: crates/yomi-bevy
       - run: cargo test
         working-directory: crates/yomi-bevy
-  # 移植性の確認（コアと std だけ。CLI は `std::fs` などを使うので対象外）。
+      - run: cargo test --lib --features unstable-dialect dialects
+        working-directory: crates/yomi-bevy
+  # no_std + alloc（組み込み機器）でビルドできるか。テストは std の上で動かし、組み込みの例を QEMU の Cortex-M4F で動かす
+  no-std:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: thumbv7em-none-eabihf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            examples/embedded
+      - run: cargo clippy --lib --target thumbv7em-none-eabihf -p yomi-core --no-default-features -- -D warnings
+      - run: cargo clippy --lib --target thumbv7em-none-eabihf -p yomi-core --no-default-features --features compiler,json -- -D warnings
+      - run: cargo clippy --lib --target thumbv7em-none-eabihf -p yomi-std --no-default-features -- -D warnings
+      - run: cargo clippy --lib --target thumbv7em-none-eabihf -p yomi-std --no-default-features --features angle-table -- -D warnings
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-arm
+      - run: cargo fmt --check
+        working-directory: examples/embedded
+      - run: cargo clippy --release --locked -- -D warnings
+        working-directory: examples/embedded
+      - run: cargo clippy --release --locked --features compiler -- -D warnings
+        working-directory: examples/embedded
+      - run: cargo run --release --locked
+        working-directory: examples/embedded
+      - run: cargo run --release --locked --features compiler
+        working-directory: examples/embedded
+  # 移植性の確認（Web で保証するクレート。CLI は `std::fs` などを使うので対象外）。
   wasm32:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -52,9 +186,65 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       # ライブラリだけ確認する（テストは `Instant`・スレッドを使うので、wasm32-unknown-unknown では動かせない）。
-      - run: cargo check --lib --target wasm32-unknown-unknown -p yomi-core -p yomi-std -p yomi-sketch
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --lib --target wasm32-unknown-unknown -p yomi-core -p yomi-std -p yomi-present -p yomi-sketch -p yomi-ui
+      - run: cargo check --lib --target wasm32-unknown-unknown -p yomi-core -p yomi-std -p yomi-present -p yomi-sketch -p yomi-ui --no-default-features
+      - run: cargo check --lib --target wasm32-unknown-unknown -p yomi-runs -p yomi-wasm -p yomi-store
+      - run: cargo check --lib --target wasm32-unknown-unknown -p yomi-core -p yomi-std -p yomi-present -p yomi-sketch -p yomi-ui --features yomi-core/messages,yomi-core/editor,yomi-core/fmt,yomi-core/dev,yomi-core/json,yomi-std/messages,yomi-present/messages,yomi-sketch/messages,yomi-ui/messages,yomi-ui/frame,yomi-ui/graph
+  # yomi-wasm の JavaScript API を Node.js で動かす。
+  wasm-node:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # wasm-bindgen の CLI は、Cargo.lock の wasm-bindgen と同じ版にする
+      - uses: Swatinem/rust-cache@v2
+      - id: wasm-bindgen
+        run: echo "version=$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      - run: cargo build -p yomi-wasm --target wasm32-unknown-unknown --release --locked
+      - run: wasm-bindgen --target nodejs --out-dir target/yomi-wasm-node target/wasm32-unknown-unknown/release/yomi_wasm.wasm
+      - run: node --test crates/yomi-wasm/tests/node.mjs
+  # Playground（playground/）の例の検査（診断・整形・短い実行）、型の検査とビルド。
+  playground:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+      - id: wasm-bindgen
+        run: echo "version=$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      - run: npm ci
+        working-directory: playground
+      - run: npm run wasm
+        working-directory: playground
+      - run: npm test
+        working-directory: playground
+      - run: npm run check
+        working-directory: playground
+      - run: npm run build
+        working-directory: playground
   # wasm32-wasip1 を wasmtime で動かし、yomi-core と yomi-std のテストを通す（スレッドは使わない設定）。
   wasm32-wasip1:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -62,20 +252,92 @@ jobs:
         with:
           targets: wasm32-wasip1
       - uses: bytecodealliance/actions/wasmtime/setup@v1
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --target wasm32-wasip1 -p yomi-core --lib
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
       # ファイルとスレッドを使うテスト（golden・robustness・例）は、実行環境から読めないので外す。
-      - run: cargo test --target wasm32-wasip1 -p yomi-std --lib --test packages --test event --test test_answers
+      - run: cargo test --target wasm32-wasip1 -p yomi-std --lib --test registration --test input --test json_commands --test tween_errors --test event --test test_answers --test heap
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
   i686:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: i686-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
       # 32bit（`usize` が 32bit）でテストを動かし、セーブの形式などが 64bit と同じ結果になることを確かめる。
-      - run: cargo test --target i686-unknown-linux-gnu -p yomi-core -p yomi-std -p yomi-sketch -p yomi-runs
+      - run: cargo test --target i686-unknown-linux-gnu -p yomi-core -p yomi-std -p yomi-present -p yomi-sketch -p yomi-ui -p yomi-runs
+  # 安定の API（spec/host/21-stability.md）の互換をなくす変更を、直前に公開した版と比べて一覧にする。
+  # 0.x の間は報告だけにする（失敗しても CI 全体は失敗にしない）。一覧を CHANGELOG.md の Breaking と突き合わせる。
+  semver:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: obi1kenobi/cargo-semver-checks-action@v2
+        with:
+          package: yomi-core
+          feature-group: only-explicit-features
+          features: std,compiler,json,fixed,messages,reference
+          release-type: patch
+      - uses: obi1kenobi/cargo-semver-checks-action@v2
+        with:
+          package: yomi-std
+          feature-group: only-explicit-features
+          features: std,messages,reference
+          release-type: patch
+  # Windows・macOS で CLI（パス・改行・LSP の URI）とコアのテストを動かす（Linux 以外は float の試験だけだった）。
+  os:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p yomi-core -p yomi-cli --no-fail-fast
+  # 依存のライセンス・既知の脆弱性・重複を、deny.toml の決まりで確かめる。
+  deny:
+    if: github.repository == 'lovelygenerator/yomi-lang' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - run: cargo deny --locked check
+  # 公開側にないディレクトリ（libs・fuzz）の確かめ。公開側では動かさない。
+  dev-only:
+    if: github.repository != 'lovelygenerator/yomi-lang' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            libs/diagram
+            fuzz
+      - run: cargo fmt --all --check
+        working-directory: libs/diagram
+      - run: cargo clippy --workspace --all-targets --features yomi-diagram-flow/paths,yomi-diagram-flow/fonts -- -D warnings
+        working-directory: libs/diagram
+      - run: cargo test --workspace --no-fail-fast --features yomi-diagram-flow/paths,yomi-diagram-flow/fonts
+        working-directory: libs/diagram
+      # fuzz のターゲットのビルドと、シードの再生（libFuzzer は動かさない）
+      - run: cargo check --all-targets
+        working-directory: fuzz
+      - run: cargo test --no-fail-fast
+        working-directory: fuzz

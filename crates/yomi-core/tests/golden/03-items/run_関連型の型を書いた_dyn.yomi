@@ -1,0 +1,54 @@
+// @spec: trait.assoc-type.dyn
+// 関連型の型を書いた dyn（dyn Bag<Item = int>・親トレイトの関連型・dyn Iterator<Item = int>）
+trait Bag {
+    type Item
+    fn first(&self) -> Option<Self::Item>
+    fn count(&self) -> int
+}
+trait Named: Bag {
+    fn title(&self) -> str
+}
+struct Ints { xs: list<int> }
+impl Bag for Ints {
+    type Item = int
+    fn first(&self) -> Option<int> { self.xs.get(0) }
+    fn count(&self) -> int { self.xs.len() }
+}
+impl Named for Ints {
+    fn title(&self) -> str { "ints" }
+}
+struct Boxed<T> { x: T }
+impl<T> Bag for Boxed<T> {
+    type Item = T
+    fn first(&self) -> Option<T> { Some(self.x) }
+    fn count(&self) -> int { 1 }
+}
+fn total<B: Bag<Item = int>>(b: B) -> int {
+    return b.first().unwrap_or(0) + b.count()
+}
+struct Countdown { n: int }
+impl Iterator for Countdown {
+    type Item = int
+    fn next(&mut self) -> Option<int> {
+        if self.n == 0 {
+            return None
+        }
+        self.n -= 1
+        Some(self.n)
+    }
+}
+label start {
+    let bags: list<dyn Bag<Item = int>> = [Ints { xs: [3, 4] }, Boxed { x: 9 }]
+    for b in bags {
+        @ui::say("${b.count()} ${b.first()} ${total(b)}")
+    }
+    let n: dyn Named<Item = int> = Ints { xs: [7] }
+    @ui::say("${n.title()} ${n.first()}")
+    let mut it: dyn Iterator<Item = int> = Countdown { n: 3 }
+    let head = it.next()
+    let mut rest = 0
+    for x in it {
+        rest += x
+    }
+    @ui::say("${head} ${rest}")
+}

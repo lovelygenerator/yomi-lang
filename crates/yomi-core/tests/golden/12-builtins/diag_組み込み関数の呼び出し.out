@@ -1,0 +1,14 @@
+5:18 arg_type_mismatch name="to_int" arg="1" expected="float" found="int"
+6:20 arg_type_mismatch name="to_float" arg="1" expected="int" found="float"
+7:11 arg_count name="to_int" expected=1 found=0
+8:11 arg_count name="to_int" expected=1 found=2
+9:20 arg_type_mismatch name="to_float" arg="1" expected="int" found="bool"
+11:16 arg_type_mismatch name="seen" arg="1" expected="str" found="int"
+12:11 unknown_function name="foo"
+13:11 name_not_callable name="fval"
+14:11 name_not_callable name="start"
+15:11 unknown_function name="int"
+16:23 not_callable type="int"
+17:18 not_callable type="int"
+18:11 unknown_name name="to_int"
+19:17 unclosed_bracket open="("

@@ -15,10 +15,10 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         bytes: &[u8],
         path: &str,
     ) -> Result<Step, Fatal> {
-        let cfg = crate::start_args::config(VmConfig::default(), self.start, self.args)
+        let cfg = crate::start_args::config(crate::project::vm_config(), self.start, self.args)
             .seed(self.seed)
             .load_policy(self.policy)
-            .persistent_data(vm.save_persistent());
+            .persistent_data(vm.save_persistent()?);
         let (mut loaded, report) =
             Vm::load_shared(self.program.clone(), self.reg.clone(), cfg, bytes)?;
         self.say("run-loaded", Some(&one_arg("path", path)))?;
@@ -35,9 +35,10 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         // When it went back to the start of the label, the VM is not stopped, so resume with `run`.
         let y = match loaded.current() {
             Some(y) => y.clone(),
-            None => loaded.run()?,
+            None => self.run_vm(&mut loaded)?,
         };
         *vm = loaded;
+        self.persistent_written = None;
         Ok(Step::Moved(y))
     }
 
@@ -132,6 +133,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             .cloned()
             .expect("読み込み直した VM は停止している");
         *vm = next;
+        self.persistent_written = None;
         self.program = program;
         // Snapshots of the old program cannot be restored on the new one
         *history = SnapshotLog::new(ROLLBACK_LIMIT);
@@ -277,15 +279,21 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         Ok(())
     }
 
-    /// Writes persistent data to the file (writes to a temporary file, then renames it).
-    pub(super) fn write_persistent(&self, vm: &Vm<'static>) -> Result<(), Fatal> {
+    /// Writes persistent data to the file (writes to a temporary file, then renames it). Skips the write when the
+    /// persistent data cannot have changed since the last write (`Vm::persistent_revision`).
+    pub(super) fn write_persistent(&mut self, vm: &Vm<'static>) -> Result<(), Fatal> {
         let Some(path) = self.persistent else {
             return Ok(());
         };
+        let revision = vm.persistent_revision();
+        if self.persistent_written == Some(revision) {
+            return Ok(());
+        }
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(".tmp");
         let tmp = PathBuf::from(tmp);
-        std::fs::write(&tmp, vm.save_persistent())
+        let bytes = vm.save_persistent()?;
+        std::fs::write(&tmp, bytes)
             .and_then(|()| std::fs::rename(&tmp, path))
             .map_err(|e| {
                 Fatal::Persistent(
@@ -293,7 +301,9 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                     crate::modules::shown(path),
                     e.to_string(),
                 )
-            })
+            })?;
+        self.persistent_written = Some(revision);
+        Ok(())
     }
 
     /// Prints to standard error that command `command` is missing its required path argument.

@@ -8,7 +8,7 @@ fn fact(n: int) -> int {
 }
 
 fn sum(xs: list<int>) -> int {
-  let t = 0
+  let mut t = 0
   for x in xs {
     t += x
   }

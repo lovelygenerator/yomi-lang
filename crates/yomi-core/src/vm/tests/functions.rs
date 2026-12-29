@@ -16,14 +16,6 @@ fn compile_ok(src: &str) -> Program {
     util::compile_ok(src, &registry())
 }
 
-fn compile_codes(src: &str) -> Vec<&'static str> {
-    util::error_codes(src, &registry())
-}
-
-fn warning_codes(src: &str) -> Vec<&'static str> {
-    util::diag_codes(src, &registry())
-}
-
 fn run_all(vm: &mut Vm<'_>) -> Vec<String> {
     util::run_all(vm, 5000)
 }
@@ -36,22 +28,13 @@ fn texts(src: &str) -> Vec<String> {
     texts_with(src, VmConfig::default())
 }
 
-/// The output of a script with one body line (excluding `<end>`). `fns` are declarations such as `fn` placed before the
-/// label.
-fn one(fns: &str, body: &str) -> String {
-    let src = format!("{fns}\nlabel start {{\n{body}\n}}\n");
-    let t = texts(&src);
-    assert_eq!(t.last().map(String::as_str), Some("<end>"), "{t:?}");
-    t[..t.len() - 1].join("|")
-}
-
-mod cross_module;
-mod execution;
-mod lambda;
 mod last_use;
+
 mod limits;
+
+mod mut_heads;
+
 mod save_load;
-mod syntax_types;
 
 // ---------------------------------------------------------------------------
 // Expanded calls of small `fn`s
@@ -100,6 +83,7 @@ fn small_fns_that_call_nothing_are_expanded_with_the_same_results() {
     assert!(by_name("step").reg.inlines.is_empty());
 }
 
+#[cfg(feature = "dev")]
 #[test]
 fn an_error_in_an_expanded_fn_is_reported_at_the_line_of_the_fn() {
     let src = "fn half(n: int) -> int {\n  let m = n + 1\n  return 100 / (m - 1)\n}\nlabel start {\n  let a = half(4)\n  ${a} ${half(0)}\n}\n";
@@ -116,17 +100,6 @@ fn an_error_in_an_expanded_fn_is_reported_at_the_line_of_the_fn() {
     let stack = vm.call_stack().unwrap();
     let frames: Vec<(&str, u32)> = stack.iter().map(|f| (f.name.as_str(), f.line)).collect();
     assert_eq!(frames, [("half", 3), ("start", 7)]);
-}
-
-#[test]
-fn an_expanded_call_counts_toward_the_call_depth() {
-    let src = "fn bump(n: int) -> int {\n  return n + 1\n}\nfn outer(n: int) -> int {\n  return bump(n)\n}\nlabel start {\n  ${outer(1)}\n}\n";
-    let cfg = |d| VmConfig {
-        max_call_depth: d,
-        ..VmConfig::default()
-    };
-    assert_eq!(texts_with(src, cfg(1)), ["<call_depth_exceeded>"]);
-    assert_eq!(texts_with(src, cfg(2)), ["2", "<end>"]);
 }
 
 #[test]

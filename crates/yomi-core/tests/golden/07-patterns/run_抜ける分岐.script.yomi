@@ -1,0 +1,127 @@
+// @spec: value-block.diverging-arm
+enum Fault { Bad(int), Worse }
+
+fn first(o: Option<int>) -> int {
+    let n = match o { Some(n) => n, None => return -1 }
+    n * 2
+}
+
+fn text(r: Result<int, Fault>) -> str {
+    let n = match r {
+        Ok(n) => n,
+        Err(Fault::Bad(k)) => return "bad ${k}",
+        Err(_) => {
+            let s = "worse"
+            return s
+        }
+    }
+    "ok ${n}"
+}
+
+fn sum(xs: list<Option<int>>) -> int {
+    let mut t = 0
+    'all: for x in xs {
+        let v = if let Some(v) = x { v } else { continue }
+        for k in 0..3 {
+            t += match k { 0 => v, 1 => 1, _ => break 'all }
+        }
+    }
+    t
+}
+
+fn in_lambdas(xs: list<Option<int>>) -> list<int> {
+    xs.map(|x| match x { Some(v) => v + 1, None => return 0 })
+}
+
+fn folded(xs: list<int>) -> int {
+    xs.fold(0) { acc, x =>
+        if x > 2 { return acc } else { acc + x }
+    }
+}
+
+fn tail(o: Option<int>) -> int {
+    match o { Some(n) => n, None => return 9 }
+}
+
+fn looped(xs: list<int>) -> int {
+    let n = loop {
+        for x in xs {
+            let y = if x > 2 { return x } else { x }
+            if y == 0 {
+                return 1
+            }
+        }
+        break 7
+    }
+    n
+}
+
+fn in_a_literal(xs: list<Option<int>>) -> list<int> {
+    [1, xs.len(), match xs[0] { Some(v) => v, None => return [] }]
+}
+
+fn forever(c: bool) -> int {
+    while true {
+        let x = if c { break } else { 2 }
+        if x == 2 {
+            return 5
+        }
+    }
+    3
+}
+
+fn labeled(c: bool) -> int {
+    'a: {
+        let x = if c { break 'a 8 } else { 2 }
+        x
+    }
+}
+
+fn deferred(o: Option<int>, log: &mut list<str>) -> int {
+    defer { log.push("left") }
+    let n = match o { Some(n) => n, None => return 0 }
+    log.push("went on")
+    n
+}
+
+label start {
+    ${first(Some(3))} ${first(None)}
+    ${text(Ok(1))} ${text(Err(Fault::Bad(4)))} ${text(Err(Fault::Worse))}
+    ${sum([Some(5), None, Some(7)])} ${in_lambdas([Some(1), None])} ${folded([1, 2, 3, 4])}
+    ${tail(None)} ${looped([1])} ${looped([1, 5])} ${in_a_literal([None])} ${in_a_literal([Some(3)])}
+    ${forever(true)} ${forever(false)} ${labeled(true)} ${labeled(false)}
+    let mut log: list<str> = []
+    let a = deferred(None, &mut log)
+    let b = deferred(Some(2), &mut log)
+    ${a} ${b} ${log}
+    let got = call scene(None)
+    got は ${got}
+    for i in 0..4 {
+        let xs = [i, 10]
+        let k = xs[0] + match i {
+            0 => 1,
+            1 => continue,
+            2 => { let m = i; m * 5 }
+            _ => {
+                let m = i
+                log.push("${m}")
+                jump last
+            }
+        }
+        k は ${k}
+    }
+    ここには来ない
+}
+
+label scene(o: Option<int>) -> int {
+    場面
+    let n = match o { Some(n) => n, None => return 4 }
+    n は ${n}
+    return n
+}
+
+label last {
+    おわりに
+    let n = 1 + if true { end } else { 2 }
+    ${n}
+}

@@ -1,0 +1,18 @@
+// @spec: contract.pure.random contract.pure.command contract.pure.write
+save var gold: int = 10
+
+#[requires(random(1, 6) > 0)]
+fn roll() -> int {
+    1
+}
+
+#[requires(old(gold) > 0)]
+fn spend(n: int) -> int {
+    n
+}
+
+label start {
+    let _ = roll()
+    let _ = spend(1)
+    end
+}

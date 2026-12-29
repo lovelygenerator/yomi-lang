@@ -1,4 +1,4 @@
-//! Unit tests of parsing and generation (the macro itself is called in `tests/derive.rs` of `yomi-core`).
+//! Unit tests of parsing and generation (the macro itself is called in `tests/host/derive.rs` of `yomi-core`).
 
 use crate::gen_code::generate;
 use crate::parse::{Item, ItemKind, Tok, parse};
@@ -75,6 +75,18 @@ fn structs_with_named_fields_can_be_parsed() {
 }
 
 #[test]
+fn only_plain_pub_fields_are_public_to_scripts() {
+    let item = ok(
+        "#[yomi(namespace = \"game\")] pub struct Chara { pub name: String, hp: i64, pub(crate) mp: i64, #[yomi(private)] pub key: String }",
+    );
+    let ItemKind::Struct(fields) = item.kind else {
+        panic!()
+    };
+    let private: Vec<bool> = fields.iter().map(|f| f.private).collect();
+    assert_eq!(private, [false, true, true, true]);
+}
+
+#[test]
 fn enums_with_unit_and_tuple_variants_can_be_parsed() {
     let item = ok(
         "#[yomi(namespace = \"n\", name = \"気分\")] enum Mood { Happy, Angry(i64), Pair(String, Option<i64>,), }",
@@ -104,9 +116,11 @@ fn other_attributes_are_ignored_and_doc_comments_are_fine() {
     assert_eq!(item.rust_name, "A");
 }
 
+// @spec: host-type.shapes
 #[test]
 fn unparseable_forms_are_rejected_with_japanese_message() {
     assert!(ng("#[yomi(namespace = \"n\")] struct A<T> { a: T }").contains("ジェネリクス"));
+    assert!(ng("#[yomi(namespace = \"n\")] struct A<'a> { a: &'a str }").contains("ジェネリクス"));
     assert!(ng("#[yomi(namespace = \"n\")] struct A(i64);").contains("タプル"));
     assert!(ng("#[yomi(namespace = \"n\")] struct A;").contains("フィールドのない"));
     assert!(ng("#[yomi(namespace = \"n\")] enum E { A { x: i64 } }").contains("波括弧"));
@@ -122,12 +136,28 @@ fn unparseable_forms_are_rejected_with_japanese_message() {
     assert!(ng("#[yomi(namespace = \"n\", rename = \"x\")] struct A {}").contains("rename"));
     assert!(
         ng("#[yomi(namespace = \"n\")] struct A { #[yomi(color = \"x\")] a: i64 }")
-            .contains("rename だけ")
+            .contains("rename・alias・default だけ")
     );
     assert!(ng("#[yomi(namespace = \"n\")] union U { a: i64 }").contains("union"));
     assert!(ng("#[yomi(namespace = \"n\")] fn f() {}").contains("struct と enum"));
     assert!(ng("#[yomi(namespace = \"n\")] struct A { a }").contains("名前: 型"));
     assert!(ng("#[yomi(namespace = \"a::b\")] struct A {}").contains("`::`"));
+    assert!(ng("#[yomi(private, namespace = \"n\")] struct A {}").contains("型には付けられません"));
+    assert!(
+        ng("#[yomi(namespace = \"n\")] enum E { #[yomi(private)] A }")
+            .contains("バリアントには付けられません")
+    );
+    assert!(ng("#[yomi(namespace = \"n\")] struct A where A: Copy { a: i64 }").contains("where"));
+    assert!(ng("#[yomi(namespace = \"\")] struct A {}").contains("空でない"));
+    assert!(ng("#[yomi(namespace = \"a b\")] struct A {}").contains("空でない"));
+    assert!(ng("#[yomi(namespace = \"n\" name = \"A\")] struct A {}").contains("コンマ"));
+    assert!(
+        ng("#[yomi(namespace = \"n\")] struct A { #[yomi(private rename = \"x\")] a: i64 }")
+            .contains("コンマ")
+    );
+    assert!(ng("#[yomi] struct A {}").contains("#[yomi(...)]"));
+    assert!(ng("#[yomi(namespace = \"n\")] enum E { A(, i64) }").contains("引数の型が空"));
+    assert!(ng("#[yomi(namespace = \"n\")] enum E { A(i64) extra }").contains("読めない記述"));
 }
 
 #[test]
@@ -166,4 +196,32 @@ fn rename_changes_the_script_names_of_fields_and_variants() {
     assert_eq!((v[0].rust.as_str(), v[0].name.as_str()), ("Hop", "Jump"));
     let code = generate(&item);
     assert!(code.contains("Self::Hop =>") && code.contains("\"Jump\""));
+}
+
+#[test]
+fn alias_and_default_add_old_names_and_default_values() {
+    let item = ok(
+        "#[yomi(namespace = \"n\", alias = \"n::Old\")] struct L { #[yomi(alias = \"hp\", alias = \"life\", default)] pub health: i64, #[yomi(default = \"crate::start\")] pub pos: i64 }",
+    );
+    let code = generate(&item);
+    assert!(code.contains(".with_alias(\"n::Old\")"), "{code}");
+    assert!(
+        code.contains(
+            ".with_field_alias(\"health\", \"hp\").with_field_alias(\"health\", \"life\")"
+        )
+    );
+    assert!(code.contains("as ::core::default::Default>::default()"));
+    assert!(code.contains("crate::start()"));
+    let code = generate(&ok(
+        "#[yomi(namespace = \"n\")] enum E { #[yomi(alias = \"Hop\")] Jump, Run(i64) }",
+    ));
+    assert!(code.contains(".with_variant_alias(\"Jump\", \"Hop\")"));
+    assert!(
+        ng("#[yomi(namespace = \"n\")] enum E { #[yomi(default)] A }")
+            .contains("フィールドに付けます")
+    );
+    assert!(ng("#[yomi(namespace = \"n\", default)] struct A {}").contains("フィールドに付けます"));
+    assert!(
+        ng("#[yomi(namespace = \"n\", alias = \"Old\")] struct A {}").contains("名前空間::型名")
+    );
 }

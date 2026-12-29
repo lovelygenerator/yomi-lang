@@ -1,0 +1,22 @@
+// @spec: let.infer.by-compare let.infer.partial
+fn compare() -> Option<int> {
+    let mut x = None
+    if x == Some(3) {
+        x = Some(4)
+    }
+    x
+}
+
+fn key_then_value() -> map<str, int> {
+    let mut m = map {}
+    let has = m.contains_key("a")
+    if !has {
+        m["b"] = 1
+    }
+    m
+}
+
+label start {
+    @ui::say("${compare()} ${key_then_value()}")
+    end
+}

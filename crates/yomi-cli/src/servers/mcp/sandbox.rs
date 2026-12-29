@@ -1,4 +1,5 @@
-//! Isolated execution of scripts. Starts itself as a child process (`yomi run --auto` or `yomi test --json`) and limits
+//! Isolated execution of scripts. Starts itself as a child process (`yomi run --auto`, `yomi test --json` or
+//! `yomi verify --json`) and limits
 //! time, output and memory.
 //!
 //! The core has no time limit (only the limit on the number of steps per `run`), so stopping it is done on the parent
@@ -54,6 +55,43 @@ pub struct TestArgs {
     pub frames: Option<usize>,
     /// The candidates for the arguments of each frame, each a JSON array (`--frame-arg`).
     pub frame_args: Vec<String>,
+    /// Runs only the `#[test]` fns and labels whose path contains this (`--filter`).
+    pub filter: Option<String>,
+    /// The recordings for `play::recorded`: the name and the text.
+    pub recordings: Vec<(String, String)>,
+    /// `--orders` (`all` or `stopped`).
+    pub orders: String,
+}
+
+/// The settings of a contract check (`yomi verify --json`).
+#[derive(Debug, Clone)]
+pub struct VerifyArgs {
+    /// The contract files: the path relative to the temporary directory (ending in `.contract.yomi`) and the text.
+    pub contracts: Vec<(String, String)>,
+    /// The number of random seeds to explore (`0..seeds`).
+    pub seeds: u64,
+    /// The upper bound of the number of states to visit.
+    pub max_states: usize,
+    /// The upper bound of the number of answers on one path (0 for no limit).
+    pub max_depth: usize,
+    /// The upper bound of the cost of one `run`.
+    pub max_cost: Option<u64>,
+    /// The data of events to try at `event::wait` (each becomes `--event name=data`).
+    pub events: Vec<(String, String)>,
+    /// The contents of a declaration file (`--decls`).
+    pub decls: Option<String>,
+    /// Answers to try at the host's stop commands (each becomes `--answer name=json`).
+    pub answers: Vec<(String, String)>,
+    /// Goes on after the first broken invariant (`--all`).
+    pub all: bool,
+    /// `--search` (`bfs` or `iddfs`).
+    pub search: String,
+    /// `--jobs`.
+    pub jobs: u64,
+    /// `--fuzz-runs`.
+    pub fuzz_runs: usize,
+    /// `--orders` (`all` or `stopped`).
+    pub orders: String,
 }
 
 /// A request to run.
@@ -75,8 +113,12 @@ pub struct Request {
     pub args: Vec<String>,
     /// Explore the branches (`yomi test --json`) instead of running with `--auto`. `input` and `seed` are not used.
     pub test: Option<TestArgs>,
+    /// Check contracts (`yomi verify --json`) instead of running with `--auto`. `input` and `seed` are not used.
+    pub verify: Option<VerifyArgs>,
     /// A job of the play tools (the hidden `mcp-play` subcommand; the job is `input`).
     pub play: Option<PlayArgs>,
+    /// The settings of the project written to the child's `yomi.toml`.
+    pub settings: crate::project::SandboxSettings,
 }
 
 /// The settings of a play job.
@@ -112,6 +154,8 @@ pub enum Invalid {
     ModuleName(String),
     /// There is no entry file (`main`).
     NoEntry,
+    /// A contract name cannot be used.
+    ContractName(String),
     /// Two modules have the same name.
     Duplicate(String),
 }
@@ -124,6 +168,23 @@ pub fn valid_module_name(name: &str) -> bool {
         })
 }
 
+/// Checks the relative path of a contract file (`a/b.contract.yomi`; each directory is alphanumerics, `_` and `-`).
+fn valid_contract_path(path: &str) -> bool {
+    let Some(stem) = path.strip_suffix(CONTRACT_EXT) else {
+        return false;
+    };
+    let ok = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    stem.split('/').all(ok)
+}
+
+/// The extension of contract files.
+pub const CONTRACT_EXT: &str = ".contract.yomi";
+
 /// Validates a request.
 pub fn validate(request: &Request, limits: &Limits) -> Result<(), Invalid> {
     let decls = request
@@ -131,9 +192,18 @@ pub fn validate(request: &Request, limits: &Limits) -> Result<(), Invalid> {
         .as_ref()
         .and_then(|t| t.decls.as_ref())
         .or(request.play.as_ref().and_then(|p| p.decls.as_ref()))
+        .or(request.verify.as_ref().and_then(|v| v.decls.as_ref()))
         .map_or(0, String::len);
-    let total: usize =
-        request.modules.iter().map(|(_, s)| s.len()).sum::<usize>() + request.input.len() + decls;
+    let contracts: usize = request
+        .verify
+        .iter()
+        .flat_map(|v| &v.contracts)
+        .map(|(_, s)| s.len())
+        .sum();
+    let total: usize = request.modules.iter().map(|(_, s)| s.len()).sum::<usize>()
+        + request.input.len()
+        + decls
+        + contracts;
     if total > limits.max_input_bytes {
         return Err(Invalid::TooLarge {
             limit: limits.max_input_bytes,
@@ -150,6 +220,12 @@ pub fn validate(request: &Request, limits: &Limits) -> Result<(), Invalid> {
     }
     if !seen.contains(request.entry.as_str()) {
         return Err(Invalid::NoEntry);
+    }
+    let mut files = std::collections::BTreeSet::new();
+    for (path, _) in request.verify.iter().flat_map(|v| &v.contracts) {
+        if !valid_contract_path(path) || !files.insert(path.as_str()) {
+            return Err(Invalid::ContractName(path.clone()));
+        }
     }
     Ok(())
 }
@@ -206,13 +282,62 @@ pub async fn run(exe: &Path, request: &Request, limits: &Limits) -> std::io::Res
         std::fs::write(&path, source)?;
     }
 
+    // The child finds this `yomi.toml` first, so it neither searches above the temporary directory nor misses the
+    // project's settings
+    std::fs::write(
+        dir.path().join(crate::project::FILE_NAME),
+        request.settings.to_toml(),
+    )?;
+
     // Not a `.yomi` file, so it cannot be taken for a module
     const DECLS_FILE: &str = "decls.json";
     let entry_file = file_of(request, &request.entry);
     let mut cmd = Command::new(exe);
     cmd.env_clear();
-    match (&request.test, &request.play) {
-        (_, Some(p)) => {
+    match (&request.test, &request.verify, &request.play) {
+        (_, Some(v), None) => {
+            for (path, source) in &v.contracts {
+                let path = dir.path().join(path);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, source)?;
+            }
+            cmd.arg("verify")
+                .arg(&entry_file)
+                .arg("--json")
+                .arg("--seeds")
+                .arg(v.seeds.to_string())
+                .arg("--max-states")
+                .arg(v.max_states.to_string())
+                .arg("--max-depth")
+                .arg(v.max_depth.to_string());
+            if let Some(steps) = v.max_cost {
+                cmd.arg("--max-cost").arg(steps.to_string());
+            }
+            for (name, data) in &v.events {
+                cmd.arg("--event").arg(format!("{name}={data}"));
+            }
+            if let Some(decls) = &v.decls {
+                std::fs::write(dir.path().join(DECLS_FILE), decls)?;
+                cmd.arg("--decls").arg(DECLS_FILE);
+            }
+            for (name, value) in &v.answers {
+                cmd.arg("--answer").arg(format!("{name}={value}"));
+            }
+            if v.all {
+                cmd.arg("--all");
+            }
+            cmd.arg("--search")
+                .arg(&v.search)
+                .arg("--jobs")
+                .arg(v.jobs.to_string())
+                .arg("--fuzz-runs")
+                .arg(v.fuzz_runs.to_string())
+                .arg("--orders")
+                .arg(&v.orders);
+        }
+        (_, _, Some(p)) => {
             cmd.arg("mcp-play").arg(&entry_file);
             if let Some(decls) = &p.decls {
                 std::fs::write(dir.path().join(DECLS_FILE), decls)?;
@@ -220,17 +345,19 @@ pub async fn run(exe: &Path, request: &Request, limits: &Limits) -> std::io::Res
             }
             cmd.env("YOMI_CLI_LANG", &p.lang);
         }
-        (None, None) => {
+        (None, None, None) => {
             cmd.arg("run").arg(&entry_file).arg("--auto");
         }
-        (Some(t), None) => {
+        (Some(t), None, None) => {
             cmd.arg("test")
                 .arg(&entry_file)
                 .arg("--json")
                 .arg("--seeds")
                 .arg(t.seeds.to_string())
                 .arg("--max-states")
-                .arg(t.max_states.to_string());
+                .arg(t.max_states.to_string())
+                .arg("--orders")
+                .arg(&t.orders);
             if let Some(steps) = t.max_cost {
                 cmd.arg("--max-cost").arg(steps.to_string());
             }
@@ -250,10 +377,24 @@ pub async fn run(exe: &Path, request: &Request, limits: &Limits) -> std::io::Res
             for a in &t.frame_args {
                 cmd.arg(format!("--frame-arg={a}"));
             }
+            for (name, text) in &t.recordings {
+                let file = dir
+                    .path()
+                    .join(crate::commands::testcmd::RECORDINGS_DIR)
+                    .join(format!("{name}.json"));
+                if let Some(parent) = file.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(file, text)?;
+            }
+            if let Some(filter) = &t.filter {
+                cmd.arg("--filter").arg(filter);
+            }
         }
     }
     cmd.arg("--root").arg(".");
     if request.test.is_none()
+        && request.verify.is_none()
         && request.play.is_none()
         && let Some(seed) = request.seed
     {
@@ -269,17 +410,41 @@ pub async fn run(exe: &Path, request: &Request, limits: &Limits) -> std::io::Res
             cmd.arg(format!("--arg={a}"));
         }
     }
-    cmd.current_dir(dir.path())
-        .stdin(Stdio::piped())
+    cmd.current_dir(dir.path());
+    let outcome = spawn_and_wait(&mut cmd, request.input.clone(), limits).await;
+    drop(dir);
+    outcome
+}
+
+/// Runs `yomi <args>` in `cwd` with the limits of `limits`, keeping the environment empty (for `runs_*`, which work on a
+/// store on this machine, not in a temporary directory).
+#[cfg(feature = "runs")]
+pub async fn run_in(
+    exe: &Path,
+    args: &[String],
+    cwd: &Path,
+    limits: &Limits,
+) -> std::io::Result<Outcome> {
+    let mut cmd = Command::new(exe);
+    cmd.env_clear().args(args).current_dir(cwd);
+    spawn_and_wait(&mut cmd, String::new(), limits).await
+}
+
+async fn spawn_and_wait(
+    cmd: &mut Command,
+    input: String,
+    limits: &Limits,
+) -> std::io::Result<Outcome> {
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let (mut child, guard) = job_limits::Limits::new()
         .process_memory(limits.memory_kib.saturating_mul(1024))
-        .spawn_tokio(&mut cmd)?;
+        .spawn_tokio(cmd)?;
 
     let mut stdin = child.stdin.take();
-    let input = request.input.clone().into_bytes();
+    let input = input.into_bytes();
     let feed = tokio::spawn(async move {
         if let Some(stdin) = stdin.as_mut() {
             // Ignore write failures when the child has already exited and closed
@@ -344,7 +509,25 @@ mod tests {
             start: None,
             args: Vec::new(),
             test: None,
+            verify: None,
             play: None,
+            settings: Default::default(),
+        }
+    }
+
+    #[test]
+    fn contract_paths_stay_inside_the_directory() {
+        assert!(valid_contract_path("rules.contract.yomi"));
+        assert!(valid_contract_path("flows/check-out.contract.yomi"));
+        for bad in [
+            "../x.contract.yomi",
+            "/x.contract.yomi",
+            "a//b.contract.yomi",
+            "x.yomi",
+            ".contract.yomi",
+            "a\\b.contract.yomi",
+        ] {
+            assert!(!valid_contract_path(bad), "{bad}");
         }
     }
 
@@ -417,7 +600,9 @@ mod unix_tests {
             start: None,
             args: Vec::new(),
             test: None,
+            verify: None,
             play: None,
+            settings: Default::default(),
         }
     }
 

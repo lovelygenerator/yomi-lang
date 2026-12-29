@@ -1,3 +1,5 @@
+//! Unit tests of reading numbers from text: the forms of integers and floats that are taken.
+
 use super::*;
 
 #[test]

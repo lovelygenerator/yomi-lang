@@ -1,0 +1,6 @@
+// @spec: space.full-width
+label start {
+  let a =　1
+  if a ==　1 {
+  }
+}

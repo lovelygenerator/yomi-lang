@@ -1,0 +1,14 @@
+4:20 duplicate_field name="a"
+9:13 brace_kind_mismatch name="Msg::Move" expected="variant_fields"
+10:13 missing_field name="y" type="Msg::Move"
+11:13 missing_field name="y" type="Msg::Move"
+11:31 unknown_field name="z" type="Msg::Move" suggestions=["x", "y"]
+12:18 brace_kind_mismatch name="Msg::Say" expected="variant_args"
+13:33 invalid_operation op=".." type="Msg::Move"
+14:28 type_mismatch expected="int" found="str"
+15:18 unknown_variant name="Jump" type="main::Msg"
+16:31 duplicate_field name="x"
+18:9 brace_kind_mismatch name="Msg::Move" expected="variant_fields"
+19:21 unknown_field name="z" type="Msg::Move" suggestions=["x", "y"]
+20:9 brace_kind_mismatch name="Msg::Say" expected="variant_args"
+23:5 non_exhaustive_match missing=["Msg::Move { x: ..0 }", "Msg::Pair {}"] arms=["Move { x: ..0 }", "Pair {}"]

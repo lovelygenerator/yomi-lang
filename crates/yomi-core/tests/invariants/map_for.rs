@@ -61,7 +61,9 @@ pub(super) fn gen_map_script(rng: &mut Rng) -> (String, Vec<String>) {
             }
             3 => {
                 let (k, d) = (rng.range(0, 6), rng.range(1, 4));
-                src.push_str(&format!("  if m.has({k}) {{\n    m[{k}] += {d}\n  }}\n"));
+                src.push_str(&format!(
+                    "  if m.contains_key({k}) {{\n    m[{k}] += {d}\n  }}\n"
+                ));
                 if let Some(e) = model.m.iter_mut().find(|e| e.0 == k) {
                     e.1 += d;
                 }
@@ -79,7 +81,7 @@ pub(super) fn gen_map_script(rng: &mut Rng) -> (String, Vec<String>) {
                 let grow = copy.len() * 2 <= 8;
                 src.push_str("  for x in xs {\n");
                 src.push_str(
-                    "    if m.has(x) {\n      m[x] += 1\n    } else {\n      m[x] = 1\n    }\n",
+                    "    if m.contains_key(x) {\n      m[x] += 1\n    } else {\n      m[x] = 1\n    }\n",
                 );
                 if grow {
                     src.push_str("    xs.push(x)\n");
@@ -118,7 +120,7 @@ pub(super) fn gen_map_script(rng: &mut Rng) -> (String, Vec<String>) {
                 let k = rng.pick(&["a", "b", "案内人"]);
                 ids += 1;
                 src.push_str(&format!(
-                    "  names[\"{k}\"] = [m.len()]\n  let t{ids} = names\n  t{ids}[\"{k}\"] = []\n"
+                    "  names[\"{k}\"] = [m.len()]\n  let mut t{ids} = names\n  t{ids}[\"{k}\"] = []\n"
                 ));
             }
             10 => {

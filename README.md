@@ -1,39 +1,64 @@
-# yomi
+# Yomi
 
 [![CI](https://github.com/lovelygenerator/yomi-lang/actions/workflows/ci.yml/badge.svg)](https://github.com/lovelygenerator/yomi-lang/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/yomi-core.svg)](https://crates.io/crates/yomi-core)
 [![docs.rs](https://img.shields.io/docsrs/yomi-core)](https://docs.rs/yomi-core)
-[![MSRV](https://img.shields.io/badge/rust-1.91%2B-orange.svg)](#usage)
+[![MSRV](https://img.shields.io/badge/rust-1.95%2B-orange.svg)](#embed-it-in-rust)
 [![License](https://img.shields.io/crates/l/yomi-core.svg)](#license)
 
 English | [日本語](README.ja.md)
 
 > 詠めば、動く。 (*Recite it, and it runs.*)
 
-yomi (詠み, "reciting") is a small, statically typed scripting language that you embed in a Rust application. A running script can stop in the middle, have its whole state saved as bytes, and resume later, even from a save made before the script was edited.
+**Yomi is a small, statically typed scripting language for Rust apps and games. Change a script while it runs, stop it anywhere it waits, save it as bytes, and resume it later.**
 
-## Features
+**[Try it in your browser](https://lovelygenerator.github.io/yomi-lang/)** · [Getting started](guide/en/01-getting-started.md) · [The language on one page](guide/en/00-one-page.md) · [Guide](guide/en/README.md)
 
-- **Stop, save, resume**: a script stops at stop commands that the host registers, and continues when the host returns a value. At a stop point, the call stack, variables and random state are saved together as one byte string, and an in-memory copy (rollback) can be taken as well. When a script is edited, fingerprints of the stop points kept in the save realign the saved position, and an optional stable ID at the end of a line pins it.
-- **Static types**: local type inference with static types. Type errors and undefined names are found before the script runs, and the same diagnostics appear in the editor.
-- **Deterministic**: the random state is part of the save, and the core never reads the clock. The same script and the same input always give the same result (replays, reproducible tests).
-- **Sandboxed**: a script can only do what the host registers as commands. Steps per run, value size, total memory and call depth are all limited.
-- **Easy to use from Rust**: register Rust functions and closures as commands as they are. Argument and return types come from the signature. Your own `struct` and `enum` can be passed with `#[derive(YomiType)]`, and failures are returned as `Result`.
-- **Blocks for building values**: `f(args) { … }` passes a block as the last argument. A block for a `list` collects the values of its lines (also inside `for` and `if`), and the names of the module of the element type need no prefix there, so drawings and timelines read like small languages of their own (`gfx::place(160, 100) { rect(-4, 0, 8, 120); circle(0, 0, 6) }`). A label declared with `yields` takes a block of the caller's lines and runs it with `yield`, so a scene can wrap the caller's dialogue (and stop and save inside it).
-- **Safe Rust only**: every crate has `#![forbid(unsafe_code)]`. There is no GC (values are reference counted) and no C toolchain is needed.
-- **Thread-friendly**: `Program`, `Registry` and `Vm` are `Send + Sync`. Share the compiled script and the registry between threads, and run a VM on a worker thread or inside a game engine.
-- **Internationalization**: identifiers may use Japanese and other scripts (UAX #31), strings are counted in grapheme clusters, and the text shown to players can be swapped per language (keyed by stable IDs, or by keys derived from the lines).
+![The Yomi Playground: the color, the size and the speed of a running game are edited, and the game goes on with the new values](.github/assets/playground.gif)
 
-## Use cases
+*A game running in the Playground. Each edit is swapped in half a second later, and the game goes on from where it was.*
 
-- Dialogue and scripts: visual novels, game conversations, quests and tutorials
-- Scripts written by users: mods, rule settings, automation
-- Scripts written by AI agents: check them first, then run them with limits
-- Long-running procedures that wait for human input along the way
+## Why Yomi
 
-## Example
+- **Try again at once.** Scripts compile when they are loaded, in about a millisecond. Edit one while it runs, and it goes on from the same place with its variables kept.
+- **Stop, save and resume.** Where a script waits for its host, `vm.save()` turns the call stack, the variables and the random state into one byte string. `Vm::load()` resumes it, even in another process or after the script was edited.
+- **The same input gives the same run.** Replays, rewinding and exact bug reports need no extra work, and `yomi test` can walk through every choice of a script.
+- **Safe to hand to others.** A script can only do what the host registered, within limits on steps, memory and call depth. That suits mods, user settings and scripts written by AI agents.
 
-Script (`main.yomi`):
+Yomi is at 0.x: the grammar and the API may still change between versions. Saves written by 0.5.0 and later can be loaded by later versions.
+
+## Try it
+
+In the browser: open the [Playground](https://lovelygenerator.github.io/yomi-lang/), pick a game from the list of examples, press Run, and change a number in the code while it runs.
+
+In a terminal (Rust 1.95 or later):
+
+```bash
+cargo install yomi-cli
+yomi new my-story --template script
+cd my-story
+yomi run     # Enter goes on, a number picks a choice
+yomi test    # walks through every choice
+```
+
+[Getting started](guide/en/01-getting-started.md) goes on from here, step by step.
+
+## Embed it in Rust
+
+```toml
+[dependencies]
+yomi-core = "0.5"
+yomi-std = "0.5"   # when you use the standard packages
+yomi-present = "0.5"   # to present scenes (audio, image, screen)
+yomi-store = "0.5"   # to keep store rows in SQLite
+yomi-sketch = "0.5"   # when you draw every frame (gfx, frame, play)
+yomi-ui = "0.5"   # to build screens from parts (ui)
+yomi-runs = "0.5"   # when many runs sleep until events or time limits
+yomi-otel = "0.5"   # to pass `log` records and run steps to OpenTelemetry
+yomi-bevy = "0.5"   # in a Bevy 0.20 game (Rust 1.97.1 or later)
+```
+
+The script (`main.yomi`) stops at `@ask`, a command that the host registers:
 
 ```
 save var total: int = 0
@@ -45,7 +70,7 @@ label start {
 }
 ```
 
-Host (Rust):
+The host runs it, saves it while it waits, and resumes it with the answer:
 
 ```rust
 use yomi_core::{CompileOptions, Input, Registry, Source, Value, Vm, VmConfig, Yield, compile};
@@ -65,9 +90,11 @@ vm.resume(Input::Return(Value::Int(42)))?;
 assert_eq!(vm.run()?, Yield::End);
 ```
 
-## Sugar for dialogue
+The guide goes on with [embedding](guide/en/03-embedding.md) and [saving](guide/en/04-save-and-resume.md). For a Bevy game, start from the plugin [`yomi-bevy`](crates/yomi-bevy/README.md).
 
-yomi has syntax sugar for writing conversations: the script DSL, written in `name.script.yomi` files (`name.yomi` is the core language). The host binds it to stop commands.
+## Write dialogue as it reads
+
+Files named `name.script.yomi` use the script DSL, for conversations and quests:
 
 ```
 identity shopkeeper = "The shopkeeper"
@@ -75,67 +102,94 @@ save var favor: int = 0
 
 label start {
     The shopkeeper leans out from the back of the shop.
-    shopkeeper「Welcome! What are you looking for today?」 #a3f9k2
+    shopkeeper "Welcome! What are you looking for today?" #a3f9k2
     choice {
-        「Ask about the request」 #quest => { favor += 1; jump quest }
-        「Come back later」       #leave => jump village
+        "Ask about the request" #quest => { favor += 1; jump quest }
+        "Come back later" #leave       => jump village
     }
 }
 ```
 
-- Plain lines (narration), quote lines (`name「text」`) and choices (`choice { … }`) each become a call to a stop command of the host.
-- The `#id` at the end of a line is an optional stable ID. Saved positions and translated text are found without it, and a `#id` pins a line when the text changes a lot (`yomi assign-ids` can add the IDs for you).
-- In a core language file (`name.yomi`), the script syntax gives a warning (it still compiles, and it becomes an error in a future version). The host passes the file kind with `CompileOptions::source_kind`, or gets it from the path with `module_from_path`.
+- Plain lines (narration), quote lines (`name "text"`, or `name「text」` in Japanese) and choices each stop the script and hand the text to the host.
+- The `#id` at the end of a line is an optional stable ID, which pins the line for saves and translations when its text changes a lot. `yomi assign-ids` adds them for you.
+- The core language (`name.yomi`) is not tied to any genre, and the script DSL is one language layered on it. You can also build small languages of your own with blocks, such as `gfx::place(160, 100) { rect(-4, 0, 8, 120); circle(0, 0, 6) }`.
 
-## Status
+## Use cases
 
-Under development. While the version is 0.x, the grammar, the API and the save format may change.
+- Game logic, conversations, quests and tutorials
+- Scripts written by users: mods, rule settings, automation
+- Scripts written by AI agents: check them first, then run them with limits
+- Long-running procedures that wait for people along the way, such as approvals
 
-- `crates/yomi-core`: the core of the language (parsing, type checking, VM, save)
-- `crates/yomi-std`: the standard packages (`flow` `math` `text` `json` `audio` `image` `screen` `input` `event` `tween` `spatial` `rand` `grid` `log` `metrics` `regex` `geom`)
-- `crates/yomi-sketch`: packages for drawing every frame, as in Processing (`gfx` for shapes and colors, `frame` for the stop point of each frame). The host draws the shapes.
-- `crates/yomi-runs`: keeps many sleeping runs (business flows, bots) in a store and resumes them when events arrive or time limits pass, with a handler for the host's commands, quarantine of saves that cannot be loaded, and stores in memory or in a directory
-- `crates/yomi-otel`: passes the records of the `log` package to OpenTelemetry through the Logs Bridge API (severity, attributes with their types, code attributes, a warning for dropped records, and the name of a `yomi-runs` run with the feature `runs`), and, with the feature `trace`, makes spans for the steps of a run and for the spans scripts write with `call log::span(…) { … }` (a run saved and resumed later is one trace, and a span may stay open across saves), and, with the feature `metrics`, records the lengths of steps and waits, the counts of runs and the values scripts record with the `metrics` package
-- `crates/yomi-cli`: the `yomi` command (`check`, `run`, `repl`, `test`, `fmt`, `texts`, `release`, `assign-ids` and more). It also has a debugger (`yomi debug`, and `yomi dap` for editors), a Language Server for editors (`yomi lsp`) and an MCP server for AI agents (`yomi mcp`).
-- `crates/yomi-derive`: the derive macro for command argument and return types
-- `crates/yomi-bevy`: a Bevy 0.20 plugin (running scripts, messaging, `.yomi` assets, hot reload and programs added at run time). It also gives back the persistent data after the app starts again and sets the limits of a run. Because Bevy is a heavy dependency, it lives in a separate workspace (published to crates.io with the other crates). Run `cd crates/yomi-bevy && cargo test`. The windowed examples are `cargo run --example dialogue_ui --features window` (a small dialogue) and `cargo run --example mini_game_ui --features window` (play `examples/mini-game`, with a panel of the script's state and quests and three save slots). Its module `sketch` draws `yomi-sketch` sketches (shapes become meshes rebuilt every frame, with text and images as their own entities, and nested groups carry their transforms; the mouse and keys reach the script as the input of each frame); the example `cargo run --example bouncing --features window` shows bouncing balls, a windmill turned by nested groups, a Bézier wave, an arc timer, a star path filled by the even-odd rule and a pie drawn with an arc in a path (edit `assets/bouncing.yomi` while it runs).
-- `editors/vscode`: a VS Code extension (syntax highlighting, a connection to `yomi lsp`, and `yomi dap` as a debugger)
-- `guide/`: a guide (an introduction for developers who embed yomi in Rust; it follows a purchase-approval flow through scripts, host, save and resume, event waits and tests). Written in Japanese, with an English translation in `guide/en/`.
-- `spec/`: the specification (language, host integration, packages). Written in Japanese.
-- `examples/`: sample scripts
+## Features
 
-## Usage
+- **Static types, no long build**: local type inference with static types. Type errors and undefined names are found before the script runs, and the same diagnostics appear in the editor. Scripts are compiled when loaded, in about a millisecond, so there is no separate build step. The syntax follows a subset of Rust.
+- **Sandboxed**: a script can only do what the host registers as commands. Steps per run, value size, total memory and call depth are all limited.
+- **Easy to use from Rust**: register Rust functions and closures as commands as they are. Argument and return types come from the signature. Your own `struct` and `enum` can be passed with `#[derive(YomiType)]`, and failures are returned as `Result`.
+- **Safe Rust only**: every crate forbids `unsafe` code. There is no GC (values are reference counted). The core and the standard packages need no C toolchain; only `yomi-store` (with its feature `sqlite`) and the `yomi` command, which uses it, build SQLite from C.
+- **Thread-friendly**: `Program`, `Registry` and `Vm` are `Send + Sync`. Share the compiled script and the registry between threads, and run a VM on a worker thread or inside a game engine.
+- **Internationalization**: identifiers may use Japanese and other scripts (UAX #31), strings can be counted and cut by the characters seen on screen (grapheme clusters: `s.graphemes()` and `std::text`), and the text shown to players can be swapped per language (keyed by stable IDs, or by keys derived from the lines).
+- **Small targets**: the core and the standard packages also build with `no_std` + `alloc` (32-bit targets with atomic compare-and-swap, such as Cortex-M4).
 
-Rust 1.91 or later (edition 2024) is required. `crates/yomi-bevy` needs Rust 1.97.1 or later, as Bevy 0.20 does.
+## Tools
+
+- **VS Code**: the extension in [editors/vscode](editors/vscode) has highlighting, diagnostics, completion, rename, formatting and a debugger. Other editors can use `yomi lsp` (Language Server) and `yomi dap` (Debug Adapter Protocol).
+- **AI agents**: `yomi mcp` is an MCP server that checks, fixes, runs and tests scripts in a sandbox, plays them one stop at a time, and gives the specification and the guide to read. Put `{ "command": "yomi", "args": ["mcp"] }` in the client's configuration.
+- **Command line**: `yomi check`, `fmt`, `test`, `verify` (contracts), `diagram` (charts), `report` (the quality of a project at a glance), `debug` and more. See the README of [`yomi-cli`](crates/yomi-cli/README.md).
+
+<details>
+<summary><b>The project file <code>yomi.toml</code> and libraries</b></summary>
+
+`yomi new` writes a `yomi.toml`, which gives the `yomi` command (and the Language Server) the defaults that would otherwise be arguments. It is searched for from the script's directory upward, and the command line takes priority. Only the tools read it; the runtime does not.
 
 ```toml
-[dependencies]
-yomi-core = "0.4"
-yomi-std = "0.4"   # when you use the standard packages
-yomi-sketch = "0.4"   # when you draw every frame (gfx, frame)
-yomi-runs = "0.4"   # when many runs sleep until events or time limits
-yomi-otel = "0.4"   # to pass `log` records and run steps to OpenTelemetry
-yomi-bevy = "0.4"   # in a Bevy 0.20 game (Rust 1.97.1 or later)
+[project]
+name = "quest"        # required: the package name (lowercase letters, digits and `_`)
+version = "0.1.0"     # required: semver
+
+[modules]
+root = "src"          # the directory to search for modules
+entry = "main.yomi"   # the entry script, so `yomi check` and `yomi run` need no file
+
+[host]
+decls = "target/yomi/decls.json"   # the declaration file the host wrote
+
+[lints]
+unused_variable = "allow"   # or "warn" (the default) or "deny"
+
+[dependencies]   # libraries written in yomi; their modules are `use ui_kit::button`
+ui_kit = { path = "../ui_kit" }
+easing = { git = "https://github.com/someone/easing", tag = "v1.2.0" }
 ```
 
-```bash
-cargo install yomi-cli   # the `yomi` command
-```
+A library has `[lib]` in its `yomi.toml`. The resolved commits are written to `yomi.lock` (commit it); `yomi update` takes the commits the tags point to now, `yomi fetch` only takes them, and `yomi vendor <dir>` writes the dependencies' modules for hosts that read script files. Git dependencies are taken with the `git` command, and the package is found by its name anywhere in the repository. A workspace (`[workspace]` with `members`) shares one `yomi.lock` among its packages; choose a member with `-p <name>`, or run `check`, `test`, `fmt`, `assign-ids`, `texts` or `allowed` on all of them with `--workspace`. A library that also has commands written in Rust is a host package instead: its crate registers the commands and its script modules (`reg.source`, `reg.module`) and is shipped with Cargo.
 
-## Build
+</details>
 
-```bash
-cargo build --release
-cargo test
-./target/release/yomi --help
-```
+## What is in this repository
 
-## From editors and AI agents
+| Place | What it is |
+| --- | --- |
+| [`yomi-core`](crates/yomi-core/README.md) | The language: parsing, type checking, the VM, saves and compiled programs |
+| [`yomi-std`](crates/yomi-std/README.md) | The standard packages (`flow`, `math`, `json`, `event`, `rand`, `tween`, `color` and more) |
+| [`yomi-present`](crates/yomi-present/README.md) | Presenting scenes: `audio`, `image`, `screen` |
+| [`yomi-sketch`](crates/yomi-sketch/README.md) | Drawing every frame, as in Processing: `gfx`, `frame`, and `play` for tests that play a game |
+| [`yomi-ui`](crates/yomi-ui/README.md) | HUDs and screens built as a tree of parts |
+| [`yomi-store`](crates/yomi-store/README.md) | Rows of tables as structs, kept in memory, in SQLite or where the host chooses |
+| [`yomi-runs`](crates/yomi-runs/README.md) | Many sleeping runs, resumed by answers, events and time limits |
+| [`yomi-otel`](crates/yomi-otel/README.md) | Logs, traces and metrics to OpenTelemetry |
+| [`yomi-contract`](crates/yomi-contract/README.md) | Contracts for scripts, checked by `yomi verify` (unstable) |
+| [`yomi-resolver`](crates/yomi-resolver/README.md) | Reading `yomi.toml`, dependencies and modules, for tools (unstable) |
+| [`yomi-diagram`](crates/yomi-diagram/README.md) | Charts of scripts as SVG and text (`yomi-text-metrics` measures the text) |
+| [`yomi-bevy`](crates/yomi-bevy/README.md) | The Bevy 0.20 plugin (a separate workspace; Rust 1.97.1 or later) |
+| [`yomi-cli`](crates/yomi-cli/README.md) | The `yomi` command |
+| [`yomi-wasm`](crates/yomi-wasm/README.md) | The JavaScript API for browsers and Node.js (build it from the repository) |
+| [`playground`](playground/README.md) | The page to write and run Yomi in a browser |
+| [`guide`](guide/en/README.md) | The guide, in English and [Japanese](guide/README.md). [Moving from 0.4.0 to 0.5.0](guide/en/11-migrate-0-5.md) |
+| [`spec`](spec/en/README.md) | The specification, in Japanese with English summaries |
+| [`examples`](examples/README.md) | Sample scripts |
 
-- `yomi lsp`: diagnostics, completion, go to definition, references, hover, rename, highlighting of the same name, document and workspace symbols, formatting, code actions (replacing a misspelled name with a suggestion, rewriting old forms, adding stable IDs), signature help and inlay hints over LSP. For VS Code, use the extension in [editors/vscode](editors/vscode).
-- `yomi mcp`: checking scripts, listing reserved words, diagnostic codes and the values the host allows (such as metric names), reading the specification and the guide, running and testing scripts in a sandbox, playing a script a stop at a time (answering, inspecting, evaluating and changing variables, and going back to an earlier state to try another branch), and checking, making and updating text tables, over MCP.
-- `yomi dap`: a debugger over the Debug Adapter Protocol (breakpoints with conditions, hit counts and log messages, stepping back, changing variables and evaluating expressions). The VS Code extension uses it.
-- `yomi lsp` and `yomi mcp` can be left out with build features (`lsp` and `mcp`, enabled by default).
+To build from the repository: `cargo build --release`, then `./target/release/yomi --help`. `cargo test` runs the tests.
 
 ## License
 

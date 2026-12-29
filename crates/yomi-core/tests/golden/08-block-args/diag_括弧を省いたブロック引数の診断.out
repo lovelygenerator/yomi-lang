@@ -1,0 +1,2 @@
+13:13 brace_kind_mismatch name="many" expected="block"
+15:13 brace_kind_mismatch name="Point" expected="struct"

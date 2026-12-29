@@ -1,0 +1,21 @@
+fn total(xs: list<str>) -> Result<int, ()> {
+    let mut sum = 0
+    for x in xs {
+        let n: int = x.parse()?
+        sum += n
+    }
+    return Ok(sum)
+}
+
+label start {
+    let a: Result<int, ()> = "-42".parse()
+    let b: Result<int, ()> = "9223372036854775808".parse()
+    let c: Result<float, ()> = "1.5e1".parse()
+    let d: Result<float, ()> = "inf".parse()
+    let e: Result<fixed, ()> = "0.25".parse()
+    let f: Result<bool, ()> = "True".parse()
+    ${a} ${b} ${c} ${d} ${e} ${f}
+    let g: int = " 3".parse().unwrap_or(-1)
+    let h: Option<float> = "2".parse().ok()
+    ${g} ${h} ${total(["1", "2"])} ${total(["1", "z"])}
+}

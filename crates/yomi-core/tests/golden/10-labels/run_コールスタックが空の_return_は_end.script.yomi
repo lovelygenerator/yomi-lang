@@ -1,0 +1,6 @@
+// @spec: label-return.empty-stack
+label start {
+  まえ
+  return
+  あと
+}

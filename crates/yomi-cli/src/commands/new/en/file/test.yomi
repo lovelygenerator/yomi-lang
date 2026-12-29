@@ -1,0 +1,9 @@
+//! Tests of MODULE_NAME. `yomi test` runs every `#[test]` fn.
+//! The `use` lets the tests name the `pub` items of MODULE_NAME directly.
+use TARGET_PATH::*
+
+/// Rewrite it to call a `pub fn` of MODULE_NAME and check the result with `assert_eq`.
+#[test]
+fn TARGET_LAST_works() {
+    assert_eq(1 + 1, 2)
+}

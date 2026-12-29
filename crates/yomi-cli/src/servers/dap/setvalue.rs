@@ -1,6 +1,7 @@
 //! Reading the text of a value written to a variable (`setVariable` of the DAP server, `set` of `yomi debug`).
 
-use yomi_core::{EvalError, Value, Vm, VmError};
+use yomi_core::tools::repl::EvalError;
+use yomi_core::{Value, Vm, VmError};
 
 /// Why a text was not accepted.
 pub(crate) enum ValueError {

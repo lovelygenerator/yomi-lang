@@ -11,14 +11,16 @@
 //! Then `bs` and `j` hold the same values wherever `b` is read (`b` is read only after its statement, within the same pass of
 //! the `for`).
 
-use std::collections::HashMap;
+use crate::prelude::*;
+
+use crate::base::hash::HashMap;
 
 use crate::ir::{Body, CondTerm, ExprKind, LocalKind, Pat, StmtId, StmtKind};
 use crate::program::PlaceRef;
 
 /// `b` → (`bs`, `j`), and the statements that bind them.
 pub(super) fn find(body: &Body) -> (HashMap<u32, (u32, u32)>, HashMap<StmtId, u32>) {
-    let none = (HashMap::new(), HashMap::new());
+    let none = (HashMap::default(), HashMap::default());
     if !body.in_fn {
         return none;
     }
@@ -78,6 +80,13 @@ pub(super) fn find(body: &Body) -> (HashMap<u32, (u32, u32)>, HashMap<StmtId, u3
                     pat_writes(&a.pat, &mut writes, &mut write);
                 }
             }
+            StmtKind::Select(sel) => {
+                for a in &sel.arms {
+                    if let Some(p) = &a.pat {
+                        pat_writes(p, &mut writes, &mut write);
+                    }
+                }
+            }
             StmtKind::IfChain { terms, .. } | StmtKind::WhileChain { terms, .. } => {
                 for t in terms {
                     if let CondTerm::Let { pat, .. } = t {
@@ -125,8 +134,8 @@ pub(super) fn find(body: &Body) -> (HashMap<u32, (u32, u32)>, HashMap<StmtId, u3
         }
     }
     let kind = |x: u32| body.kinds.get(x as usize).copied();
-    let mut aliases = HashMap::new();
-    let mut stores = HashMap::new();
+    let mut aliases = HashMap::default();
+    let mut stores = HashMap::default();
     for (store, b, bs, j) in candidates {
         let (bu, bsu, ju) = (b as usize, bs as usize, j as usize);
         if bu >= n || bsu >= n || ju >= n || b == bs || b == j {
@@ -170,6 +179,10 @@ fn holds(body: &Body, list: &[StmtId], s: StmtId) -> bool {
                 | StmtKind::WhileChain { body: b, .. }
                 | StmtKind::For { body: b, .. } => holds(body, b, s),
                 StmtKind::Match { arms, .. } => arms.iter().any(|a| holds(body, &a.body, s)),
+                StmtKind::Select(sel) => {
+                    sel.arms.iter().any(|a| holds(body, &a.body, s))
+                        || sel.else_body.as_ref().is_some_and(|eb| holds(body, eb, s))
+                }
                 _ => false,
             }
     })

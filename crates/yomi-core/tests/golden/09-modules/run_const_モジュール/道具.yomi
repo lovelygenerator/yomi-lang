@@ -1,0 +1,1 @@
+pub const PRICE = -(3 + 4)

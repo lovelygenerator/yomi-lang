@@ -1,0 +1,387 @@
+[commands."gfx::arc"]
+doc = "An arc: center, radius, and start and end angles (radians, clockwise on screen from the right)."
+examples = ['''
+use std::color
+let a = gfx::arc(gfx::pt(80.0, 80.0), 30.0, 0.0, 3.14, gfx::pen(color::WHITE, 2.0))
+''']
+
+[commands."gfx::arc_to"]
+doc = "A path segment: an arc (center, radius, start and end angles), joined to the current point by a straight line."
+examples = ['let s = gfx::arc_to(gfx::pt(50.0, 50.0), 20.0, 0.0, 1.57)']
+
+[commands."gfx::bezier"]
+doc = "A cubic Bézier curve: start point, two control points and end point."
+examples = ['''
+use std::color
+let b = gfx::bezier(gfx::pt(0.0, 0.0), gfx::pt(30.0, 60.0), gfx::pt(70.0, 60.0), gfx::pt(100.0, 0.0), gfx::pen(color::WHITE, 2.0))
+''']
+
+[commands."gfx::circle"]
+doc = "A circle: center `x`, `y` and radius."
+examples = ['''
+use std::color
+let c = gfx::circle(160.0, 100.0, 12.0, gfx::fill(color::rgb(1.0, 0.8, 0.2)))
+''']
+
+[commands."gfx::clear"]
+doc = "Fills the whole drawing area with the color."
+examples = ['''
+use std::color
+let bg = gfx::clear(color::rgb(0.1, 0.1, 0.15))
+''']
+
+[commands."gfx::close"]
+doc = "A path segment: closes the outline back to its first point."
+examples = ['let s = gfx::close()']
+
+[commands."gfx::cubic_to"]
+doc = "A path segment: a cubic Bézier curve (two control points and the end point)."
+examples = ['let s = gfx::cubic_to(gfx::pt(10.0, 40.0), gfx::pt(40.0, 40.0), gfx::pt(50.0, 0.0))']
+
+[commands."gfx::ellipse"]
+doc = "An ellipse: center, and horizontal and vertical radii."
+examples = ['''
+use std::color
+let shadow = gfx::ellipse(160.0, 140.0, 20.0, 6.0, gfx::fill(color::rgba(0.0, 0.0, 0.0, 0.3)))
+''']
+
+[commands."gfx::fill"]
+doc = "A `Paint` that only fills (no outline)."
+examples = ['''
+use std::color
+let p = gfx::fill(color::rgb(0.2, 0.6, 1.0))
+''']
+
+[commands."gfx::fill_stroke"]
+doc = "A `Paint` that fills and draws an outline."
+examples = ['''
+use std::color
+let p = gfx::fill_stroke(color::WHITE, gfx::pen(color::BLACK, 2.0))
+''']
+
+[commands."gfx::group"]
+doc = "Groups shapes and applies a transform. It can be written with a block."
+examples = ['''
+use std::color
+let g = gfx::group(gfx::transform(100.0, 50.0, 0.0, 2.0, 2.0)) {
+    rect(0.0, 0.0, 10.0, 10.0, fill(color::WHITE))
+}
+''']
+
+[commands."gfx::image"]
+doc = "An image with its top-left corner at `(x, y)`. Named arguments give its size (`w`, `h`), the part of the image to draw (`src`), nine-slice borders (`slice`), a color to multiply (`tint`) and the opacity (`alpha`)."
+examples = ['let hero = gfx::image("hero", 40.0, 60.0)', '''
+let frame = gfx::image("ui/frame", 20.0, 200.0, w: Some(280.0), h: Some(60.0), slice: Some(gfx::insets(8.0)))
+''']
+
+[commands."gfx::image_sized"]
+doc = "An image with its top-left corner at `(x, y)`, drawn at the width and height given."
+examples = ['let icon = gfx::image_sized("potion", 8.0, 8.0, 16.0, 16.0)']
+
+[commands."gfx::line"]
+doc = "A line from a start point to an end point."
+examples = ['''
+use std::color
+let l = gfx::line(0.0, 0.0, 100.0, 50.0, gfx::pen(color::WHITE, 1.0))
+''']
+
+[commands."gfx::line_to"]
+doc = "A path segment: a straight line."
+examples = ['let s = gfx::line_to(gfx::pt(40.0, 0.0))']
+
+[commands."gfx::move_to"]
+doc = "A path segment: starts a new outline."
+examples = ['let s = gfx::move_to(gfx::pt(0.0, 0.0))']
+
+[commands."gfx::path"]
+doc = "A path made of segments (the fill rule is nonzero by default). It can be written with a block."
+examples = ['''
+use std::color
+let star = gfx::path(gfx::fill(color::WHITE)) {
+    move_to(pt(0.0, -10.0))
+    line_to(pt(6.0, 8.0))
+    line_to(pt(-9.0, -3.0))
+    line_to(pt(9.0, -3.0))
+    line_to(pt(-6.0, 8.0))
+    close()
+}
+''']
+
+[commands."gfx::pen"]
+doc = "How to draw a line: color and width (butt ends and round corners)."
+examples = ['''
+use std::color
+let p = gfx::pen(color::WHITE, 3.0)
+''']
+
+[commands."gfx::place"]
+doc = "Groups shapes and scales (`scale` both ways), rotates and moves them. It can be written with a block."
+examples = ['''
+use std::color
+let ship = gfx::place(x: 160.0, y: 100.0, angle: 0.5) {
+    polygon(fill(color::WHITE)) { pt(0.0, -8.0); pt(6.0, 6.0); pt(-6.0, 6.0) }
+}
+''']
+
+[commands."gfx::polygon"]
+doc = "A closed polygon (3 points or more). It can be written with a block."
+examples = ['''
+use std::color
+let tri = gfx::polygon(gfx::fill(color::WHITE)) { pt(0.0, 0.0); pt(10.0, 0.0); pt(5.0, 8.0) }
+''']
+
+[commands."gfx::polyline"]
+doc = "An open line through points (2 points or more). It can be written with a block."
+examples = ['''
+use std::color
+let trail = gfx::polyline(gfx::pen(color::WHITE, 1.0)) { pt(0.0, 0.0); pt(10.0, 5.0); pt(20.0, 0.0) }
+''']
+
+[commands."gfx::pt"]
+doc = "A point."
+examples = ['let p = gfx::pt(12.0, 34.0)']
+
+[commands."gfx::quad_to"]
+doc = "A path segment: a quadratic Bézier curve (control point and end point)."
+examples = ['let s = gfx::quad_to(gfx::pt(20.0, 30.0), gfx::pt(40.0, 0.0))']
+
+[commands."gfx::rect"]
+doc = "A rectangle: top-left `x`, `y`, width and height."
+examples = ['''
+use std::color
+let wall = gfx::rect(0.0, 180.0, 320.0, 20.0, gfx::fill(color::gray(0.4)))
+''']
+
+[commands."gfx::rotate"]
+doc = "Groups shapes and rotates them around the origin (radians, clockwise on screen). It can be written with a block."
+examples = ['''
+use std::color
+let r = gfx::rotate(0.3) {
+    rect(-5.0, -5.0, 10.0, 10.0, fill(color::WHITE))
+}
+''']
+
+[commands."gfx::scale"]
+doc = "Groups shapes and scales them around the origin. It can be written with a block."
+examples = ['''
+use std::color
+let big = gfx::scale(2.0, 2.0) {
+    circle(0.0, 0.0, 4.0, fill(color::WHITE))
+}
+''']
+
+[commands."gfx::scene"]
+doc = "Returns the list of shapes as it is, so that a drawing function can be written `gfx::scene() { … }`."
+examples = ['''
+use std::color
+let shapes = gfx::scene() {
+    clear(color::BLACK)
+    circle(160.0, 100.0, 10.0, fill(color::WHITE))
+}
+''']
+
+[commands."gfx::stroke"]
+doc = "A `Paint` that only draws an outline (no fill)."
+examples = ['''
+use std::color
+let p = gfx::stroke(gfx::pen(color::WHITE, 1.0))
+''']
+
+[commands."gfx::style"]
+doc = "Groups shapes and uses `paint`, `pen` and `color` for the shapes inside that do not give their own."
+examples = ['''
+use std::color
+let ui = gfx::style(paint: gfx::fill(color::WHITE), color: color::WHITE) {
+    rect(8.0, 8.0, 40.0, 8.0)
+    text("HP", 8.0, 20.0, 12.0)
+}
+''']
+
+[commands."gfx::text"]
+doc = "Text placed so that `anchor` is at `(x, y)`; `size` is the size of the letters. Named arguments choose the font (`font`), wrap the lines at a width (`max_width`) and align them (`align`)."
+examples = ['''
+use std::color
+let title = gfx::text("Quest", 160.0, 40.0, 24.0, color::WHITE, gfx::Anchor::Center)
+''']
+
+[commands."gfx::transform"]
+doc = "A transform: scale, then rotate (radians, clockwise on screen), then move."
+examples = ['let t = gfx::transform(100.0, 50.0, 0.0, 1.0, 1.0)']
+
+[commands."gfx::translate"]
+doc = "Groups shapes and moves them. It can be written with a block."
+examples = ['''
+use std::color
+let hud = gfx::translate(8.0, 8.0) {
+    text("Gold: 120", 0.0, 0.0, 12.0, color::WHITE)
+}
+''']
+
+[commands."gfx::with_cap"]
+doc = "The pen with its line ends replaced."
+examples = ['''
+use std::color
+let p = gfx::with_cap(gfx::pen(color::WHITE, 4.0), gfx::Cap::Round)
+''']
+
+[commands."gfx::with_image_alpha"]
+doc = "The image with its opacity replaced. A runtime error when the shape is not an image."
+examples = ['let ghost = gfx::with_image_alpha(gfx::image("hero", 0.0, 0.0), 0.5)']
+
+[commands."gfx::with_join"]
+doc = "The pen with its corners replaced."
+examples = ['''
+use std::color
+let p = gfx::with_join(gfx::pen(color::WHITE, 4.0), gfx::Join::Miter)
+''']
+
+[types."gfx::Point"]
+doc = "A point on the canvas (the origin is the top left; y goes down)."
+fields.x = "The x coordinate."
+fields.y = "The y coordinate."
+
+[types."gfx::Transform"]
+doc = "A transform: scale around the origin, rotate around the origin, then move."
+fields.x = "The movement in x."
+fields.y = "The movement in y."
+fields.rotate = "The rotation in radians (clockwise on screen)."
+fields.scale_x = "The horizontal scale."
+fields.scale_y = "The vertical scale."
+
+[types."gfx::Stroke"]
+doc = "How to draw a line."
+fields.color = "The color."
+fields.width = "The width."
+fields.cap = "The shape of the ends."
+fields.join = "The shape of the corners."
+
+[types."gfx::Paint"]
+doc = "How to fill a shape and draw its outline (`None` leaves it to an enclosing `gfx::style`)."
+fields.fill = "The fill color."
+fields.stroke = "The outline."
+
+[types."gfx::Cap"]
+doc = "The shape of the ends of a line."
+variants.Butt = "Cut at the end point."
+variants.Round = "A half circle past the end."
+variants.Square = "A square half the width past the end."
+
+[types."gfx::Join"]
+doc = "The shape of the corners of a line."
+variants.Round = "Rounded."
+variants.Miter = "Pointed (cut where it would stick out more than four times half the width)."
+variants.Bevel = "Cut straight across."
+
+[types."gfx::FillRule"]
+doc = "Which parts of a path with overlapping outlines are filled."
+variants.NonZero = "Fill where the winding number is not zero."
+variants.EvenOdd = "Fill where the number of crossings is odd (holes)."
+
+[types."gfx::Anchor"]
+doc = "Which point of the text is placed at the given position."
+variants.TopLeft = "The top left."
+variants.Top = "The middle of the top."
+variants.TopRight = "The top right."
+variants.Left = "The middle of the left side."
+variants.Center = "The center."
+variants.Right = "The middle of the right side."
+variants.BottomLeft = "The bottom left."
+variants.Bottom = "The middle of the bottom."
+variants.BottomRight = "The bottom right."
+
+[types."gfx::Seg"]
+doc = "One segment of a path."
+variants.MoveTo = "Starts a new outline at the point."
+variants.LineTo = "A straight line to the point."
+variants.QuadTo = "A quadratic Bézier curve (control point, end point)."
+variants.CubicTo = "A cubic Bézier curve (two control points, end point)."
+variants.ArcTo = "An arc (center, radius, start angle, end angle)."
+variants.Close = "Closes the outline back to its first point."
+
+[types."gfx::Shape"]
+doc = "A shape to draw. Make it with the `gfx` functions."
+variants.Clear = "Fills the whole drawing area."
+variants.Circle = "A circle (center x, y, radius, paint)."
+variants.Rect = "A rectangle (top-left x, y, width, height, paint)."
+variants.Line = "A line (start x, y, end x, y, pen)."
+variants.Text = "Text."
+variants.Image = "An image."
+variants.Group = "Shapes with a transform."
+variants.Polygon = "A closed polygon."
+variants.Polyline = "An open line through points."
+variants.Bezier = "A cubic Bézier curve."
+variants.Ellipse = "An ellipse (center x, y, radii, paint)."
+variants.Arc = "An arc (center, radius, start and end angles, pen)."
+variants.Path = "A path (segments, paint, fill rule)."
+variants.Clip = "Shapes drawn only inside a rectangle."
+variants.Ime = "Not drawn: turns the input method on during the frame, with its candidates near the point."
+
+[commands."gfx::clip"]
+doc = "Shapes drawn only inside the rectangle (for scrolling lists and boxes)."
+examples = ['''
+let log = gfx::clip(20.0, 200.0, 280.0, 60.0) {
+    gfx::text("A long message that is cut at the box", 24.0, 204.0, 16.0)
+}
+''']
+
+[commands."gfx::ime"]
+doc = "A shape that is not drawn. Among the shapes given to `frame::next`, it turns the input method on during that frame and shows its candidates near (x, y)."
+examples = ['let caret = gfx::ime(120.0, 48.0)']
+
+[commands."gfx::insets"]
+doc = "Borders of the same width on the four sides."
+examples = ['let border = gfx::insets(8.0)']
+
+[commands."gfx::insets4"]
+doc = "Borders: left, top, right and bottom."
+examples = ['let border = gfx::insets4(8.0, 4.0, 8.0, 12.0)']
+
+[commands."gfx::measure"]
+doc = "The size of the box of text drawn with the same values, measured by the host with its fonts (estimated when it cannot measure)."
+examples = ['''
+let box = gfx::measure("Start", 16.0)
+let button = gfx::rect(0.0, 0.0, box.w + 16.0, box.h + 8.0)
+''']
+
+[types."gfx::Sprite"]
+doc = "How an image is drawn."
+fields.name = "The name of the image."
+fields.x = "The left edge."
+fields.y = "The top edge."
+fields.w = "The width (`None`: the width of the part drawn)."
+fields.h = "The height (`None`: the height of the part drawn)."
+fields.src = "The part of the image to draw, in image pixels (`None`: all of it)."
+fields.slice = "Nine-slice borders in image pixels (the corners keep their size)."
+fields.tint = "A color multiplied with each pixel."
+fields.alpha = "The opacity."
+
+[types."gfx::Label"]
+doc = "How text is drawn."
+fields.s = "The text."
+fields.x = "The x of the anchor point."
+fields.y = "The y of the anchor point."
+fields.size = "The size of the letters."
+fields.color = "The color."
+fields.anchor = "Which point of the box is at `(x, y)`."
+fields.font = "The name of the font (`None`: the host's default)."
+fields.max_width = "The width at which lines wrap."
+fields.align = "How the lines are aligned."
+fields.line_height = "The distance between lines as a multiple of the size."
+
+[types."gfx::Insets"]
+doc = "The widths of the four borders of a rectangle."
+fields.left = "The left border."
+fields.top = "The top border."
+fields.right = "The right border."
+fields.bottom = "The bottom border."
+
+[types."gfx::Size"]
+doc = "A width and a height."
+fields.w = "The width."
+fields.h = "The height."
+
+[types."gfx::Align"]
+doc = "How the lines of text are aligned."
+variants.Start = "To the left."
+variants.Center = "To the center."
+variants.End = "To the right."

@@ -1,0 +1,123 @@
+[commands."rand::between"]
+doc = "`min` 以上 `max` 以下の値（両端を含む）。`int`・`float` か、`1/65536` の刻みの `fixed`。`stream` は、引く乱数の流れの名前。"
+
+
+[commands."rand::choose"]
+doc = "ランダムに選んだ要素。空なら `None`。`xs.choose()` と同じ引き方で、`stream` から引く。"
+examples = ['let reward = rand::choose(["薬草", "回復薬", "鍵"], stream: "loot")']
+
+[commands."rand::key_index"]
+doc = "`key` だけで決まる、0 以上 `len` 未満の添字（乱数を引かない）。"
+examples = ['let slot = rand::key_index("merchant-42", 5)']
+
+[commands."rand::normal"]
+doc = "平均 `mean`・標準偏差 `sd` の正規分布の数。型は `mean`・`sd` と同じ（決まらなければ `float`）。`fixed` の結果は、`float` の結果に最も近い `fixed`。"
+examples = ['let height = rand::normal(170.0, 6.0)']
+
+[commands."rand::pick_by_key"]
+doc = "`key_index(key, len)` の位置の要素。同じ `key` なら、いつも同じ要素。空なら `None`。"
+examples = ['let line = rand::pick_by_key(["こんにちは。", "いい天気だね。", "気をつけて。"], "villager-3")']
+
+[commands."rand::ratio"]
+doc = "確率 `n / d` で `true`。"
+
+
+[commands."rand::sample"]
+doc = "0 以上 `n` 未満から重ならない `k` 個を、引いた順に返す。"
+
+
+[commands."rand::shuffle"]
+doc = "リストをその場で混ぜる。`stream` から引く（メインの系列なら `xs.shuffle()` と同じ）。"
+examples = ['''
+let mut deck = ["剣", "盾", "薬草", "鍵"]
+@rand::shuffle(&mut deck, stream: "deck")
+''']
+
+[commands."rand::unit"]
+doc = "0 以上 1 未満の数。型は書いた位置で決まる（`float` か `fixed`。決まらなければ `float`）。"
+
+
+[commands."rand::weighted"]
+doc = "重みに比例して添字を 1 つ選ぶ（重みは `int` か `fixed`）。"
+examples = ['let drop = rand::weighted([70, 25, 5]) // 0: 薬草、1: ポーション、2: エリクサー']
+
+[commands."rand::chance"]
+doc = "確率 `p`（0〜1）で `true`。`stream` の乱数を 1 回引く。"
+
+[types."rand::Rng"]
+doc = "値として持つ乱数の生成器。状態の中に持てば、純粋な `fn` の中で引ける。`rand::Rng::new(種)` で作る。"
+
+[commands."rand::Rng::new"]
+doc = "`seed` から作る生成器。同じ種なら、いつも同じ並び。"
+examples = ['let mut rng = rand::Rng::new(42)']
+
+[commands."rand::Rng::between"]
+doc = "`min` 以上 `max` 以下の値（両端を含む）。`rand::between` と同じ引き方。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let v = rng.between(1, 6)
+''']
+
+[commands."rand::Rng::chance"]
+doc = "確率 `p`（0〜1）で `true`。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let dodged = rng.chance(0.25)
+''']
+
+[commands."rand::Rng::ratio"]
+doc = "確率 `n / d` で `true`。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let critical = rng.ratio(1, 16)
+''']
+
+[commands."rand::Rng::unit"]
+doc = "0 以上 1 未満の数。型は書いた位置で決まる（`float` か `fixed`。決まらなければ `float`）。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let roll = rng.unit()
+''']
+
+[commands."rand::Rng::normal"]
+doc = "平均 `mean`・標準偏差 `sd` の正規分布の数。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let height = rng.normal(170.0, 6.0)
+''']
+
+[commands."rand::Rng::weighted"]
+doc = "重みに比例して添字を 1 つ選ぶ。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let drop = rng.weighted([70, 25, 5])
+''']
+
+[commands."rand::Rng::sample"]
+doc = "0 以上 `n` 未満から重ならない `k` 個を、引いた順に返す。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let picks = rng.sample(10, 3)
+''']
+
+[commands."rand::Rng::shuffle"]
+doc = "リストをその場で混ぜる。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let mut deck = [1, 2, 3, 4]
+rng.shuffle(&mut deck)
+''']
+
+[commands."rand::Rng::choose"]
+doc = "ランダムに選んだ要素。空なら `None`。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let card = rng.choose([1, 2, 3])
+''']
+
+[commands."rand::Rng::split"]
+doc = "次の 64 ビットを種にした、別の並びの生成器を作る。元の生成器は 1 回進む。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let mut other = rng.split()
+''']

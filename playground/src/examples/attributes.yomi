@@ -1,0 +1,32 @@
+// 属性 #[deprecated] と #[non_exhaustive]（ライブラリの版を上げるとき）
+// 下の「old_power(3)」の行のコメントを外すと、非推奨の警告が出る。
+
+/// 攻撃力を求める（古い名前）。
+#[deprecated(since = "0.2.0", note = "power を使う")]
+fn old_power(x: int) -> int {
+    power(x)
+}
+
+/// 攻撃力を求める。
+fn power(x: int) -> int {
+    x * 2
+}
+
+// ほかのパッケージからは、_ のアームがないと match できない（バリアントを足しても壊れない）
+#[non_exhaustive]
+enum Element {
+    Fire,
+    Water,
+}
+
+fn name_of(e: Element) -> str {
+    match e {
+        Element::Fire => "火"
+        Element::Water => "水"
+    }
+}
+
+label start {
+    // @ui::say("${old_power(3)}")
+    @ui::say("${name_of(Element::Fire)}の攻撃力は ${power(3)}")
+}

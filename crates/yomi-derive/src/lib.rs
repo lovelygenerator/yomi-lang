@@ -7,7 +7,7 @@
 //! ```ignore
 //! #[derive(YomiType)]
 //! #[yomi(namespace = "game")]
-//! struct Chara { name: String, hp: i64 }
+//! struct Chara { pub name: String, pub hp: i64 }
 //!
 //! #[derive(YomiType)]
 //! #[yomi(namespace = "game", name = "気分")]
@@ -15,11 +15,16 @@
 //!
 //! #[derive(YomiType)]
 //! #[yomi(namespace = "game")]
-//! struct Layer { end: i64, #[yomi(rename = "tiles")] map: Vec<i64> }
+//! struct Layer { pub end: i64, #[yomi(rename = "tiles")] pub map: Vec<i64> }
 //! ```
 //!
 //! Field and variant names are the Rust names; `#[yomi(rename = "…")]` on a field or variant changes the name in scripts.
-//! Field names may be reserved words of yomi (`end`, `label`, `map`); variant names may not.
+//! Field names may be reserved words of Yomi (`end`, `label`, `map`); variant names may not. Only fields written with a
+//! plain `pub` are public to scripts; other fields, and fields with `#[yomi(private)]`, are private fields.
+//!
+//! To keep saves readable after the type changes, `#[yomi(alias = "old")]` on the type, a field or a variant gives an old
+//! name that saved values may have (more than one can be written), and `#[yomi(default)]` (the `Default` value) or
+//! `#[yomi(default = "path::to::function")]` on a field gives the value a saved value without the field takes.
 //!
 //! It generates the implementations of `YomiType`, `YomiDecl`, `IntoValue` and `FromValue` (with absolute paths
 //! `::yomi_core::…`).
@@ -38,7 +43,8 @@ use proc_macro::{Delimiter, Spacing, TokenStream, TokenTree};
 
 /// Makes it a `struct` / `enum` usable from scripts. Requires `#[yomi(namespace = "namespace")]`
 /// (`name = "TypeName"` changes the type name in scripts). `#[yomi(rename = "name")]` on a field or variant changes its name
-/// in scripts.
+/// in scripts. `#[yomi(alias = "old")]` (type, field, variant) and `#[yomi(default)]` / `#[yomi(default = "path")]` (field)
+/// let saves made before a change of the type be read.
 #[proc_macro_derive(YomiType, attributes(yomi))]
 pub fn derive_yomi_type(input: TokenStream) -> TokenStream {
     let toks: Vec<Tok> = input.into_iter().map(convert).collect();

@@ -1,0 +1,46 @@
+// @spec: lambda.return lambda.return-type
+fn apply(f: fn(int) -> int, x: int) -> int {
+    return f(x)
+}
+
+fn each(xs: list<int>, f: fn(int)) -> int {
+    for x in xs {
+        let _ = f(x)
+    }
+    return xs.len()
+}
+
+label start {
+    let xs = [1, 2, 3]
+    let ys = xs.iter().map(|x| { let y = x + 1; y * 2 }).collect()
+    let f = |x: int| {
+        let y = x * 10
+        if y > 15 {
+            return y
+        }
+        y + 1
+    }
+    let g = |x: int| {
+        let mut n = 0
+        for i in 0..x {
+            if i == 2 {
+                break
+            }
+            n += i
+        }
+        n
+    }
+    let h = apply(|x| { x * 3 }, 4)
+    ${ys} ${f(1)} ${f(2)} ${g(5)} ${h}
+    let total = xs.iter().map(|x| {
+        match x {
+            1 => 100
+            _ => x
+        }
+    }).sum()
+    ${total}
+    let k = each(xs, |x| {
+        let y = x + 1
+    })
+    ${k}
+}

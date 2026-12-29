@@ -1,0 +1,8 @@
+停止 ui::say("a=1")
+停止 ui::say("b=2")
+停止 ui::say("a:1")
+停止 ui::say("b:2")
+停止 ui::say("a1")
+停止 ui::say("b2")
+停止 ui::say("c3")
+終了

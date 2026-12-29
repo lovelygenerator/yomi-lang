@@ -1,0 +1,4 @@
+pub identity 案内人 = "案内人 A"
+label x {
+  あ
+}

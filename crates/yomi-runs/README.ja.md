@@ -2,7 +2,7 @@
 
 [English](https://github.com/lovelygenerator/yomi-lang/blob/main/crates/yomi-runs/README.md) | 日本語
 
-yomi の台本の、休眠する多くの実行を保存先に置き、イベントが届いたときや期限が来たときに再開します。承認フロー・問い合わせ対応・ボットなど、何日も待つ台本のためのクレートです。
+Yomi の台本の、休眠する多くの実行を保存先に置き、答えやイベントが届いたときや期限が来たときに再開します。エージェントに依頼を渡して人の判断を待つ制作の流れなど、何日も待つ台本のためのクレートです。
 
 ```rust
 let mut runs = Runs::new(program, registry, VmConfig::default(), DirStore::open("data")?, handler)?;
@@ -11,7 +11,9 @@ runs.deliver("approved", "{}", None)?;           // "approved" を待ってい�
 runs.tick()?;                                    // 期限が来た実行を再開する
 ```
 
-- `event::wait`・`flow::wait`（`yomi-std`）は `Runs` が扱います。ほかの停止型コマンドは、ホストの `Handler` が、すぐに答えるか、休眠させるか（あとで `Runs::resume`）、失敗にするかを選びます。
+- `event::wait`・`flow::wait`（`yomi-std`）は `Runs` が扱います。ほかの停止型コマンドは、ホストの `Handler`（止まった流れも受け取ります）が、すぐに答えるか、その流れを休眠させるか（あとで `Runs::resume`）、実行を失敗にするかを選びます。
+- 索引は、流れごとの待ちを、コマンドの引数と停止点の安定 ID ごと持つので、タスク板として読めます（`yomi-cli` の `yomi runs` と MCP の `runs_*` ツールが読みます）。
+- `Runs::with_journal` で、実行ごとに止まった所と答えの記録を残します。`Runs::replay` は、その答えで今の台本を動かし、同じ所で止まるかを確かめます。
 - 期限は、索引に持つ絶対時刻です。セーブと台本は変わりません。時計は替えられます（テストには `ManualClock`）。
 - 実行は、ホストが付ける名前（`RunId`。自由な文字列）と、番号（`RunKey`。グループと連番）を持ちます。保存先を移したりまとめたりしても、番号は衝突しません。
 - 台本を変えてロードできなくなったセーブは隔離します（`retry`）。失敗した実行は、前の待ちに戻せます（`revive`）。ほかの実行は続きます。

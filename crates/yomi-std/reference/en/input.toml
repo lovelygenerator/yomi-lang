@@ -1,0 +1,11 @@
+[commands."input::confirm"]
+doc = "Asks a yes-or-no question."
+examples = ['let sure = @input::confirm("Sell the sword?")']
+
+[commands."input::integer"]
+doc = "Asks for an integer from `min` to `max`. `default` must be in the range."
+examples = ['let count = @input::integer("How many potions?", 1, 1, 99)']
+
+[commands."input::text"]
+doc = "Asks for a string of at most `max_len` graphemes."
+examples = ['let name = @input::text("Your name?", "Ann", 12)']

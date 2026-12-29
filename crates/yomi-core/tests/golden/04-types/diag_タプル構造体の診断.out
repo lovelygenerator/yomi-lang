@@ -1,0 +1,4 @@
+7:12 non_exhaustive_match missing=["Pair(_, false)"] arms=["Pair(_, false)"]
+13:13 arg_count name="Id" expected=1 found=2
+14:9 arg_count name="Id" expected=1 found=2
+16:9 refutable_pattern reason="no_match"

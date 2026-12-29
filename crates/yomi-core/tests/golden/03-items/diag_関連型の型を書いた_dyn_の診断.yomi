@@ -1,0 +1,20 @@
+// @spec: trait.assoc-type.dyn
+// 関連型の dyn の診断
+trait Bag {
+    type Item: Eq
+    fn first(&self) -> Option<Self::Item>
+}
+struct Words { ws: list<str> }
+impl Bag for Words {
+    type Item = str
+    fn first(&self) -> Option<str> { self.ws.get(0) }
+}
+struct Hidden { f: fn() }
+fn a(x: dyn Bag) {}
+fn b() -> dyn Bag<Item = int> { Words { ws: [] } }
+fn c(x: dyn Bag<Size = int>) {}
+fn d(x: dyn Bag<Item = int, Item = str>) {}
+fn e(x: dyn Bag<Item = Hidden>) {}
+fn f(x: dyn Bag<Item = str>) -> Option<int> { x.first() }
+fn g(x: dyn Iterator) {}
+fn h() -> dyn Iterator<Item = int> { [1, 2].iter() }

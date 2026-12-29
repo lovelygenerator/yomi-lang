@@ -1,0 +1,7 @@
+// トレイトを名前で書かずにメソッドだけを呼んでも、そのトレイトの use は使われている
+use bag::{Bag, Count}
+use bag::Unused
+
+label start {
+  ${Bag { n: 2 }.count()} ${Bag::zero().count()}
+}

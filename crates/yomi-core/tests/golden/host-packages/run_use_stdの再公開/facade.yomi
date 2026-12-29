@@ -1,0 +1,8 @@
+// @packages: probe
+pub use std::probe::*
+pub use std::f64::consts::PI
+pub(crate) use std::f64::consts::TAU as T2
+
+pub fn twice() -> float {
+  return PI * 2.0
+}

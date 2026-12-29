@@ -1,6 +1,6 @@
 //! The commands that run a paused script on, shared by `yomi debug` and `yomi dap`.
 
-use yomi_core::StepMode;
+use yomi_core::tools::debug::StepMode;
 
 /// A command that runs the script on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,0 +1,4 @@
+// @spec: texts-file.escapes
+label start {
+  一 #a
+}

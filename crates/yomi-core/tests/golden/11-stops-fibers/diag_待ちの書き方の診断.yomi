@@ -1,0 +1,29 @@
+label work() -> int {
+    return 1
+}
+
+fn f(h: Fiber<int>) -> int {
+    join h
+    1
+}
+
+infix fn join(a: int, b: int) -> int {
+    a + b
+}
+
+label start {
+    let h = spawn work()
+    let a = join h?
+    let b = (join h)?
+    let c = (join h).unwrap_or(0)
+    let d = h.join()?
+    if (join h).is_ok() { end }
+    if let Ok(v) = join h && v > 1 { end }
+    let g = if let Ok(v) = join h { v } else { 0 }
+    let m = match h.join() { Ok(v) => v, Err(_) => 0 }
+    defer join h
+    let recv = 1
+    let k = recv join 2
+    @ui::say("${k} ${join(1, 2)}")
+    end
+}

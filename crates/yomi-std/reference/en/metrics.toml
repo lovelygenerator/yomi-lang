@@ -1,0 +1,18 @@
+[commands."metrics::counter"]
+doc = "Adds `value` (0 or more) to a counter the host declared."
+examples = ['@metrics::counter("quest.accepted", 1, map { "region": Str("east") })']
+
+[commands."metrics::gauge"]
+doc = "Sets the current value of a gauge the host declared."
+examples = ['@metrics::gauge("party.size", 4.0)']
+
+[commands."metrics::histogram"]
+doc = "Records one value in a histogram the host declared."
+examples = ['@metrics::histogram("load.seconds", 0.42)']
+
+[types."metrics::Attr"]
+doc = "The value of an attribute of a recorded value."
+variants.Str = "A string."
+variants.Int = "An integer."
+variants.Float = "A number."
+variants.Bool = "A boolean."

@@ -1,0 +1,4 @@
+10:14 unsupported_element_type method="sorted" type="main::Unit"
+11:14 unsupported_element_type method="sorted_by_key" type="main::Unit"
+12:14 unsupported_element_type method="max_by_key" type="list<int>"
+13:17 unsupported_element_type method="sum" type="str"

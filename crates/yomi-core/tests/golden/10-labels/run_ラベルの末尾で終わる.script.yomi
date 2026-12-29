@@ -1,0 +1,8 @@
+// @spec: label-end.empty-stack
+label start {
+  ひとつだけ
+}
+
+label unused {
+  使われない
+}

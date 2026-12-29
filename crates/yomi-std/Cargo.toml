@@ -1,6 +1,6 @@
 [package]
 name = "yomi-std"
-description = "Standard packages for the yomi scripting language: flow, math, text, json, audio, image, screen, input, event, tween, spatial, rand, grid, log, regex, geom"
+description = "Standard packages for the Yomi scripting language: flow, math, text, json, input, event, tween, spatial, rand, grid, log, metrics, regex, geom, color, time, noise, heap, hash"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,8 +15,29 @@ categories = ["game-development"]
 workspace = true
 
 [dependencies]
-yomi-core.workspace = true
+yomi-core = { path = "../yomi-core", version = "=0.5.0", default-features = false }
 libm = "0.2.16"
-regex = "1.12"
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip", "unbounded_depth"] }
+regex = { version = "1.12", default-features = false, features = ["unicode"] }
+jiff = { version = "1.1", default-features = false, features = ["alloc"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+serde_json = { version = "1", default-features = false, features = ["alloc", "float_roundtrip", "unbounded_depth"] }
+unicode-width = { version = "0.2", default-features = false }
+# `std` なしで正規表現を使い回すための、待たないロック（`try_lock` だけ使う）
+spin = { version = "0.12", default-features = false, features = ["spin_mutex"] }
+
+[build-dependencies]
+libm = "0.2.16"
+
+[features]
+default = ["std"]
+# 標準ライブラリを使う。外すと no_std + alloc でビルドする（regex の高速化は std だけ）
+std = ["yomi-core/std", "regex/std", "regex/perf", "jiff/std", "serde/std", "serde_json/std"]
+# 診断・エラーの文面（`package_texts`。`yomi_core::messages` に渡す）
+messages = ["std", "yomi-core/messages"]
+# 命令・型の説明と記載例（`reference_texts`。`yomi_core::reference` に渡す）
+reference = ["messages", "yomi-core/reference"]
+# `geom::Angle` の sin・cos を、libm で計算する代わりに 4 分の 1 周の表（約 64 KB）から引く（結果は同じ）
+angle-table = []
+
+[dev-dependencies]
+yomi-core = { path = "../yomi-core", version = "=0.5.0", default-features = false, features = ["compiler", "json", "dev"] }

@@ -28,6 +28,7 @@ const A: &str = "label start {\n    あ\n    @ui::say(\"待つ\")\n    end\n}\n"
 
 const B: &str = "label start {\n    い\n    end\n}\n";
 
+// @spec: bevy-runner.program bevy-assets.programs bevy-plugin.program
 #[test]
 fn each_runner_runs_the_program_it_chose() {
     let mut app = two_programs(A, B);
@@ -41,6 +42,7 @@ fn each_runner_runs_the_program_it_chose() {
     assert_eq!(seen(&app).ended.len(), 2);
 }
 
+// @spec: bevy-assets.programs
 #[test]
 fn a_program_compiles_and_reloads_apart_from_the_others() {
     let mut app = two_programs(
@@ -67,6 +69,7 @@ fn a_program_compiles_and_reloads_apart_from_the_others() {
     assert_eq!(seen(&app).reloaded, [Ok(())]);
 }
 
+// @spec: bevy-runner.program
 #[test]
 fn a_runner_of_an_unknown_program_fails() {
     let mut app = two_programs(A, B);
@@ -80,6 +83,7 @@ fn a_runner_of_an_unknown_program_fails() {
     assert!(seen(&app).failed[1].contains("default program"));
 }
 
+// @spec: bevy-plugin.program
 #[test]
 #[should_panic(expected = "defined twice")]
 fn a_program_name_cannot_be_used_twice() {
@@ -106,6 +110,7 @@ fn a_replaced_program_is_freed_when_no_runner_uses_it() {
     assert!(old.upgrade().is_none());
 }
 
+// @spec: bevy-reload.failure
 #[test]
 fn a_runner_whose_reload_failed_keeps_the_old_program() {
     let mut app = app(ASK);
@@ -178,6 +183,7 @@ const BASE: &str = "label start {\n    基本\n    end\n}\n";
 
 const DLC: &str = "label start {\n    追加\n    end\n}\n";
 
+// @spec: bevy-add-program.added bevy-add-program.message bevy-add-program.frame
 #[test]
 fn a_program_added_at_run_time_compiles_and_runs() {
     let (mut app, dir) = file_app(
@@ -200,6 +206,26 @@ fn a_program_added_at_run_time_compiles_and_runs() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+// @spec: bevy-add-program.load-failure
+#[test]
+fn a_program_whose_file_cannot_be_read_gives_no_added_message() {
+    let (mut app, dir) = file_app("unread", &[("base.script.yomi", BASE)]);
+    add_program(&mut app, "dlc", &["nowhere.script.yomi"]);
+    let runner = app
+        .world_mut()
+        .spawn(YomiRunner::new().program("dlc").seed(1))
+        .id();
+    for _ in 0..40 {
+        frame(&mut app, 0.0);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(seen(&app).added.is_empty(), "{:?}", seen(&app).added);
+    // The run that chose it waits and does not start
+    assert!(seen(&app).commands.is_empty() && seen(&app).ended.is_empty());
+    let _ = runner;
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn a_program_can_reuse_files_that_are_already_loaded() {
     let (mut app, dir) = file_app("reuse", &[("base.script.yomi", BASE)]);
@@ -212,6 +238,7 @@ fn a_program_can_reuse_files_that_are_already_loaded() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+// @spec: bevy-add-program.rejected bevy-add-program.not-added
 #[test]
 fn a_program_that_cannot_be_added_is_refused_at_once() {
     let (mut app, dir) = file_app("refused", &[("base.script.yomi", BASE)]);

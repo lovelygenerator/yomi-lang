@@ -1,0 +1,61 @@
+//! Rules of the language checked through the public API (one file per feature; rules that a script and its output can show are golden tests instead).
+
+#[path = "../common/mod.rs"]
+mod common;
+#[path = "../common/util.rs"]
+mod util;
+
+mod attributes;
+mod basic;
+mod bind;
+mod bits;
+mod block_args;
+mod builtin_rules;
+mod check_rules;
+mod compile;
+mod compound;
+mod constraint_rules;
+mod contracts;
+mod expr_rules;
+mod fiber_events;
+mod fibers;
+mod fieldless_structs_and_defaults;
+mod functions;
+mod identifiers;
+mod infix_and_unary_plus;
+mod join_next;
+mod jump_select_rules;
+mod keyword_value_lines;
+mod keywords;
+mod label_attributes;
+mod label_blocks;
+mod lerp;
+mod let_chains;
+mod lexical_rules;
+mod line_rules;
+mod list;
+mod list_insert;
+mod list_methods;
+mod map_for;
+mod map_index;
+mod mutable_refs;
+mod name_rules;
+mod named_variants;
+mod numeric_methods;
+mod operator_traits;
+mod ord_operators;
+mod question_after_stops;
+mod reserved_members;
+mod rust_grammar;
+mod rust_traits;
+mod script_sugar;
+mod script_text_rules;
+mod select_commands;
+mod source_kind;
+mod trait_rules;
+mod tuples;
+mod turbofish;
+mod type_arguments;
+mod unit_tuples;
+mod value_rules;
+mod visibility_rules;

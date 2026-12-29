@@ -54,7 +54,8 @@ fn yomi_stdout(args: &[&str]) -> String {
     String::from_utf8(out.stdout).expect("UTF-8")
 }
 
-/// The names of long options in the `Options:` section of `--help` (excluding `--help` and `--lang`).
+/// The names of long options in the `Options:` section of `--help` (excluding `--help` and the global `--lang`,
+/// `--manifest-path`, `--locked`, `--offline`, `-p` and `--workspace`, which sections 6.1 and 6.23 describe).
 fn help_options(args: &[&str]) -> BTreeSet<String> {
     let mut full = args.to_vec();
     full.push("--help");
@@ -84,6 +85,11 @@ fn help_options(args: &[&str]) -> BTreeSet<String> {
     }
     found.remove("help");
     found.remove("lang");
+    found.remove("manifest-path");
+    found.remove("locked");
+    found.remove("offline");
+    found.remove("package");
+    found.remove("workspace");
     found
 }
 
@@ -130,11 +136,12 @@ fn block_options(block: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Whether the subcommand is in this build (`lsp` and `mcp` can be removed with cargo features).
+/// Whether the subcommand is in this build (`lsp`, `mcp` and `runs` can be removed with cargo features).
 fn built_in(command: &str) -> bool {
     let optional = [
         ("lsp", cfg!(feature = "lsp")),
         ("mcp", cfg!(feature = "mcp")),
+        ("runs", cfg!(feature = "runs")),
     ];
     optional
         .iter()

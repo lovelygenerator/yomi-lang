@@ -1,6 +1,77 @@
 # Changelog
 
-All notable changes to the `yomi-core`, `yomi-std`, `yomi-sketch`, `yomi-runs`, `yomi-otel`, `yomi-cli`, `yomi-derive` and `yomi-bevy` crates (and `yomi-sketch-bevy` up to 0.3.0) are listed here. The crates share one version.
+Up to and including 0.5.0, all notable changes to the `yomi-core`, `yomi-std`, `yomi-present`, `yomi-store`, `yomi-sketch`, `yomi-runs`, `yomi-otel`, `yomi-contract`, `yomi-ui`, `yomi-resolver`, `yomi-wasm`, `yomi-cli`, `yomi-derive` and `yomi-bevy` crates (and `yomi-sketch-bevy` up to 0.3.0) are listed here (those of 0.5.0 as a summary, with every change in `changelog/0.5.0.md`), and the crates share one version (some changes of 0.5.0 that concern one crate are in the `CHANGELOG.md` of that crate). `yomi-diagram` and `yomi-text-metrics` have had their own versions from the start. After 0.5.0, this file lists the changes to the language and to `yomi-core`, `yomi-derive` and `yomi-std`, which keep sharing one version; every other crate has its own version and its own `CHANGELOG.md` in its directory.
+
+## 0.5.0 (2026-12-29)
+
+Several flows of a script can run side by side, tools can walk through every path of a script and check it, and scripts run much faster. This is a summary: every change, with its details, is in [`changelog/0.5.0.md`](https://github.com/lovelygenerator/yomi-lang/blob/main/changelog/0.5.0.md).
+
+**Moving from 0.4.0:** follow [the chapter of the guide](https://github.com/lovelygenerator/yomi-lang/blob/main/guide/en/11-migrate-0-5.md). `yomi fix --migrate` rewrites many of the old forms.
+
+### Breaking
+
+- **Saves and persistent data made with 0.4.0 cannot be loaded**, and no tool converts them. Those written by 0.5.0 can be loaded by later versions.
+- The minimum supported Rust version is 1.95.
+
+Scripts:
+
+- Declarations are private to their module unless written with `pub`, and a name that is rewritten needs `mut`, as in Rust.
+- `len` and `find` of `str` count UTF-8 bytes, and `chars` gives `char`s. Use `graphemes` for the characters seen on screen.
+- `sort`, `reverse` and the like change the `list` in place. `sorted` and `reversed` give a new one.
+- `jump` and `once` belong to the script DSL (`name.script.yomi`) and are errors in `name.yomi`.
+- `type`, `loop`, `spawn`, `defer`, `select`, `scope` and `pub` are reserved words.
+- The packages `audio`, `image` and `screen` moved to the new crate `yomi-present`, and the colors of `gfx` to the package `color`. The functions of `math` are now constants (`float::PI`).
+- These change without an error: `max` and its forms give the last of equal elements, and a line or an option that is a whole `"…"` is a quote or a text.
+
+Hosts:
+
+- The tools for development moved under `yomi_core::tools`, and parts of `yomi-core` are behind the features `json`, `fmt`, `repl`, `dev` and `editor`. A host with `default-features = false` adds `std`.
+- `Value` no longer shows how it is stored: make values with `Value::some`, `Value::ok` and the like, and read the elements of a `list` by value.
+- A load that cannot return to the saved position fails with `position_lost` by default, instead of starting the label again.
+- A command of `yomi-present` that has nothing to act on leaves a warning in `Vm::command_warnings` instead of stopping the script.
+- After 0.5.0, only `yomi-core`, `yomi-derive` and `yomi-std` share a version. Release tags name the crate (`yomi-cli-v0.5.1`).
+
+### Added
+
+Language:
+
+- **Fibers**: `spawn`, `scope`, `join`, `cancel`, channels, `select` and `defer`. Several flows can wait at the same time, and all of them are saved and resumed.
+- **Tests and contracts**: `#[test]` on `fn`s and labels, and the conditions `#[requires]` and `#[ensures]`.
+- **Types**: `char`, tuple structs, type aliases, `impl` blocks with methods and constants, associated types, supertraits, `From` and `Into`, delegation (`impl Trait for Wrapper by self.inner`), and labels as values.
+- **Expressions**: ranges, lazy iterators, `loop` and labeled loops, `const fn`, list patterns, and `?` in labels.
+- **Modules**: `use` of single items, `pub use`, `self::` and scoped visibility such as `pub(crate)`.
+- Block arguments and receiver blocks, for writing screens and trees in the shape they have.
+- Messages that show how to write in Yomi what was written as in Rust, Kotlin or Python.
+
+Standard packages:
+
+- New in `yomi-std`: `color`, `time`, `noise` and `hash`. `rand`, `text`, `geom`, `tween` and `json` have many more functions, and `fixed` works wherever results must be the same on every platform.
+- New crates: `yomi-present` (sound, images and screens), `yomi-store` (rows of tables, in SQLite if you like), `yomi-ui` (screens made of parts), `yomi-contract` (contract files), `yomi-diagram` and `yomi-text-metrics` (charts), and `yomi-resolver` (projects and dependencies).
+
+Tools:
+
+- `yomi new` and `yomi init`, the project file `yomi.toml`, workspaces, and dependencies on libraries written in Yomi.
+- `yomi verify` explores the paths of a script against its contracts and shows how each problem is reached. `yomi release` keeps samples of the saves of each version, and `yomi compat` checks that they still load.
+- `yomi diagram` draws labels, variables, paths, coverage and states. `yomi report` shows the quality of a project at a glance.
+- `yomi fix` rewrites what diagnostics point at. `yomi eval` evaluates one expression. `yomi runs` keeps sleeping runs that people and agents share.
+- The [Playground](https://lovelygenerator.github.io/yomi-lang/) runs Yomi in the browser, with the editor's help, the fibers on a timeline and a quality view.
+
+Hosts:
+
+- Compiled programs (`Program::to_bytes`), so that a host can leave out the compiler.
+- `yomi-core` and `yomi-std` build without the standard library (`no_std` and `alloc`). `examples/embedded` runs on a Cortex-M4F.
+- `Vm::jump_label`, renames and type conversions in save migrations, and the JavaScript API `yomi-wasm`.
+
+### Changed
+
+- **Speed**: a `fn` keeps numbers, small `struct`s of numbers and `Option`s of numbers as plain machine words. The recursion benchmark runs about 68% fewer instructions, and `map`s, sorting, saving and starting are faster too.
+- `range(a, b)`, `has` of `map` and the functions of `text` that became methods of `str` still work, with a warning.
+
+### Fixed
+
+- Loading a damaged or edited save, or a damaged compiled program, gives an error instead of a panic or an endless loop.
+- Loads and hot reloads keep the position in more cases when lines or variables were added before it.
+- `yomi fmt` formats many scripts that it refused or left partly as written.
 
 ## 0.4.0 (2026-12-08)
 
@@ -38,6 +109,7 @@ All notable changes to the `yomi-core`, `yomi-std`, `yomi-sketch`, `yomi-runs`, 
 
 ### Fixed
 
+- Editor completion: after a call of another module's `fn` (`a::make().`), nothing was offered (the return type was looked up in the current module). Inside an `impl`, `self.` offered no fields, and the parameters and local variables of the `fn`s and methods were not offered.
 - A start label with parameters (`VmConfig::start`, `yomi run --start`) started with every parameter set to the zero value of its type, ignoring the defaults. It now starts as `Vm::start_label` with no arguments would: the defaults are used, and `Vm::new` fails with `arg_count` when a parameter has no default (`entry_not_callable` for a label that takes a block).
 - Reading a field of a `struct` constant (`START.x`) was the error `unknown_module`.
 

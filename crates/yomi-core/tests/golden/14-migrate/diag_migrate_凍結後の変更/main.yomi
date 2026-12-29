@@ -1,0 +1,6 @@
+// @spec: migrate.warn.schema-drift
+save var hp: int = 1
+save var name: str = ""
+label start {
+  hp = 2
+}

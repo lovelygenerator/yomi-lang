@@ -1,0 +1,7 @@
+fn f() -> int {
+  1 /* 閉じない
+}
+
+label start {
+  @ui::say("${f()}")
+}

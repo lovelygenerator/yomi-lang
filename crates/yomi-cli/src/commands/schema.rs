@@ -1,16 +1,17 @@
 //! `yomi schema freeze`, `yomi schema extract` and `yomi migrate-init` (sections 6.14 and 6.15 of `spec/host/06-cli/`).
 //!
-//! The content is made by the core (`yomi_core::frozen_schema`, `extract_schema`, `migrate_template`); this reads and writes
+//! The content is made by the core (`yomi_core::tools::schema::frozen_schema`, `extract_schema`, `migrate_template`); this reads and writes
 //! the files.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use lingokit::{FluentArgs, Localizer};
-use yomi_core::{
-    CompileOptions, ExtractError, Program, Severity, extract_schema, frozen_schema,
-    migrate_template,
-};
+use yomi_core::tools::schema::ExtractError;
+use yomi_core::tools::schema::extract_schema;
+use yomi_core::tools::schema::frozen_schema;
+use yomi_core::tools::schema::migrate_template;
+use yomi_core::{Program, Severity};
 
 use crate::commands::texts::collect_error_line;
 use crate::diag::{diagnostic_line, error_line, load_kind_message};
@@ -39,17 +40,17 @@ fn fail<E: Write>(
 }
 
 /// Collects and compiles the project. On failure, writes the reason to `err`.
-fn load<E: Write>(
+pub(crate) fn load<E: Write>(
     loc: &Localizer,
     options: &ProjectOptions,
     err: &mut E,
-) -> Option<(PathBuf, Vec<SourceFile>, Program)> {
+) -> Option<(PathBuf, Vec<SourceFile>, Program, yomi_core::Registry)> {
     let reg = crate::commands::decls::or_report(
         crate::commands::decls::registry_for(loc, options.decls.as_deref()),
         err,
     )?;
     let root = options.root.clone().unwrap_or_else(|| PathBuf::from("."));
-    let files = match modules::collect_dir(&root) {
+    let files = match modules::collect_project_dir(&root) {
         Ok(f) => f,
         Err(errors) => {
             for e in &errors {
@@ -59,9 +60,9 @@ fn load<E: Write>(
         }
     };
     let sources = modules::sources(&files);
-    let opts = CompileOptions::default();
+    let opts = crate::project::compile_options();
     match yomi_core::compile(&sources, &reg, &opts) {
-        Ok((program, _)) => Some((root, files, program)),
+        Ok((program, _)) => Some((root, files, program, reg)),
         Err(diags) => {
             for d in diags.iter().filter(|d| d.severity == Severity::Error) {
                 let _ = writeln!(
@@ -82,10 +83,10 @@ pub fn freeze<O: Write, E: Write>(
     out: &mut O,
     err: &mut E,
 ) -> i32 {
-    let Some((root, _files, program)) = load(loc, options, err) else {
+    let Some((root, _files, program, reg)) = load(loc, options, err) else {
         return 1;
     };
-    let text = frozen_schema(&program);
+    let text = frozen_schema(&program, &reg);
     let path = frozen_path(&root, program.schema_version());
     let shown = crate::modules::shown(&path);
     let mut args = FluentArgs::new();
@@ -230,12 +231,12 @@ pub fn migrate_init<O: Write, E: Write>(
     out: &mut O,
     err: &mut E,
 ) -> i32 {
-    let Some((root, files, program)) = load(loc, options, err) else {
+    let Some((root, files, program, reg)) = load(loc, options, err) else {
         return 1;
     };
     let latest = files
         .iter()
-        .filter(|f| f.is_frozen_schema())
+        .filter(|f| f.is_frozen_schema() && f.is_root_input())
         .filter_map(|f| frozen_version(f).map(|v| (v, f)))
         .max_by_key(|(v, _)| *v);
     let Some((k, frozen)) = latest else {
@@ -246,7 +247,7 @@ pub fn migrate_init<O: Write, E: Write>(
     if program.schema_version() > k {
         return fail(loc, err, "yomi", "migrate-init-exists", Some(&args));
     }
-    let template = match migrate_template(&program, &frozen.source, k) {
+    let template = match migrate_template(&program, &reg, &frozen.source, k) {
         Ok(t) => t,
         Err(diags) => {
             for d in diags.iter().filter(|d| d.severity == Severity::Error) {
@@ -263,10 +264,13 @@ pub fn migrate_init<O: Write, E: Write>(
         let _ = write!(out, "{template}");
         return 0;
     }
-    let path = files.iter().find(|f| f.is_migrations()).map_or_else(
-        || root.join("save.migrations.yomi"),
-        |f| f.path.clone().into(),
-    );
+    let path = files
+        .iter()
+        .find(|f| f.is_migrations() && f.is_root_input())
+        .map_or_else(
+            || root.join("save.migrations.yomi"),
+            |f| f.path.clone().into(),
+        );
     let shown = crate::modules::shown(&path);
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
     let mut text = existing.clone();

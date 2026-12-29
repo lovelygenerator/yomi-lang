@@ -13,19 +13,19 @@ fn step(b: &mut Body) {
 }
 
 fn tick(s: &mut State) {
-    for i in range(0, s.bodies.len()) {
+    for i in 0..s.bodies.len() {
         @step(&mut s.bodies[i])
     }
     s.tick += 1
 }
 
 label start {
-    let bodies: list<Body> = []
-    for i in range(0, 200) {
+    let mut bodies: list<Body> = []
+    for i in 0..200 {
         bodies.push(Body { x: i * 7919 % W, y: i * 104729 % H, vx: i % 13 - 6, vy: i % 11 - 5 })
     }
-    let s = State { bodies: bodies, tick: 0 }
-    for _ in range(0, 1000) {
+    let mut s = State { bodies: bodies, tick: 0 }
+    for _ in 0..1000 {
         @tick(&mut s)
     }
     ティック: ${s.tick}、先頭: ${s.bodies[0].x},${s.bodies[0].y}

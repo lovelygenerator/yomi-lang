@@ -12,12 +12,17 @@ pub(crate) struct Env<'a> {
     pub own: &'a mut SliceBox,
     pub after: &'a [SliceBox],
     pub persistent: &'a mut SliceBox,
+    /// Set when the command asks for its persistent slice to write it ([`Ctx::persistent_mut`]).
+    pub persistent_touched: &'a mut bool,
     pub rng: &'a mut RngSet,
     pub interrupt: &'a InterruptHandle,
     pub cost: &'a CostMeter,
     pub caller: Caller<'a>,
     pub clock: Option<&'a crate::base::clock::Clock>,
+    pub host_data: &'a crate::base::host_data::HostData,
     pub cues: &'a mut CueBox,
+    pub warnings: &'a mut Vec<(String, Vec<(&'static str, DiagArg)>)>,
+    pub max_value_bytes: usize,
 }
 
 /// Where in the scripts a command was called ([`Ctx::caller`]).
@@ -36,14 +41,14 @@ pub struct Caller<'a> {
 #[derive(Debug)]
 pub(crate) struct CostMeter {
     pub room: u64,
-    pub used: std::cell::Cell<u64>,
+    pub used: core::cell::Cell<u64>,
 }
 
 impl CostMeter {
     pub(crate) fn new(room: u64) -> Self {
         Self {
             room,
-            used: std::cell::Cell::new(0),
+            used: core::cell::Cell::new(0),
         }
     }
 
@@ -66,6 +71,7 @@ impl CostMeter {
 pub struct Ctx<'a, P: Package> {
     pub(super) state: &'a mut P::State,
     pub(super) persistent: &'a mut P::Persistent,
+    pub(super) persistent_touched: &'a mut bool,
     pub(super) before: &'a [SliceBox],
     pub(super) after: &'a [SliceBox],
     pub(super) index: usize,
@@ -76,7 +82,10 @@ pub struct Ctx<'a, P: Package> {
     pub(super) cost: &'a CostMeter,
     pub(super) caller: Caller<'a>,
     pub(super) clock: Option<&'a crate::base::clock::Clock>,
+    pub(super) host_data: &'a crate::base::host_data::HostData,
     pub(super) cues: &'a mut P::Cues,
+    pub(super) warnings: &'a mut Vec<(String, Vec<(&'static str, DiagArg)>)>,
+    pub(super) max_value_bytes: usize,
 }
 
 impl<'a, P: Package> Ctx<'a, P> {
@@ -100,7 +109,9 @@ impl<'a, P: Package> Ctx<'a, P> {
         Ok(Self {
             state,
             cues,
+            warnings: env.warnings,
             persistent,
+            persistent_touched: env.persistent_touched,
             before: env.before,
             after: env.after,
             index: env.index,
@@ -110,6 +121,8 @@ impl<'a, P: Package> Ctx<'a, P> {
             cost: env.cost,
             caller: env.caller,
             clock: env.clock,
+            host_data: env.host_data,
+            max_value_bytes: env.max_value_bytes,
         })
     }
 
@@ -120,13 +133,19 @@ impl<'a, P: Package> Ctx<'a, P> {
         Ok((ctx, Rngs { set }))
     }
 
-    /// Whether an interrupt is requested for the running VM (`spec/host/01-execution.md`, 1.9a). A long command checks this
+    /// The largest size of one value (`VmConfig::max_value_bytes`, `spec/host/01-execution/`, 1.9). A command that
+    /// builds a large value can check it first and fail in its own way; a larger value it returns is a runtime error.
+    pub fn max_value_bytes(&self) -> usize {
+        self.max_value_bytes
+    }
+
+    /// Whether an interrupt is requested for the running VM (`spec/host/01-execution/`, 1.9a). A long command checks this
     /// now and then, and returns [`CommandError::interrupted`] if it is `true`.
     pub fn interrupted(&self) -> bool {
         self.interrupt.is_interrupted()
     }
 
-    /// Adds `units` to the cost of the run (`spec/host/01-execution.md`, 1.9) for work done inside the command. `Err` when
+    /// Adds `units` to the cost of the run (`spec/host/01-execution/`, 1.9) for work done inside the command. `Err` when
     /// the cost goes over the limit of the run; return it (`?`) and the run stops with `CostLimitExceeded`. A command
     /// adds the expected amount before doing large work, so that it does not start work that the limit does not allow.
     pub fn charge(&self, units: u64) -> Result<(), CommandError> {
@@ -140,8 +159,15 @@ impl<'a, P: Package> Ctx<'a, P> {
 
     /// The time now by the host's clock ([`crate::VmConfig::clock`]; `spec/host/03-packages.md`, 3.3), `None` if the host
     /// gave none. Only for putting times on records: what a command does must not depend on it.
-    pub fn now(&self) -> Option<std::time::SystemTime> {
+    pub fn now(&self) -> Option<crate::Timestamp> {
         self.clock.map(crate::base::clock::Clock::now)
+    }
+
+    /// The read-only data of type `T` that the host lent ([`crate::VmConfig::host_data`], [`crate::Vm::set_host_data`];
+    /// `spec/host/03-packages.md`, 3.3), `None` if it lent none. It is not saved: a command that reads it must give the same
+    /// result after a load only if the host lends the same data again.
+    pub fn host<T: core::any::Any + Send + Sync>(&self) -> Option<&T> {
+        self.host_data.get()
     }
 
     /// The cues of its own package (read; `spec/host/03-packages.md`, 3.6).
@@ -161,6 +187,20 @@ impl<'a, P: Package> Ctx<'a, P> {
         (self.state, self.cues)
     }
 
+    /// Leaves a warning for the writer of the script without stopping it (effect commands only; `spec/host/03-packages.md`,
+    /// 3.3): the host reads it with [`Vm::command_warnings`](crate::Vm::command_warnings), and `yomi test` fails on it. The
+    /// code and the arguments are as in [`CommandError::with_code`].
+    ///
+    /// Only for a command without a return value whose arguments are right but whose target is not there now. It then
+    /// changes nothing and returns `Ok`. The warnings of a call that returns `Err` are dropped.
+    pub fn warn<I>(&mut self, code: impl Into<String>, args: I)
+    where
+        I: IntoIterator<Item = (&'static str, DiagArg)>,
+    {
+        self.warnings
+            .push((code.into(), args.into_iter().collect()));
+    }
+
     /// The state slice of its own package (read).
     pub fn state(&self) -> &P::State {
         self.state
@@ -176,8 +216,10 @@ impl<'a, P: Package> Ctx<'a, P> {
         self.persistent
     }
 
-    /// The persistent slice of its own package (write). Not undone by rollback.
+    /// The persistent slice of its own package (write). Not undone by rollback. Calling it counts as a change of persistent
+    /// data ([`Vm::persistent_revision`](crate::Vm::persistent_revision)).
     pub fn persistent_mut(&mut self) -> &mut P::Persistent {
+        *self.persistent_touched = true;
         self.persistent
     }
 
@@ -220,9 +262,9 @@ impl<'a, P: Package> Ctx<'a, P> {
                 CommandError::with_code("core.dep_not_registered", [("dep", Q::NAME.into())])
             })?;
         let slot = match j.cmp(&self.index) {
-            std::cmp::Ordering::Less => &self.before[j],
-            std::cmp::Ordering::Greater => &self.after[j - self.index - 1],
-            std::cmp::Ordering::Equal => {
+            core::cmp::Ordering::Less => &self.before[j],
+            core::cmp::Ordering::Greater => &self.after[j - self.index - 1],
+            core::cmp::Ordering::Equal => {
                 return Err(CommandError::with_code(
                     "core.dep_is_self",
                     [("package", P::NAME.into())],

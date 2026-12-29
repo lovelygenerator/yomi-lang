@@ -1,8 +1,8 @@
-//! The formatter for the `migrations` module (8.7).
+//! The formatter for the `migrations` module (15.12).
 
 use super::*;
 use crate::syntax::parser::schema::{
-    MigrateStmt, MigrationsAst, VarRef, bracket_balance, parse_migrations, split_lines,
+    FieldRef, MigrateStmt, MigrationsAst, VarRef, bracket_balance, parse_migrations, split_lines,
 };
 
 fn var_text(v: &VarRef) -> String {
@@ -18,12 +18,35 @@ fn var_text(v: &VarRef) -> String {
     s
 }
 
+fn member_text(v: &VarRef, field: &FieldRef) -> String {
+    match field {
+        Some((f, _)) => format!("{}.{f}", var_text(v)),
+        None => var_text(v),
+    }
+}
+
 fn stmt_text(st: &MigrateStmt) -> String {
     match st {
-        MigrateStmt::Rename { old, new } => {
-            format!("rename {} -> {}", var_text(old), var_text(new))
+        MigrateStmt::Rename {
+            old,
+            old_field,
+            new,
+            new_field,
+        } => {
+            format!(
+                "rename {} -> {}",
+                member_text(old, old_field),
+                member_text(new, new_field)
+            )
         }
-        MigrateStmt::Drop { old } => format!("drop {}", var_text(old)),
+        MigrateStmt::RenameCode { label, old, new } => {
+            let what = if *label { "label" } else { "fn" };
+            format!("rename {what} {} -> {}", var_text(old), var_text(new))
+        }
+        MigrateStmt::Drop { old, field } => format!("drop {}", member_text(old, field)),
+        MigrateStmt::ConvertType { old, new, .. } => {
+            format!("convert type {} -> {} =", canon::ty(old), canon::ty(new))
+        }
         MigrateStmt::Convert {
             old,
             old_ty,
@@ -54,7 +77,8 @@ pub(crate) fn format_migrations(source: &str, module: &str) -> Result<String, Fo
     if diags.iter().any(|d| d.severity == Severity::Error) {
         return Err(FormatError::Syntax(diags));
     }
-    let mut stmts: std::collections::HashMap<u32, &MigrateStmt> = std::collections::HashMap::new();
+    let mut stmts: crate::base::hash::HashMap<u32, &MigrateStmt> =
+        crate::base::hash::HashMap::default();
     for b in &before.blocks {
         for (pos, s) in &b.stmts {
             stmts.insert(pos.line, s);
@@ -110,7 +134,9 @@ pub(crate) fn format_migrations(source: &str, module: &str) -> Result<String, Fo
             _ => {
                 let st = stmts.get(&no).ok_or(FormatError::Unverified)?;
                 let mut head = stmt_text(st);
-                if let MigrateStmt::Convert { lambda, .. } = st {
+                if let MigrateStmt::Convert { lambda, .. }
+                | MigrateStmt::ConvertType { lambda, .. } = st
+                {
                     // The lines the lambda continues over
                     let mut code = strip_comment(raw).trim_end().to_string();
                     let mut depth_b = bracket_balance(&code);

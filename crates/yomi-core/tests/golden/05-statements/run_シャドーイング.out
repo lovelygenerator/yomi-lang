@@ -1,0 +1,3 @@
+警告 40:9 unused_variable name="first"
+停止 ui::say("5 HP 7 110 1003 21")
+終了

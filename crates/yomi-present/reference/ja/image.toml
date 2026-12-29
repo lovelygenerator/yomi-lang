@@ -1,0 +1,29 @@
+[commands."image::alpha"]
+doc = "枠の画像の不透明度（0.0〜1.0）を、`seconds` 秒かけて変える。枠が空なら実行時エラー。"
+
+[commands."image::clear"]
+doc = "すべての枠を空にする（すでに空なら何もしない）。"
+
+[commands."image::flip"]
+doc = "枠の画像を、左右に反転するかを変える。枠が空なら実行時エラー。"
+
+[commands."image::hide"]
+doc = "枠の画像を消す（枠が空なら何もしない）。"
+
+[commands."image::layer"]
+doc = "枠の重なりの値を変える（小さいほど奥。同じ値なら足した順）。枠が空なら実行時エラー。"
+
+[commands."image::move"]
+doc = "枠の画像を、`seconds` 秒かけて `(x, y)` へ動かす。枠が空なら実行時エラー。"
+
+[commands."image::name"]
+doc = "枠の画像の名前。枠が空なら `None`。"
+
+[commands."image::scale"]
+doc = "枠の画像の拡大率を、`seconds` 秒かけて変える（1.0 が元の大きさ）。枠が空なら実行時エラー。"
+
+[commands."image::show"]
+doc = "枠に画像を置く（すでにあれば入れ替える）。`fade` 秒でフェードする。"
+
+[commands."image::shown"]
+doc = "枠に画像があるか。"

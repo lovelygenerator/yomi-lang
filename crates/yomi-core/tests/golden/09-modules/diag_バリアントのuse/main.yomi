@@ -1,0 +1,25 @@
+// @spec: use.variant.not-enum
+use Rank::Common
+use Rank::Rare as Common
+use Rank::Nope
+use Missing::X
+use Other::Common
+use Rank::Epic
+
+enum Rank {
+    Common,
+    Rare,
+    Epic,
+}
+
+enum Other {
+    Common,
+}
+
+fn Epic() -> int {
+    return 1
+}
+
+label start {
+    end
+}

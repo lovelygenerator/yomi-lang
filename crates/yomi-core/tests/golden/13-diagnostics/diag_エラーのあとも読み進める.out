@@ -1,0 +1,5 @@
+3:11 unexpected_token found=")"
+4:6 unexpected_token found=")"
+7:3 unknown_name name="b"
+8:6 condition_not_bool found="int"
+10:3 unknown_label name="x"

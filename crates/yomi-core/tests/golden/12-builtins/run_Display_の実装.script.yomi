@@ -1,0 +1,32 @@
+// @spec: builtin-trait.display
+struct Money { gold: int }
+enum Rank { Low, High(int) }
+struct Bag { coins: Money, items: list<str> }
+
+impl Display for Money {
+    fn fmt(self) -> str {
+        return "${self.gold}G"
+    }
+}
+
+impl Display for Rank {
+    fn fmt(self) -> str {
+        return match self {
+            Low => "下",
+            High(n) => "上${n}",
+        }
+    }
+}
+
+fn show<T: Display>(x: T) -> str {
+    return "<${x}>"
+}
+
+label start {
+    let m = Money { gold: 30 }
+    let b = Bag { coins: m, items: ["剣"] }
+    let ms = [m, Money { gold: 5 }]
+    let d: dyn Display = Rank::High(2)
+    ${m} ${b} ${ms} ${Some(m)} ${Rank::Low}
+    ${m.to_string()} ${3.to_string()} ${[1, 2].to_string()} ${show(m)} ${m.fmt()} ${d}
+}

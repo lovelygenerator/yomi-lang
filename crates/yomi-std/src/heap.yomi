@@ -1,0 +1,53 @@
+pub fn push<T: Ord>(h: &mut list<T>, x: T) {
+    h.push(x)
+    let mut i = h.len() - 1
+    while i > 0 {
+        let p = (i - 1) / 2
+        if h[i] >= h[p] {
+            break
+        }
+        h.swap(i, p)
+        i = p
+    }
+}
+
+pub fn pop<T: Ord>(h: &mut list<T>) -> Option<T> {
+    if h.is_empty() {
+        return None
+    }
+    let top = h.swap_remove(0)
+    @sift_down(&mut h, 0)
+    return Some(top)
+}
+
+pub fn peek<T: Ord>(h: list<T>) -> Option<T> {
+    return h.first()
+}
+
+pub fn heapify<T: Ord>(h: &mut list<T>) {
+    let mut i = h.len() / 2 - 1
+    while i >= 0 {
+        @sift_down(&mut h, i)
+        i = i - 1
+    }
+}
+
+fn sift_down<T: Ord>(h: &mut list<T>, start: int) {
+    let mut i = start
+    loop {
+        let l = 2 * i + 1
+        if l >= h.len() {
+            break
+        }
+        let r = l + 1
+        let mut c = l
+        if r < h.len() && h[r] < h[l] {
+            c = r
+        }
+        if h[i] <= h[c] {
+            break
+        }
+        h.swap(i, c)
+        i = c
+    }
+}

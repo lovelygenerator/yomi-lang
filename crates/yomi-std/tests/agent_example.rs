@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use yomi_core::{InterruptHandle, Vm, VmConfig, VmErrorKind};
 
-#[allow(dead_code)]
+#[expect(dead_code)]
 #[path = "../examples/agent.rs"]
 mod agent;
 
@@ -59,7 +59,7 @@ fn rejected_or_timed_out_message_is_not_sent() {
 fn watchdog_interrupts_a_run_that_does_not_stop() {
     let reg = agent::registry().unwrap();
     let program = agent::compile_agent(
-        "label start {\n    let n = 0\n    while true {\n        n += 1\n    }\n}\n",
+        "label start {\n    let mut n = 0\n    while true {\n        n += 1\n    }\n}\n",
         &reg,
     )
     .unwrap();

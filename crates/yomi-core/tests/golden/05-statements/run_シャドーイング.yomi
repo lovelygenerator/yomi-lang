@@ -1,0 +1,51 @@
+// @spec: shadow.allowed shadow.unused shadow.lambda-and-labels
+const LIMIT: int = 3
+save var gold: int = 10
+
+fn grow(n: int) -> int {
+    let n = n + 1
+    let n = n * 2
+    n
+}
+
+fn text_of(hp: int) -> str {
+    let hp = "HP ${hp}"
+    hp
+}
+
+fn inner(x: int) -> int {
+    let mut total = x
+    if x > 0 {
+        let x = 100
+        total += x
+    }
+    total + x
+}
+
+fn loops(xs: list<int>) -> int {
+    let mut sum = 0
+    let x = 1000
+    for x in xs {
+        sum += x
+    }
+    sum + x
+}
+
+fn lam(v: int) -> int {
+    let f = |v: int| v * 10
+    f(2) + v
+}
+
+fn unread() -> int {
+    let first = 1
+    let first = 2
+    first
+}
+
+label start {
+    let start = unread()
+    let a = grow(start - 1)
+    let a = a + 1
+    @ui::say("${a} ${text_of(7)} ${inner(5)} ${loops([1, 2])} ${lam(1)}")
+    end
+}

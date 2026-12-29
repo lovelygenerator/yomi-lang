@@ -1,0 +1,63 @@
+[commands."json::from_str"]
+doc = "JSON から、型 `T` の値を作る。`T` は、呼び出しの位置で求められる型から決まる。"
+
+[commands."json::get_bool"]
+doc = "`path` の真偽の値。"
+
+[commands."json::get_float"]
+doc = "`path` の数の値（整数も含む）。"
+
+[commands."json::get_int"]
+doc = "`path` の整数の値。小数点・指数のある書き方と、`int` の範囲の外は `None`。"
+
+[commands."json::get_raw"]
+doc = "`path` の値を、コンパクトな JSON の文字列として取り出す（別の呼び出しに渡せる）。"
+
+[commands."json::get_str"]
+doc = "`path` の文字列の値。"
+
+[commands."json::has"]
+doc = "`path` に値があるか（`null` も値）。`s` が不正な JSON なら `false`。"
+
+[commands."json::keys"]
+doc = "`path` のオブジェクトのキー（コードポイント順）。"
+
+[commands."json::kind"]
+doc = "`path` の値の種類（`null`・`bool`・`number`・`string`・`array`・`object`）。"
+
+[commands."json::len"]
+doc = "`path` の配列の要素数、またはオブジェクトのキーの数。"
+
+[commands."json::quote"]
+doc = "文字列を JSON の文字列のリテラルにする（前後の `\"` を含む）。"
+
+[commands."json::remove"]
+doc = "`path` の値を消した文書を返す。"
+
+[commands."json::set"]
+doc = "`path` の値を、JSON の文字列 `value` で置き換えた文書を返す（最後のキーがなければ足す）。"
+
+[commands."json::to_string"]
+doc = "値を、空白と改行のない JSON にする。"
+
+[commands."json::to_string_pretty"]
+doc = "値を、2 つの空白で字下げした JSON にする。"
+
+[commands."json::valid"]
+doc = "文字列が、ちょうど 1 つの正しい JSON の値か。"
+
+[types."json::Error"]
+doc = "`json::from_str` が値を作れなかった理由。"
+fields.kind = "誤りの種類。"
+fields.path = "誤りの場所（パスの書き方。文書の全体なら `\"\"`）。"
+
+[types."json::ErrorKind"]
+doc = "`json::Error` の種類。"
+variants.Syntax = "ちょうど 1 つの正しい JSON の値でない。"
+variants.TooLarge = "作る値が、値の大きさの上限を超える。"
+variants.TooDeep = "文書か値の入れ子が深すぎる。"
+variants.WrongType = "JSON の値の種類が型と合わない。"
+variants.MissingField = "既定値のないフィールドが足りない。"
+variants.UnknownVariant = "`enum` の列挙子の名前を知らない。"
+variants.OutOfRange = "数が型の範囲の外。"
+variants.DuplicateKey = "オブジェクトに同じキーが 2 つある。"

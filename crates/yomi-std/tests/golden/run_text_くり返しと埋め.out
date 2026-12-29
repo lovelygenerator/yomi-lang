@@ -1,3 +1,6 @@
+警告 4:10 deprecated_command_name
+警告 4:35 deprecated_command_name
+警告 4:65 deprecated_command_name
 停止 ui::say("くり返し ababab true true")
 停止 ui::say("左埋め 007 \u{3000}\u{3000}あ|")
 停止 ui::say("右埋め 700 名前･･･")

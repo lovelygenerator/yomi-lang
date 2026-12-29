@@ -5,7 +5,7 @@ label start {
   let a = @flow::wait(1.0)
   let b = @input::text("名前は？", "", 8) #id
   let c: int = @input::text("名前は？", "", 8)
-  let d = 1
+  let mut d = 1
   d = @input::text("名前は？", "", 8)
   d += @input::integer("数は？", 0, 0, 9)
   let e = 1 + @input::integer("数は？", 0, 0, 9)

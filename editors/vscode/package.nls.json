@@ -1,0 +1,15 @@
+{
+  "description": "Syntax highlighting, a Language Server (diagnostics, completion, definitions, references, hover, rename, formatting, code actions) and a debugger for the Yomi scripting language",
+  "config.server.path": "The path of the `yomi` command (it starts `yomi lsp` and `yomi dap`).",
+  "config.server.decls": "The declaration file of the host's registry (the JSON written by `yomi decls`). When empty, `host.decls` of `yomi.toml`, or else the built-in registry.",
+  "debug.launch.program": "The path of the entry file.",
+  "debug.launch.root": "The directory where modules are looked for.",
+  "debug.launch.start": "The label to start at.",
+  "debug.launch.seed": "The seed of the random numbers.",
+  "debug.launch.texts": "The file of the text table.",
+  "debug.launch.store": "The SQLite file that answers the stop commands of store. When omitted, an empty memory (or store.path of yomi.toml).",
+  "debug.launch.stopOnEntry": "Stop at the first line.",
+  "debug.initial.name": "Yomi: Run the current file",
+  "debug.snippet.label": "Yomi: Launch",
+  "debug.snippet.description": "Debug a script"
+}

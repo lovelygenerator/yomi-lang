@@ -1,10 +1,18 @@
 //! Expressions with branches: `if`, `match`, patterns, `?` and blocks passed to calls.
 
+use crate::value::OptionValue;
+
 use super::*;
 
 impl RegGen<'_> {
     /// `e?` on an `Option`: falls through with the content if `Some`, otherwise returns `None`.
-    pub(super) fn try_option(&mut self, inner: ExprId, want: Option<u32>, line: u32) -> u32 {
+    pub(super) fn try_option(
+        &mut self,
+        id: ExprId,
+        inner: ExprId,
+        want: Option<u32>,
+        line: u32,
+    ) -> u32 {
         // Falls through with the content if `Some`, otherwise returns `None`
         let d = self.dst(want);
         let s = r(self.expr(inner, None));
@@ -17,16 +25,37 @@ impl RegGen<'_> {
             },
             line,
         );
+        // Do not leave the content shared in a temporary (as in `match`)
+        if u32::from(s) >= self.locals {
+            self.emit(RegOp::Clear { r: s }, line);
+        }
         let skip = self.emit(RegOp::Jump { to: 0 }, line);
         let here = self.here();
         self.patch(test, here);
+        self.try_defers(id);
         let none = r(self.temp());
-        let k = self.konst(Value::Option(None));
+        let k = self.konst(Value::Option(OptionValue(None)));
         self.emit(RegOp::Const { dst: none, k }, line);
-        self.emit(RegOp::ReturnFn { src: Some(none) }, line);
+        self.emit(self.return_op(Some(none)), line);
         let end = self.here();
         self.patch(skip, end);
         d
+    }
+
+    /// The return of `?`: from the `fn`, or from the label (one with a return type).
+    fn return_op(&self, src: Option<u16>) -> RegOp {
+        if self.in_fn {
+            RegOp::ReturnFn { src }
+        } else {
+            RegOp::Return { src }
+        }
+    }
+
+    /// The `defer` bodies a `?` runs before returning.
+    fn try_defers(&mut self, id: ExprId) {
+        if let Some(body) = self.ir.try_defers.get(&id) {
+            self.way_out(body);
+        }
     }
 
     /// A `map` literal: keys and values in consecutive registers.
@@ -152,12 +181,18 @@ impl RegGen<'_> {
             self.next = mark;
             ends.push(self.emit(RegOp::Jump { to: 0 }, arm.line));
         }
-        let here = self.here();
-        for j in next {
-            self.patch(j, here);
-        }
-        if temp {
-            self.emit(RegOp::Clear { r: s }, line);
+        // The arms take every value, so the jumps of the last one are never taken. In a `fn` they go to its end instead of
+        // here, where no way without a value in `d` arrives then
+        if self.in_fn && self.fn_end.is_none() {
+            self.never.append(&mut next);
+        } else {
+            let here = self.here();
+            for j in next {
+                self.patch(j, here);
+            }
+            if temp {
+                self.emit(RegOp::Clear { r: s }, line);
+            }
         }
         let end = self.here();
         for j in ends {
@@ -168,7 +203,13 @@ impl RegGen<'_> {
     }
 
     /// `e?` on a `Result`: falls through with the content if `Ok`, otherwise returns the `Err` as it is.
-    pub(super) fn try_result(&mut self, inner: ExprId, want: Option<u32>, line: u32) -> u32 {
+    pub(super) fn try_result(
+        &mut self,
+        id: ExprId,
+        inner: ExprId,
+        want: Option<u32>,
+        line: u32,
+    ) -> u32 {
         // Falls through with the content if `Ok`, otherwise returns the `Err` as it is
         let d = self.dst(want);
         let s = r(self.expr(inner, None));
@@ -188,10 +229,23 @@ impl RegGen<'_> {
             },
             line,
         );
+        // Do not leave the content shared in a temporary (as in `match`)
+        if u32::from(s) >= self.locals {
+            self.emit(RegOp::Clear { r: s }, line);
+        }
         let skip = self.emit(RegOp::Jump { to: 0 }, line);
         let here = self.here();
         self.patch(test, here);
-        self.emit(RegOp::ReturnFn { src: Some(s) }, line);
+        let s = if self.ir.try_defers.contains_key(&id) {
+            // The `Err` is kept apart from the variables the `defer` bodies may change
+            let kept = r(self.temp());
+            self.emit(RegOp::Move { dst: kept, src: s }, line);
+            self.try_defers(id);
+            kept
+        } else {
+            s
+        };
+        self.emit(self.return_op(Some(s)), line);
         let end = self.here();
         self.patch(skip, end);
         d
@@ -224,6 +278,24 @@ impl RegGen<'_> {
             Pat::Lit(v, line) => {
                 let k = self.konst(v.clone());
                 fails.push(self.emit(RegOp::MatchLit { src, k, next: 0 }, *line));
+            }
+            Pat::IntRange(lo, hi, line) => {
+                fails.push(self.emit(
+                    RegOp::JumpUnlessGeIK {
+                        a: src,
+                        k: *lo,
+                        to: 0,
+                    },
+                    *line,
+                ));
+                fails.push(self.emit(
+                    RegOp::JumpUnlessLeIK {
+                        a: src,
+                        k: *hi,
+                        to: 0,
+                    },
+                    *line,
+                ));
             }
             Pat::None(line) => fails.push(self.emit(RegOp::MatchNone { src, next: 0 }, *line)),
             Pat::Some(inner, line) => {
@@ -263,9 +335,19 @@ impl RegGen<'_> {
                         },
                         *line,
                     );
-                    self.pattern(t, p, fails);
+                    self.fresh_pattern(t, p, fails);
                 }
             }
+            Pat::At(slot, inner, line) => {
+                self.emit(RegOp::Set { dst: r(*slot), src }, *line);
+                self.pattern(src, inner, fails);
+            }
+            Pat::List {
+                pre,
+                rest,
+                post,
+                line,
+            } => self.list_pattern(src, pre, rest.as_deref(), post, *line, fails),
             Pat::Or(alts, line) => {
                 let mut oks = Vec::new();
                 for (i, alt) in alts.iter().enumerate() {
@@ -289,6 +371,103 @@ impl RegGen<'_> {
         }
     }
 
+    /// A `list` pattern: tests the length, then the elements from the front and the back, then the rest.
+    fn list_pattern(
+        &mut self,
+        src: Reg,
+        pre: &[Pat],
+        rest: Option<&Pat>,
+        post: &[Pat],
+        line: u32,
+        fails: &mut Vec<usize>,
+    ) {
+        let len = r(self.temp());
+        self.emit(RegOp::Dup { dst: len, src }, line);
+        self.emit(RegOp::Len { dst: len, a: len }, line);
+        let k = (pre.len() + post.len()) as i64;
+        fails.push(self.emit(
+            if rest.is_some() {
+                RegOp::JumpUnlessGeIK { a: len, k, to: 0 }
+            } else {
+                RegOp::JumpUnlessEqIK { a: len, k, to: 0 }
+            },
+            line,
+        ));
+        let back = post.len() as i64;
+        let elems = pre
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (i as i64, false, p))
+            .chain(
+                post.iter()
+                    .enumerate()
+                    .map(|(j, p)| (j as i64 - back, true, p)),
+            );
+        for (i, from_back, p) in elems {
+            if matches!(p, Pat::Wild) {
+                continue;
+            }
+            let at = r(self.temp());
+            if from_back {
+                self.emit(
+                    RegOp::AddIK {
+                        dst: at,
+                        a: len,
+                        k: i,
+                    },
+                    line,
+                );
+            } else {
+                self.emit(RegOp::Int { dst: at, n: i }, line);
+            }
+            let t = r(self.temp());
+            self.emit(RegOp::Dup { dst: t, src }, line);
+            self.emit(
+                RegOp::Index {
+                    dst: t,
+                    base: t,
+                    index: at,
+                },
+                line,
+            );
+            self.fresh_pattern(t, p, fails);
+        }
+        if let Some(p) = rest.filter(|p| !matches!(p, Pat::Wild)) {
+            let t = r(self.temp());
+            self.emit(RegOp::Dup { dst: t, src }, line);
+            let cut = |this: &mut Self, op, n: Reg| {
+                this.emit(
+                    RegOp::ListOp {
+                        op,
+                        dst: t,
+                        a: t,
+                        b: n,
+                    },
+                    line,
+                );
+            };
+            if !pre.is_empty() {
+                let start = r(self.temp());
+                let n = pre.len() as i64;
+                self.emit(RegOp::Int { dst: start, n }, line);
+                cut(self, crate::base::ops::ListOp::SliceFrom, start);
+            }
+            if !post.is_empty() {
+                let count = r(self.temp());
+                self.emit(
+                    RegOp::AddIK {
+                        dst: count,
+                        a: len,
+                        k: -k,
+                    },
+                    line,
+                );
+                cut(self, crate::base::ops::ListOp::Take, count);
+            }
+            self.fresh_pattern(t, p, fails);
+        }
+    }
+
     /// The pattern of content `i` (the argument of a variant, or the value in `Some`).
     pub(super) fn sub_pattern(
         &mut self,
@@ -303,6 +482,16 @@ impl RegGen<'_> {
         }
         let t = r(self.temp());
         self.emit(RegOp::Payload { dst: t, src, i }, line);
-        self.pattern(t, pat, fails);
+        self.fresh_pattern(t, pat, fails);
+    }
+
+    /// [`Self::pattern`] for a temporary that nothing else reads. A binding takes its value, so that it is not left shared.
+    fn fresh_pattern(&mut self, t: Reg, pat: &Pat, fails: &mut Vec<usize>) {
+        if let Pat::Bind(slot, line) = pat {
+            let dst = r(*slot);
+            self.emit(RegOp::SetMove { dst, src: t }, *line);
+        } else {
+            self.pattern(t, pat, fails);
+        }
     }
 }

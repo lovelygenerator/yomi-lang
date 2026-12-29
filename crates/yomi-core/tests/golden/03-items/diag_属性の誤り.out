@@ -1,0 +1,3 @@
+2:1 invalid_attribute name="deprecated"
+6:1 duplicate_attribute name="deprecated"
+9:1 misplaced_attribute name="non_exhaustive"

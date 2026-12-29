@@ -1,0 +1,5 @@
+// @spec: use.unused use.braces
+use {util, other as o, used}
+label start {
+  jump used::start
+}

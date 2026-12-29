@@ -1,0 +1,14 @@
+// @spec: range.open-ended
+label start {
+    let xs = [1, 2]
+    let r = 5..
+    let m = map { "a": 1 }
+    let ys = xs[(1..)]
+    let v = m[..]
+    match xs.len() {
+        ..0 => "負"
+        0..=5 => "小"
+        3 => "重なる"
+        10.. => "大"
+    }
+}

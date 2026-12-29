@@ -1,0 +1,4 @@
+1:5 not_an_enum name="Point"
+7:30 invalid_operator_type type="fn(int) -> int"
+45:8 type_too_deep limit=32
+53:17 path_after_value name="y" type="p::x"

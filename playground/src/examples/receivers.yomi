@@ -1,0 +1,49 @@
+// 受け手のあるブロック：fn(&mut T) を受ける関数に渡すブロックでは、T のメソッドを受け手なしで呼べる
+struct Order {
+    items: list<str>,
+    gold:  int,
+}
+
+impl Order {
+    fn add(&mut self, name: str, price: int) {
+        self.items.push(name)
+        self.gold += price
+    }
+
+    fn over(self, limit: int) -> bool {
+        self.gold > limit
+    }
+}
+
+// 書き換える引数を持つ関数の型。呼ぶときは &mut を付けて渡す
+fn order(name: str, fill: fn(&mut Order)) -> str {
+    let mut o = Order { items: [], gold: 0 }
+    fill(&mut o)
+    "${name}：${o.items}（${o.gold} ゴールド）"
+}
+
+fn discount(o: &mut Order, by: int) {
+    o.gold -= by
+}
+
+label start {
+    // 受け手に名前を付けないブロック
+    @ui::say(order("旅の支度") {
+        add("回復薬", 30)
+        add("毒消し", 20)
+        if !over(60) {
+            add("地図", 5)
+        }
+    })
+    // 受け手に名前を付けると、フィールドも読める
+    @ui::say(order("おまけ付き") { o =>
+        add("薬草", 10)
+        o.gold = o.gold * 2
+    })
+    // &mut の引数を持つ fn も関数の値にできる
+    let cut = discount
+    @ui::say(order("値引き") { o =>
+        add("剣", 100)
+        cut(&mut o, 15)
+    })
+}

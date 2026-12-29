@@ -1,0 +1,16 @@
+// @module: story::ch1
+pub fn f() -> int {
+  return 1
+}
+pub const K: int = 2
+pub struct Item { pub n: int }
+pub enum Color { Red, Blue }
+pub save var gold: int = 0
+
+pub label hi {
+  ch1 の hi
+}
+
+pub label start {
+  ch1 の start
+}

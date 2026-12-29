@@ -1,0 +1,63 @@
+# 命令の数のベンチマーク（tools/bench）。無料枠を節約するため、手動実行のみ。
+# 命令の数はマシン（CPU・ツールチェーン）で変わるので、比べる先のコミットも同じジョブで数えて比べる。
+name: bench
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 比べる先のコミット（空なら、実行するコミットの親）
+        required: false
+        default: ""
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        # pipefail を有効にする（表を tee に流しても、数えられなかったら段を失敗として示す）
+        shell: bash
+        working-directory: tools/bench
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabihf
+      - run: sudo apt-get update && sudo apt-get install -y valgrind
+      # gungraun-runner は、Cargo.lock の gungraun と同じ版にする
+      - run: cargo install gungraun-runner --locked --version "$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "gungraun") | .version')"
+      # 入力が今の言語で動くこと（失敗にする）
+      - run: cargo test --release --locked
+      # 比べる先のコミットを別の作業ツリーに出し、そのベンチマークを今の count.sh で数える
+      - name: Count the base commit
+        continue-on-error: true
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          base="${BASE:-$(git rev-parse HEAD^)}"
+          git worktree add --detach "$RUNNER_TEMP/base" "$base"
+          echo "比べる先: $(git -C "$RUNNER_TEMP/base" log -1 --format='%h %s')" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ ! -f "$RUNNER_TEMP/base/tools/bench/benches/count.rs" ]]; then
+            echo "比べる先に tools/bench がないので、比べない" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cp count.sh "$RUNNER_TEMP/base/tools/bench/count.sh"
+          "$RUNNER_TEMP/base/tools/bench/count.sh" --out "$RUNNER_TEMP/base.tsv"
+      # 命令の数と、比べる先との差（失敗にしない）
+      - run: |
+          against=baseline.txt
+          if [[ -s "$RUNNER_TEMP/base.tsv" ]]; then
+            against="$RUNNER_TEMP/base.tsv"
+          else
+            echo "比べる先を数えられなかったので、baseline.txt（手元で数えた値）と比べる" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          ./count.sh --against "$against" --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+        continue-on-error: true
+      # 予算（budget.txt）との比べ（リリースのワークフローでは失敗にする。ここでは結果を見せるだけ）
+      - run: ./budget.sh --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+        continue-on-error: true
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: bench-count
+          path: tools/bench/target/count.log

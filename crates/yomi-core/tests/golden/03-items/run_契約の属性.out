@@ -1,0 +1,2 @@
+停止 ui::say("残り 70")
+実行時エラー requires_failed label=buy line=12

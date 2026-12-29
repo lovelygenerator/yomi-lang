@@ -1,0 +1,17 @@
+// @spec: type-alias.decl
+type A = B
+type B = list<A>
+struct C { v: int }
+type C = int
+type D<T: Ord> = list<T>
+type E = list<int, int>
+type F = Nope
+type G<T> = list<T>
+
+fn f(x: G) -> int {
+    return 0
+}
+
+label start {
+    let type = 1
+}

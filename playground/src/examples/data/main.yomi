@@ -1,0 +1,39 @@
+// The tables and the maps of game.data.yomi, used as plain Yomi values. Try a wrong key, a wrong mark on a map, or a new
+// row in a table (the `match` below then misses it)
+use field::Field
+use game
+use model::Tile
+
+fn icon(i: game::Item) -> str {
+    match i {
+        game::Item::Potion => "🧪"
+        game::Item::Ration => "🍙"
+        game::Item::Amulet => "🔔"
+    }
+}
+
+fn chests(field: Field<Tile>) -> list<game::Item> {
+    let mut found: list<game::Item> = []
+    for tile in field.cells {
+        if let Tile::Chest(i) = tile { found.push(i) }
+    }
+    found
+}
+
+label start {
+    for i in game::Item::ALL {
+        let goods = i.data()
+        @ui::say("${icon(i)} ${goods.name} ${goods.price}ゴールド ${goods.note}")
+    }
+    for p in game::Place::ALL {
+        let room = p.data()
+        let names = chests(room.field).map(|i| i.data().name).join("、")
+        let center = room.field.get(room.field.width / 2, room.field.height / 2)
+        @ui::say("${room.title}（${room.field.width}×${room.field.height}）の宝箱：${names}。真ん中は ${center}")
+    }
+}
+
+#[test]
+fn every_item_has_a_price() {
+    assert(game::Item::ALL.all(|i| i.data().price > 0))
+}

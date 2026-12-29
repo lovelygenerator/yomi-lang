@@ -1,0 +1,55 @@
+//! スケッチのゲーム。矢印キー（A・D）で左右に動く。
+//! 状態を `Game` に足し、`update` で進め、`draw` で描く。`label start` がループを回す。
+use sketch::gfx
+use sketch::frame
+use std::color
+
+/// 画面の幅
+const W: float = 320.0
+/// 画面の高さ
+const H: float = 240.0
+/// 1 秒に動く距離
+const SPEED: float = 160.0
+
+/// ゲームの状態。得点・敵などはここに足す
+struct Game { x: float }
+
+/// 始めの状態
+fn new_game() -> Game {
+    Game { x: W / 2.0 }
+}
+
+/// 押しているキー（`input`）と前のフレームからの時間（`dt`、秒）から、次の状態を返す
+fn update(g: Game, input: frame::Input, dt: float) -> Game {
+    let mut next = g
+    let keys = input.keys_down
+    if keys.contains("ArrowLeft") || keys.contains("KeyA") { next.x -= SPEED * dt }
+    if keys.contains("ArrowRight") || keys.contains("KeyD") { next.x += SPEED * dt }
+    next.x = next.x.clamp(8.0, W - 8.0)
+    next
+}
+
+/// 状態から、描く図形の列を返す
+fn draw(g: Game) -> list<gfx::Shape> {
+    gfx::scene() {
+        clear(color::hex("#14161f"))
+        rect(g.x - 8.0, H - 24.0, 16.0, 16.0, fill(color::hex("#5ad1ff")))
+        text("← → で動く", 8.0, 8.0, 14.0)
+    }
+}
+
+#[test]
+fn the_right_key_moves_right() {
+    let input = frame::Input { keys_down: ["ArrowRight"], .. }
+    let next = update(new_game(), input, 0.5)
+    assert_eq(next.x, W / 2.0 + SPEED * 0.5)
+}
+
+label start {
+    @frame::size(320, 240)
+    let mut game = new_game()
+    loop {
+        let { dt, input } = @frame::next(draw(game))
+        game = update(game, input, dt)
+    }
+}

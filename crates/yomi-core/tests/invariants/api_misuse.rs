@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: resume.only-when-stopped
 #[test]
 fn calls_not_matching_state_return_error_without_panic() {
     let reg = registry();

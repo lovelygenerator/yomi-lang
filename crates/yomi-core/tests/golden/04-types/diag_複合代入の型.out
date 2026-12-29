@@ -1,0 +1,8 @@
+9:3 invalid_operation op="+=" type="bool"
+10:3 invalid_operation op="-=" type="str"
+11:3 invalid_operation op="*=" type="str"
+12:3 invalid_operation op="/=" type="bool"
+13:3 invalid_operation op="%=" type="str"
+16:8 type_mismatch expected="int" found="float"
+18:8 type_mismatch expected="int" found="str"
+19:3 unknown_name name="q" suggestions=["b", "f", "n"]

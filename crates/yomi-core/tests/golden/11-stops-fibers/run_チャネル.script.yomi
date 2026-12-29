@@ -1,0 +1,28 @@
+label cook(orders: Receiver<str>, dishes: Sender<str>) {
+    loop {
+        let order = orders.recv()
+        match order {
+            Some(o) => {
+                料理人は ${o} を作っている
+                dishes.send(o)
+            }
+            None => break,
+        }
+    }
+    dishes.close()
+}
+
+label start {
+    let (orders, kitchen): (Sender<str>, Receiver<str>) = channel()
+    let (pass, plates): (Sender<str>, Receiver<str>) = channel()
+    spawn cook(kitchen, pass)
+    orders.send("スープ")
+    orders.send("パン")
+    orders.close()
+    注文した ${kitchen.len()} ${orders.is_closed()}
+    let first = plates.recv()
+    受け取った ${first.unwrap_or("")}
+    let second = plates.recv()
+    let third = plates.recv()
+    残り ${second.unwrap_or("")} ${third.is_none()} ${plates.try_recv().is_none()}
+}

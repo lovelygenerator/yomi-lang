@@ -1,0 +1,10 @@
+// @spec: str.shadowed-by-fn
+use a
+use b
+
+label start {
+  let s = "hi"
+  ${s.shout()}
+  ${a::shout(s)}
+  end
+}

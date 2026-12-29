@@ -1,0 +1,286 @@
+[commands."store::all"]
+doc = "A condition every row matches."
+examples = ['let every = store::all()']
+
+[commands."store::eq"]
+doc = "Rows whose column `field` equals `value`. A column without a value (`None`) never matches."
+examples = ['''
+use game
+let mages = store::eq("role", game::Role::Mage)
+''']
+
+[commands."store::ne"]
+doc = "Rows whose column `field` is not `value`. A column without a value (`None`) never matches."
+examples = ['let others = store::ne("name", "Mina")']
+
+[commands."store::lt"]
+doc = "Rows whose column `field` is less than `value` (numbers by value, strings by their bytes)."
+examples = ['let weak = store::lt("hp", 5)']
+
+[commands."store::le"]
+doc = "Rows whose column `field` is less than or equal to `value`."
+examples = ['let low = store::le("level", 3)']
+
+[commands."store::gt"]
+doc = "Rows whose column `field` is greater than `value`."
+examples = ['let rich = store::gt("gold", 100)']
+
+[commands."store::ge"]
+doc = "Rows whose column `field` is greater than or equal to `value`."
+examples = ['let strong = store::ge("hp", 8)']
+
+[commands."store::is_none"]
+doc = "Rows whose column `field` has no value (`None`)."
+examples = ['let free = store::is_none("guild")']
+
+[commands."store::one_of"]
+doc = "Rows whose column `field` equals one of `values` (none when `values` is empty)."
+examples = ['let picked = store::one_of("id", [1, 3, 5])']
+
+[commands."store::contains"]
+doc = "Rows whose text column `field` contains `part` (case sensitive)."
+examples = ['let named = store::contains("name", "Mi")']
+
+[commands."store::and"]
+doc = "Rows that match all of `filters` (every row when it is empty)."
+examples = ['let f = store::and([store::ge("hp", 5), store::is_none("guild")])']
+
+[commands."store::or"]
+doc = "Rows that match one of `filters` (no row when it is empty)."
+examples = ['let f = store::or([store::eq("role", "Mage"), store::gt("level", 10)])']
+
+[commands."store::not"]
+doc = "Rows that do not match `filter`."
+examples = ['let alive = store::not(store::eq("hp", 0))']
+
+[commands."store::asc"]
+doc = "Ascending order by the column `field` (rows without a value first)."
+examples = ['let by_name = store::asc("name")']
+
+[commands."store::desc"]
+doc = "Descending order by the column `field`."
+examples = ['let by_hp = store::desc("hp")']
+
+[commands."store::get"]
+doc = "Stops and reads the row of `table` whose `id` is `id`, as the row type of `table` (`None` when there is none)."
+examples = ['''
+use game
+let hero: Option<game::Hero> = @store::get(game::HEROES, 1)
+''']
+
+[commands."store::find"]
+doc = "Stops and reads the rows of `table` that match `filter`, in `order` (then ascending `id`), skipping `offset` and at most `limit` (and at most the host's limit)."
+examples = ['''
+use game
+let top: list<game::Hero> = @store::find(game::HEROES, filter: store::ge("hp", 5), order: [store::desc("hp")], limit: Some(3))
+''']
+
+[commands."store::count"]
+doc = "Stops and counts the rows of `table` that match `filter`."
+examples = ['''
+use game
+let n = @store::count(game::HEROES, store::is_none("guild"))
+''']
+
+[commands."store::insert"]
+doc = "Stops and adds `value` as a row of `table`. When its `id` is 0, the store gives it a new one. Returns the `id`, or an error (such as `Conflict` for an `id` already there)."
+examples = ['''
+use game
+let id = @store::insert(game::HEROES, game::Hero { name: "Mina", hp: 10, .. })
+''']
+
+[commands."store::update"]
+doc = "Stops and replaces the row of `table` with the same `id` as `value`. `Ok(false)` when there is none."
+examples = ['''
+use game
+let hero = game::Hero { id: 1, name: "Mina", hp: 10, .. }
+let ok = @store::update(game::HEROES, game::Hero { hp: 0, ..hero })
+''']
+
+[commands."store::delete"]
+doc = "Stops and removes the row of `table` whose `id` is `id`. `Ok(false)` when there is none."
+examples = ['''
+use game
+let gone = @store::delete(game::HEROES, 1)
+''']
+
+[commands."store::delete_where"]
+doc = "Stops and removes the rows of `table` that match `filter`. Returns how many."
+examples = ['''
+use game
+let n = @store::delete_where(game::HEROES, store::eq("hp", 0))
+''']
+
+[types."store::Table"]
+doc = "A table: `name` is its name and `T` the struct of its rows (a struct with `id: int`, checked when the script is compiled). Make it once as a constant: `const HEROES: store::Table<Hero> = store::Table { name: \"hero\" }`."
+fields.name = "The name of the table."
+
+[types."store::Filter"]
+doc = "A condition on rows. Make it with `store::eq`, `store::and` and the like."
+
+[types."store::FilterOp"]
+doc = "One step of a `store::Filter` (used inside the package)."
+variants.Never = "Matches no row."
+variants.Cmp = "Compares a column with a value."
+variants.IsNull = "The column has no value."
+variants.OneOf = "The column equals one of the values."
+variants.Contains = "The text column contains the string."
+variants.And = "All of the last conditions."
+variants.Or = "One of the last conditions."
+variants.Not = "Not the last condition."
+
+[types."store::Order"]
+doc = "The order of rows by one column. Make it with `store::asc` and `store::desc`."
+
+[types."store::Cell"]
+doc = "One value in a column (used inside the package)."
+variants.Null = "No value."
+variants.Int = "An integer (also a `bool`)."
+variants.Float = "A floating point number."
+variants.Text = "A string (also the name of a variant without arguments, or JSON)."
+
+[types."store::Cmp"]
+doc = "How a column is compared with a value (used inside the package)."
+variants.Eq = "Equal."
+variants.Ne = "Not equal."
+variants.Lt = "Less than."
+variants.Le = "Less than or equal."
+variants.Gt = "Greater than."
+variants.Ge = "Greater than or equal."
+
+[types."store::Error"]
+doc = "A failed write."
+fields.kind = "What went wrong."
+fields.message = "A description from the store, for people (its wording is not fixed)."
+
+[types."store::ErrorKind"]
+doc = "The kind of a `store::Error`."
+variants.Conflict = "A row with the same unique value (such as the same `id`) is already there."
+variants.Invalid = "The value cannot be kept (a wrong table name, a type without `id: int`, a value that does not fit the column, or a read-only store)."
+variants.Unavailable = "The store cannot be reached."
+
+[commands."store::insert_op"]
+doc = "A write that adds `value` as a row of `table`, for `store::apply`. The value must be a struct with `id: int`."
+examples = ['''
+use game
+let w = store::insert_op(game::HEROES, game::Hero { name: "Mina", hp: 10, .. })
+''']
+
+[commands."store::update_op"]
+doc = "A write that replaces the row of `table` with the same `id` as `value`, for `store::apply`."
+examples = ['''
+use game
+let w = store::update_op(game::HEROES, game::Hero { id: 1, name: "Mina", hp: 9, .. })
+''']
+
+[commands."store::delete_op"]
+doc = "A write that removes the row of `table` whose `id` is `id`, for `store::apply`."
+examples = ['''
+use game
+let w = store::delete_op(game::HEROES, 3)
+''']
+
+[commands."store::delete_where_op"]
+doc = "A write that removes the rows of `table` that match `filter`, for `store::apply`."
+examples = ['''
+use game
+let w = store::delete_where_op(game::HEROES, store::eq("owner", 1))
+''']
+
+[commands."store::apply"]
+doc = "Stops and does `writes` in order, all of them or none: when one fails, nothing is written and the error is returned. The result has one number for each write: the `id` added, the rows replaced (0 or 1) or the rows removed."
+examples = ['''
+use game
+let r = @store::apply([store::delete_op(game::HEROES, 3), store::update_op(game::HEROES, game::Hero { id: 1, name: "Mina", hp: 9, .. })])
+''']
+
+[types."store::Write"]
+doc = "A write made as a value, for `store::apply`. Make it with `store::insert_op` and the like."
+
+[types."store::WriteOp"]
+doc = "One write of a `store::Write` (used inside the package)."
+variants.Insert = "Adds a row."
+variants.Update = "Replaces the row with the same `id`."
+variants.Delete = "Removes the row with the `id`."
+variants.DeleteWhere = "Removes the rows that match the condition."
+variants.UpdateWhere = "Changes columns of the rows that match the condition."
+variants.Upsert = "Replaces the row with the same `id`, or adds it."
+
+[commands."store::set"]
+doc = "A change that puts `value` in the column `field`, for `store::update_where`."
+examples = ['let a = store::set("hp", 10)']
+
+[commands."store::add"]
+doc = "A change that adds `delta` (an `int` or a `float`) to the column `field`, for `store::update_where`. A column with no value keeps none."
+examples = ['let a = store::add("gold", -30)']
+
+[commands."store::update_where"]
+doc = "Stops and changes the columns of the rows of `table` that match `filter` with `assigns`, in order. Returns how many rows changed."
+examples = ['''
+use game
+let r = @store::update_where(game::HEROES, store::lt("hp", 5), [store::add("hp", 3)])
+''']
+
+[commands."store::upsert"]
+doc = "Stops and replaces the row of `table` with the same `id` as `value`, or adds it when there is none. Returns the `id` (a new one when it is 0)."
+examples = ['''
+use game
+let r = @store::upsert(game::HEROES, game::Hero { id: 1, name: "Mina", hp: 10, .. })
+''']
+
+[commands."store::update_where_op"]
+doc = "A write that changes the columns of the rows of `table` that match `filter`, for `store::apply`."
+examples = ['''
+use game
+let w = store::update_where_op(game::HEROES, store::eq("id", 1), [store::add("gold", -30)])
+''']
+
+[commands."store::upsert_op"]
+doc = "A write that replaces or adds `value` as a row of `table`, for `store::apply`."
+examples = ['''
+use game
+let w = store::upsert_op(game::HEROES, game::Hero { id: 1, name: "Mina", hp: 10, .. })
+''']
+
+[commands."store::sum"]
+doc = "Stops and returns the sum of the column `field` of the rows of `table` that match `filter` (0 when there are none). The type (`int` or `float`) is the one asked for where it is called."
+examples = ['''
+use game
+let total: int = @store::sum(game::HEROES, "hp")
+''']
+
+[commands."store::min"]
+doc = "Stops and returns the smallest value of the column `field` of the rows that match `filter`, or `None`."
+examples = ['''
+use game
+let lowest: Option<int> = @store::min(game::HEROES, "hp")
+''']
+
+[commands."store::max"]
+doc = "Stops and returns the largest value of the column `field` of the rows that match `filter`, or `None`."
+examples = ['''
+use game
+let highest: Option<int> = @store::max(game::HEROES, "hp", store::ne("name", "Mina"))
+''']
+
+[commands."store::avg"]
+doc = "Stops and returns the mean of the column `field` of the rows that match `filter`, or `None` when there are no values."
+examples = ['''
+use game
+let mean = @store::avg(game::HEROES, "hp")
+''']
+
+[commands."store::count_by"]
+doc = "Stops and returns the number of rows that match `filter` for each value of the column `field`, in ascending order of the value. Rows with no value there are left out."
+examples = ['''
+use game
+let by_role: list<(game::Role, int)> = @store::count_by(game::HEROES, "role")
+''']
+
+[types."store::Assign"]
+doc = "A change of one column, for `store::update_where`. Make it with `store::set` and `store::add`."
+
+[types."store::AssignOp"]
+doc = "How a `store::Assign` changes a column (used inside the package)."
+variants.Set = "Puts the value in the column."
+variants.Add = "Adds the number to the column."

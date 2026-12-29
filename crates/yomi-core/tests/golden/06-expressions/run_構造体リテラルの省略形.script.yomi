@@ -1,0 +1,24 @@
+// @spec: struct-literal.shorthand struct-literal.form
+const LIMIT: int = 4
+
+struct Party {
+    name: str,
+    size: int,
+    limit: int = 9,
+    r#end: bool = false,
+}
+
+save var p: Party = Party { name: "初期", size: 1, limit: LIMIT, .. }
+
+fn make(name: str, size: int) -> Party {
+    return Party { name, size, .. }
+}
+
+label start {
+    let r#end = true
+    let name = "宿屋"
+    let q = Party { size: 2, name, r#end, .. }
+    let size = 3
+    let w = Party { size, ..q }
+    ${p.limit} ${make("酒場", 5).size} ${q.name} ${q.r#end} ${w.size} ${w.name}
+}

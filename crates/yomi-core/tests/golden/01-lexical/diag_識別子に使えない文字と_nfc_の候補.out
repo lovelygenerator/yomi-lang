@@ -1,0 +1,9 @@
+3:8 unexpected_token found="🐱"
+4:7 unexpected_token found="🐱"
+5:8 unexpected_token found="-"
+6:7 unexpected_token found="1"
+7:8 full_width_space
+9:5 unknown_name name="okがmx" suggestions=["okがme"]
+10:5 unknown_name name="ａ"
+11:3 unknown_label name="先がx" suggestions=["先がy"]
+警告 13:7 label_falls_through name="先がy"

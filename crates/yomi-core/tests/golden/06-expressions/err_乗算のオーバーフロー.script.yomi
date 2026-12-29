@@ -1,0 +1,5 @@
+// @spec: op.int-overflow
+label start {
+  let a = 4611686018427387904
+  ${a * 2}
+}

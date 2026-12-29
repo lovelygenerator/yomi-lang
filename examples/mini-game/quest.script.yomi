@@ -31,7 +31,7 @@ impl Quest for Fetch {
         return "${self.item}を手に入れる"
     }
     fn done(self) -> bool {
-        return shop::bag.has(self.item)
+        return shop::bag.contains_key(self.item)
     }
     fn progress(self) -> str {
         return if self.done() { "手に入れた" } else { "まだ" }
@@ -72,17 +72,17 @@ impl Quest for Talk {
 }
 
 // 受けた依頼
-save var quests: list<dyn Quest> = []
+pub save var quests: list<dyn Quest> = []
 // 報酬を受け取った依頼の名前
-save var claimed: list<str> = []
+pub save var claimed: list<str> = []
 
 // 集めた品物の数
 fn got(c: Collect) -> int {
-    return chara::count_where(c.items) { item => shop::bag.has(item) }
+    return chara::count_where(c.items) { item => shop::bag.contains_key(item) }
 }
 
 // 達成した依頼の数
-fn done_count() -> int {
+pub fn done_count() -> int {
     return chara::count_where(quests) { q => q.done() }
 }
 
@@ -110,7 +110,7 @@ label board {
     for line in lines() {
         ${line} #q_line
     }
-    let paid = 0
+    let mut paid = 0
     for q in quests {
         if q.done() && !claimed.contains(q.title()) {
             let { money, trust } = q.reward()

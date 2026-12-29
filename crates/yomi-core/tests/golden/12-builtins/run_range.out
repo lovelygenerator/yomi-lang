@@ -1,0 +1,9 @@
+警告 2:5 deprecated_builtin name="range" new="a..b"
+警告 2:20 deprecated_builtin name="range" new="a..b"
+警告 2:35 deprecated_builtin name="range" new="a..b"
+警告 2:50 deprecated_builtin name="range" new="a..b"
+警告 2:66 deprecated_builtin name="range" new="a..b"
+警告 3:15 deprecated_builtin name="range" new="a..b"
+停止 ui::say("[0, 1, 2, 3] [] [] [-2, -1, 0, 1] 3")
+停止 ui::say("[1, 2, 3, 9]")
+終了

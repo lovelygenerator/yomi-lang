@@ -1,6 +1,6 @@
 //! Compilation: function values (references to `fn` and lambdas), their calls, and higher-order methods of `list`.
 
-mod free;
+pub(in crate::compile::expr) mod free;
 mod hof;
 
 use crate::base::ops::ListOp;
@@ -10,10 +10,10 @@ use free::free_names;
 pub(crate) use crate::base::ops::Hof;
 use crate::syntax::ast::{CondTerm, IfCond, Lambda, PathElem, Pattern};
 use crate::value::FnValue;
-use std::sync::Arc;
+use alloc::collections::BTreeSet;
 
 /// The name of a lambda's `fn` (appears as the location of runtime errors).
-pub(in crate::compile) const LAMBDA_NAME: &str = "<lambda>";
+pub(in crate::compile) use crate::program::LAMBDA_NAME;
 
 impl Hof {
     pub(in crate::compile) const NAMES: &'static [&'static str] = &[
@@ -24,9 +24,9 @@ impl Hof {
         "find",
         "count",
         "fold",
-        "sort_by",
-        "min_by",
-        "max_by",
+        "sorted_by_key",
+        "min_by_key",
+        "max_by_key",
         "position",
         "partition",
         "group_by",
@@ -45,9 +45,9 @@ impl Hof {
             "find" => Hof::Find,
             "count" => Hof::Count,
             "fold" => Hof::Fold,
-            "sort_by" => Hof::SortBy,
-            "min_by" => Hof::MinBy,
-            "max_by" => Hof::MaxBy,
+            "sorted_by" | "sorted_by_key" => Hof::SortBy,
+            "min_by" | "min_by_key" => Hof::MinBy,
+            "max_by" | "max_by_key" => Hof::MaxBy,
             "position" => Hof::Position,
             "partition" => Hof::Partition,
             "group_by" => Hof::GroupBy,
@@ -65,10 +65,15 @@ impl Hof {
 }
 
 /// The lambda literal of a function argument that can be written in the loop of the higher-order method: it has `count`
-/// parameters and none is annotated (an annotation is checked against the expected type by the general path).
+/// parameters and none is annotated (an annotation is checked against the expected type by the general path), and its body
+/// has no `return` (which would leave the loop).
 pub(in crate::compile) fn inline_lambda(e: &Expr, count: usize) -> Option<&Lambda> {
     match e {
-        Expr::Lambda(l) if l.params.len() == count && l.params.iter().all(|p| p.ty.is_none()) => {
+        Expr::Lambda(l)
+            if l.params.len() == count
+                && l.params.iter().all(|p| p.ty.is_none())
+                && !crate::syntax::visit::has_return(&l.body) =>
+        {
             Some(l)
         }
         _ => None,
@@ -77,7 +82,10 @@ pub(in crate::compile) fn inline_lambda(e: &Expr, count: usize) -> Option<&Lambd
 
 /// Whether values of the type can be ordered (a key of `sort_by`, `min_by` and `max_by`; an element of `sort`).
 pub(in crate::compile) fn is_orderable(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Float | Ty::Fixed | Ty::Str | Ty::Bool)
+    matches!(
+        ty,
+        Ty::Unit | Ty::Int | Ty::Float | Ty::Fixed | Ty::Str | Ty::Bool | Ty::Char
+    )
 }
 
 /// A record for checking whether local variables of function types are used across stop points (for one label). `seq` is a
@@ -101,6 +109,11 @@ pub(in crate::compile) struct FnLive {
     /// The slot and type name of the hidden `list` of each `for` currently entered that iterates a `list` containing function
     /// types.
     pub(in crate::compile) hidden: Vec<(u32, String)>,
+    /// The number when the current statement began (the arguments of a stop point are computed in its statement), and how
+    /// many local variables were declared before it.
+    stmt_start: (u32, u32),
+    /// Where a local variable was rewritten (slot, number).
+    writes: Vec<(u32, u32)>,
 }
 
 /// One stop point or `call`.
@@ -108,7 +121,6 @@ pub(in crate::compile) struct FnLive {
 struct FnStop {
     seq: u32,
     pos: Pos,
-    what: &'static str,
     /// The variables of function types in scope at that point (slot, type name).
     cands: Vec<(u32, String)>,
     /// The loops it was in (indices into `FnLive::loops`).
@@ -128,6 +140,30 @@ impl Compiler<'_> {
             } else {
                 l.uses.push(at);
             }
+        }
+    }
+
+    /// Marks the start of a statement (see `FnLive::stmt_start`). Returns the mark of the statement around it, for
+    /// [`Compiler::fn_stmt_end`].
+    pub(in crate::compile) fn fn_stmt_start(&mut self) -> (u32, u32) {
+        let Some(c) = &mut self.cur else {
+            return (0, 0);
+        };
+        let start = (c.live.seq, c.locals.len() as u32);
+        core::mem::replace(&mut c.live.stmt_start, start)
+    }
+
+    pub(in crate::compile) fn fn_stmt_end(&mut self, outer: (u32, u32)) {
+        if let Some(c) = &mut self.cur {
+            c.live.stmt_start = outer;
+        }
+    }
+
+    /// Records that the local variable `slot` was rewritten.
+    pub(in crate::compile) fn fn_write(&mut self, slot: u32) {
+        if let Some(c) = &mut self.cur {
+            c.live.seq += 1;
+            c.live.writes.push((slot, c.live.seq));
         }
     }
 
@@ -164,7 +200,7 @@ impl Compiler<'_> {
             .flat_map(|sc| sc.values())
             .filter_map(|(slot, t)| {
                 t.as_ref()
-                    .filter(|t| t.contains_fn())
+                    .filter(|t| self.holds_iter(t))
                     .map(|t| (*slot, t.name()))
             })
             .chain(c.live.hidden.iter().cloned())
@@ -173,13 +209,21 @@ impl Compiler<'_> {
         out
     }
 
-    /// Records a stop point or `call` (`what`). Local variables go into saves, but function values cannot, so if variables
-    /// of function types in scope at that point are used later, it becomes an error when the body has been read
-    /// ([`Compiler::fn_live_check`]).
-    pub(in crate::compile) fn fn_stop(&mut self, pos: Pos, what: &'static str) {
+    /// Records a stop point or `call`. Local variables go into saves, but iterators cannot, so a load reaches a stop
+    /// point where variables holding iterators in scope are used later by replaying the inputs from an earlier stop point
+    /// ([`Compiler::fn_live_check`] finds those).
+    ///
+    /// Returns whether the statement of the stop point read local variables holding iterators before it (the arguments
+    /// computed again on load would need them), and the number to look up in the result of `fn_live_check` (0 when no
+    /// variable holding an iterator is in scope).
+    pub(in crate::compile) fn fn_stop(&mut self, pos: Pos) -> (bool, u32) {
+        let read = self
+            .cur
+            .as_ref()
+            .is_some_and(|c| c.live.uses.iter().any(|&(_, u, _)| u > c.live.stmt_start.0));
         let cands = self.fn_locals_in_scope();
         if cands.is_empty() {
-            return;
+            return (read, 0);
         }
         let c = self.ctx();
         let l = &mut c.live;
@@ -187,10 +231,22 @@ impl Compiler<'_> {
         l.stops.push(FnStop {
             seq: l.seq,
             pos,
-            what,
             cands,
             loops: l.open.clone(),
         });
+        (read, l.seq)
+    }
+
+    /// Whether the current statement rewrote a local variable declared before it (as `xs.pop()` in the arguments of a stop
+    /// point): computing the arguments again would rewrite it again.
+    pub(in crate::compile) fn stmt_rewrites(&self) -> bool {
+        self.cur.as_ref().is_some_and(|c| {
+            let (start, locals) = c.live.stmt_start;
+            let after = c.live.writes.iter().rev();
+            after
+                .take_while(|(_, n)| *n > start)
+                .any(|(slot, _)| *slot < locals)
+        })
     }
 
     /// Enters a loop (`while` including its condition; `for` its body).
@@ -218,13 +274,13 @@ impl Compiler<'_> {
         }
     }
 
-    /// Makes errors of local variables of function types that are used after a stop point or `call` (read later, or, inside a
-    /// loop containing a stop point, a variable declared outside the loop is read).
-    pub(in crate::compile) fn fn_live_check(&mut self) {
+    /// The numbers (from [`Compiler::fn_stop`]) of the stop points and `call`s after which local variables of function types
+    /// are used (read later, or, inside a loop containing the stop point, a variable declared outside the loop is read).
+    pub(in crate::compile) fn fn_live_check(&mut self) -> BTreeSet<u32> {
         let Some(c) = &mut self.cur else {
-            return;
+            return BTreeSet::new();
         };
-        let live = std::mem::take(&mut c.live);
+        let live = core::mem::take(&mut c.live);
         // Whether block `a` is block `b` (or outside it)
         let encloses = |a: u32, mut b: u32| loop {
             if a == b {
@@ -248,53 +304,82 @@ impl Compiler<'_> {
                 s == slot && from < u && u <= to && !redefined(slot, from, u, ub)
             })
         };
+        let mut out = BTreeSet::new();
         for st in &live.stops {
-            let found = st.cands.iter().find(|(slot, _)| {
-                used_in(*slot, st.seq, u32::MAX)
-                    || st.loops.iter().any(|&k| {
-                        let (from, to, outer) = &live.loops[k];
-                        outer.contains(slot) && used_in(*slot, *from, *to)
-                    })
+            let after = st
+                .cands
+                .iter()
+                .find(|(slot, _)| used_in(*slot, st.seq, u32::MAX));
+            let in_loop = st.cands.iter().find(|(slot, _)| {
+                st.loops.iter().any(|&k| {
+                    let (from, to, outer) = &live.loops[k];
+                    outer.contains(slot) && used_in(*slot, *from, *to)
+                })
             });
-            if let Some((_, ty)) = found {
-                self.error(
-                    st.pos,
-                    DiagCode::FnNotSaveable,
-                    vec![("type", s(ty)), ("what", s(st.what))],
-                );
+            if after.is_some() || in_loop.is_some() {
+                out.insert(st.seq);
+            }
+            // Each time round the loop, a save there keeps one more input
+            if let Some((_, ty)) = in_loop {
+                self.warn(st.pos, DiagCode::IterHeldInLoop, vec![("type", s(ty))]);
             }
         }
+        out
     }
 
     /// Turns the name of a `fn` into a function value (without captures). A `fn` without a return value cannot be a value.
     pub(in crate::compile) fn fn_ref(&mut self, flat: u32, written: &str, pos: Pos) -> Typed {
-        if self.impure_use(pos, "fn") || self.private_fn_use(written, pos) {
+        if self.impure_use(pos, "fn") || self.const_violation(pos, "fn_value", written) {
             return self.failed();
         }
-        if self.is_generic(flat) {
-            self.name_error(pos, DiagCode::GenericFnValue, written);
+        let errors = self.error_count();
+        let ty = self.fn_value_type(flat, written, pos);
+        if self.error_count() > errors {
             return self.failed();
         }
-        let sig = self.fn_sigs[flat as usize].clone();
-        if sig.has_mut() {
-            self.name_error(pos, DiagCode::MutRefFnValue, written);
-            return self.failed();
-        }
-        let ret = match sig.ret {
-            RetTy::Ty(t) => t,
-            RetTy::None => {
-                self.name_error(pos, DiagCode::CallWithoutValue, written);
-                return self.failed();
-            }
-            RetTy::Bad => return self.failed(),
-        };
-        let v = Value::Fn(Arc::new(FnValue {
+        let v = Value::Fn(Shared::new(FnValue {
             f: flat,
             captures: Box::new([]),
         }));
-        let id = self.node(ExprKind::Const(v), pos.line);
-        let params: Option<Vec<Ty>> = sig.params.into_iter().collect();
-        (params.map(|p| Ty::Fn(p, Box::new(ret))), id)
+        (ty, self.node(ExprKind::Const(v), pos.line))
+    }
+
+    /// The function type of the `fn` named as a value (`None` if it cannot be a value or its declaration is wrong).
+    pub(in crate::compile) fn fn_value_type(
+        &mut self,
+        flat: u32,
+        written: &str,
+        pos: Pos,
+    ) -> Option<Ty> {
+        self.deprecated_use(&crate::compile::attrs::DepKey::Fn(flat), pos);
+        if self.private_fn_use(written, pos) {
+            return None;
+        }
+        if self.is_generic(flat) {
+            self.name_error(pos, DiagCode::GenericFnValue, written);
+            return None;
+        }
+        let sig = self.fn_sigs[flat as usize].clone();
+        let ret = match &sig.ret {
+            RetTy::Ty(t) => t.clone(),
+            // As a value, a `fn` that does not return is a `fn` returning `()`
+            RetTy::None | RetTy::Never => Ty::Unit,
+            RetTy::Bad => return None,
+        };
+        let params: Option<Vec<Ty>> = sig
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let p = p.clone()?;
+                Some(if sig.is_mut(i) {
+                    Ty::MutRef(Shared::new(p))
+                } else {
+                    p
+                })
+            })
+            .collect();
+        params.map(|p| Ty::Fn(p.into(), Shared::new(ret)))
     }
 
     /// Calls a local variable of a function type with `name(args, ...)`. Named arguments and defaults cannot be used.
@@ -314,17 +399,51 @@ impl Compiler<'_> {
         if params.len() != args.len() {
             self.discard_exprs(args);
             self.arg_count_error(written, params.len(), args.len(), pos);
-            return (Some(*ret), self.error_node());
+            return (Some(Shared::unwrap_or_clone(ret)), self.error_node());
         }
         let mut ids = Vec::new();
-        for (i, (a, w)) in args.iter().zip(&params).enumerate() {
-            let (got, id) = self.expr_ir(a, Some(w));
-            let id = self.hoist_arg(args, i, got.as_ref(), id);
+        let start = self.ref_log.len();
+        let mut direct = Vec::new();
+        for (i, (a, w)) in args.iter().zip(params.iter()).enumerate() {
+            // A `&mut` parameter takes `&mut place`, as for a `fn`
+            let (w, is_mut) = match w {
+                Ty::MutRef(inner) => (&**inner, true),
+                w => (w, false),
+            };
+            let (got, id) = self.arg_ir((written, i, None), a, Some(w), is_mut, &mut direct);
+            let id = if is_mut {
+                id
+            } else {
+                self.hoist_arg(args, i, got.as_ref(), id)
+            };
             self.expect_ty(a, got, w.clone());
             ids.push(id);
         }
+        self.check_ref_conflicts(start, &direct, pos);
         let id = self.node(ExprKind::CallValue { callee, args: ids }, pos.line);
-        (Some(*ret), id)
+        (Some(Shared::unwrap_or_clone(ret)), id)
+    }
+
+    /// The type annotated on a lambda's parameter (`&mut T` is kept as [`Ty::MutRef`]).
+    fn lambda_param_ty(&mut self, tn: &TyName) -> Option<Ty> {
+        match (tn.name.as_str(), tn.args.as_slice()) {
+            (crate::syntax::expr::MUT_REF_TYPE, [inner]) => {
+                Some(Ty::MutRef(Shared::new(self.ty_from_name(inner)?)))
+            }
+            _ => self.ty_from_name(tn),
+        }
+    }
+
+    /// The return type written as `-> T` (checked against the expected one).
+    #[inline(never)]
+    fn lambda_ret(&mut self, l: &Lambda, hint_ret: Option<&Ty>) -> Option<Ty> {
+        let written = self.ty_from_name(l.ret.as_ref()?)?;
+        if let Some(h) = hint_ret
+            && written != *h
+        {
+            self.type_mismatch(l.pos, &h.name(), &written.name());
+        }
+        Some(written)
     }
 
     /// A lambda. Parameter types are decided by annotations or by the expected function type (`hint_params`). The body becomes
@@ -336,6 +455,11 @@ impl Compiler<'_> {
         hint_params: Option<&[Ty]>,
         hint_ret: Option<&Ty>,
     ) -> Typed {
+        if self.const_violation(l.pos, "fn_value", "|…|") {
+            return self.failed();
+        }
+        let written_ret = self.lambda_ret(l, hint_ret);
+        let hint_ret = written_ret.as_ref().or(hint_ret);
         let count_ok = hint_params.is_none_or(|h| h.len() == l.params.len());
         if let Some(h) = hint_params
             && !count_ok
@@ -347,7 +471,7 @@ impl Compiler<'_> {
             let hinted = hint_params.and_then(|h| h.get(i));
             let t = match (&p.ty, hinted) {
                 (Some(tn), _) => {
-                    let t = self.ty_from_name(tn);
+                    let t = self.lambda_param_ty(tn);
                     if let (Some(t), Some(h)) = (&t, hinted)
                         && t != h
                     {
@@ -368,20 +492,29 @@ impl Compiler<'_> {
         self.lambdas.push(None);
         let outer = self
             .cur
-            .replace(LabelCtx::lambda(Vec::new(), HashMap::new()));
+            .replace(LabelCtx::lambda(Vec::new(), HashMap::default()));
         let named = l
             .params
             .iter()
-            .map(|p| (p.name.as_str(), Some(p.pos)))
+            .map(|p| ((p.name.as_str(), Some(p.pos)), p.mutable))
             .zip(ptys.iter().cloned())
-            .chain(caps.iter().map(|(n, _, t)| ((n.as_str(), None), t.clone())));
-        for ((name, pos), ty) in named {
+            .chain(
+                caps.iter()
+                    .map(|(n, _, t)| (((n.as_str(), None), None), t.clone())),
+            );
+        let mut refs = Vec::new();
+        for (((name, pos), mutable), ty) in named {
             if let Some(pos) = pos {
                 if self.ctx().scopes[0].contains_key(name) {
                     self.name_error(pos, DiagCode::DuplicateName, name);
                 }
                 self.warn_if_builtin(name, pos);
             }
+            // A `&mut` parameter is read and written as a value of its type, in the caller's place
+            let (ty, is_ref) = match ty {
+                Some(Ty::MutRef(inner)) if pos.is_some() => (Some((*inner).clone()), true),
+                other => (other, false),
+            };
             let c = self.ctx();
             let slot = c.locals.len() as u32;
             c.locals.push(LocalInfo {
@@ -389,8 +522,62 @@ impl Compiler<'_> {
                 ty: ty.clone().unwrap_or(Ty::Int),
             });
             c.scopes[0].insert(name.to_string(), (slot, ty));
+            if is_ref {
+                c.muts.insert(slot, None);
+                refs.push(slot);
+            } else if mutable.is_some() {
+                c.muts.insert(slot, mutable);
+            }
+            if let Some(pos) = pos {
+                c.decl_at.insert(slot, pos);
+            }
         }
+        // A block body can `return` from the lambda, and any body can leave it with `?`
+        {
+            match hint_ret {
+                Some(t) => self.ctx().ret = RetTy::Ty(t.clone()),
+                None => {
+                    self.ctx().ret = RetTy::Bad;
+                    self.ctx().lambda_returns = Some(Vec::new());
+                }
+            }
+        }
+        // Places the body passes with `&mut` are in its own frame: they never overlap those of the call around it
+        let ref_mark = self.ref_log.len();
+        let diag_mark = self.diags.len();
         let (mut bt, body) = self.expr_ir(&l.body, hint_ret);
+        self.keep_unit_tails(diag_mark, &l.body);
+        self.ref_log.truncate(ref_mark);
+        let tries = core::mem::take(&mut self.ctx().lambda_tries);
+        if let (Some(rs), Some(b)) = (self.ctx().lambda_returns.take(), &bt) {
+            for (p, t) in rs {
+                if let Some(t) = t
+                    && t != *b
+                {
+                    self.type_mismatch(p, &b.name(), &t.name());
+                }
+            }
+            for (p, t) in tries {
+                match (b, &t) {
+                    (Ty::Option(_), Ty::Option(_)) => {}
+                    (Ty::Result(_, want), Ty::Result(_, got)) => {
+                        // The return type is decided by the body afterwards, so `?` does not convert here
+                        if want != got {
+                            self.error(
+                                p,
+                                DiagCode::QuestionNoFrom,
+                                vec![("from", s(&got.name())), ("to", s(&want.name()))],
+                            );
+                        }
+                    }
+                    _ => self.error(
+                        p,
+                        DiagCode::QuestionReturnType,
+                        vec![("name", s(LAMBDA_NAME)), ("reason", s("lambda"))],
+                    ),
+                }
+            }
+        }
         if let Some(want) = hint_ret {
             self.expect_ty(&l.body, bt.clone(), want.clone());
             // Type errors in the body were reported here (do not also report a type mismatch of the whole expression)
@@ -398,19 +585,29 @@ impl Compiler<'_> {
                 bt = Some(want.clone());
             }
         }
-        let ctx = std::mem::replace(&mut self.cur, outer).expect("ラムダ式の途中");
-        let code = self.lambda_code(
+        self.warn_unused_mut();
+        self.settle_places(&[], Some(body));
+        let ctx = core::mem::replace(&mut self.cur, outer).expect("ラムダ式の途中");
+        let fixed = crate::compile::stmt::body::fixed_params(&ctx, l.params.len());
+        let mut code = self.lambda_code(
             ctx,
             body,
             l.body.pos(),
-            l.params.len() as u32,
-            caps.len() as u32,
+            (l.params.len() as u32, caps.len() as u32, refs),
             bt.clone(),
         );
+        code.fixed = fixed;
+        code.uncount_fixed_takes();
+        let holds_iter = caps
+            .iter()
+            .any(|(_, _, t)| t.as_ref().is_none_or(|t| self.holds_iter(t)));
+        if !holds_iter {
+            code.site = Some(self.lambda_site(l));
+        }
         self.lambdas[(f - self.fn_total) as usize] = Some(code);
         let line = l.pos.line;
         let id = if caps.is_empty() {
-            let v = Value::Fn(Arc::new(FnValue {
+            let v = Value::Fn(Shared::new(FnValue {
                 f,
                 captures: Box::new([]),
             }));
@@ -426,10 +623,56 @@ impl Compiler<'_> {
             self.node(ExprKind::MakeFn { f, captures }, line)
         };
         let ty = match (ptys.into_iter().collect::<Option<Vec<_>>>(), bt) {
-            (Some(ps), Some(r)) if count_ok => Some(Ty::Fn(ps, Box::new(r))),
+            (Some(ps), Some(r)) if count_ok => Some(Ty::Fn(ps.into(), Shared::new(r))),
             _ => None,
         };
         (ty, id)
+    }
+
+    /// Takes back the `call_without_value` warnings (from `mark` on) of the calls that end the body of a lambda: they are what
+    /// the lambda does, not a value it receives.
+    fn keep_unit_tails(&mut self, mark: usize, body: &Expr) {
+        if self.diags[mark..]
+            .iter()
+            .all(|d| d.code != DiagCode::CallWithoutValue)
+        {
+            return;
+        }
+        let mut tails = Vec::new();
+        tail_calls(body, &mut tails);
+        let mut i = 0;
+        self.diags.retain(|d| {
+            i += 1;
+            i <= mark
+                || d.code != DiagCode::CallWithoutValue
+                || !tails.iter().any(|p| (p.line, p.col) == (d.line, d.col))
+        });
+    }
+
+    /// Where a lambda is written, to name it in saves (see `FnCode::site`): the label or `fn` around it, the hash of its
+    /// canonical text, and how many lambdas with the same text came before it there.
+    fn lambda_site(&mut self, l: &Lambda) -> String {
+        let params: Vec<String> = l
+            .params
+            .iter()
+            .map(|p| match &p.ty {
+                Some(t) => format!("{}: {}", p.name, crate::syntax::canon::ty(t)),
+                None => p.name.clone(),
+            })
+            .collect();
+        let text = format!(
+            "|{}| {}",
+            params.join(", "),
+            crate::syntax::canon::expr(&l.body)
+        );
+        let hash = fnv1a(&[b"lambda", text.as_bytes()]);
+        let unit = self.unit.as_ref().map_or("", |(n, _)| n.as_str());
+        let module = &self.modules[self.cur_mod].name;
+        let base = format!("{}#{hash:016x}", crate::base::ident::join(module, unit));
+        let n = self.lambda_sites.entry(base.clone()).or_insert(0);
+        let site = format!("{base}:{n}");
+        *n += 1;
+        site
     }
 
     /// The names a lambda captures (name, source, type). Only those not visible from a `fn` body (outer local variables and
@@ -441,6 +684,31 @@ impl Compiler<'_> {
         let mut bound: Vec<String> = l.params.iter().map(|p| p.name.clone()).collect();
         let mut free = Vec::new();
         free_names(&l.body, &mut bound, &mut free);
+        // The hidden function values of `T::name(…)` (the body names them only through the type parameter)
+        let no_dicts = core::mem::take(&mut self.lambda_no_dicts);
+        let mut dicts: Vec<String> = self
+            .ctx()
+            .scopes
+            .iter()
+            .flat_map(|sc| sc.keys())
+            .filter(|n| {
+                !no_dicts
+                    && n.starts_with(crate::compile::expr::assoc::DICT_PREFIX)
+                    && !free.contains(*n)
+            })
+            .cloned()
+            .collect();
+        dicts.sort();
+        dicts.dedup();
+        free.extend(dicts);
+        // Methods of an outer receiver called without it use the receiver
+        if let Some((recv, _)) = self.receivers.last()
+            && !l.params.iter().any(|p| p.name == *recv)
+            && !free.contains(recv)
+            && free.iter().any(|n| self.receiver_for(n).is_some())
+        {
+            free.push(recv.clone());
+        }
         let caps: Vec<_> = free
             .into_iter()
             .filter_map(|n| match self.lookup(&n)? {
@@ -454,7 +722,7 @@ impl Compiler<'_> {
                 self.mark_read(*slot);
             }
             if let (PlaceRef::Local(slot), Some(t)) = (place, ty)
-                && t.contains_fn()
+                && self.holds_iter(t)
             {
                 self.fn_use(*slot);
             }
@@ -475,7 +743,7 @@ impl Compiler<'_> {
             Expr::Lambda(l) => self.lambda_expr(l, Some(params), ret),
             Expr::Block(b) => self.fn_block(b, Some(params), ret),
             _ => {
-                let hint = ret.map(|r| Ty::Fn(params.to_vec(), Box::new(r.clone())));
+                let hint = ret.map(|r| Ty::Fn(params.into(), Shared::new(r.clone())));
                 self.expr_ir(e, hint.as_ref())
             }
         };
@@ -483,14 +751,36 @@ impl Compiler<'_> {
             return (None, id);
         };
         let got_ret = match &got {
-            Ty::Fn(ps, r) if ps.as_slice() == params && ret.is_none_or(|w| **r == *w) => {
+            Ty::Fn(ps, r) if &ps[..] == params && ret.is_none_or(|w| **r == *w) => {
                 return (Some((**r).clone()), id);
             }
             Ty::Fn(_, r) => (**r).clone(),
             _ => ret.cloned().unwrap_or(Ty::Unit),
         };
-        let want = Ty::Fn(params.to_vec(), Box::new(ret.cloned().unwrap_or(got_ret)));
+        let want = Ty::Fn(params.into(), Shared::new(ret.cloned().unwrap_or(got_ret)));
         self.type_mismatch(e.pos(), &want.name(), &got.name());
         (None, id)
+    }
+}
+
+/// The positions of the calls that give the value of `e` (through the branches of `if` and `match`).
+fn tail_calls(e: &Expr, out: &mut Vec<Pos>) {
+    match e {
+        Expr::If(i) => {
+            for v in i.then.value.iter().chain(&i.otherwise.value) {
+                tail_calls(v, out);
+            }
+        }
+        Expr::Block(b) => {
+            if let Some(Stmt::Collect(e, _)) = b.body.last() {
+                tail_calls(e, out);
+            }
+        }
+        Expr::Match(m) => m
+            .arms
+            .iter()
+            .filter_map(|a| a.body.value.as_ref())
+            .for_each(|v| tail_calls(v, out)),
+        _ => out.push(e.pos()),
     }
 }

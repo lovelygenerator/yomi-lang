@@ -87,6 +87,9 @@ impl RegGen<'_> {
     /// A stop point. Starts the sequence of instructions that compute the arguments with `ArgsBegin`, then adds the stopping
     /// instruction and the stop point information.
     pub(super) fn stop(&mut self, stop: &Stop, want: Option<u32>, line: u32) -> u32 {
+        for s in &stop.pre {
+            self.stmt(*s);
+        }
         let d = self.dst(want);
         let start = self.temps(stop.args.len());
         let args_pc = self.here();

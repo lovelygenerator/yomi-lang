@@ -10,9 +10,10 @@ pub(super) fn save_of(src: &str, reg: &Registry) -> (Vec<u8>, Vec<u8>) {
     let prog = compile_ok(src, reg);
     let mut vm = Vm::new(&prog, reg, VmConfig::default()).unwrap();
     to_stop(&mut vm);
-    (vm.save().unwrap(), vm.save_persistent())
+    (vm.save().unwrap(), vm.save_persistent().unwrap())
 }
 
+// @spec: state-slice.serialization persistent-slice.stored save.field.slices package.persistent-type persistent-slice.type state-slice.one-per-package persistent-slice.access
 #[test]
 fn state_and_persistent_slices_round_trip() {
     let reg = full_registry();
@@ -30,6 +31,7 @@ fn state_and_persistent_slices_round_trip() {
     assert!(p.defaulted_slices.is_empty());
 }
 
+// @spec: state-slice.unregistered-in-save state-slice.missing-in-save load.slices persistent.slices
 #[test]
 fn slices_saved_but_unregistered_are_ignored_and_registered_but_unsaved_get_defaults() {
     // Save: with counter. Load: counter not registered → ignored
@@ -72,6 +74,7 @@ fn slices_saved_but_unregistered_are_ignored_and_registered_but_unsaved_get_defa
 pub(super) const SCRIPT_VER: &str =
     "use ver\nlabel start {\n  @ver::bump()\n  @ver::bump()\n  @ver::visit()\n  あ #a\n}\n";
 
+// @spec: state-slice.version-migrate package.migrate load.slices save.field.slices package.version
 #[test]
 fn slices_with_different_version_load_via_migrate_and_are_reported() {
     let mut old = host_registry();
@@ -127,6 +130,7 @@ impl Package for RulesV2 {
     fn register(_: &mut PackageReg<'_, Self>) {}
 }
 
+// @spec: package.rules-version load.rules-version save.field.rules
 #[test]
 fn packages_with_different_rule_version_load_and_are_reported() {
     let mut old = host_registry();
@@ -154,6 +158,7 @@ fn packages_absent_from_save_are_not_in_rules_report() {
     assert!(report.changed_rules.is_empty());
 }
 
+// @spec: package.migrate-error load-error.package-slice load.slices
 #[test]
 fn load_fails_with_package_slice_when_migrate_returns_err() {
     // Save with version 2 and read with a version 1 registry (which has no migrate to an older version)
@@ -188,27 +193,11 @@ pub(super) fn tamper(bytes: &[u8], needle: &[u8], edit: impl Fn(&mut [u8])) -> V
         .position(|w| w == needle)
         .expect("見つかる");
     edit(&mut out[at..at + needle.len()]);
-    let n = out.len() - 4;
-    let crc = crc32(&out[..n]);
-    out[n..].copy_from_slice(&crc.to_le_bytes());
+    crate::common::reseal(&mut out);
     out
 }
 
-pub(super) fn crc32(data: &[u8]) -> u32 {
-    let mut c = 0xFFFF_FFFFu32;
-    for &b in data {
-        c ^= u32::from(b);
-        for _ in 0..8 {
-            c = if c & 1 != 0 {
-                (c >> 1) ^ 0xEDB8_8320
-            } else {
-                c >> 1
-            };
-        }
-    }
-    !c
-}
-
+// @spec: load.slices
 #[test]
 fn broken_slices_fail_with_package_slice_without_panic() {
     let reg = full_registry();
@@ -254,6 +243,7 @@ impl Package for Odd {
     }
 }
 
+// @spec: persistent.save-result
 #[test]
 fn unserializable_state_errors_on_save_and_is_skipped_in_persistent_data() {
     let mut reg = host_registry();
@@ -267,10 +257,11 @@ fn unserializable_state_errors_on_save_and_is_skipped_in_persistent_data() {
     let e = vm.save().unwrap_err();
     assert_eq!(e.kind, VmErrorKind::SliceSerialize("odd".to_string()));
     // Persistent data does not panic; it is made skipping what cannot be serialized
-    let bytes = vm.save_persistent();
+    let bytes = vm.save_persistent().unwrap();
     assert!(Vm::new(&prog, &reg, VmConfig::default().persistent_data(bytes)).is_ok());
 }
 
+// @spec: host-var.saved persistent.host-vars
 #[test]
 fn host_declared_variables_go_into_save_and_persistent_data_like_script_variables() {
     let reg = full_registry();
@@ -279,7 +270,7 @@ fn host_declared_variables_go_into_save_and_persistent_data_like_script_variable
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     to_stop(&mut vm);
     let save = vm.save().unwrap();
-    let persistent = vm.save_persistent();
+    let persistent = vm.save_persistent().unwrap();
     let cfg = VmConfig::default().persistent_data(persistent.clone());
     let (loaded, report) = Vm::load(&prog, &reg, cfg, &save).unwrap();
     assert_eq!(loaded.get_var("counter::step"), Some(Value::Int(4)));
@@ -314,8 +305,9 @@ fn host_declared_variables_go_into_save_and_persistent_data_like_script_variable
     );
 }
 
+// @spec: persistent.host-vars.compat
 #[test]
-fn changed_host_variable_type_is_reported_and_returns_to_label_start() {
+fn changed_host_variable_type_follows_the_load_policy() {
     let src = "use ui\nlabel start {\n  あ #a\n  い #b\n}\n";
     let mut old = host_registry();
     old.var::<i64>("ui::x", Kind::Save, 1).unwrap();
@@ -329,7 +321,15 @@ fn changed_host_variable_type_is_reported_and_returns_to_label_start() {
         .var::<String>("ui::y", Kind::Persistent, "永続".to_string())
         .unwrap();
     let prog = compile_ok(src, &changed);
-    let cfg = VmConfig::default().persistent_data(persistent);
+    // `Strict` does not load it, as for script variables
+    let strict = Vm::load(&prog, &changed, VmConfig::default(), &save).unwrap_err();
+    assert!(
+        matches!(strict.kind, LoadErrorKind::SchemaMismatch(_)),
+        "{strict:?}"
+    );
+    let cfg = VmConfig::default()
+        .persistent_data(persistent)
+        .load_policy(yomi_core::LoadPolicy::Lenient);
     let (vm, report) = Vm::load(&prog, &changed, cfg, &save).unwrap();
     assert_eq!(report.type_changed_vars, ["ui::x"]);
     assert_eq!(report.persistent.unwrap().type_changed_vars, ["ui::y"]);
@@ -337,4 +337,42 @@ fn changed_host_variable_type_is_reported_and_returns_to_label_start() {
     assert_eq!(vm.get_var("ui::y"), Some(Value::Str("永続".into())));
     // Same as script variables, it goes back to the start of the label (not stopped)
     assert!(!vm.is_stopped());
+}
+
+// @spec: persistent-slice.dirty
+#[test]
+fn writing_a_persistent_slice_moves_the_persistent_revision() {
+    let mut reg = host_registry();
+    reg.package::<VerV1>().unwrap();
+    let prog = compile_ok(
+        "use ver\nlabel start {\n  @ver::bump()\n  あ #a\n  @ver::visit()\n  い #b\n}\n",
+        &reg,
+    );
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    vm.run().unwrap();
+    let at_a = vm.persistent_revision();
+    vm.resume(Input::Return(Value::Unit)).unwrap();
+    vm.run().unwrap();
+    // Passing `い` for the first time and the persistent slice both count
+    assert!(vm.persistent_revision() >= at_a + 2);
+}
+
+// @spec: package.name package.std package.unit-slices
+#[test]
+fn a_package_is_named_by_name_and_a_unit_state_has_no_slice() {
+    let mut reg = host_registry();
+    reg.package::<Counter>().unwrap();
+    reg.package::<common::Probe>().unwrap();
+    // A standard package is imported with `std::`
+    let src =
+        "use counter\nuse std::probe\nlabel start {\n  @counter::inc(probe::get())\n  あ #a\n}\n";
+    let (save, _) = save_of(src, &reg);
+    let plain = src.replace("use std::probe", "use probe");
+    assert!(compile_script(&plain, "main", &reg).is_err());
+
+    // The slice has the name of the package, and `probe` (whose state is `()`) has none
+    let bare = host_registry();
+    let prog = compile_ok(SCRIPT_PLAIN, &bare);
+    let (_, report) = Vm::load(&prog, &bare, VmConfig::default(), &save).unwrap();
+    assert_eq!(report.ignored_slices, ["counter"]);
 }

@@ -1,0 +1,124 @@
+// ファイバーとチャネル：見張りの報告を、届いた順に読む
+
+use std::flow
+
+label scout(name: str, reports: Sender<str>) -> int {
+    let mut found = 0
+    for i in 1..=2 {
+        @flow::wait(0.2)
+        reports.send("${name}の報告 ${i}")
+        found += i
+    }
+    return found
+}
+
+label gather(a: Fiber<int>, b: Fiber<int>) -> Result<int, JoinError> {
+    // 取り消されたか、実行時エラーで終わっていたら、ここから Err で戻る
+    let x = a.join()?
+    let y = b.join()?
+    return Ok(x + y)
+}
+
+// call・@ も、join・recv と同じ位置（return の値・match の対象・後ろの ?）に書ける
+label report(a: Fiber<int>, b: Fiber<int>) -> Result<str, JoinError> {
+    let total = call gather(a, b)?
+    return call grade(total)
+}
+
+label grade(total: int) -> Result<str, JoinError> {
+    if total == 0 { return Ok("見つからなかった") }
+    return Ok("合わせて ${total}")
+}
+
+// 実行時エラーは、その流れだけを終わらせる（defer は動く。実行の欄に警告が出る）
+label careless {
+    let bag: list<int> = []
+    @ui::say("${bag[0]}")
+}
+
+label watch(a: Fiber<int>, b: Fiber<int>, reports: Sender<str>) {
+    // 2 人が終わったら閉じる
+    defer reports.close()
+    join a
+    join b
+}
+
+// 始めた流れ（親）の終わり方を見て、自分で終わるかを決める。親を cancel したときは、いっしょに終わる
+label lookout {
+    if let Some(parent) = Fiber::parent() {
+        match join parent {
+            Ok(_) => @ui::say("交代の時間。見張りは続ける")
+            Err(_) => @ui::say("合図が途切れた。引き上げる")
+        }
+    }
+}
+
+label patrol {
+    spawn lookout()
+    @flow::wait(0.2)
+}
+
+// 鐘が鳴るのを、時間を決めて待つ。選ばれなかった腕の待ちは、自動で取り消される
+label bell(limit: float) {
+    let (tx, rx): (Sender<str>, Receiver<str>) = channel()
+    let ringer = spawn ring(tx)
+    select {
+        let _sound = rx.recv() => @ui::say("鐘が鳴った")
+        @flow::wait(limit) => {
+            ringer.cancel()
+            @ui::say("${limit} 秒待っても鳴らない")
+        }
+    }
+}
+
+// 3 か所の見張りを並べ、終わった順に受け取る
+label rounds {
+    let mut scouts = []
+    for (place, secs) in [("門", 0.3), ("井戸", 0.2), ("塔", 0.1)] {
+        let h = spawn visit(place, secs)
+        scouts.push(h)
+    }
+    while let Some(r) = scouts.join_next() {
+        if let Ok(place) = r { @ui::say("${place}は異常なし（あと ${scouts.len()} か所）") }
+    }
+}
+
+label visit(place: str, secs: float) -> str {
+    @flow::wait(secs)
+    return place
+}
+
+label ring(tx: Sender<str>) {
+    @flow::wait(0.3)
+    tx.send("鐘")
+}
+
+label start {
+    let (tx, rx): (Sender<str>, Receiver<str>) = channel()
+    let east = spawn scout("東の見張り", tx)
+    let west = spawn scout("西の見張り", tx)
+    spawn watch(east, west, tx)
+
+    // recv rx は rx.recv() と同じ。閉じるまで、届くたびに 1 周する
+    while let Some(report) = recv rx {
+        @ui::say(report)
+    }
+    match join east {
+        Ok(n) => @ui::say("東の見つけた数は ${n}")
+        Err(JoinError::Cancelled) => @ui::say("東は取り消された")
+        Err(JoinError::Failed(code)) => @ui::say("東は失敗した：${code}")
+    }
+    let unlucky = spawn careless()
+    if let Err(e) = join unlucky {
+        @ui::say("${e}、それでも続く")
+    }
+    spawn patrol()
+    @flow::wait(0.5)
+    call bell(0.1)
+    call bell(1.0)
+    call rounds()
+    if let Ok(text) = call report(east, west) {
+        @ui::say(text)
+    }
+    end
+}

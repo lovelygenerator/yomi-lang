@@ -5,7 +5,7 @@
 //! proportional to the length of the text, even for patterns written by users or AI agents. Compiled patterns are kept in
 //! a small per-thread cache; the cache does not change results.
 
-use std::cell::RefCell;
+use crate::prelude::*;
 
 use ::regex::{Regex, RegexBuilder};
 use yomi_core::{CommandError, Ctx, Package, PackageReg, Value, YomiMap};
@@ -14,7 +14,7 @@ use yomi_core::{CommandError, Ctx, Package, PackageReg, Value, YomiMap};
 const MAX_PATTERN: usize = 1024;
 /// The limit on the size of a compiled pattern (bytes).
 const MAX_COMPILED: usize = 1 << 20;
-/// How many compiled patterns each thread keeps.
+/// How many compiled patterns are kept (per thread with `std`).
 const CACHE: usize = 32;
 
 /// The `regex` package.
@@ -36,7 +36,6 @@ impl Package for RegexPkg {
             },
         )
         .charge_by_size()
-        .doc("どこかで一致するか")
         .param_names(&["s", "pattern"]);
         reg.query(
             "regex::find",
@@ -47,7 +46,6 @@ impl Package for RegexPkg {
             },
         )
         .charge_by_size()
-        .doc("最初の一致の文字列")
         .param_names(&["s", "pattern"]);
         reg.query(
             "regex::find_all",
@@ -60,7 +58,6 @@ impl Package for RegexPkg {
             },
         )
         .charge_by_size()
-        .doc("すべての一致の文字列（前から順）")
         .param_names(&["s", "pattern"]);
         reg.query(
             "regex::captures",
@@ -75,7 +72,6 @@ impl Package for RegexPkg {
             },
         )
         .charge_by_size()
-        .doc("最初の一致の、グループごとの文字列（0 番目は全体）")
         .param_names(&["s", "pattern"]);
         reg.query(
             "regex::named",
@@ -96,7 +92,6 @@ impl Package for RegexPkg {
             },
         )
         .charge_by_size()
-        .doc("最初の一致の、名前つきグループの文字列")
         .param_names(&["s", "pattern"]);
         reg.query(
             "regex::replace",
@@ -113,7 +108,6 @@ impl Package for RegexPkg {
             },
         )
         .charge_by_size()
-        .doc("一致を前から limit 個（0 ならすべて）置き換える")
         .param_names(&["s", "pattern", "to", "limit"])
         .defaults(&[("limit", Value::Int(0))]);
         reg.query(
@@ -125,21 +119,24 @@ impl Package for RegexPkg {
             },
         )
         .charge_by_size()
-        .doc("一致で区切る")
         .param_names(&["s", "pattern"]);
         reg.query("regex::escape", |_: &Ctx<RegexPkg>, s: String| {
             ::regex::escape(&s)
         })
         .charge_by_size()
-        .doc("s にそのまま一致するパターン")
         .param_names(&["s"]);
     }
 }
 
-thread_local! {
-    /// Recently used patterns, the most recent last.
-    static COMPILED: RefCell<Vec<(String, Regex)>> = const { RefCell::new(Vec::new()) };
+// Recently used patterns, the most recent last. Per thread with `std`. Without it there is no thread-local storage, so
+// the list is shared behind a spin lock that is only tried: if it is busy, the pattern is compiled for that use only.
+#[cfg(feature = "std")]
+std::thread_local! {
+    static COMPILED: core::cell::RefCell<Vec<(String, Regex)>> = const { core::cell::RefCell::new(Vec::new()) };
 }
+#[cfg(not(feature = "std"))]
+static COMPILED: spin::mutex::SpinMutex<Vec<(String, Regex)>> =
+    spin::mutex::SpinMutex::new(Vec::new());
 
 /// Calls `f` with the compiled `pattern`.
 fn with<T>(
@@ -147,20 +144,33 @@ fn with<T>(
     pattern: &str,
     f: impl FnOnce(&Regex) -> T,
 ) -> Result<T, CommandError> {
-    let re = COMPILED.with_borrow_mut(|cache| {
-        if let Some(i) = cache.iter().position(|(p, _)| p == pattern) {
-            let hit = cache.remove(i);
-            cache.push(hit);
-        } else {
-            let re = compile(command, pattern)?;
-            if cache.len() == CACHE {
-                cache.remove(0);
-            }
-            cache.push((pattern.to_string(), re));
-        }
-        Ok::<_, CommandError>(cache.last().expect("just pushed").1.clone())
-    })?;
+    #[cfg(feature = "std")]
+    let re = COMPILED.with_borrow_mut(|cache| cached(cache, command, pattern))?;
+    #[cfg(not(feature = "std"))]
+    let re = match COMPILED.try_lock() {
+        Some(mut cache) => cached(&mut cache, command, pattern)?,
+        None => compile(command, pattern)?,
+    };
     Ok(f(&re))
+}
+
+/// The compiled `pattern` from `cache`, compiling and keeping it if it is not there.
+fn cached(
+    cache: &mut Vec<(String, Regex)>,
+    command: &'static str,
+    pattern: &str,
+) -> Result<Regex, CommandError> {
+    if let Some(i) = cache.iter().position(|(p, _)| p == pattern) {
+        let hit = cache.remove(i);
+        cache.push(hit);
+    } else {
+        let re = compile(command, pattern)?;
+        if cache.len() == CACHE {
+            cache.remove(0);
+        }
+        cache.push((pattern.to_string(), re));
+    }
+    Ok(cache.last().expect("just pushed").1.clone())
 }
 
 fn compile(command: &'static str, pattern: &str) -> Result<Regex, CommandError> {

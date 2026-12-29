@@ -1,0 +1,19 @@
+min_save_version 2
+migrate 3 {
+    drop v2::main::bag
+    drop v2::main::gold
+    drop v2::main::hp
+    drop v2::main::name
+    drop v2::main::old_flag
+    drop v2::main::best
+    drop v2::main::score
+    rename fn v2::main::heal -> main::recover
+    rename fn v2::main::Pen::hit -> main::Pen::strike
+    rename label v2::main::town -> main::village
+    rename fn v2::main::a -> main::recovers
+    rename fn v2::main::b -> main::village
+    rename label v2::main::c -> main::villag
+    rename label v2::main::town -> main::start
+    rename fn v2::main::d -> main::recover
+    rename fn main::e -> main::recover
+}

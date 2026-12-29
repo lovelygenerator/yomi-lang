@@ -1,0 +1,155 @@
+[commands."time::add_days"]
+doc = "`n` 日後の日付（負なら前）。"
+
+[commands."time::add_months"]
+doc = "`n` か月後の日付（同じ日がなければ月末）。"
+
+[commands."time::add_years"]
+doc = "`n` 年後の日付（2 月 29 日で閏年でなければ 2 月 28 日）。"
+
+[commands."time::as_secs_float"]
+doc = "長さの秒の数（`float`）。"
+
+[commands."time::date"]
+doc = "日付。無い日付は実行時エラー。"
+
+[commands."time::datetime"]
+doc = "UTC からのずれ `offset`（分）での日時（`nanos` は 0）。"
+
+[commands."time::day_of_year"]
+doc = "年の何日目か（1 月 1 日が 1）。"
+
+[commands."time::days"]
+doc = "`n` 日（`n` × 86400 秒）。"
+
+[commands."time::days_between"]
+doc = "`a` から `b` までの日数（`b` が前なら負）。"
+
+[commands."time::days_in_month"]
+doc = "その月の日数。"
+
+[commands."time::first_of_month"]
+doc = "その月の 1 日。"
+
+[commands."time::format_date"]
+doc = "日付を `2026-12-09` の形で書く。"
+
+[commands."time::format_datetime"]
+doc = "日時を RFC 3339 の形で書く。"
+
+[commands."time::from_number"]
+doc = "ISO 8601 の番号の曜日（1〜7 でなければ `None`）。"
+
+[commands."time::from_secs_float"]
+doc = "`x` 秒（ナノ秒に丸める）。"
+
+[commands."time::from_unix"]
+doc = "UNIX 時間（1970-01-01T00:00:00Z からの秒）の瞬間を、ずれ `offset` で表したもの。"
+
+[commands."time::hours"]
+doc = "`n` 時間。"
+
+[commands."time::is_leap_year"]
+doc = "閏年か。"
+
+[commands."time::is_valid_date"]
+doc = "その日付があるか。"
+
+[commands."time::last_of_month"]
+doc = "その月の末日。"
+
+[commands."time::millis"]
+doc = "`n` ミリ秒。"
+
+[commands."time::minutes"]
+doc = "`n` 分。"
+
+[commands."time::next_weekday"]
+doc = "`d` の後（`d` を含まない）の、最初の曜日 `w` の日。"
+
+[commands."time::number"]
+doc = "曜日の ISO 8601 の番号（月曜が 1、日曜が 7）。"
+
+[commands."time::parse_date"]
+doc = "`2026-12-09` の形の日付を読む。"
+
+[commands."time::parse_datetime"]
+doc = "RFC 3339 の形の日時を読む（ずれは必ず書く）。"
+
+[commands."time::same_instant"]
+doc = "`a` と `b` が同じ瞬間か（ずれは違ってもよい）。"
+
+[commands."time::seconds"]
+doc = "`n` 秒。"
+
+[commands."time::start_of_day"]
+doc = "その日の 0 時（ずれ `offset` で）。"
+
+[commands."time::to_offset"]
+doc = "同じ瞬間を、ずれ `offset` で表したもの。"
+
+[commands."time::total_millis"]
+doc = "長さのミリ秒の数（端数は 0 の方へ切り捨てる）。"
+
+[commands."time::total_seconds"]
+doc = "長さの秒の数（端数は 0 の方へ切り捨てる）。"
+
+[commands."time::unix"]
+doc = "UNIX 時間（秒。端数は負の方へ切り捨てる）。"
+
+[commands."time::weekday"]
+doc = "日付の曜日。"
+
+[types."time::Date"]
+doc = "日付（先発グレゴリオ暦）。`time::date` で作る。"
+fields.year = "年。"
+fields.month = "月（1〜12）。"
+fields.day = "日（1 から）。"
+
+[types."time::DateTime"]
+doc = "UTC からのずれつきの日時。`time::datetime` で作る。"
+fields.date = "日付。"
+fields.hour = "時（0〜23）。"
+fields.minute = "分（0〜59）。"
+fields.second = "秒（0〜59）。"
+fields.nanos = "ナノ秒（0〜999999999）。"
+fields.offset = "UTC からのずれ（分。−1080〜1080）。"
+
+[types."time::Duration"]
+doc = "時間の長さ：`secs + nanos / 10⁹` 秒。`time::seconds` などで作る。"
+fields.secs = "秒。"
+fields.nanos = "ナノ秒（`secs` と同じ符号）。"
+
+[types."time::Weekday"]
+doc = "曜日。"
+variants.Monday = "月曜日。"
+variants.Tuesday = "火曜日。"
+variants.Wednesday = "水曜日。"
+variants.Thursday = "木曜日。"
+variants.Friday = "金曜日。"
+variants.Saturday = "土曜日。"
+variants.Sunday = "日曜日。"
+
+[operators."add(time::DateTime, time::Duration)"]
+doc = "`d` だけ後（ずれは変えない）。"
+
+[operators."sub(time::DateTime, time::Duration)"]
+doc = "`d` だけ前。"
+
+[operators."sub(time::DateTime, time::DateTime)"]
+doc = "右から左までの長さ。"
+
+[operators."add(time::Duration, time::Duration)"]
+doc = "足し算。"
+
+[operators."sub(time::Duration, time::Duration)"]
+doc = "引き算。"
+
+[operators."mul(time::Duration, int)"]
+doc = "`n` 倍。"
+
+[operators."mul(int, time::Duration)"]
+doc = "`n` 倍。"
+
+[operators."neg(time::Duration)"]
+doc = "符号を逆にする。"

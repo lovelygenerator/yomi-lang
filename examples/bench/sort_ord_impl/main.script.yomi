@@ -1,0 +1,28 @@
+// 負荷用: `impl Ord` した struct の list を 10 回並べ替え、`impl Eq` の `contains` を 20 回呼ぶ（比べるたびに `cmp`・`eq` を呼ぶ）。
+struct Rank { level: int, tag: Option<str> }
+impl Eq for Rank {
+    fn eq(self, other: Rank) -> bool {
+        return self.level == other.level
+    }
+}
+impl Ord for Rank {
+    fn cmp(self, other: Rank) -> Ordering {
+        return self.level.cmp(other.level)
+    }
+}
+label start {
+    let mut rs: list<Rank> = []
+    for i in 0..20000 {
+        rs.push(Rank { level: (i * 7919) % 10007, tag: Some("t") })
+    }
+    let mut total = 0
+    for round in 0..10 {
+        let ys = rs.sorted()
+        total += ys[round].level
+    }
+    let probe = Rank { level: -1, tag: None }
+    for round in 0..20 {
+        if rs.contains(probe) { total += 1 }
+    }
+    結果: ${total}
+}

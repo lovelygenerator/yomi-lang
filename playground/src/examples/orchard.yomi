@@ -1,0 +1,131 @@
+use ui
+use sketch::gfx
+use sketch::frame
+use sketch::play
+use std::color
+
+struct Orchard {
+    x:      float,
+    y:      float,
+    apples: list<gfx::Point>,
+    left:   float,
+    // Where a tap sends the player
+    goal:   Option<gfx::Point>,
+}
+
+const ROOM_W: float = 420.0
+const ROOM_H: float = 220.0
+const SPEED: float = 180.0
+
+save var orchard: Orchard = Orchard { x: 40.0, y: 110.0, apples: [], left: 0.0, goal: None }
+
+fn room(o: Orchard) -> list<gfx::Shape> {
+    let mut out = [gfx::rect(0, 0, ROOM_W, ROOM_H, gfx::fill(color::rgb(0.16, 0.27, 0.2)))]
+    for a in o.apples {
+        out.push(gfx::circle(a.x, a.y, 9, gfx::fill(color::rgb(0.9, 0.3, 0.3))))
+    }
+    out.push(gfx::circle(o.x, o.y, 13, gfx::fill(color::rgb(0.95, 0.85, 0.5))))
+    out
+}
+
+// The window over the talk
+fn window(o: Orchard) -> ui::Node {
+    ui::dialog {
+        panel(gap: 10) {
+            row(gap: 12) {
+                text("りんごを拾う", size: 18)
+                spacer()
+                text("残り ${o.apples.len()} 個・${o.left.ceil()} 秒", size: 16)
+            }
+            canvas("room", room(o), keys: ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]).size(ROOM_W, ROOM_H)
+            row(gap: 12) {
+                text("矢印キーか、行き先を押す", size: 14)
+                spacer()
+                button("quit", "やめる")
+            }
+        }
+    }
+}
+
+fn axis(input: frame::Input, minus: str, plus: str) -> float {
+    let held = |key: str| if input.keys_down.contains(key) { 1.0 } else { 0.0 }
+    held(plus) - held(minus)
+}
+
+fn walk(before: Orchard, input: frame::Input, dt: float) -> Orchard {
+    let mut o = before
+    let mut dx = axis(input, "ArrowLeft", "ArrowRight") + input.left_stick.x
+    let mut dy = axis(input, "ArrowUp", "ArrowDown") + input.left_stick.y
+    if dx != 0.0 || dy != 0.0 {
+        o.goal = None
+    } else if let Some(p) = o.goal {
+        dx = p.x - o.x
+        dy = p.y - o.y
+    }
+    let far = (dx * dx + dy * dy).sqrt()
+    if far >= 1.0 {
+        o.x = (o.x + dx / far * SPEED * dt).clamp(13.0, ROOM_W - 13.0)
+        o.y = (o.y + dy / far * SPEED * dt).clamp(13.0, ROOM_H - 13.0)
+    }
+    o.apples.retain(|a| (a.x - o.x).abs() > 20.0 || (a.y - o.y).abs() > 20.0)
+    o.left -= dt
+    o
+}
+
+// Every apple in time (true), or not. The exploration of the talk tries both answers without going in
+#[explore(skip)]
+label pick(seconds: float) -> bool {
+    let apples = [gfx::Point { x: 130.0, y: 60.0 }, gfx::Point { x: 260.0, y: 160.0 }, gfx::Point { x: 370.0, y: 70.0 }]
+    orchard = Orchard { x: 40.0, y: 110.0, apples, left: seconds, goal: None }
+    loop {
+        let t = @ui::frame(window(orchard))
+        for e in t.events {
+            match e {
+                ui::Event::Pressed(_) | ui::Event::Dismissed => { return false }
+                ui::Event::Touched(_, _, at) => { orchard.goal = Some(at) }
+                _ => {}
+            }
+        }
+        orchard = walk(orchard, t.input, t.dt)
+        if orchard.apples.is_empty() { return true }
+        if orchard.left <= 0.0 { return false }
+    }
+}
+
+label start {
+    @frame::size(480, 340)
+    let mut line = "「日が暮れる前に、りんごを拾ってくれないか」"
+    loop {
+        let talk = ui::panel(gap: 12) {
+            text(line, size: 18)
+            button("help", "手伝う")
+        }.anchor(ui::Anchor::Bottom).margin(16)
+        if let ui::Event::Pressed(_) = @ui::show(talk) {
+            let done = call pick(12.0)
+            line = if done { "「助かったよ。1 つ持っていきな」" } else { "「また頼むよ」" }
+        }
+    }
+}
+
+#[test]
+label holding_a_key_walks_to_the_wall {
+    spawn pick(12.0)
+    @play::frames(180, frame::Input { keys_down: ["ArrowRight"], .. })
+    assert_eq(orchard.x, ROOM_W - 13.0)
+}
+
+#[test]
+label a_tap_sends_the_player_to_an_apple {
+    spawn pick(12.0)
+    @ui::answer(ui::Event::Touched("room", ui::Touch::Down, gfx::Point { x: 130.0, y: 60.0 }))
+    @play::frames(60, frame::Input::default())
+    assert_eq(orchard.apples.len(), 2)
+}
+
+#[test]
+label the_button_ends_the_game {
+    let game = spawn pick(12.0)
+    @ui::answer(ui::Event::Pressed("quit"))
+    let result = game.join()
+    assert_eq(result, Ok(false))
+}

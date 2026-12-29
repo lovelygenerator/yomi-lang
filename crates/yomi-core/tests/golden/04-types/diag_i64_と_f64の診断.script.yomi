@@ -1,0 +1,9 @@
+// @spec: type.i64-f64-names
+struct i64 { a: int }
+
+label start {
+    let x: f64 = 1
+    let y: i32 = 2
+    let z: int = x
+    ${y} ${z}
+}

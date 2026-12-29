@@ -4,15 +4,15 @@
 //! swapping the program, starting input, and `apply` (writing values of the copy back to the stopped VM). It does not
 //! change the behavior of the script's `Vm`.
 
+use crate::prelude::*;
+
 use super::save::SavedValue;
-use super::{
-    ChoiceBuild, Inner, NEXT_UID, State, Variable, Vm, VmError, VmErrorKind, default_locals,
-    resolve_ids,
-};
+use super::{Inner, NEXT_UID, State, Variable, Vm, VmError, VmErrorKind, resolve_ids};
 use crate::host::registry::Kind;
 use crate::program::{ProgRef, Program};
 use crate::value::Value;
 
+#[cfg(feature = "repl")]
 /// Where `apply` writes back to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ApplyTarget {
@@ -24,6 +24,7 @@ pub(crate) enum ApplyTarget {
     Local(usize),
 }
 
+#[cfg(feature = "repl")]
 /// A failure of `apply`. The `usize` is an index into the list of changes.
 #[derive(Debug)]
 pub(crate) enum ApplyFail {
@@ -53,6 +54,7 @@ impl<'a> Vm<'a> {
             states: self.states.clone(),
             cues: self.cues.clone(),
             cue_order: self.cue_order.clone(),
+            warnings: self.warnings.clone(),
             persist: self.persist.clone(),
             label: self.label,
             pc: self.pc,
@@ -63,11 +65,20 @@ impl<'a> Vm<'a> {
             fn_frames: self.fn_frames.clone(),
             dbg_single: false,
             sync_marks: Vec::new(),
+            kept_frames: Vec::new(),
             sync_value: None,
+            #[cfg(feature = "dev")]
             dbg_last: None,
+            #[cfg(feature = "dev")]
+            dbg_entered: None,
             spare_locals: Vec::new(),
+            typed_stack: Default::default(),
+            loop_miss: [usize::MAX; 4],
+            in_loops: false,
+            loop_cost: 0,
             scratch_idxs: Vec::new(),
             taken: Value::Unit,
+            nested_error: None,
             refs: Vec::new(),
             pending_refs: Vec::new(),
             spare_refs: Vec::new(),
@@ -82,6 +93,7 @@ impl<'a> Vm<'a> {
             visited: self.visited.clone(),
             once_done: self.once_done.clone(),
             seen: self.seen.clone(),
+            persistent_rev: self.persistent_rev,
             read: self.read.clone(),
             entry: self.entry,
             choice: self.choice.clone(),
@@ -90,10 +102,17 @@ impl<'a> Vm<'a> {
             cap: self.cap.clone(),
             texts: self.texts.clone(),
             cur_src: self.cur_src.clone(),
+            names: self.names.clone(),
             history: self.history.clone(),
-            uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            leaves: self.leaves.clone(),
+            uid: NEXT_UID.next(),
             generation: 0,
             repl_cur: self.repl_cur,
+            replay: self.replay.clone(),
+            replay_on: self.replay_on,
+            replaying: false,
+            unnamed_fns: self.unnamed_fns,
+            fibers: self.fibers.clone(),
         }
     }
 
@@ -106,11 +125,6 @@ impl<'a> Vm<'a> {
     /// The reference to the program.
     pub(crate) fn program_ref(&self) -> &ProgRef<'a> {
         &self.program
-    }
-
-    /// The registry.
-    pub(crate) fn registry(&self) -> &crate::host::registry::RegRef<'a> {
-        &self.registry
     }
 
     /// The sequential number of the label being run (stopped at).
@@ -157,6 +171,7 @@ impl<'a> Vm<'a> {
             self.globals.push(g.init.clone());
         }
         self.program = program;
+        self.names.program_changed();
         self.repl_cur = repl_cur;
         self.total_valid = false;
         Ok(())
@@ -164,38 +179,9 @@ impl<'a> Vm<'a> {
 
     /// Puts a value into a module variable (initializing REPL variables; the size is not checked).
     pub(crate) fn set_global(&mut self, index: usize, value: Value) {
+        self.persistent_rev += 1;
         self.globals[index] = value;
         self.total_valid = false;
-    }
-
-    /// Prepares to run from the start of the input label (clears the call stack, the stack and the stop state).
-    pub(crate) fn begin_input(&mut self, label: usize) {
-        let program = self.program.clone();
-        self.label = label;
-        self.pc = 0;
-        self.locals = default_locals(&program, &program.labels[label]);
-        self.frames.clear();
-        self.fn_frames.clear();
-        self.refs.clear();
-        self.pending_refs.clear();
-        self.cur_fn = None;
-        self.stack.clear();
-        self.state = State::Ready;
-        self.current = None;
-        self.cur_src = None;
-        self.cap.clear();
-        self.choice = ChoiceBuild::default();
-        self.total_valid = false;
-    }
-
-    /// The value on top of the stack (the value of expression input).
-    pub(crate) fn stack_top(&self) -> Option<Value> {
-        self.stack.last().cloned()
-    }
-
-    /// Empties the stack.
-    pub(crate) fn clear_stack(&mut self) {
-        self.stack.clear();
     }
 
     /// The `Variable`s targeted by `apply` (with the applied values).
@@ -296,6 +282,7 @@ impl<'a> Vm<'a> {
             self.choice.clone(),
             self.seen.clone(),
         );
+        self.persistent_rev += 1;
         for (target, v) in changes {
             match target {
                 ApplyTarget::Global(g) => self.globals[*g] = v.clone(),
@@ -304,6 +291,10 @@ impl<'a> Vm<'a> {
             }
         }
         self.total_valid = false;
+        // Arguments that cannot be computed again stay, as in `load_persistent`
+        if self.program.labels[self.label].stops[ordinal as usize].fn_args {
+            return Ok(());
+        }
         match self.rebuild_yield_checked(ordinal) {
             Ok(y) => {
                 self.install_current(y, ordinal);
@@ -338,7 +329,7 @@ impl<'a> Vm<'a> {
         let stop = &code.stops[ordinal as usize];
         match self.rerun_stop_args(stop)? {
             Inner::Reached => {}
-            Inner::Yield(_) | Inner::Stepped | Inner::SyncDone => {
+            Inner::Yield(_) | Inner::Stepped | Inner::SyncDone | Inner::Switch(_) | Inner::Loop => {
                 return Err(self.misuse(VmErrorKind::Poisoned));
             }
         }
@@ -355,6 +346,7 @@ impl<'a> Vm<'a> {
     }
 }
 
+#[cfg(feature = "repl")]
 /// The current module when the REPL starts (an index into `Program::modules`). The start label's module if there is one;
 /// otherwise the first module (section 7.1 of `spec/host/07-repl/`).
 pub(crate) fn start_module(program: &Program, start: &str) -> Option<usize> {

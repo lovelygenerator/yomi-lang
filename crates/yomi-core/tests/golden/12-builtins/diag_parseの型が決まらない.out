@@ -1,0 +1,5 @@
+2:17 cannot_infer_type
+3:34 cannot_infer_type
+4:34 arg_count name="parse" expected=0 found=1
+8:15 constraint_not_met name="" type="main::N" constraint="Default" form="type"
+9:14 arg_count name="unwrap_or_default" expected=0 found=1

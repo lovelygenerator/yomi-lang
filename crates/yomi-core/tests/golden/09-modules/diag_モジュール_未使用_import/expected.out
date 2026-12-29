@@ -1,0 +1,3 @@
+警告 main:2:6 unused_import name="util"
+警告 main:2:12 unused_import name="other"
+終了

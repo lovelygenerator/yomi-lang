@@ -1,0 +1,55 @@
+// @spec: trait.assoc-type.in-fields
+// struct・enum のフィールドの型引数の関連型（B::Item・S::Item::Key・dyn を入れた型引数）
+trait Bag {
+    type Item
+    fn first(&self) -> Option<Self::Item>
+}
+struct Ints { xs: list<int> }
+impl Bag for Ints {
+    type Item = int
+    fn first(&self) -> Option<int> { self.xs.get(0) }
+}
+struct Boxed<T> { x: T }
+impl<T> Bag for Boxed<T> {
+    type Item = T
+    fn first(&self) -> Option<T> { Some(self.x) }
+}
+struct Holder<B: Bag> { bag: B, last: Option<B::Item> }
+enum Slot<B: Bag> { Empty, Full(B::Item) }
+fn fill<B: Bag>(b: B) -> Holder<B> {
+    return Holder { bag: b, last: b.first() }
+}
+fn slot<B: Bag>(b: B) -> Slot<B> {
+    return match b.first() {
+        Some(x) => Slot::Full(x),
+        None => Slot::Empty,
+    }
+}
+trait Keyed {
+    type Key
+}
+struct Pair { k: str }
+impl Keyed for Pair {
+    type Key = str
+}
+trait Shelf {
+    type Item: Keyed
+}
+struct Ps {}
+impl Shelf for Ps {
+    type Item = Pair
+}
+struct Index<S: Shelf> { shelf: S, key: S::Item::Key }
+label start {
+    let h = fill(Ints { xs: [3, 4] })
+    let n: int = h.last.unwrap_or(0) + 1
+    let b = fill(Boxed { x: "箱" })
+    let d: Holder<dyn Bag<Item = int>> = Holder { bag: Ints { xs: [8] }, last: Some(8) }
+    let sl = slot(Boxed { x: 2.5 })
+    let got = match sl {
+        Slot::Full(x) => x,
+        Slot::Empty => 0.0,
+    }
+    let ix = Index { shelf: Ps {}, key: "鍵" }
+    @ui::say("${n} ${b.last} ${d.last} ${got} ${ix.key}")
+}

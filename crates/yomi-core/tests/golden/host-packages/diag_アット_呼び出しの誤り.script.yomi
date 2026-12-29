@@ -1,0 +1,33 @@
+// @packages: counter
+use counter
+
+fn add(a: int, b: int) -> int {
+    return a + b
+}
+
+label start {
+    let mut x = 1
+    let y = 1 + @add(1, 2)
+    x += @add(1, 2)
+    x += @counter::inc(1)
+    let z = 1 + @counter::wait(1)
+    let n = @counter::get()
+    let m = @counter::inc(1)
+    @ad(1, 2)
+    @add(1 2)
+    @add
+    @
+    @x = 1
+    @x.len
+    add(1, 2)
+    counter::inc(1)
+    \add(1, 2)
+    counter::get()
+    ${x} を数える
+    end
+}
+
+fn twice(a: int) -> int {
+    add(a, a)
+    return a * 2
+}

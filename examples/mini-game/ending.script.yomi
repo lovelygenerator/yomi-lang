@@ -1,13 +1,13 @@
 // エンディングと、クリアの記録（persistent var）。
-use std::audio
-use std::image
+use present::audio
+use present::image
 use std::flow
 use std::text
 use chara
 use shop
 use quest
 
-enum Ending { Sealed, Quiet, Lost, Promise }
+pub enum Ending { Sealed, Quiet, Lost, Promise }
 
 // 見たエンディングの名前（次の起動にも残る）
 persistent var cleared: list<str> = []
@@ -22,11 +22,11 @@ fn title(e: Ending) -> str {
     }
 }
 
-fn has_cleared(e: Ending) -> bool {
+pub fn has_cleared(e: Ending) -> bool {
     return cleared.contains(title(e))
 }
 
-fn cleared_count() -> int {
+pub fn cleared_count() -> int {
     return cleared.len()
 }
 
@@ -36,10 +36,10 @@ label finish(e: Ending) {
     @image::hide("partner", 1.0)
     @flow::wait(1.0) #lmrvjp
     match e {
-        Sealed => call sealed()
-        Quiet => call quiet()
-        Lost => call lost()
-        Promise => call promise()
+        Sealed => call sealed() #ttz25f
+        Quiet => call quiet() #llalti
+        Lost => call lost() #wdxcp5
+        Promise => call promise() #thplan
     }
     if !cleared.contains(title(e)) {
         cleared.push(title(e))
@@ -53,7 +53,7 @@ label finish(e: Ending) {
         ${line} #5o06kx
     }
     達成した依頼 ${quest::done_count()}／${quest::quests.len()}（報酬を受け取った依頼 ${quest::claimed.len()}） #q_done
-    見たエンディング: ${text::join(cleared, "、")} #d98jle
+    見たエンディング: ${cleared.join("、")} #d98jle
     end
 }
 

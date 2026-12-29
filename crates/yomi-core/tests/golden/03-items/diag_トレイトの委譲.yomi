@@ -1,0 +1,93 @@
+trait Describe {
+    fn name(&self) -> str
+    fn same(&self, other: Self) -> bool
+    fn make() -> int
+    fn pair(&self) -> Option<Self>
+    fn fresh() -> Self
+    fn kind(&self) -> str {
+        return "thing"
+    }
+}
+
+struct Box {
+    w: int,
+}
+
+impl Describe for Box {
+    fn name(&self) -> str {
+        return "box"
+    }
+    fn same(&self, other: Self) -> bool {
+        return self.w == other.w
+    }
+    fn make() -> int {
+        return 1
+    }
+    fn pair(&self) -> Option<Self> {
+        return None
+    }
+    fn fresh() -> Self {
+        return Box { w: 0 }
+    }
+}
+
+struct Wrapper {
+    inner: Box,
+}
+
+impl Describe for Wrapper by self.inner {}
+
+// `Self` inside another type cannot be passed on, nor a `Self` made without `self` when the type has other fields
+struct Labeled {
+    inner: Box,
+    label: str,
+}
+
+impl Describe for Labeled by self.inner {}
+
+struct Other {
+    w: int,
+}
+
+impl Describe for Other by self.nope {}
+
+impl Eq for Wrapper by self.inner {}
+
+trait Named {
+    fn title(&self) -> str
+}
+
+struct Tag {
+    n: int,
+}
+
+impl Named for Tag by self.n {}
+
+impl Display for Tag by {}
+
+impl Named for Wrapper by self.inner {
+    fn title(&self) -> str {
+        return "w"
+    }
+    fn extra(&self) -> int {
+        return 1
+    }
+}
+
+trait Counted {
+    const LIMIT: int
+    fn add_to(&self, total: &mut int)
+}
+
+impl Counted for Box {
+    const LIMIT: int = 3
+    fn add_to(&self, total: &mut int) {
+        total += 1
+    }
+}
+
+struct Holder {
+    b: Box,
+}
+
+impl Counted for Holder by self.b {}

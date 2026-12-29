@@ -1,0 +1,26 @@
+// @spec: symbol.loop-label loop-label.scope
+label start {
+  let mut n = 0
+  'outer: for i in 0..5 {
+    for j in 0..5 {
+      if j == 3 { continue 'outer }
+      if i == 3 { break 'outer }
+      n += 1
+    }
+  }
+  合計 ${n}
+  let mut k = 0
+  loop {
+    k += 1
+    if k % 2 == 0 { continue }
+    途中 ${k}
+    if k > 4 { break }
+  }
+  'w: while k < 100 {
+    loop {
+      k += 10
+      if k > 30 { break 'w }
+    }
+  }
+  最後 ${k}
+}

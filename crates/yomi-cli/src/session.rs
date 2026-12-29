@@ -1,6 +1,6 @@
 //! The body of `yomi run`. Takes input and output as arguments and does not touch the terminal (to make it easy to test).
 
-mod answer;
+pub(crate) mod answer;
 mod files;
 mod output;
 
@@ -10,18 +10,22 @@ pub(crate) use output::*;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use lingokit::{FluentArgs, Localizer};
+use yomi_core::tools::clock;
+use yomi_core::tools::explore::{Skipped, resume_skipped, skipped};
+use yomi_core::tools::repl::Repl;
 use yomi_core::{
-    CommandId, CompileOptions, Identity, Input, LoadError, LoadReport, Package, PersistentReport,
-    Program, Registry, Repl, ResolvedBy, SnapshotLog, Sugar, TextTable, Value, Variable, Vm,
-    VmConfig, VmError, VmErrorKind, Yield,
+    CommandId, Identity, Input, LoadError, LoadReport, Package, PersistentReport, Program,
+    Registry, ResolvedBy, SnapshotLog, Sugar, TextTable, Value, Variable, Vm, VmError, VmErrorKind,
+    Yield,
 };
 
-use yomi_std::audio::{Audio, AudioCue};
-use yomi_std::image::{Image, ImageCue};
+use yomi_present::audio::{Audio, AudioCue};
+use yomi_present::image::{Image, ImageCue};
+use yomi_present::screen::{Screen, ScreenCue};
 use yomi_std::log::{Attr as LogAttr, Log};
-use yomi_std::screen::{Screen, ScreenCue};
 
 use crate::diag::{diagnostic_line, error_line, load_error_message, vm_error_message};
 use crate::modules::{self, SourceFile};
@@ -63,6 +67,12 @@ pub struct RunOptions {
     pub root: Option<PathBuf>,
     /// The arguments of the start label, as JSON (`--arg`). With some, the label is started with them.
     pub args: Vec<String>,
+    /// The declaration file whose host commands are added to the registry (`--decls`).
+    pub decls: Option<PathBuf>,
+    /// Answers `store` with a copy of the store in memory, never writing the file (the replays of `yomi test`).
+    pub store_copy: bool,
+    /// The fibers to answer, in this order (the replays of `yomi test`). When they run out, the virtual clock decides.
+    pub order: Vec<u32>,
 }
 
 /// A failure that stops the run.
@@ -85,6 +95,8 @@ enum Fatal {
     Texts(Vec<String>),
     /// The start label could not be started with the arguments.
     Start(VmErrorKind),
+    /// The store failed to answer a read (the message to show).
+    Store(String),
 }
 
 impl From<VmError> for Fatal {
@@ -106,7 +118,7 @@ impl From<io::Error> for Fatal {
 }
 
 /// The registry. Registers the standard packages (`flow`, `math`, `text`, `audio`, `image`, `input` and more), the sketch
-/// packages (`sketch::gfx`, `sketch::frame`), and binds stop commands to plain lines, quote lines and choices.
+/// packages (`sketch::gfx`, `sketch::frame`) and `ui`, and binds stop commands to plain lines, quote lines and choices.
 pub(crate) fn registry() -> Registry {
     let mut r = Registry::new();
     r.stop::<(String,), ()>(SAY)
@@ -116,17 +128,25 @@ pub(crate) fn registry() -> Registry {
     r.stop::<(Vec<String>, Vec<Option<String>>), i64>(CHOOSE)
         .expect("ui::choose は一度だけ登録する");
     yomi_std::register_all(&mut r).expect("標準パッケージは一度だけ登録する");
+    yomi_present::register(&mut r).expect("演出のパッケージは一度だけ登録する");
     yomi_sketch::register(&mut r).expect("スケッチのパッケージは一度だけ登録する");
+    yomi_ui::register(&mut r).expect("画面の部品のパッケージは一度だけ登録する");
+    yomi_store::register(&mut r).expect("保存先のパッケージは一度だけ登録する");
+    r.package::<yomi_core::tools::dialect::Dialect>()
+        .expect("方言のパッケージは一度だけ登録する");
     r.bind(Sugar::Plain, SAY)
         .expect("ui::say は素の行に束縛できる");
     r.bind(Sugar::Quote, SAY_AS)
         .expect("ui::say_as は引用行に束縛できる");
     r.bind(Sugar::Choice, CHOOSE)
         .expect("ui::choose は選択に束縛できる");
+    if let Some(p) = crate::project::current() {
+        crate::store::allow_tables(&mut r, &p.store.tables);
+    }
     r
 }
 
-/// Compiles the collected modules. Warnings are printed to standard error and it continues. If there are errors, prints
+/// Compiles the collected modules. The levels of `[lints]` in `yomi.toml` apply. Warnings are printed to standard error and it continues. If there are errors, prints
 /// the diagnostics to standard error and returns `None`.
 ///
 /// `start` is the start label (`module::label`; not warned about even if it is not called from anywhere). With
@@ -140,10 +160,13 @@ pub(crate) fn compile_files<E: Write>(
     err: &mut E,
 ) -> Option<Program> {
     let sources = modules::sources(files);
-    let options = CompileOptions::default()
+    let options = crate::project::compile_options()
         .keep_variables(keep_variables)
         .entry_label(start);
-    match yomi_core::compile(&sources, reg, &options) {
+    match crate::project::lints().apply_result(
+        yomi_core::compile(&sources, reg, &options),
+        crate::deps::current(),
+    ) {
         Ok((p, warnings)) => {
             for d in &warnings {
                 let _ = writeln!(
@@ -181,7 +204,13 @@ pub fn run_script<R: BufRead, O: Write, E: Write>(
     out: &mut O,
     err: &mut E,
 ) -> i32 {
-    let reg = registry();
+    let reg = match crate::commands::decls::runnable_registry_for(loc, options.decls.as_deref()) {
+        Ok(r) => r,
+        Err(line) => {
+            let _ = writeln!(err, "{line}");
+            return 1;
+        }
+    };
     let Some(program) = compile_files(loc, &reg, files, start, false, err) else {
         return 1;
     };
@@ -199,7 +228,7 @@ pub fn run_script<R: BufRead, O: Write, E: Write>(
 }
 
 /// Runs a program already compiled from `files` ([`run_script`] without the compilation).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn run_compiled<R: BufRead, O: Write, E: Write>(
     loc: &Localizer,
     reg: Arc<Registry>,
@@ -212,6 +241,18 @@ pub(crate) fn run_compiled<R: BufRead, O: Write, E: Write>(
     err: &mut E,
 ) -> i32 {
     let start_module = start.rsplit_once("::").map_or("", |(m, _)| m);
+    let opened = if options.store_copy {
+        crate::store::open_copy(loc, Some(program.types()))
+    } else {
+        crate::store::open(loc, None, Some(program.types()))
+    };
+    let store = match opened {
+        Ok(s) => s,
+        Err(message) => {
+            let _ = writeln!(err, "{}", error_line(loc, "yomi", &message));
+            return 1;
+        }
+    };
     let mut session = Session {
         loc,
         program,
@@ -220,6 +261,7 @@ pub(crate) fn run_compiled<R: BufRead, O: Write, E: Write>(
         args: &options.args,
         seed: options.seed.unwrap_or_else(time_seed),
         persistent: options.persistent.as_deref(),
+        persistent_written: None,
         texts_path: options.texts.as_deref(),
         texts: None,
         auto: options.auto,
@@ -228,12 +270,17 @@ pub(crate) fn run_compiled<R: BufRead, O: Write, E: Write>(
         interactive: options.interactive,
         entry: options.entry.as_deref(),
         root: options.root.as_deref(),
+        store,
+        files,
+        fiber_failed: false,
+        told: Default::default(),
+        order: options.order.iter().copied().collect(),
         input,
         out,
         err,
     };
     match session.drive() {
-        Ok(()) => 0,
+        Ok(()) => i32::from(session.fiber_failed),
         Err(fatal) => {
             if let Fatal::Texts(lines) = &fatal {
                 for l in lines {
@@ -277,10 +324,15 @@ pub(crate) fn run_compiled<R: BufRead, O: Write, E: Write>(
                     &loc.fmt("run-event-input-ended", None),
                 )),
                 Fatal::Texts(_) => None,
+                Fatal::Store(message) => Some(error_line(
+                    loc,
+                    &modules::path_of(files, start_module),
+                    &message,
+                )),
                 Fatal::Start(kind) => Some(error_line(
                     loc,
                     &modules::path_of(files, start_module),
-                    &crate::diag::vm_kind_message(loc, &kind, (None, None), None),
+                    &crate::diag::vm_kind_message(loc, &kind),
                 )),
             };
             if let Some(line) = line {
@@ -318,6 +370,9 @@ struct Session<'a, R, O, E> {
     args: &'a [String],
     seed: u64,
     persistent: Option<&'a Path>,
+    /// `Vm::persistent_revision` when the persistent data was last written (`None`: not written yet, or the VM was
+    /// replaced since). The file is written only when the number differs.
+    persistent_written: Option<u64>,
     /// The table file of `--texts` (read at startup).
     texts_path: Option<&'a Path>,
     /// The text table currently set (changed by `:texts`; set again on a loaded VM too).
@@ -330,6 +385,15 @@ struct Session<'a, R, O, E> {
     interactive: bool,
     entry: Option<&'a Path>,
     root: Option<&'a Path>,
+    /// Answers the stop points of `store`.
+    store: crate::store::Host,
+    files: &'a [SourceFile],
+    /// A fiber ended by a runtime error: the exit code is 1.
+    fiber_failed: bool,
+    /// The warnings of commands shown already.
+    told: crate::diag::ToldWarnings,
+    /// [`RunOptions::order`], what is left.
+    order: std::collections::VecDeque<u32>,
     input: &'a mut R,
     out: &'a mut O,
     err: &'a mut E,
@@ -351,6 +415,8 @@ enum Step {
     Return(Value),
     /// The same stop point was rebuilt with a changed text table (`:texts`). Show it again and wait at the same stop point.
     Redraw(Yield),
+    /// Lets this time pass on the virtual clock (`:wait`).
+    Pass(Duration),
 }
 
 impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
@@ -368,7 +434,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
 
     /// Runs the script until the end or an interruption. At each stop point, repeats showing, reading input and resuming.
     fn drive(&mut self) -> Result<(), Fatal> {
-        let cfg = crate::start_args::config(VmConfig::default(), self.start, self.args)
+        let cfg = crate::start_args::config(crate::project::vm_config(), self.start, self.args)
             .seed(self.seed)
             .load_policy(self.policy);
         let mut vm = Vm::new_shared(self.program.clone(), self.reg.clone(), cfg)?;
@@ -377,28 +443,75 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         let program = self.program.clone();
         crate::start_args::begin(&mut vm, &program, self.start, self.args).map_err(Fatal::Start)?;
         let mut history = SnapshotLog::new(ROLLBACK_LIMIT);
-        let mut current = vm.run()?;
+        let mut current = self.run_vm(&mut vm)?;
+        // The time of `:wait` still to pass
+        let mut passing = Duration::ZERO;
         loop {
-            // Print the cues (sound, images) added after the previous `run` before the stop point (or the end)
-            self.show_cues(&vm)?;
-            let (command, args) = match &current {
-                Yield::Stop { command, args, .. } => (*command, args.clone()),
+            if let Some(fiber) = self.order.pop_front()
+                && let Some(y) = clock::bring(&mut vm, yomi_core::FiberId::new(fiber))
+            {
+                current = y;
+            }
+            if let Some(s) = skipped(&vm) {
+                let value = self.skipped_value(&s)?;
+                resume_skipped(&mut vm, value)?;
+                current = self.run_vm(&mut vm)?;
+                continue;
+            }
+            if let Some(answer) = self.store.answer(&self.reg, &current) {
+                let input =
+                    answer.map_err(|e| Fatal::Store(crate::store::failure(self.loc, &e)))?;
+                vm.resume(input)?;
+                current = self.run_vm(&mut vm)?;
+                continue;
+            }
+            let (command, args, fiber) = match &current {
+                Yield::Stop {
+                    command,
+                    args,
+                    fiber,
+                    ..
+                } => (*command, args.clone(), *fiber),
                 _ => {
                     self.write_persistent(&vm)?;
                     self.say("run-end", None)?;
                     return Ok(());
                 }
             };
+            let next_wait = clock::next_wait(&vm);
+            if clock::is_over(&vm)
+                || (!passing.is_zero() && next_wait.is_some_and(|(_, left)| left.is_zero()))
+            {
+                self.show_over(&args, fiber)?;
+                clock::resume(&mut vm, Input::Return(Value::Unit))?;
+                current = self.run_vm(&mut vm)?;
+                continue;
+            }
+            if !passing.is_zero() {
+                let step = next_wait.map_or(passing, |(_, left)| left.min(passing));
+                clock::pass(&mut vm, step)?;
+                passing -= step;
+                current = clock::front(&mut vm).expect("still stopped");
+                continue;
+            }
             // For a choice, print the options with numbers (the VM never passes a list with 0 options).
             let expect = expectation(&self.reg, command, &args);
-            self.show_stop(command, &args)?;
-            history.push(vm.snapshot()?);
+            self.show_stop(command, &args, fiber)?;
+            // In automatic play, body and wait stop points proceed without reading input. Going back to one of them would
+            // proceed again at once, so only the stop points that read input are kept for `:back`
+            let advances = self.auto
+                && matches!(
+                    expect,
+                    Expect::Next | Expect::Host { unit: true, .. } | Expect::Frame
+                );
+            if !advances {
+                history.push(vm.snapshot()?);
+            }
             self.write_persistent(&vm)?;
             loop {
-                // In automatic play, body and wait stop points proceed without reading input
-                let step = if self.auto && expect == Expect::Next {
+                let step = if advances && expect != Expect::Frame {
                     Step::Advance
-                } else if self.auto && expect == Expect::Frame {
+                } else if advances {
                     Step::Return(yomi_core::IntoValue::into_value(
                         yomi_sketch::frame::Tick::idle(yomi_sketch::TOOL_FRAME_SECONDS),
                     ))
@@ -408,33 +521,81 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 match step {
                     Step::Stay => {}
                     Step::Advance => {
-                        vm.resume(Input::Return(Value::Unit))?;
-                        current = vm.run()?;
+                        resume_stop(&mut vm, &expect, Value::Unit)?;
+                        current = self.run_vm(&mut vm)?;
                         break;
                     }
                     Step::Pick(i) => {
-                        vm.resume(Input::Return(Value::Int(i as i64)))?;
-                        current = vm.run()?;
+                        resume_stop(&mut vm, &expect, Value::Int(i as i64))?;
+                        current = self.run_vm(&mut vm)?;
                         break;
                     }
                     Step::Return(v) => {
-                        vm.resume(Input::Return(v))?;
-                        current = vm.run()?;
+                        resume_stop(&mut vm, &expect, v)?;
+                        current = self.run_vm(&mut vm)?;
                         break;
                     }
                     Step::Moved(y) => {
-                        current = y;
+                        current = clock::front(&mut vm).unwrap_or(y);
+                        break;
+                    }
+                    Step::Pass(time) => {
+                        passing = time;
+                        current = vm.current().cloned().expect("still stopped");
                         break;
                     }
                     Step::Redraw(y) => {
-                        if let Yield::Stop { command, args, .. } = &y {
-                            self.show_stop(*command, args)?;
+                        if let Yield::Stop {
+                            command,
+                            args,
+                            fiber,
+                            ..
+                        } = &y
+                        {
+                            self.show_stop(*command, args, *fiber)?;
                         }
                     }
                     Step::Quit => return Ok(()),
                 }
             }
         }
+    }
+
+    /// The value a label not gone into returns, read from its line ([`skipped_line`]) when there is more than one.
+    fn skipped_value(&mut self, s: &Skipped) -> Result<Value, Fatal> {
+        if let [only] = &s.values[..] {
+            return Ok(only.clone());
+        }
+        let mut line = String::new();
+        if self.input.read_line(&mut line)? == 0 {
+            return Err(Fatal::AutoInputEnded);
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
+        (s.values.iter())
+            .find(|v| skipped_line(&s.label, v).as_deref() == Some(line))
+            .cloned()
+            .ok_or_else(|| Fatal::BadInput("run-invalid-value", line.to_string()))
+    }
+
+    /// Runs to the next stop point (the one to answer first on the virtual clock), with a warning for each fiber that
+    /// failed on the way, the warnings of commands and the cues (sound, images) added.
+    fn run_vm(&mut self, vm: &mut Vm<'static>) -> Result<Yield, Fatal> {
+        let r = vm.run();
+        let lines = crate::diag::fiber_failure_lines(self.loc, vm.failed_fibers(), |module| {
+            modules::path_of(self.files, module.unwrap_or_default())
+        });
+        for line in lines {
+            self.fiber_failed = true;
+            writeln!(self.err, "{line}")?;
+        }
+        let warned = vm.command_warnings();
+        let lines = (self.told).lines(self.loc, warned, |m| modules::path_of(self.files, m));
+        for line in lines {
+            writeln!(self.err, "{line}")?;
+        }
+        let end = r?;
+        self.show_cues(vm)?;
+        Ok(clock::front(vm).unwrap_or(end))
     }
 
     /// Prints the sound, image and screen cues before the stop point.
@@ -444,7 +605,13 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     }
 
     /// Prints the contents of the stop point to standard output.
-    fn show_stop(&mut self, command: CommandId, args: &[Value]) -> Result<(), Fatal> {
+    fn show_stop(
+        &mut self,
+        command: CommandId,
+        args: &[Value],
+        fiber: yomi_core::FiberId,
+    ) -> Result<(), Fatal> {
+        self.show_fiber(fiber)?;
         write_stop(
             self.loc,
             &self.reg,
@@ -454,6 +621,50 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             args,
         )?;
         Ok(())
+    }
+
+    /// Prints that a `flow::wait` ended by the time that passed.
+    fn show_over(&mut self, args: &[Value], fiber: yomi_core::FiberId) -> Result<(), Fatal> {
+        self.show_fiber(fiber)?;
+        write_wait_over(self.loc, self.out, args)?;
+        Ok(())
+    }
+
+    fn show_fiber(&mut self, fiber: yomi_core::FiberId) -> Result<(), Fatal> {
+        if fiber != yomi_core::FiberId::MAIN {
+            write!(self.out, "[fiber {fiber}] ")?;
+        }
+        Ok(())
+    }
+
+    /// `:wait`: the time to the end of the next `flow::wait`, or the seconds given.
+    fn wait(&mut self, vm: &Vm<'static>, arg: &str) -> Result<Step, Fatal> {
+        let Some((_, left)) = clock::next_wait(vm) else {
+            self.complain("run-wait-none", None)?;
+            return Ok(Step::Stay);
+        };
+        let time = if arg.is_empty() {
+            left
+        } else {
+            match arg.parse::<f64>() {
+                Ok(s) if s.is_finite() && s >= 0.0 => clock::duration(s),
+                _ => {
+                    self.complain("run-wait-invalid", Some(&one_arg("text", arg)))?;
+                    return Ok(Step::Stay);
+                }
+            }
+        };
+        if time.is_zero() {
+            // Nothing passes: only a `flow::wait(0)` at the front can end
+            return Ok(if left.is_zero() {
+                Step::Advance
+            } else {
+                Step::Stay
+            });
+        }
+        let seconds = Value::Float(time.as_secs_f64()).to_text();
+        self.say("run-wait-passed", Some(&one_arg("seconds", &seconds)))?;
+        Ok(Step::Pass(time))
     }
 
     /// Reads one line at a stop point and handles it.
@@ -476,7 +687,13 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 Answer::Pick(i) => Ok(Step::Pick(i)),
                 Answer::Return(v) => Ok(Step::Return(v)),
                 // A sketch draws frames forever; the end of the input ends the run
-                Answer::EndOfInput if *expect == Expect::Frame => Ok(Step::Quit),
+                Answer::EndOfInput if expect.is_frame() => Ok(Step::Quit),
+                Answer::EndOfInput if matches!(expect, Expect::Host { .. }) => {
+                    Err(Fatal::BadInput("run-host-input-ended", String::new()))
+                }
+                Answer::EndOfInput if matches!(expect, Expect::Screen { .. }) => {
+                    Err(Fatal::BadInput("run-ui-input-ended", String::new()))
+                }
                 Answer::EndOfInput => Err(Fatal::EventInputEnded),
                 _ => Ok(Step::Advance),
             };
@@ -488,6 +705,18 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             Ok(Answer::Advance) => return Ok(Step::Advance),
             Ok(Answer::Pick(i)) => return Ok(Step::Pick(i)),
             Ok(Answer::Return(v)) => return Ok(Step::Return(v)),
+            Ok(Answer::Json(text)) => match host_value(self.loc, &self.reg, expect, &text) {
+                Ok(v) => return Ok(Step::Return(v)),
+                Err(e) => {
+                    let (key, args) = answer_complaint(expect, e, self.auto)
+                        .map_err(|(key, text)| Fatal::BadInput(key, text))?;
+                    self.complain(key, Some(&args))?;
+                    return Ok(Step::Stay);
+                }
+            },
+            Ok(Answer::EndOfInput) if matches!(expect, Expect::Host { .. }) => {
+                return Err(Fatal::BadInput("run-host-input-ended", String::new()));
+            }
             Ok(Answer::EndOfInput) => return Err(Fatal::EventInputEnded),
             Ok(Answer::Other) => {
                 self.complain("run-unknown-input", None)?;
@@ -512,6 +741,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 write_vars(self.out, &vm.variables(), qualify)?;
                 Ok(Step::Stay)
             }
+            "wait" => self.wait(vm, arg),
             "repl" => self.enter_repl(vm, history),
             "reload" => self.reload(vm, history),
             "save" => {
@@ -547,13 +777,29 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 self.switch_texts(vm, arg)
             }
             "back" => {
-                // The last one is the current stop point. Take out the one before it and go back.
-                // `persistent var`s and passed stop points (`seen`) do not go back (rollback covers only the save state).
-                if history.len() < 2 {
+                let count = match arg {
+                    "" => Some(1),
+                    _ => arg.parse::<usize>().ok().filter(|&n| n > 0),
+                };
+                let Some(count) = count else {
+                    self.complain("run-back-invalid", Some(&one_arg("text", arg)))?;
+                    return Ok(Step::Stay);
+                };
+                // The last one is the current stop point
+                let available = history.len().saturating_sub(1);
+                if available == 0 {
                     self.say("run-no-previous", None)?;
                     return Ok(Step::Stay);
                 }
-                history.pop_back();
+                if count > available {
+                    let args = one_arg("count", &available.to_string());
+                    self.say("run-back-too-far", Some(&args))?;
+                    return Ok(Step::Stay);
+                }
+                // `persistent var`s and passed stop points (`seen`) do not go back (rollback covers only the save state).
+                for _ in 0..count {
+                    history.pop_back();
+                }
                 let snapshot = history.pop_back().expect("長さを確かめた");
                 vm.restore(&snapshot)?;
                 let y = vm.current().cloned().expect("戻した VM は停止している");
@@ -582,7 +828,13 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         vm: &mut Vm<'static>,
         history: &mut SnapshotLog,
     ) -> Result<Step, Fatal> {
-        let mut repl = Repl::attach(vm)?;
+        let mut repl = match Repl::attach(vm) {
+            Err(e) if e.kind == yomi_core::VmErrorKind::NoSources => {
+                self.complain("run-repl-unavailable", None)?;
+                return Ok(Step::Stay);
+            }
+            r => r?,
+        };
         let module = vm.module_name().to_string();
         self.say("repl-enter", None)?;
         let mut driver = crate::commands::repl::Driver {
@@ -592,6 +844,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             prompt: self.interactive,
             qualify: self.program.module_names().count() > 1,
             current: Some(&module),
+            store: &mut self.store,
             input: &mut *self.input,
             out: &mut *self.out,
             err: &mut *self.err,

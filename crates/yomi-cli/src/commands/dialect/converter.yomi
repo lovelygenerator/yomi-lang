@@ -1,0 +1,98 @@
+// The converter of the dialect "DIALECT_NAME" (a file `*.DIALECT_NAME.yomi`). Dialects are unstable.
+// Each line `key = text` becomes `fn key() -> str` that returns the text. Change `lower` to give the dialect its own
+// syntax. `format`, `tokens` and `complete` can be changed or removed.
+// Try it with `yomi dialect lower <file>` and `yomi dialect test` (cases in tests/dialects/DIALECT_NAME/).
+use dialect
+
+fn lower(input: dialect::Input) -> dialect::Lowered {
+    let mut out = dialect::Builder::new()
+    for line in dialect::lines(input.src) {
+        let t = line.body
+        if t == "" || t.starts_with("//") {
+            continue
+        }
+        let Some(eq) = t.find("=") else {
+            out.problem(line.number, line.col, "write `key = text`")
+            continue
+        }
+        let key = t[..eq].trim()
+        if key == "" {
+            out.problem(line.number, line.col, "write a key before `=`")
+            continue
+        }
+        let text = t[eq + 1..].trim()
+        out.line(line.number, "pub fn ${key}() -> str {")
+        // `key` is at column 4 of the core line (after `fn `) and at `line.col` of the dialect line
+        out.mark(4, line.col, cols(key))
+        out.line(line.number, "    return ${dialect::quote(text)}\n}")
+    }
+    return out.finish()
+}
+
+// The standard layout: `key = text`, one space around `=`.
+fn format(input: dialect::Input) -> Option<str> {
+    let mut out = ""
+    for raw in input.src.lines() {
+        let t = raw.trim()
+        let mut line = t
+        if !t.starts_with("//") {
+            if let Some(eq) = t.find("=") {
+                line = "${t[..eq].trim()} = ${t[eq + 1..].trim()}"
+            }
+        }
+        out = "${out}${line}\n"
+    }
+    return Some(out)
+}
+
+// Highlighting: keys, `=`, texts and comments.
+fn tokens(input: dialect::Input) -> list<dialect::Token> {
+    let mut out: list<dialect::Token> = []
+    let mut n = 0
+    for raw in input.src.lines() {
+        n += 1
+        let t = raw.trim()
+        if t == "" {
+            continue
+        }
+        let col = cols(raw[..raw.find(t).unwrap_or(0)]) + 1
+        if t.starts_with("//") {
+            out.push(dialect::Token::new(n, col, cols(t), dialect::TokenKind::Comment))
+            continue
+        }
+        let Some(eq) = t.find("=") else {
+            continue
+        }
+        let key = t[..eq].trim()
+        out.push(dialect::Token::new(n, col, cols(key), dialect::TokenKind::Name))
+        out.push(dialect::Token::new(n, col + cols(t[..eq]), 1, dialect::TokenKind::Operator))
+        let rest = t[eq + 1..]
+        let text = rest.trim()
+        if text != "" {
+            let at = col + cols(t[..eq + 1]) + cols(rest[..rest.find(text).unwrap_or(0)])
+            out.push(dialect::Token::new(n, at, cols(text), dialect::TokenKind::Str))
+        }
+    }
+    return out
+}
+
+// Completion: the keys already written in the file.
+fn complete(input: dialect::Input, line: int, col: int) -> list<dialect::Completion> {
+    let mut out: list<dialect::Completion> = []
+    for raw in input.src.lines() {
+        let t = raw.trim()
+        if let Some(eq) = t.find("=") {
+            let key = t[..eq].trim()
+            if key != "" && !t.starts_with("//") {
+                out.push(dialect::Completion::new(key, dialect::CompletionKind::Name, ""))
+            }
+        }
+    }
+    return out
+}
+
+// The number of characters of `s`: the columns of `Token`, `Span` and `Problem` are counted in characters (grapheme
+// clusters), while `find` and `s[a..b]` count bytes.
+fn cols(s: str) -> int {
+    return s.graphemes().count()
+}

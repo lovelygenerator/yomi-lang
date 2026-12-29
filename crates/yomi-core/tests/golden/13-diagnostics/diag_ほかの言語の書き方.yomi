@@ -1,0 +1,51 @@
+use std::collections::HashMap
+
+var best: int = 0
+
+fun double(n: int) -> int {
+    return n * 2
+}
+
+fn check(a: bool, n: int) -> bool {
+    if a and n == 1 { return true }
+    let b = n > 1 or n < 0
+    let not_b = not b
+    true
+}
+
+label work(n: int) {
+    @ui::say("{n} {n.x} {m} {{n}} \${n}")
+    @ui::say(r"{n}")
+    let u = "{n}回".replace("{n}", "1")
+    @ui::say("${u}")
+}
+
+label start {
+    var hp = 10
+    let h = spawn work(1)
+    await h
+    join h
+    let xs: List<usize> = [1]
+    if xs.is_empty() {
+        end
+    } elif xs.len() == 1 {
+        end
+    }
+    let small: u8 = 1
+    choice "どうする？" {
+        "はい" => end
+    }
+}
+
+fn types(a: Int?, b: UInt) -> int {
+    let c: dict[str, int] = map {}
+    let d: int | None = None
+    let e: [int; 3] = [1, 2, 3]
+    0
+}
+
+type Callback = (Int) -> Unit
+
+struct Bag {
+    items: Pair<Int, str>,
+}

@@ -1,0 +1,13 @@
+// 再公開しない use は、ほかのモジュールからは使えない
+use inner::h
+pub use inner::f
+pub(crate) use inner::g
+use inner::*
+
+pub fn k() -> int {
+  return h() + secret_here()
+}
+
+fn secret_here() -> int {
+  return 0
+}

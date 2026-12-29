@@ -1,0 +1,55 @@
+[package]
+name = "yomi-embedded-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+default-run = "yomi-embedded-example"
+description = "Runs a Yomi script with the standard packages on a Cortex-M4F board, without std (checked on QEMU)"
+
+# Built for its own target, apart from the workspace at the root
+[workspace]
+
+[dependencies]
+yomi-core = { path = "../../crates/yomi-core", default-features = false }
+yomi-std = { path = "../../crates/yomi-std", default-features = false }
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.6"
+embedded-alloc = "0.7"
+panic-semihosting = { version = "0.7", features = ["exit"] }
+
+[[bin]]
+name = "yomi-embedded-example"
+path = "src/main.rs"
+
+# Instruction counts of float and fixed work (bench.sh)
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+required-features = ["compiler"]
+
+[build-dependencies]
+yomi-core = { path = "../../crates/yomi-core" }
+yomi-std = { path = "../../crates/yomi-std" }
+
+[features]
+# Compiles the script on the board. Without it, the board reads the program compiled on the PC by the build script, and
+# the compiler is left out of the flash
+compiler = ["yomi-core/compiler"]
+
+[profile.dev]
+opt-level = "s"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = true
+
+[lints.rust]
+# Not `forbid`: the heap is given its memory with one `unsafe` block at the start
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

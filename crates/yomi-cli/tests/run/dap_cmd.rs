@@ -199,6 +199,7 @@ fn breakpoints_are_verified_moved_and_hit() {
     assert_eq!(d.finish(), 0);
 }
 
+// @spec: dap-event.stopped dap-event.script-stop dap-event.end dap.answer-context dap-event.after-terminated
 #[test]
 fn steps_answers_a_stop_point_and_ends() {
     let mut d = Dap::start("dap_stop");
@@ -273,6 +274,7 @@ fn run_with_condition(test: &str, condition: &str) -> (Dap, Value) {
     (d, stopped)
 }
 
+// @spec: dap-condition.evaluated dap-condition.names
 #[test]
 fn a_true_condition_stops_at_the_breakpoint() {
     let (mut d, stopped) = run_with_condition("dap_cond_true", "n == 1");
@@ -282,6 +284,7 @@ fn a_true_condition_stops_at_the_breakpoint() {
     assert_eq!(d.finish(), 0);
 }
 
+// @spec: dap-condition.evaluated
 #[test]
 fn a_false_condition_runs_on_to_the_stop_point() {
     let (d, stopped) = run_with_condition("dap_cond_false", "n > 1");
@@ -290,6 +293,7 @@ fn a_false_condition_runs_on_to_the_stop_point() {
     assert_eq!(d.finish(), 0);
 }
 
+// @spec: dap-condition.failure
 #[test]
 fn a_condition_that_cannot_be_decided_stops_and_says_why() {
     let (d, stopped) = run_with_condition("dap_cond_error", "nothing == 1");
@@ -332,6 +336,7 @@ fn first_stop_n(test: &str, breakpoint: Value) -> Option<String> {
     n
 }
 
+// @spec: dap-hit.forms dap-hit.false
 #[test]
 fn a_hit_condition_stops_on_the_counted_hit() {
     assert_eq!(
@@ -348,12 +353,14 @@ fn a_hit_condition_stops_on_the_counted_hit() {
     );
 }
 
+// @spec: dap-hit.counted
 #[test]
 fn hits_are_counted_only_while_the_condition_is_true() {
     let bp = json!({ "line": 2, "condition": "n > 1", "hitCondition": "2" });
     assert_eq!(first_stop_n("dap_hit_and_cond", bp).as_deref(), Some("3"));
 }
 
+// @spec: dap-hit.syntax-error
 #[test]
 fn a_malformed_hit_condition_is_not_verified() {
     let mut d = Dap::start("dap_hit_bad");
@@ -391,6 +398,7 @@ fn run_logpoint(test: &str, breakpoint: Value) -> (Value, String) {
     (verified, console)
 }
 
+// @spec: dap-log.output dap-log.substitution
 #[test]
 fn a_logpoint_prints_the_message_and_does_not_stop() {
     let (bp, out) = run_logpoint(
@@ -404,6 +412,7 @@ fn a_logpoint_prints_the_message_and_does_not_stop() {
     );
 }
 
+// @spec: dap-log.condition
 #[test]
 fn a_logpoint_follows_condition_and_hit_condition() {
     let bp =
@@ -412,6 +421,7 @@ fn a_logpoint_follows_condition_and_hit_condition() {
     assert_eq!(out, "n=3\n");
 }
 
+// @spec: dap-log.syntax-error
 #[test]
 fn a_malformed_log_message_is_not_verified() {
     let mut d = Dap::start("dap_log_bad");
@@ -498,6 +508,7 @@ fn step_back_from_a_paused_line_goes_to_the_stop_point_just_passed() {
     assert_eq!(d.finish(), 0);
 }
 
+// @spec: debug-eval.set-uses
 #[test]
 fn set_variable_writes_a_local_and_refuses_bad_requests() {
     let mut d = Dap::start_with("dap_set_variable", THRICE);
@@ -529,6 +540,23 @@ fn set_variable_writes_a_local_and_refuses_bad_requests() {
     assert_eq!(set(&mut d, "a", "abc")["success"], false);
     assert_eq!(set(&mut d, "a", "1.5")["success"], false);
     assert_eq!(set(&mut d, "nothing", "1")["success"], false);
+    assert_eq!(d.finish(), 0);
+}
+
+/// Unlike `:back`, so that what happened inside can be looked at.
+#[test]
+fn step_back_goes_into_a_label_with_local_history_that_was_left() {
+    let src = "label start {\n  一番目\n  call game()\n  三番目\n}\n\n#[history(local)]\nlabel game() {\n  二番目\n}\n";
+    let mut d = Dap::start_with("dap_back_local", src);
+    d.launch(json!({ "program": "$PATH", "stopOnEntry": false }));
+    d.request("configurationDone", json!({}));
+    d.event("stopped");
+    answer(&mut d);
+    answer(&mut d);
+    assert_eq!(shown(&d, "三番目"), 1);
+    assert_eq!(d.request("stepBack", json!({}))["success"], true);
+    d.event("stopped");
+    assert_eq!(shown(&d, "二番目"), 2, "{}", d.output());
     assert_eq!(d.finish(), 0);
 }
 
@@ -611,6 +639,7 @@ fn at_error(test: &str, filters: Option<Value>) -> Dap {
     d
 }
 
+// @spec: dap-event.runtime-error
 #[test]
 fn a_runtime_error_stops_and_can_be_inspected() {
     let mut d = at_error("dap_error", Some(json!(["error"])));
@@ -662,6 +691,23 @@ fn without_the_error_filter_a_runtime_error_ends_the_script() {
     assert_eq!(d.finish(), 0);
 }
 
+// @spec: dap-event.fiber-failure
+#[test]
+fn a_fiber_that_fails_is_told_and_the_others_go_on() {
+    let mut d = Dap::start_with(
+        "dap_fiber_failure",
+        "label guard(n: int) -> int {\n    let x = 10 / n\n    return x\n}\n\nlabel start {\n    let f = spawn guard(0)\n    let r = f.join()\n    ${r}\n}\n",
+    );
+    d.launch(json!({ "program": "$PATH", "stopOnEntry": false }));
+    d.request("configurationDone", json!({}));
+    assert_eq!(d.event("stopped")["body"]["threadId"], 1);
+    assert!(d.output().contains("division by zero"), "{}", d.output());
+    d.request("evaluate", json!({ "expression": "", "context": "repl" }));
+    d.event("terminated");
+    assert_eq!(d.event("exited")["body"]["exitCode"], 1);
+    assert_eq!(d.finish(), 0);
+}
+
 /// The text of a section of the CLI spec (from its heading to the next `## `), or `None` when the spec is not there.
 fn cli_spec_section(heading: &str) -> Option<String> {
     let path = concat!(
@@ -674,6 +720,7 @@ fn cli_spec_section(heading: &str) -> Option<String> {
     Some(rest[..rest.find("\n## ").unwrap_or(rest.len())].to_string())
 }
 
+// @spec: dap-log.capabilities
 #[test]
 fn the_capabilities_of_initialize_are_those_in_the_spec() {
     let Some(section) = cli_spec_section("## 6.19") else {
@@ -744,4 +791,263 @@ fn launch_starts_the_label_with_args() {
         json!({ "program": "$PATH", "start": "greet", "args": 3 }),
     );
     assert_eq!(bad["success"], false, "{bad}");
+}
+
+#[test]
+fn fibers_are_shown_as_threads() {
+    let mut d = Dap::start_with(
+        "dap_fibers",
+        "label guard() {\n    見張り\n}\n\nlabel start {\n    let f = spawn guard()\n    話しかける\n    let r = f.join()\n}\n",
+    );
+    d.launch(json!({ "program": "$PATH", "stopOnEntry": false }));
+    d.request("configurationDone", json!({}));
+    assert_eq!(d.event("stopped")["body"]["threadId"], 1);
+    let threads = d.request("threads", json!({}));
+    assert_eq!(
+        threads["body"]["threads"],
+        json!([{ "id": 1, "name": "main" }, { "id": 2, "name": "guard [fiber 1]" }])
+    );
+    let frame = &d.request("stackTrace", json!({ "threadId": 2 }))["body"]["stackFrames"][0];
+    assert_eq!(frame["name"], "guard");
+    assert_eq!(frame["line"], 2);
+    d.request("evaluate", json!({ "expression": "", "context": "repl" }));
+    let stop = d.event("stopped");
+    assert_eq!(stop["body"]["threadId"], 2);
+    assert!(d.output().contains("[fiber 1] "), "{}", d.output());
+    assert_eq!(d.finish(), 0);
+}
+
+#[test]
+fn step_in_step_out_repl_commands_and_terminate_work() {
+    let mut d = Dap::start("dap_step_in_out");
+    d.launch(json!({ "program": "$PATH", "stopOnEntry": true }));
+    d.request("configurationDone", json!({}));
+    assert_eq!(d.event("stopped")["body"]["reason"], "entry");
+
+    // Step over `let x = 1` onto `let y = twice(x)`, then stepIn into `twice`.
+    d.request("next", json!({ "threadId": 1 }));
+    assert_eq!(d.event("stopped")["body"]["reason"], "step");
+    d.request("stepIn", json!({ "threadId": 1 }));
+    assert_eq!(d.event("stopped")["body"]["reason"], "step");
+    let frames = d.request("stackTrace", json!({ "threadId": 1 }))["body"]["stackFrames"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(frames[0]["name"], "twice", "{frames:?}");
+    assert_eq!(frames.len(), 2, "{frames:?}");
+
+    // Debug Console REPL commands (`bt`, `vars`, `print`, `list`).
+    let bt = d.request("evaluate", json!({ "expression": "bt", "context": "repl" }));
+    assert_eq!(bt["success"], true, "{bt}");
+    assert!(
+        bt["body"]["result"].as_str().unwrap().contains("twice"),
+        "{bt}"
+    );
+
+    let vars = d.request(
+        "evaluate",
+        json!({ "expression": "vars", "context": "repl" }),
+    );
+    assert_eq!(vars["success"], true, "{vars}");
+    assert!(
+        vars["body"]["result"].as_str().unwrap().contains("n = 1"),
+        "{vars}"
+    );
+
+    let pr = d.request(
+        "evaluate",
+        json!({ "expression": "print n", "context": "repl" }),
+    );
+    assert_eq!(pr["success"], true, "{pr}");
+    assert!(pr["body"]["result"].as_str().unwrap().contains("1"), "{pr}");
+
+    let lst = d.request(
+        "evaluate",
+        json!({ "expression": "list", "context": "repl" }),
+    );
+    assert_eq!(lst["success"], true, "{lst}");
+    assert!(
+        lst["body"]["result"].as_str().unwrap().contains("twice"),
+        "{lst}"
+    );
+
+    // stepOut returns to `start`.
+    d.request("stepOut", json!({ "threadId": 1 }));
+    assert_eq!(d.event("stopped")["body"]["reason"], "step");
+    let top = &d.request("stackTrace", json!({ "threadId": 1 }))["body"]["stackFrames"][0];
+    assert_eq!(top["name"], "start", "{top}");
+
+    // terminate exits cleanly.
+    let term = d.request("terminate", json!({}));
+    assert_eq!(term["success"], true, "{term}");
+    d.child.stdin.take();
+    assert_eq!(d.child.wait().unwrap().code(), Some(0));
+}
+
+#[test]
+fn set_variable_updates_module_variable_and_launch_loads_texts() {
+    let dir = scratch("dap_mod_var_texts");
+    let texts = dir.join("en.texts");
+    std::fs::write(&texts, "@lang en\na::start#g1\tHello!\n").unwrap();
+
+    let mut d = Dap::start_with(
+        "dap_mod_var_texts_inner",
+        "save var score: int = 1\nlabel start {\n    はじめ #g1\n    点数: ${score}\n    end\n}\n",
+    );
+    d.launch(json!({
+        "program": "$PATH",
+        "texts": texts.to_str().unwrap(),
+        "stopOnEntry": true,
+    }));
+    d.request("configurationDone", json!({}));
+    assert_eq!(d.event("stopped")["body"]["reason"], "entry");
+
+    let frame_id =
+        d.request("stackTrace", json!({ "threadId": 1 }))["body"]["stackFrames"][0]["id"]
+            .as_i64()
+            .unwrap();
+    let scopes = d.request("scopes", json!({ "frameId": frame_id }))["body"]["scopes"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let globals_ref = scopes
+        .iter()
+        .find(|s| {
+            s["name"].as_str().is_some_and(|n| {
+                n.to_lowercase().contains("module") || n.to_lowercase().contains("global")
+            })
+        })
+        .expect("module scope")["variablesReference"]
+        .as_i64()
+        .unwrap();
+
+    let set = d.request(
+        "setVariable",
+        json!({ "variablesReference": globals_ref, "name": "a::score", "value": "42" }),
+    );
+    assert_eq!(set["success"], true, "{set}");
+
+    d.request("continue", json!({ "threadId": 1 }));
+    d.event("stopped"); // at `#g1`
+    assert!(d.output().contains("Hello!"), "{}", d.output());
+    d.request("evaluate", json!({ "expression": "", "context": "repl" }));
+    d.event("stopped"); // at `点数: 42`
+    assert!(d.output().contains("点数: 42"), "{}", d.output());
+    assert_eq!(d.finish(), 0);
+}
+
+// @spec: project-file.dap
+#[test]
+fn launch_uses_the_project_file_found_from_the_program() {
+    let unused = "label start {\n  let spare = 1\n  はじまり\n}\n";
+    let mut d = Dap::start_with("dap_project", unused);
+    let dir = std::path::Path::new(&d.path)
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let _ = std::fs::remove_file(dir.join("yomi.toml"));
+    d.request("initialize", json!({}));
+    assert_eq!(
+        d.request("launch", json!({ "program": "$PATH" }))["success"],
+        true
+    );
+    assert_eq!(d.finish(), 0);
+
+    // The same script under a project that denies the warning is not launched
+    let mut d = Dap::start_with("dap_project", unused);
+    std::fs::write(
+        dir.join("yomi.toml"),
+        "[project]\nname = \"game\"\nversion = \"0.1.0\"\n[lints]\nunused_variable = \"deny\"\n",
+    )
+    .unwrap();
+    d.request("initialize", json!({}));
+    let r = d.request("launch", json!({ "program": "$PATH" }));
+    assert_eq!(r["success"], false, "{r}");
+    let _ = std::fs::remove_file(dir.join("yomi.toml"));
+    d.finish();
+}
+
+/// Stops at the entry of `SCRIPT` with `breakpoint` set on the line after it (line 8), and steps onto that line.
+fn step_onto(test: &str, breakpoint: Value) -> (Dap, Value) {
+    let mut d = Dap::start(test);
+    d.launch(json!({ "program": "$PATH" }));
+    let mut breakpoint = breakpoint;
+    breakpoint["line"] = json!(8);
+    d.request(
+        "setBreakpoints",
+        json!({ "source": { "path": "$PATH" }, "breakpoints": [breakpoint] }),
+    );
+    d.request("configurationDone", json!({}));
+    assert_eq!(d.event("stopped")["body"]["reason"], "entry");
+    d.request("next", json!({}));
+    let stopped = d.event("stopped");
+    (d, stopped)
+}
+
+// @spec: dap-condition.stepping dap-log.no-stop
+#[test]
+fn a_step_onto_a_false_condition_or_a_logpoint_is_a_step() {
+    let (d, stopped) = step_onto("dap_step_false", json!({ "condition": "x == 2" }));
+    assert_eq!(stopped["body"]["reason"], "step");
+    assert_eq!(d.finish(), 0);
+    let (d, stopped) = step_onto("dap_step_true", json!({ "condition": "x == 1" }));
+    assert_eq!(stopped["body"]["reason"], "breakpoint");
+    assert_eq!(d.finish(), 0);
+    let (d, stopped) = step_onto("dap_step_log", json!({ "logMessage": "x={x}" }));
+    assert_eq!(stopped["body"]["reason"], "step");
+    assert!(d.output().contains("x=1\n"), "{}", d.output());
+    assert_eq!(d.finish(), 0);
+}
+
+/// Stops on the second hit of line 2 of `THRICE`, sets the breakpoint again and continues.
+fn after_second_hit(test: &str, again: &str) -> Value {
+    let mut d = Dap::start_with(test, THRICE);
+    d.launch(json!({ "program": "$PATH", "stopOnEntry": false }));
+    let set = |d: &mut Dap, hit: &str| {
+        d.request(
+            "setBreakpoints",
+            json!({ "source": { "path": "$PATH" }, "breakpoints": [{ "line": 2, "hitCondition": hit }] }),
+        );
+    };
+    set(&mut d, "2");
+    d.request("configurationDone", json!({}));
+    assert_eq!(d.event("stopped")["body"]["reason"], "breakpoint");
+    set(&mut d, again);
+    d.request("continue", json!({}));
+    let stopped = d.event("stopped");
+    d.request("disconnect", json!({}));
+    stopped["body"]["reason"].clone()
+}
+
+// @spec: dap-hit.reset
+#[test]
+fn the_hits_are_kept_while_the_breakpoint_is_written_the_same() {
+    // The third arrival is hit 3, which is not hit 2
+    assert_eq!(after_second_hit("dap_hit_kept", "2"), "step");
+    // A changed condition counts from 0 again: the third arrival is hit 1
+    assert_eq!(after_second_hit("dap_hit_reset", "1"), "breakpoint");
+}
+
+// @spec: dap-event.command-warning
+#[test]
+fn a_warning_of_a_command_is_an_output_and_the_script_goes_on() {
+    let source =
+        "use present::image\nlabel start {\n  @image::move(\"left\", 0.5, 0.0)\n  おわり\n}\n";
+    let mut d = Dap::start_with("dap_command_warning", source);
+    d.launch(json!({ "program": "$PATH", "stopOnEntry": false }));
+    d.request("configurationDone", json!({}));
+    d.event("stopped");
+    let warning = d
+        .seen
+        .iter()
+        .find(|m| m["event"] == "output" && m["body"]["category"] == "stderr")
+        .unwrap_or_else(|| panic!("{}", d.output()));
+    let text = warning["body"]["output"].as_str().unwrap();
+    assert!(
+        text.contains("the slot \"left\" of image::move is empty"),
+        "{text}"
+    );
+    d.request("evaluate", json!({ "expression": "", "context": "repl" }));
+    assert_eq!(d.event("exited")["body"]["exitCode"], 0);
+    assert_eq!(d.finish(), 0);
 }

@@ -1,0 +1,19 @@
+// @spec: use.item.unknown-or-private vis.use-is-private
+// @packages: probe
+use inner::secret
+use inner::nothing
+use facade
+use facade::{f, g}
+pub use std::f64::consts
+pub use std::probe::*
+use inner::*
+use facade::*
+
+fn f2() -> int {
+  // f は facade と inner の両方から来るが、同じ宣言なので曖昧ではない
+  return f() + facade::f() + facade::h() + facade::k()
+}
+
+label start {
+  ${f2()} ${g()}
+}

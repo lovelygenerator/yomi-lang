@@ -1,0 +1,143 @@
+use sketch::frame
+use sketch::gfx
+use std::color
+use std::time
+use ui
+
+// An adventurer made with the parts that take texts, dates, colors and drawings
+
+struct Hero {
+    name:   str,
+    memo:   str,
+    job:    int,
+    voice:  int,
+    starts: time::Date,
+    color:  color::Color,
+    mark:   list<list<gfx::Point>>,
+}
+
+enum Page { Profile, Look }
+
+const SWATCHES: list<color::Color> = [
+    color::rgb(0.9, 0.3, 0.3),
+    color::rgb(0.95, 0.75, 0.3),
+    color::rgb(0.3, 0.7, 0.45),
+    color::rgb(0.3, 0.55, 0.9),
+]
+
+fn profile(h: Hero) -> ui::Node {
+    ui::column(gap: 10) {
+        row(gap: 12) {
+            text("名前").width(70)
+            text_input("name", h.name, placeholder: "名前を書く").grow(1)
+        }
+        row(gap: 12) {
+            text("職業").width(70)
+            dropdown("job", ["戦士", "魔法使い", "僧侶", "狩人", "吟遊詩人"], h.job)
+            text("出発")
+            date_picker("starts", h.starts, monday_first: true)
+        }
+        row(gap: 12) {
+            text("声").width(70)
+            radio("voice", ["高い", "ふつう", "低い"], h.voice, cols: 3)
+        }
+        row(gap: 12) {
+            text("メモ").width(70).anchor(ui::Anchor::Top)
+            text_area("memo", h.memo, placeholder: "何行でも書ける", rows: 3).grow(1)
+        }
+    }
+}
+
+fn look(h: Hero) -> ui::Node {
+    let pen = gfx::pen(h.color, 4)
+    let lines: list<gfx::Shape> = h.mark.iter().map(|points| gfx::polyline(pen, points)).collect()
+    ui::row(gap: 16) {
+        column(gap: 6) {
+            text("紋章（引いて描く）", size: 14)
+            panel { canvas("mark", lines).size(200, 160) }.style("text_input")
+        }
+        column(gap: 10) {
+            text("色", size: 14)
+            color_picker("color", h.color, SWATCHES)
+            button("clear", "描き直す").enabled(h.mark.len() > 0)
+        }
+    }
+}
+
+fn screen(h: Hero, page: Page, theme: int, menu: bool) -> ui::Node {
+    ui::panel(gap: 12) {
+        row(gap: 8) {
+            title("冒険者の登録")
+            spacer()
+            button("menu", "見た目")
+        }
+        if menu {
+            popover("menu") { radio("theme", ["dark", "light", "framed"], theme) }
+        }
+        tabs("page", ["紹介", "紋章"], if page == Page::Profile { 0 } else { 1 })
+        match page {
+            Page::Profile => profile(h)
+            Page::Look => look(h)
+        }
+        spacer()
+        button("save", "登録する")
+            .style("primary")
+            .enabled(h.name != "")
+            .tooltip("名前を書くと押せる")
+            .anchor(ui::Anchor::Right)
+    }.padding(16).size(560, 480)
+}
+
+label start {
+    @frame::size(560, 480)
+    let mut hero = Hero {
+        name:   "",
+        memo:   "",
+        job:    0,
+        voice:  1,
+        starts: time::date(2026, 4, 1),
+        color:  SWATCHES[3],
+        mark:   [],
+    }
+    let mut page = Page::Profile
+    let mut theme = 0
+    let mut menu = false
+    loop {
+        match @ui::show(screen(hero, page, theme, menu)) {
+            ui::Event::Edited(id, s) => {
+                if id == "name" { hero.name = s } else { hero.memo = s }
+            }
+            ui::Event::Dated(_, d) => { hero.starts = d }
+            ui::Event::Colored(_, c) => { hero.color = c }
+            ui::Event::Touched(_, touch, at) => {
+                match touch {
+                    ui::Touch::Down => { hero.mark.push([at, at]) }
+                    ui::Touch::Move => { hero.mark[hero.mark.len() - 1].push(at) }
+                    ui::Touch::Up => {}
+                }
+            }
+            ui::Event::Changed(id, value) => {
+                let i = to_int(value)
+                match id {
+                    "job" => { hero.job = i }
+                    "voice" => { hero.voice = i }
+                    "page" => { page = if i == 0 { Page::Profile } else { Page::Look } }
+                    _ => {
+                        theme = i
+                        ui::theme(["dark", "light", "framed"][i])
+                    }
+                }
+            }
+            ui::Event::Key(_, _) => {}
+            ui::Event::Pressed(id) => {
+                match id {
+                    "menu" => { menu = true }
+                    "clear" => { hero.mark = [] }
+                    // Enter in the name says the same as the button
+                    _ => { if hero.name != "" { ui::toast("${hero.name} を登録しました") } }
+                }
+            }
+            ui::Event::Dismissed => { menu = false }
+        }
+    }
+}

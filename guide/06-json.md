@@ -1,6 +1,6 @@
 # 06 JSON を扱う
 
-外部から届くデータや、AI エージェントが返す結果は、たいてい JSON です。yomi にはジェネリクスがなく、どんな形でも入る JSON を 1 つの型で表せないので、JSON を木の値にはしません。JSON は**文字列のまま**持ち、`json` パッケージで、**パスを指定して**取り出します。
+外部から届くデータや、AI エージェントが返す結果は、たいてい JSON です。`json` パッケージは、2 つの使い方を持ちます。形が決まっているなら、`struct`・`enum` の値として**型つきで読み書き**します（下の「型つきで読み書きする」）。形が決まっていない・一部だけ読みたいなら、JSON を**文字列のまま**持ち、**パスを指定して**取り出します。
 
 ```yomi script
 use std::json
@@ -79,6 +79,43 @@ label start {
 - `json::set(s, path, value)` は、パスの値を置き換えた文書を返します。オブジェクトのキーなら、なければ足します。配列は、既存の添字を置き換え、長さと同じ添字なら末尾に足します。途中のキーは、自動では作りません。
 - `json::remove(s, path)` は、値を消した文書を返します。
 - 出力は、コンパクトな形で、キーはコードポイント順です（文書の順は保ちません）。
+
+## 型つきで読み書きする
+
+`struct`・`enum` を宣言しておけば、`json::from_str` で、その型の値を JSON から作れます。`json::to_string` は逆に、値を JSON にします。形は Rust の `serde_json` の既定と同じなので、Rust のホストの `#[derive(Serialize, Deserialize)]` の型と、そのままやりとりできます。
+
+```yomi script
+use std::json
+
+struct Item { name: str, price: int, tags: list<str> = [] }
+enum Rarity { Common, Rare(int) }
+struct Shop { items: list<Item>, rarity: Rarity, note: Option<str> }
+
+fn load(s: str) -> Result<Shop, json::Error> {
+    let shop: Shop = json::from_str(s)?
+    return Ok(shop)
+}
+
+label start {
+    match load("{\"items\":[{\"name\":\"薬草\",\"price\":10}],\"rarity\":{\"Rare\":2}}") {
+        Ok(shop) => {
+            品目は${shop.items.len()}つです。
+            ${json::to_string(shop)}
+        }
+        Err(e) => {
+            読めません（${e.kind}・${e.path}）。
+        }
+    }
+    end
+}
+```
+
+- 読む型は、置く場所の型から決まります（`let shop: Shop = …`・戻り値の型）。決まらないときは、コンパイルエラー（`cannot_infer_type`）です。
+- 足りないフィールドは、既定値（`= []`）か、`Option` なら `None` になります。ほかは `Err`（`MissingField`）です。知らないキーは無視します。
+- `enum` は、引数がなければ `"Common"`、あれば `{"Rare": 2}` の形です。
+- 誤りは `json::Error` で、種類（`kind`）と場所（`path`。`items[0].price` のような上のパスの書き方）を持ちます。
+- 読み書きできる型は、`Serializable` を満たす型です。関数の値・`Iter`・ホストが隠したフィールドを持つ型や、キーが `str`・`int` でない `map` は使えません（コンパイルエラー `constraint_not_met`）。
+- `json::to_string_pretty` は、字下げした JSON を返します。
 
 ## 制限
 

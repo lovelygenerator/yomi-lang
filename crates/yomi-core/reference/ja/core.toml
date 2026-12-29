@@ -1,0 +1,1162 @@
+# 組み込みのメソッドの説明（日本語）。
+
+[methods."int::abs"]
+doc = "絶対値。"
+
+[methods."int::min"]
+doc = "小さいほう。"
+
+[methods."int::max"]
+doc = "大きいほう。"
+
+[methods."int::clamp"]
+doc = "`lo` 以上 `hi` 以下に収めた値。`lo > hi` は実行時エラー `invalid_clamp_range`。"
+
+[methods."int::lerp"]
+doc = "線形補間 `a + (b - a) * x`（`x` は 0〜1 の外でもよい）。正確な値を最も近い値に丸める（半分は 0 から遠いほうへ）。`x` は `float` か `fixed`（`Lerp<fixed>`。`float` を通さない正確な値）。範囲の外は `integer_overflow`。"
+
+[methods."float::abs"]
+doc = "絶対値。"
+
+[methods."float::min"]
+doc = "小さいほう。"
+
+[methods."float::max"]
+doc = "大きいほう。"
+
+[methods."float::clamp"]
+doc = "`lo` 以上 `hi` 以下に収めた値。`lo > hi` は実行時エラー `invalid_clamp_range`。"
+
+[methods."float::lerp"]
+doc = "線形補間 `a + (b - a) * x`（`x` は 0〜1 の外でもよい）。"
+
+[methods."fixed::abs"]
+doc = "絶対値。"
+
+[methods."fixed::min"]
+doc = "小さいほう。"
+
+[methods."fixed::max"]
+doc = "大きいほう。"
+
+[methods."fixed::clamp"]
+doc = "`lo` 以上 `hi` 以下に収めた値。`lo > hi` は実行時エラー `invalid_clamp_range`。"
+
+[methods."fixed::lerp"]
+doc = "線形補間 `a + (b - a) * x`（`x` は 0〜1 の外でもよい）。正確な値を最も近い値に丸める（半分は 0 から遠いほうへ）。`x` は `float` か `fixed`（`Lerp<fixed>`。`float` を通さない正確な値）。範囲の外は `fixed_overflow`。"
+
+[methods."int::signum"]
+doc = "負なら `-1`、0 なら `0`、正なら `1`。"
+
+[methods."fixed::signum"]
+doc = "負なら `-1`、0 なら `0`、正なら `1`。"
+
+[methods."int::pow"]
+doc = "べき乗（`0.pow(0)` は `1`）。`exp` が負なら `negative_exponent`、範囲外なら `integer_overflow`。"
+
+[methods."int::wrapping_add"]
+doc = "足し算。範囲を超えたら 64 ビットの 2 の補数で折り返す（エラーにしない）。"
+
+[methods."int::wrapping_sub"]
+doc = "引き算。範囲を超えたら 64 ビットの 2 の補数で折り返す。"
+
+[methods."int::wrapping_mul"]
+doc = "掛け算。範囲を超えたら 64 ビットの 2 の補数で折り返す。"
+
+[methods."int::checked_add"]
+doc = "足し算。範囲を超えたら `None`。"
+
+[methods."int::checked_sub"]
+doc = "引き算。範囲を超えたら `None`。"
+
+[methods."int::checked_mul"]
+doc = "掛け算。範囲を超えたら `None`。"
+
+[methods."int::checked_div"]
+doc = "`/` と同じ。`y` が 0 か範囲を超えるなら `None`。"
+
+[methods."int::checked_rem"]
+doc = "`%` と同じ。`y` が 0 か範囲を超えるなら `None`。"
+
+[methods."int::checked_pow"]
+doc = "`pow` と同じ。範囲を超えたら `None`。`exp` が負なら `negative_exponent`。"
+
+[methods."int::saturating_add"]
+doc = "足し算。範囲を超えたら `int` の最大値か最小値で止める。"
+
+[methods."int::saturating_sub"]
+doc = "引き算。範囲を超えたら最大値か最小値で止める。"
+
+[methods."int::saturating_mul"]
+doc = "掛け算。範囲を超えたら最大値か最小値で止める。"
+
+[methods."int::saturating_pow"]
+doc = "`pow` と同じ。範囲を超えたら最大値か最小値で止める。`exp` が負なら `negative_exponent`。"
+
+[methods."int::div_euclid"]
+doc = "ユークリッドの割り算（`(-7).div_euclid(3)` は `-3`）。`y` が 0 なら `division_by_zero`。"
+
+[methods."int::rem_euclid"]
+doc = "ユークリッドの余り。常に 0 以上 `y.abs()` 未満（`(-7).rem_euclid(3)` は `2`）。`y` が 0 なら `division_by_zero`。"
+
+[methods."int::count_ones"]
+doc = "1 のビットの数（64 ビットの 2 の補数で数える）。"
+
+[methods."int::leading_zeros"]
+doc = "上の桁から続く 0 のビットの数（`0` は `64`）。"
+
+[methods."int::trailing_zeros"]
+doc = "下の桁から続く 0 のビットの数（`0` は `64`）。"
+
+[methods."int::rotate_left"]
+doc = "64 ビットを左へ `n` 回す（64 で割った余り）。負なら `invalid_shift`。"
+
+[methods."int::rotate_right"]
+doc = "64 ビットを右へ `n` 回す（64 で割った余り）。負なら `invalid_shift`。"
+
+[methods."int::wrapping_shl"]
+doc = "`<<` と同じだが、量は下位 6 ビットだけを使う（エラーにしない）。"
+
+[methods."int::wrapping_shr"]
+doc = "`>>` と同じだが、量は下位 6 ビットだけを使う（エラーにしない）。"
+
+[methods."int::unsigned_shr"]
+doc = "符号を考えない右シフト（上の桁に 0 を入れる。`(-1).unsigned_shr(60)` は `15`）。`n` が 0〜63 の外なら `invalid_shift`。"
+
+[methods."float::floor"]
+doc = "切り下げた `int`。"
+
+[methods."float::ceil"]
+doc = "切り上げた `int`。"
+
+[methods."float::round"]
+doc = "四捨五入した `int`（半分は 0 から遠いほうへ。`2.5` は `3`）。"
+
+[methods."float::trunc"]
+doc = "0 に向かって切り捨てた `int`（`-2.5` は `-2`）。"
+
+[methods."float::fract"]
+doc = "小数部 `x - x.trunc()`（符号は `x` と同じ）。"
+
+[methods."float::sqrt"]
+doc = "平方根。負の数は `negative_sqrt`。"
+
+[methods."float::sin"]
+doc = "正弦（ラジアン）。"
+
+[methods."float::cos"]
+doc = "余弦（ラジアン）。"
+
+[methods."float::atan2"]
+doc = "点 (x, y) の角度（ラジアン、-π〜π。受け手が `y`）。"
+
+[methods."fixed::floor"]
+doc = "切り下げた `int`。"
+
+[methods."fixed::ceil"]
+doc = "切り上げた `int`。"
+
+[methods."fixed::round"]
+doc = "四捨五入した `int`（半分は 0 から遠いほうへ。`2.5` は `3`）。"
+
+[methods."fixed::trunc"]
+doc = "0 に向かって切り捨てた `int`（`-2.5` は `-2`）。"
+
+[methods."fixed::fract"]
+doc = "小数部 `x - x.trunc()`（符号は `x` と同じ）。"
+
+[methods."fixed::sqrt"]
+doc = "平方根。負の数は `negative_sqrt`。正確な値を切り下げる。"
+
+[methods."fixed::sin"]
+doc = "正弦（ラジアン）。"
+
+[methods."fixed::cos"]
+doc = "余弦（ラジアン）。"
+
+[methods."fixed::atan2"]
+doc = "点 (x, y) の角度（ラジアン、-π〜π。受け手が `y`）。"
+
+[methods."fixed::tan"]
+doc = "正接（ラジアン）。`float` で計算して最も近い `fixed` に丸める。範囲の外は `fixed_overflow`。"
+
+[methods."fixed::asin"]
+doc = "逆正弦（ラジアン）。-1〜1 の外は `fixed_overflow`。"
+
+[methods."fixed::acos"]
+doc = "逆余弦（ラジアン）。-1〜1 の外は `fixed_overflow`。"
+
+[methods."fixed::atan"]
+doc = "逆正接（ラジアン）。"
+
+[methods."fixed::exp"]
+doc = "e の `x` 乗。範囲の外は `fixed_overflow`。"
+
+[methods."fixed::ln"]
+doc = "自然対数。0 以下は `fixed_overflow`。"
+
+[methods."fixed::log2"]
+doc = "2 を底とする対数。0 以下は `fixed_overflow`。"
+
+[methods."fixed::log10"]
+doc = "10 を底とする対数。0 以下は `fixed_overflow`。"
+
+[methods."fixed::log"]
+doc = "`base` を底とする対数。数にならない結果は `fixed_overflow`。"
+
+[methods."fixed::cbrt"]
+doc = "立方根。"
+
+[methods."fixed::powi"]
+doc = "`x` の整数 `n` 乗。範囲の外は `fixed_overflow`。"
+
+[methods."fixed::hypot"]
+doc = "原点から点 (x, y) までの距離。内部の整数で正確に計算して切り下げる。`(x * x + y * y).sqrt()` と違い、小さい値でも大きい値でも精度が落ちない。"
+
+[methods."fixed::to_radians"]
+doc = "度をラジアンにする。"
+
+[methods."fixed::to_degrees"]
+doc = "ラジアンを度にする。"
+
+[methods."fixed::remap"]
+doc = "`x` を `from_lo`〜`from_hi` から `to_lo`〜`to_hi` へ写す。正確に計算して 0 の方へ切り捨てる。`from_lo == from_hi` は `empty_remap_range`。"
+
+[methods."fixed::checked_add"]
+doc = "足し算。範囲を超えたら `None`。"
+
+[methods."fixed::checked_sub"]
+doc = "引き算。範囲を超えたら `None`。"
+
+[methods."fixed::checked_mul"]
+doc = "掛け算（`*` と同じく 0 の方へ切り捨て）。範囲を超えたら `None`。"
+
+[methods."fixed::checked_div"]
+doc = "割り算（`/` と同じく 0 の方へ切り捨て）。`y` が 0 か範囲を超えたら `None`。"
+
+[methods."fixed::checked_rem"]
+doc = "余り（`x` の符号）。`y` が 0 なら `None`。"
+
+[methods."fixed::saturating_add"]
+doc = "足し算。あふれずに `fixed::MAX`・`fixed::MIN` で止まる。"
+
+[methods."fixed::saturating_sub"]
+doc = "引き算。あふれずに `fixed::MAX`・`fixed::MIN` で止まる。"
+
+[methods."fixed::saturating_mul"]
+doc = "掛け算（0 の方へ切り捨て）。あふれずに `fixed::MAX`・`fixed::MIN` で止まる。"
+
+[methods."fixed::wrapping_add"]
+doc = "足し算。あふれたら折り返す（内部の整数が 64 ビットで折り返す）。"
+
+[methods."fixed::wrapping_sub"]
+doc = "引き算。あふれたら折り返す。"
+
+[methods."fixed::wrapping_mul"]
+doc = "掛け算（0 の方へ切り捨て）。あふれたら内部の整数の下位 64 ビットを残す。"
+
+[methods."fixed::div_euclid"]
+doc = "ユークリッド除算。`x == q * y + x.rem_euclid(y)` となる整数 `q` を `fixed` で返す。`y == 0` は `division_by_zero`。"
+
+[methods."fixed::rem_euclid"]
+doc = "ユークリッド除算の余り（0 以上 `y.abs()` 未満）。`y == 0` は `division_by_zero`。"
+
+[methods."fixed::to_bits"]
+doc = "内部の整数（値の 65536 倍）。`fixed::from_bits(n)` で `fixed` に戻せる。"
+
+[methods."fixed::round_to_bits"]
+doc = "2^-n の刻みに丸める（小数部 `n` ビット。ちょうど半分は 0 から遠い方へ）。`n` が 16 以上ならそのまま、負なら `invalid_shift`。"
+
+[methods."float::powf"]
+doc = "べき乗。結果が有限でなければ `non_finite_float`。"
+
+[methods."float::powi"]
+doc = "整数 `n` 乗。結果が有限でなければ `non_finite_float`。"
+
+[methods."float::tan"]
+doc = "正接（ラジアン）。"
+
+[methods."float::asin"]
+doc = "逆正弦。-1〜1 の外は `non_finite_float`。"
+
+[methods."float::acos"]
+doc = "逆余弦。-1〜1 の外は `non_finite_float`。"
+
+[methods."float::atan"]
+doc = "逆正接。"
+
+[methods."float::exp"]
+doc = "e の `x` 乗。"
+
+[methods."float::ln"]
+doc = "自然対数。0 以下は `non_finite_float`。"
+
+[methods."float::log2"]
+doc = "2 を底にする対数。0 以下は `non_finite_float`。"
+
+[methods."float::log10"]
+doc = "10 を底にする対数。0 以下は `non_finite_float`。"
+
+[methods."float::log"]
+doc = "`base` を底にする対数。"
+
+[methods."float::cbrt"]
+doc = "立方根（負の数も求める。`(-8.0).cbrt()` は `-2.0`）。"
+
+[methods."float::hypot"]
+doc = "原点から点 (x, y) までの距離。"
+
+[methods."float::to_radians"]
+doc = "度をラジアンにする。"
+
+[methods."float::to_degrees"]
+doc = "ラジアンを度にする。"
+
+[methods."float::remap"]
+doc = "`x` を `from_lo`〜`from_hi` から `to_lo`〜`to_hi` へ写す。`from_lo == from_hi` は `empty_remap_range`。"
+
+[methods."str::len"]
+doc = "UTF-8 のバイト数（Rust と同じ。`\"あ\".len()` は 3）。見た目の文字の数は `s.graphemes().count()`。"
+
+[methods."str::is_empty"]
+doc = "空の文字列か。"
+
+[methods."str::contains"]
+doc = "`x` を含むか。"
+
+[methods."str::starts_with"]
+doc = "`x` で始まるか。"
+
+[methods."str::ends_with"]
+doc = "`x` で終わるか。"
+
+[methods."str::find"]
+doc = "`x` が最初に現れるバイトの位置（文字の境目。Rust と同じ）。なければ `None`。`s[..i]`・`s[i..]` で切り出せる。`x` には `char` を受け取る関数も渡せる（`s.find(|c| c.is_ascii_digit())`）。文字で数える位置は `text::find`。"
+
+[methods."str::parse"]
+doc = "文字列を `int`・`float`・`fixed`・`bool` として読む。どの型かは置く場所の型で決まる。読めなければ `Err(())`。"
+
+[methods."str::rfind"]
+doc = "`x` が最後に現れるバイトの位置。なければ `None`。"
+
+[methods."str::is_char_boundary"]
+doc = "バイトの位置 `i` が文字の境目か（`0` と `s.len()` は境目。負・大きすぎる `i` は `false`）。Rust と同じ。"
+
+[methods."str::get"]
+doc = "範囲 `r`（`a..b`・`a..`・`..b` など）の部分。範囲が外れる・端が文字の境目でなければ `None`。Rust と同じ。"
+
+[methods."str::char_indices"]
+doc = "文字（`char`）と、そのバイトの位置の組を返す反復子（`Iter<(int, char)>`）。Rust と同じ。"
+
+[methods."str::split_at"]
+doc = "バイトの位置 `i` の前と後ろ。`i` が `0..=s.len()` の外か文字の途中なら `str_index`。Rust と同じ。"
+
+[methods."str::trim"]
+doc = "両端の空白（全角スペースを含む）を除く。"
+
+[methods."str::trim_start"]
+doc = "先頭の空白を除く。"
+
+[methods."str::trim_end"]
+doc = "末尾の空白を除く。"
+
+[methods."str::split"]
+doc = "`sep` で区切った一覧。`sep` が空なら `empty_pattern`。"
+
+[methods."str::splitn"]
+doc = "`sep` で多くて `n` 個に区切る（最後は残りの全体）。"
+
+[methods."str::split_whitespace"]
+doc = "空白の続きで区切った一覧（空の要素は入れない）。"
+
+[methods."str::lines"]
+doc = "`\\n` か `\\r\\n` で区切った行の一覧（区切りは含めない）。"
+
+[methods."str::strip_prefix"]
+doc = "`x` で始まるなら、それを 1 回除いた残りの `Some`。そうでなければ `None`。"
+
+[methods."str::strip_suffix"]
+doc = "`x` で終わるなら、それを 1 回除いた残りの `Some`。そうでなければ `None`。"
+
+[methods."str::replace"]
+doc = "`from` をすべて `to` にする。`from` が空なら `empty_pattern`。"
+
+[methods."str::repeat"]
+doc = "`n` 回繰り返した文字列。`n` が負なら `invalid_count`。"
+
+[methods."str::to_ascii_uppercase"]
+doc = "ASCII の英字を大文字にする。"
+
+[methods."str::to_ascii_lowercase"]
+doc = "ASCII の英字を小文字にする。"
+
+[methods."str::to_uppercase"]
+doc = "英字などを大文字にする（Unicode。`ß` が `SS` になるように、1 文字が複数になることがある）。"
+
+[methods."str::to_lowercase"]
+doc = "英字などを小文字にする（Unicode）。"
+
+[methods."str::chars"]
+doc = "文字（Unicode のスカラー値、`char`）を 1 つずつ返す反復子。見た目の 1 文字ごとなら `graphemes()`。"
+
+[methods."str::push_str"]
+doc = "末尾に `x` を足す（文字列を書き換える）。ループで文字列を組み立てるときは、`s = \"${s}${x}\"` でなく、これを使う。"
+
+[methods."list::len"]
+doc = "要素の数。"
+
+[methods."list::is_empty"]
+doc = "空か。"
+
+[methods."list::contains"]
+doc = "`x` を要素に持つか。"
+
+[methods."list::map"]
+doc = "各要素に `f` を適用した新しい列。"
+
+[methods."list::filter"]
+doc = "`f` が真の要素だけの新しい列。"
+
+[methods."list::any"]
+doc = "`f` が真の要素があるか（空なら偽）。"
+
+[methods."list::all"]
+doc = "すべての要素で `f` が真か（空なら真）。"
+
+[methods."list::find"]
+doc = "`f` が真の最初の要素。"
+
+[methods."list::count"]
+doc = "`f` が真の要素の数。"
+
+[methods."list::fold"]
+doc = "`init` から始めて、`f(途中の値, 要素)` を順に適用した値。"
+
+[methods."list::sorted_by"]
+doc = "比べる関数 `f` の順に並べた新しい列（安定。`Equal` は元の順）。元の列は変えない。"
+
+[methods."list::sorted_by_key"]
+doc = "`f` が返すキーの昇順に並べた新しい列（安定）。元の列は変えない。"
+
+[methods."list::sort_by"]
+doc = "比べる関数 `f` の順に、その場で並べ替える（安定。`Equal` は元の順。列を書き換える）。"
+
+[methods."list::sort_by_key"]
+doc = "`f` が返すキーの昇順に、その場で並べ替える（安定。列を書き換える）。"
+
+[methods."list::min_by"]
+doc = "比べる関数 `f` で最小の要素（等しいときは先頭に近いほう）。"
+
+[methods."list::min_by_key"]
+doc = "キーが最小の要素（等しいときは先頭に近いほう）。"
+
+[methods."list::max_by"]
+doc = "比べる関数 `f` で最大の要素（等しいときは末尾に近いほう）。"
+
+[methods."list::max_by_key"]
+doc = "キーが最大の要素（等しいときは末尾に近いほう）。"
+
+[methods."list::reduce"]
+doc = "先頭の要素から `f` で順にまとめた値（空なら `None`）。"
+
+[methods."list::scan"]
+doc = "`init` から始めて、要素ごとに `f` を適用した途中の値の列（`init` は含めない）。"
+
+[methods."list::position"]
+doc = "`f` が真の最初の要素の添字。"
+
+[methods."list::partition"]
+doc = "`f` が真の要素の列と、偽の要素の列（どちらも元の順）。"
+
+[methods."list::group_by"]
+doc = "`f` が返すキーごとの要素の列（キーは最初に現れた順）。"
+
+[methods."list::flat_map"]
+doc = "各要素に `f` を適用した列を順につないだ列。"
+
+[methods."list::filter_map"]
+doc = "`f` が `Some(y)` を返した要素の `y` の列。"
+
+[methods."list::take_while"]
+doc = "先頭から、`f` が真のあいだの要素の列。"
+
+[methods."list::skip_while"]
+doc = "先頭から `f` が真のあいだの要素を除いた残り。"
+
+[methods."list::sorted"]
+doc = "昇順に並べた新しい列（安定）。要素は `Ord` を満たす型。元の列は変えない。"
+
+[methods."list::reversed"]
+doc = "逆順の新しい列。元の列は変えない。"
+
+[methods."list::sort"]
+doc = "その場で昇順に並べ替える（安定。列を書き換える）。要素は `Ord` を満たす型。"
+
+[methods."list::sort_unstable"]
+doc = "`sort` と同じ（同じ値の順もここでは保つ）。"
+
+[methods."list::reverse"]
+doc = "その場で逆順にする（列を書き換える）。"
+
+[methods."list::sum"]
+doc = "`int`・`float`・`fixed` の要素の合計（空なら 0）。"
+
+[methods."list::product"]
+doc = "`int`・`float`・`fixed` の要素の積（空なら 1）。"
+
+[methods."list::min"]
+doc = "最小の要素（空なら `None`）。"
+
+[methods."list::max"]
+doc = "最大の要素（等しいときは末尾に近いほう。空なら `None`）。"
+
+[methods."list::choose"]
+doc = "乱数で選んだ要素 1 つ（空なら `None`）。"
+
+[methods."list::first"]
+doc = "先頭の要素（空なら `None`）。"
+
+[methods."list::last"]
+doc = "末尾の要素（空なら `None`）。"
+
+[methods."list::get"]
+doc = "`i` 番目の要素。範囲外なら `None`。範囲を渡すと（`xs.get(1..3)`）、その部分の `Option<list<T>>`。"
+
+[methods."list::enumerate"]
+doc = "添字と要素の組の列。"
+
+[methods."list::zip"]
+doc = "同じ位置の要素の組の列（短いほうに合わせる）。"
+
+[methods."list::unzip"]
+doc = "組の列を、1 つ目の列と 2 つ目の列に分ける。"
+
+[methods."list::take"]
+doc = "先頭の `n` 個。`n` が負なら `invalid_count`。"
+
+[methods."list::skip"]
+doc = "先頭の `n` 個を除いた残り。"
+
+[methods."list::chunks"]
+doc = "先頭から `n` 個ずつに分けた列（最後は少ないことがある）。"
+
+[methods."list::windows"]
+doc = "長さ `n` の連続した部分の列。"
+
+[methods."list::flatten"]
+doc = "`list<list<T>>` を順につないだ列（`list<Option<T>>` では `Some` の中身の列）。"
+
+[methods."list::unique"]
+doc = "重複を除いた列（同じ値は最初のものを残す）。"
+
+[methods."list::dedup"]
+doc = "隣り合う同じ値を、その場で 1 つにする（列を書き換える）。"
+
+[methods."list::swap_remove"]
+doc = "`i` 番目の要素を取り除いて返し、末尾の要素をその位置に移す（列を書き換える。速いが順序が変わる）。"
+
+[methods."list::drain"]
+doc = "範囲の要素を取り除いて返す（列を書き換える）。範囲の端は省ける（`..`・`a..`・`..b`）。"
+
+[methods."list::split_off"]
+doc = "`i` から末尾までの要素を取り除いて返す（列を書き換える）。"
+
+[methods."list::join"]
+doc = "`list<str>` の要素を `sep` でつないだ文字列。"
+
+[methods."list::join_next"]
+doc = "`list<Fiber<U>>` の流れのうち最初に終わったものを待ち、一覧から取り除いて結果を返す（空なら `None`）。`hs` は `mut` のローカル変数。"
+
+[methods."list::rotate_left"]
+doc = "先頭の `n` 個を末尾へ回した新しい列。"
+
+[methods."list::rotate_right"]
+doc = "末尾の `n` 個を先頭へ回した新しい列。"
+
+[methods."list::concat"]
+doc = "`list<list<T>>` を 1 つの列に、`list<str>` を 1 つの `str` につないだもの。"
+
+[methods."list::split_at"]
+doc = "`i` より前の要素と残りの組。`i` が末尾より後ろなら `index_out_of_range`。"
+
+[methods."list::binary_search"]
+doc = "並んでいる列で、`x` と等しい要素の `Ok(i)`、なければ並びを保って `x` を入れる位置の `Err(i)`。"
+
+[methods."list::push"]
+doc = "末尾に `x` を足す（列を書き換える）。"
+
+[methods."list::insert"]
+doc = "`i` 番目に `x` を差し込み、後ろへずらす。`i` が 0〜`len` の外なら `IndexOutOfRange`。"
+
+[methods."list::remove"]
+doc = "`i` 番目を取り除き、その要素を返す。"
+
+[methods."list::pop"]
+doc = "末尾の要素を取り除いて返す（空なら `None`）。"
+
+[methods."list::extend"]
+doc = "`ys` の要素を末尾に足す。"
+
+[methods."list::retain"]
+doc = "`f` が真の要素だけを残す。"
+
+[methods."list::truncate"]
+doc = "先頭の `n` 個だけを残す。"
+
+[methods."list::swap"]
+doc = "`i` 番目と `j` 番目を入れ替える。"
+
+[methods."list::clear"]
+doc = "要素をすべて取り除く。"
+
+[methods."list::shuffle"]
+doc = "要素を乱数で並べ替える。"
+
+[methods."list::iter"]
+doc = "要素を順に返す反復子（遅延。`Iter` を参照）。"
+
+[methods."map::len"]
+doc = "要素の数。"
+
+[methods."map::is_empty"]
+doc = "空か。"
+
+[methods."map::contains_key"]
+doc = "キー `k` を持つか。"
+
+[methods."map::get"]
+doc = "キー `k` の値。なければ `None`。"
+
+[methods."map::keys"]
+doc = "キーの一覧（挿入順）。"
+
+[methods."map::values"]
+doc = "値の一覧（挿入順）。"
+
+[methods."map::entries"]
+doc = "キーと値の組の一覧（挿入順）。"
+
+[methods."map::insert"]
+doc = "キー `k` に値 `v` を入れ、前の値を返す（なければ末尾に足して `None`。あれば位置を変えずに替える）。"
+
+[methods."map::remove"]
+doc = "キー `k` を取り除き、その値を返す（なければ `None`）。"
+
+[methods."map::clear"]
+doc = "要素をすべて取り除く。"
+
+[methods."map::retain"]
+doc = "`f` が真の要素だけを残す。"
+
+[methods."map::iter"]
+doc = "キーと値の組を順に返す反復子。"
+
+[methods."Option::is_some"]
+doc = "値があるか。"
+
+[methods."Option::is_none"]
+doc = "値がないか。"
+
+[methods."Option::unwrap_or"]
+doc = "値があればその値、なければ `d`（`d` は常に評価する）。"
+
+[methods."Option::or"]
+doc = "値があれば `o`、なければ `p`。"
+
+[methods."Option::map"]
+doc = "値があれば `Some(f(値))`、なければ `None`。"
+
+[methods."Option::and_then"]
+doc = "値があれば `f(値)`、なければ `None`。"
+
+[methods."Option::filter"]
+doc = "値があって `f(値)` が真なら `o`、そうでなければ `None`。"
+
+[methods."Option::ok_or"]
+doc = "値があれば `Ok(値)`、なければ `Err(e)`。"
+
+[methods."Option::unwrap_or_default"]
+doc = "値があればその値、なければ `T` の既定の値（`Default`）。"
+
+[methods."Option::unwrap_or_else"]
+doc = "値があればその値、なければ `f()`。"
+
+[methods."Option::or_else"]
+doc = "値があれば `o`、なければ `f()`。"
+
+[methods."Option::map_or"]
+doc = "値があれば `f(値)`、なければ `d`。"
+
+[methods."Option::is_some_and"]
+doc = "値があって `f(値)` が真か。"
+
+[methods."Option::zip"]
+doc = "両方に値があれば `Some((値, 値))`、そうでなければ `None`。"
+
+[methods."Option::xor"]
+doc = "ちょうど一方にだけ値があれば、その値。そうでなければ `None`。"
+
+[methods."Option::take"]
+doc = "値を返し、受け手を `None` にする（受け手を書き換える）。"
+
+[methods."Option::replace"]
+doc = "値を返し、受け手を `Some(x)` にする（受け手を書き換える）。"
+
+[methods."Result::is_ok"]
+doc = "成功か。"
+
+[methods."Result::is_err"]
+doc = "失敗か。"
+
+[methods."Result::unwrap_or"]
+doc = "成功ならその値、失敗なら `d`（`d` は常に評価する）。"
+
+[methods."Result::map"]
+doc = "成功なら `Ok(f(値))`、失敗ならそのまま。"
+
+[methods."Result::map_err"]
+doc = "失敗なら `Err(f(値))`、成功ならそのまま。"
+
+[methods."Result::and_then"]
+doc = "成功なら `f(値)`、失敗ならそのまま。"
+
+[methods."Result::ok"]
+doc = "成功なら `Some(値)`、失敗なら `None`。"
+
+[methods."Result::err"]
+doc = "失敗なら `Some(値)`、成功なら `None`。"
+
+[methods."Result::unwrap_or_default"]
+doc = "成功ならその値、失敗なら `T` の既定の値（`Default`）。"
+
+[methods."Result::unwrap_or_else"]
+doc = "成功ならその値、失敗なら `f(失敗の値)`。"
+
+[methods."Result::is_ok_and"]
+doc = "成功で `f(値)` が真か。"
+
+[methods."Iter::map"]
+doc = "各要素に `f` を適用する（遅延）。"
+
+[methods."Iter::filter"]
+doc = "`f` が真の要素だけ。"
+
+[methods."Iter::filter_map"]
+doc = "`f` が `Some(y)` を返した要素の `y`。"
+
+[methods."Iter::flat_map"]
+doc = "各要素の `f` の結果（列か反復子）を順につなぐ。"
+
+[methods."Iter::take"]
+doc = "先頭の `n` 個。"
+
+[methods."Iter::skip"]
+doc = "先頭の `n` 個を除いた残り。"
+
+[methods."Iter::take_while"]
+doc = "先頭から、`f` が真のあいだ。"
+
+[methods."Iter::skip_while"]
+doc = "先頭から `f` が真のあいだを除いた残り。"
+
+[methods."Iter::enumerate"]
+doc = "0 からの添字との組。"
+
+[methods."Iter::zip"]
+doc = "同じ位置の組（短いほうで終わる）。`other` は列・範囲でもよい。"
+
+[methods."Iter::chain"]
+doc = "受け手のあとに `other` を続ける。"
+
+[methods."Iter::step_by"]
+doc = "先頭から `n` 個おき（先頭を含む）。"
+
+[methods."Iter::rev"]
+doc = "残りの要素を逆の順に。"
+
+[methods."Iter::collect"]
+doc = "要素を `list` に集める（`map` が求められ、要素が組なら `map`）。"
+
+[methods."Iter::count"]
+doc = "要素の数。"
+
+[methods."Iter::sum"]
+doc = "合計（`list` の `sum` と同じ）。"
+
+[methods."Iter::product"]
+doc = "積（`list` の `product` と同じ）。"
+
+[methods."Iter::min"]
+doc = "最小の要素。"
+
+[methods."Iter::max"]
+doc = "最大の要素（等しいときは末尾に近いほう）。"
+
+[methods."Iter::min_by"]
+doc = "比べる関数 `f` で最小の要素。"
+
+[methods."Iter::min_by_key"]
+doc = "キーが最小の要素。"
+
+[methods."Iter::max_by"]
+doc = "比べる関数 `f` で最大の要素（等しいときは末尾に近いほう）。"
+
+[methods."Iter::max_by_key"]
+doc = "キーが最大の要素（等しいときは末尾に近いほう）。"
+
+[methods."Iter::reduce"]
+doc = "`list` の `reduce` と同じ。"
+
+[methods."Iter::scan"]
+doc = "`init` から始めて、要素ごとに `f` を適用した途中の値（遅延）。"
+
+[methods."Iter::fold"]
+doc = "`list` の `fold` と同じ。"
+
+[methods."Iter::any"]
+doc = "`f` が真の要素があるか（決まったら残りを作らない）。受け手が変数（場所）なら、使った要素の後ろまで進める。"
+
+[methods."Iter::all"]
+doc = "すべての要素で `f` が真か（偽が出たら残りを作らない）。受け手が変数（場所）なら、使った要素の後ろまで進める。"
+
+[methods."Iter::find"]
+doc = "`f` が真の最初の要素。受け手が変数（場所）なら、使った要素の後ろまで進める。"
+
+[methods."Iter::position"]
+doc = "`f` が真の最初の要素の位置。受け手が変数（場所）なら、使った要素の後ろまで進める。"
+
+[methods."Iter::first"]
+doc = "最初の要素。"
+
+[methods."Iter::last"]
+doc = "最後の要素。"
+
+[methods."Iter::nth"]
+doc = "0 から数えて `n` 番目の要素（足りなければ `None`。負の `n` はエラー）。受け手が変数（場所）なら、使った要素の後ろまで進める。"
+
+[methods."Iter::next"]
+doc = "次の要素（終わりなら `None`）。受け手が変数（場所）なら 1 つ進めるので、ループで 1 つずつ取り出せる。"
+
+[methods."Fiber::join"]
+doc = "ファイバーが終わるまで待つ。ラベルが返した値の `Some`、取り消されていれば `None`。停止点と同じ位置（文・`let`・代入の右辺の全体）にだけ書ける。"
+
+[methods."Fiber::cancel"]
+doc = "ファイバーを取り消す。待っている停止点・`join` は消え、`join` は `None` を返す。終わったファイバーには何もしない。"
+
+[methods."Fiber::is_done"]
+doc = "ファイバーが終わったか、取り消されたか。"
+
+[methods."Sender::send"]
+doc = "値をチャネルの末尾に入れる。容量つきチャネルが満杯のときは空きができるまで待つ（停止点と同じ位置にだけ書ける）。閉じたチャネルへの `send` は実行時エラー（`channel_closed`）。"
+
+[methods."Sender::try_send"]
+doc = "待たずに値をチャネルの末尾に入れる。入れられたら `true`、容量つきチャネルが満杯なら `false`。閉じたチャネルでは実行時エラー（`channel_closed`）。`fn` や `defer` の中でも書ける。"
+
+[methods."Sender::subscribe"]
+doc = "`broadcast` チャネルの新しい購読者の `Receiver<T>` を返す。通常の `channel` の `Sender` で呼ぶと実行時エラー（`not_broadcast_channel`）。"
+
+[methods."Sender::capacity"]
+doc = "容量つきチャネルなら `Some(容量)`、無制限なら `None`。"
+
+[methods."Sender::is_full"]
+doc = "容量つきチャネルが満杯か（無制限・`broadcast` では常に `false`）。"
+
+[methods."Sender::close"]
+doc = "チャネルを閉じる（`broadcast` ではすべての購読者も閉じる）。入っている値は受け取れ、そのあと `recv` は `None` を返す。閉じたチャネルを閉じても何もしない。チャネルは `close` でだけ閉じる。"
+
+[methods."Sender::is_closed"]
+doc = "チャネルが閉じたか。"
+
+[methods."Receiver::recv"]
+doc = "最も古い値を取り出す。空なら値が入るまで待ち、閉じていて空なら `None`。停止点と同じ位置（文・`let`・代入の右辺の全体）にだけ書ける。"
+
+[methods."Receiver::try_recv"]
+doc = "待たずに最も古い値を取り出す。空なら `None`。"
+
+[methods."Receiver::capacity"]
+doc = "容量つきチャネルなら `Some(容量)`、無制限なら `None`。"
+
+[methods."Receiver::is_full"]
+doc = "容量つきチャネルが満杯か（無制限では常に `false`）。"
+
+[methods."Receiver::len"]
+doc = "チャネルに入っている値の数。"
+
+[methods."Receiver::is_empty"]
+doc = "チャネルが空か。"
+
+[methods."Receiver::is_closed"]
+doc = "チャネルが閉じたか（値が残っていることもある）。"
+
+[methods."Receiver::lagged"]
+doc = "容量つき `broadcast` チャネルで満杯のため破棄された値の累計件数（それ以外は `0`）。"
+
+[methods."Range::contains"]
+doc = "`start <= x && x < end` か（`..=` は `end` を含む）。"
+
+[methods."Range::len"]
+doc = "要素の数（空なら 0）。"
+
+[methods."Range::is_empty"]
+doc = "空か。"
+
+[methods."Range::iter"]
+doc = "`start` から 1 ずつ増える反復子。"
+
+[methods."Range::rev"]
+doc = "`end - 1` から 1 ずつ減る反復子。"
+
+[methods."Range::map"]
+doc = "各要素に `f` を適用する（遅延）。"
+
+[methods."Range::filter"]
+doc = "`f` が真の要素だけ。"
+
+[methods."Range::filter_map"]
+doc = "`f` が `Some(y)` を返した要素の `y`。"
+
+[methods."Range::flat_map"]
+doc = "各要素の `f` の結果（列か反復子）を順につなぐ。"
+
+[methods."Range::take"]
+doc = "先頭の `n` 個。"
+
+[methods."Range::skip"]
+doc = "先頭の `n` 個を除いた残り。"
+
+[methods."Range::take_while"]
+doc = "先頭から、`f` が真のあいだ。"
+
+[methods."Range::skip_while"]
+doc = "先頭から `f` が真のあいだを除いた残り。"
+
+[methods."Range::enumerate"]
+doc = "0 からの添字との組。"
+
+[methods."Range::zip"]
+doc = "同じ位置の組（短いほうで終わる）。`other` は列・範囲でもよい。"
+
+[methods."Range::chain"]
+doc = "受け手のあとに `other` を続ける。"
+
+[methods."Range::step_by"]
+doc = "先頭から `n` 個おき（先頭を含む）。"
+
+[methods."Range::collect"]
+doc = "要素を `list` に集める（`map` が求められ、要素が組なら `map`）。"
+
+[methods."Range::count"]
+doc = "要素の数。"
+
+[methods."Range::sum"]
+doc = "合計（`list` の `sum` と同じ）。"
+
+[methods."Range::product"]
+doc = "積（`list` の `product` と同じ）。"
+
+[methods."Range::min"]
+doc = "最小の要素。"
+
+[methods."Range::max"]
+doc = "最大の要素（等しいときは末尾に近いほう）。"
+
+[methods."Range::min_by"]
+doc = "比べる関数 `f` で最小の要素。"
+
+[methods."Range::min_by_key"]
+doc = "キーが最小の要素。"
+
+[methods."Range::max_by"]
+doc = "比べる関数 `f` で最大の要素（等しいときは末尾に近いほう）。"
+
+[methods."Range::max_by_key"]
+doc = "キーが最大の要素（等しいときは末尾に近いほう）。"
+
+[methods."Range::reduce"]
+doc = "`list` の `reduce` と同じ。"
+
+[methods."Range::scan"]
+doc = "`init` から始めて、要素ごとに `f` を適用した途中の値（遅延）。"
+
+[methods."Range::fold"]
+doc = "`list` の `fold` と同じ。"
+
+[methods."Range::any"]
+doc = "`f` が真の要素があるか（決まったら残りを作らない）。"
+
+[methods."Range::all"]
+doc = "すべての要素で `f` が真か。"
+
+[methods."Range::find"]
+doc = "`f` が真の最初の要素。"
+
+[methods."Range::position"]
+doc = "`f` が真の最初の要素の位置。"
+
+[methods."Range::first"]
+doc = "最初の要素。"
+
+[methods."Range::last"]
+doc = "最後の要素。"
+
+[methods."Range::nth"]
+doc = "0 から数えて `n` 番目の要素（足りなければ `None`）。範囲は変えない。"
+
+[methods."int::cmp"]
+doc = "`y` と、並べ替えと同じ順で比べる（`Ordering::Less`・`Equal`・`Greater`）。"
+
+[methods."float::cmp"]
+doc = "`y` と、並べ替えと同じ順で比べる（`Ordering::Less`・`Equal`・`Greater`）。"
+
+[methods."fixed::cmp"]
+doc = "`y` と、並べ替えと同じ順で比べる（`Ordering::Less`・`Equal`・`Greater`）。"
+
+[methods."str::cmp"]
+doc = "`y` と、並べ替えと同じ順で比べる（`Ordering::Less`・`Equal`・`Greater`）。"
+
+[methods."bool::cmp"]
+doc = "`y` と、並べ替えと同じ順で比べる（`Ordering::Less`・`Equal`・`Greater`）。"
+
+[methods."str::graphemes"]
+doc = "見た目の 1 文字（書記素クラスタ）を 1 つずつ返す反復子。`\"👍🏽\"` は 1 つ。`chars()` は Unicode のスカラー値ごとに返す。"
+
+[methods."str::push"]
+doc = "末尾に文字 `c` を足す（文字列を書き換える）。"
+
+[methods."char::is_alphabetic"]
+doc = "文字か（Unicode の `Alphabetic`。かな・漢字も含む）。"
+
+[methods."char::is_numeric"]
+doc = "数字か（Unicode の `Nd`・`Nl`・`No`。`'５'`・`'Ⅳ'` も含む）。"
+
+[methods."char::is_alphanumeric"]
+doc = "文字か数字か。"
+
+[methods."char::is_whitespace"]
+doc = "空白か（Unicode の `White_Space`。全角空白も含む）。"
+
+[methods."char::is_uppercase"]
+doc = "大文字か（Unicode の `Uppercase`）。"
+
+[methods."char::is_lowercase"]
+doc = "小文字か（Unicode の `Lowercase`）。"
+
+[methods."char::is_control"]
+doc = "制御文字か（Unicode の `Cc`）。"
+
+[methods."char::is_ascii"]
+doc = "ASCII の範囲（`'\\0'..='\\u{7f}'`）か。"
+
+[methods."char::is_ascii_alphabetic"]
+doc = "`'A'..='Z'` か `'a'..='z'` か。"
+
+[methods."char::is_ascii_digit"]
+doc = "`'0'..='9'` か。"
+
+[methods."char::is_ascii_alphanumeric"]
+doc = "ASCII の英字か数字か。"
+
+[methods."char::is_ascii_whitespace"]
+doc = "ASCII の空白（スペース・タブ・改行・改ページ・復帰）か。"
+
+[methods."char::is_ascii_uppercase"]
+doc = "`'A'..='Z'` か。"
+
+[methods."char::is_ascii_lowercase"]
+doc = "`'a'..='z'` か。"
+
+[methods."char::is_ascii_punctuation"]
+doc = "ASCII の記号（`!`・`,`・`/` など）か。"
+
+[methods."char::is_ascii_hexdigit"]
+doc = "`'0'..='9'`・`'a'..='f'`・`'A'..='F'` のどれかか。"
+
+[methods."char::is_ascii_graphic"]
+doc = "目に見える ASCII 文字（`'!'..='~'`）か。"
+
+[methods."char::is_ascii_control"]
+doc = "ASCII の制御文字か。"
+
+[methods."char::is_digit"]
+doc = "`radix` 進（2〜36。それ以外は実行時エラー `invalid_radix`）の数字か。"
+
+[methods."char::to_digit"]
+doc = "`radix` 進（2〜36。それ以外は実行時エラー `invalid_radix`）の数字としての値。数字でなければ `None`。"
+
+[methods."char::to_ascii_uppercase"]
+doc = "`'a'..='z'` を大文字にした文字。ほかの文字はそのまま。"
+
+[methods."char::to_ascii_lowercase"]
+doc = "`'A'..='Z'` を小文字にした文字。ほかの文字はそのまま。"
+
+[methods."char::to_uppercase"]
+doc = "大文字にした形。1 文字が複数になる場合がある（`'ß'` は `\"SS\"`）ため反復子。`str` に集める。"
+
+[methods."char::to_lowercase"]
+doc = "小文字にした形。1 文字が複数になる場合があるため反復子。`str` に集める。"
+
+[methods."char::eq_ignore_ascii_case"]
+doc = "ASCII の英字の大文字・小文字を区別せずに比べて等しいか。"
+
+[methods."char::len_utf8"]
+doc = "UTF-8 で何バイトか（1〜4）。"
+
+[methods."char::len_utf16"]
+doc = "UTF-16 で何単位か（1 か 2）。"
+
+[methods."char::min"]
+doc = "自分と `y` のうち小さい方（コードポイント順）。"
+
+[methods."char::max"]
+doc = "自分と `y` のうち大きい方（コードポイント順）。"
+
+[methods."char::clamp"]
+doc = "`lo..=hi` に収めた文字（コードポイント順）。"
+
+[methods."char::cmp"]
+doc = "`y` とコードポイント順で比べる（`Ordering::Less`・`Equal`・`Greater`）。"
+
+[methods."Ordering::reverse"]
+doc = "`Less` と `Greater` を入れ替える。"
+
+[methods."Ordering::then"]
+doc = "この順序。`Equal` なら `o`（2 つ目のキーで比べるとき）。"
+
+[methods."Ordering::is_eq"]
+doc = "`Equal` か。"
+
+[methods."Ordering::is_ne"]
+doc = "`Equal` でないか。"
+
+[methods."Ordering::is_lt"]
+doc = "`Less` か。"
+
+[methods."Ordering::is_gt"]
+doc = "`Greater` か。"
+
+[methods."Ordering::is_le"]
+doc = "`Less` か `Equal` か。"
+
+[methods."Ordering::is_ge"]
+doc = "`Greater` か `Equal` か。"
+
+[methods."fixed::powf"]
+doc = "`x` の `exp` 乗。`float` で計算して最も近い `fixed` に丸める。数でないか範囲の外なら `fixed_overflow`。"
+
+[methods."fixed::pow"]
+doc = "`x` の整数 `exp` 乗。整数だけで計算する：`exp` の上の桁から順に `v = v * v`、その桁が 1 なら `v = v * x`（`*` は演算子と同じく、1 回ごとに 0 の向きに丸める）。`exp` が負なら `negative_exponent`、積が範囲の外なら `fixed_overflow`。"
+
+[methods."fixed::checked_pow"]
+doc = "`pow` と同じ。範囲の外なら `None`。`exp` が負なら `negative_exponent`。"
+
+[methods."fixed::saturating_pow"]
+doc = "`pow` と同じ。範囲の外なら、最大値か最小値で止める（`x` が負で `exp` が奇数なら最小値）。`exp` が負なら `negative_exponent`。"
+
+[methods."int::move_towards"]
+doc = "`target` へ向かって `max_delta` まで進んだ値。差が `max_delta` 以下なら `target`、`max_delta` が 0 以下なら `x`。結果は `x` と `target` の間なので、範囲を超えない。"
+
+[methods."float::move_towards"]
+doc = "`target` へ向かって `max_delta` まで進んだ値（足し算・引き算・比べだけで計算する）。差が `max_delta` 以下なら `target`、`max_delta` が 0 以下なら `x`。"
+
+[methods."fixed::move_towards"]
+doc = "`target` へ向かって `max_delta` まで進んだ値（整数だけで正確に計算する）。差が `max_delta` 以下なら `target`、`max_delta` が 0 以下なら `x`。結果は `x` と `target` の間なので、範囲を超えない。"

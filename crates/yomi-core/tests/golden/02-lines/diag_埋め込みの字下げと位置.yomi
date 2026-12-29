@@ -1,0 +1,7 @@
+// @spec: script-embed.indent
+script {
+label start {
+            深い行 ${nowhere}
+  @nope::x()
+ }
+}

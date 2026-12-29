@@ -25,33 +25,10 @@ pub(super) fn parse_json(src: &str) -> JResult<Json> {
     value.map_err(|e| syntax(src, &e))
 }
 
-/// Whether the nesting depth of arrays and objects is within the limit (brackets inside strings are not counted).
+/// Whether the nesting depth of arrays and objects is within the limit.
 fn check_depth(src: &str) -> JResult<()> {
-    let mut depth = 0usize;
-    let mut in_str = false;
-    let mut escaped = false;
-    for b in src.bytes() {
-        if in_str {
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_str = false;
-            }
-            continue;
-        }
-        match b {
-            b'"' => in_str = true,
-            b'[' | b'{' => {
-                depth += 1;
-                if depth > MAX_JSON_DEPTH {
-                    return Err(err(DeclErrorKind::TooDeep, ""));
-                }
-            }
-            b']' | b'}' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
+    if crate::base::json_depth::nesting_exceeds(src, MAX_JSON_DEPTH) {
+        return Err(err(DeclErrorKind::TooDeep, ""));
     }
     Ok(())
 }
@@ -119,4 +96,16 @@ pub(super) fn opt_arr<'j>(j: &'j Json, key: &str, path: &str) -> JResult<&'j [Js
         Some(Json::Null) | None => Ok(&[]),
         Some(_) => Err(err(DeclErrorKind::WrongType, &join(path, key))),
     }
+}
+
+/// The strings of the array `key` (an empty list when it is absent).
+pub(super) fn opt_strs(j: &Json, key: &str, path: &str) -> JResult<Vec<String>> {
+    let mut out = Vec::new();
+    for (k, x) in opt_arr(j, key, path)?.iter().enumerate() {
+        let Json::String(x) = x else {
+            return Err(err(DeclErrorKind::WrongType, &format!("{path}.{key}[{k}]")));
+        };
+        out.push(x.clone());
+    }
+    Ok(out)
 }

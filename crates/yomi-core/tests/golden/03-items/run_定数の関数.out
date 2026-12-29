@@ -1,0 +1,6 @@
+停止 counter::wait(60)
+停止 counter::wait(30)
+停止 counter::wait(30)
+停止 counter::wait(5)
+停止 counter::wait(3)
+終了

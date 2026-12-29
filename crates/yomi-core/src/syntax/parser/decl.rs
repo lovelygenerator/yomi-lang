@@ -1,6 +1,15 @@
 //! Line parsing: top-level declarations of a module (import, identity, variables, labels, types).
 
 use super::*;
+use crate::syntax::ast::{AssocTypeAst, OpArgsAst};
+
+mod generics;
+mod impls;
+mod use_tree;
+mod vis;
+pub(crate) use generics::*;
+pub(crate) use use_tree::*;
+pub(crate) use vis::*;
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_module(&mut self) {
@@ -8,12 +17,41 @@ impl<'a> Parser<'a> {
             let raw = self.lines[self.i];
             let no = self.i as u32 + 1;
             self.i += 1;
+            self.enter_lowered(no);
             let mut off = indent_len(raw);
             let t = &raw[off..];
             if t.is_empty() || t.starts_with("//") {
                 continue;
             }
-            let private = private_prefix(t).map(|n| {
+            if self.attr_line(raw, no, off) {
+                continue;
+            }
+            // Where `pub` is (or would go): the start of the declaration
+            let decl_at = Line::new(raw, no).pos(off);
+            if let Some(n) = private_prefix(t) {
+                // `private` is gone: declarations are private unless written with `pub`
+                self.push(PErr {
+                    code: DiagCode::PrivateRemoved,
+                    args: vec![],
+                    pos: decl_at,
+                });
+                off += n;
+            }
+            let mut scope = None;
+            let public = pub_vis(&raw[off..]).map(|(n, vis)| {
+                let at = Line::new(raw, no).pos(off);
+                off += n;
+                match vis {
+                    Ok(v) => scope = v,
+                    Err(()) => self.push(PErr {
+                        code: DiagCode::InvalidVisibility,
+                        args: vec![],
+                        pos: at,
+                    }),
+                }
+                at
+            });
+            let const_fn = const_fn_prefix(&raw[off..]).map(|n| {
                 let at = Line::new(raw, no).pos(off);
                 off += n;
                 at
@@ -25,25 +63,44 @@ impl<'a> Parser<'a> {
             });
             let t = &raw[off..];
             let word = first_word(t);
+            let rust = super::rust_only::at_line_start(t, true);
             self.infix_at = infix;
-            if let Some(at) = private {
-                match declared_name(t) {
-                    Some(name) => self.out.privates.push((name, at)),
-                    None => {
-                        self.push(PErr {
-                            code: DiagCode::PrivateNotAllowed,
-                            args: vec![("what", DiagArg::Str(word.to_string()))],
-                            pos: at,
-                        });
-                        // `use` is still read (so that its uses are not reported again)
-                        if word != "use" {
-                            continue;
-                        }
+            self.const_fn_at = const_fn;
+            // `pub use` re-exports what it brings in (the compiler checks what it can be written on)
+            let reexport = (word == "use")
+                .then(|| public.map(|_| scope.clone()))
+                .flatten();
+            match (declared_name(t), public) {
+                (None, Some(_)) if word == "use" => {}
+                // A label of a script DSL file is public without `pub` (the host and other scripts jump to it)
+                (Some(_), None) if word == "label" && !self.core => {}
+                (Some(name), None) => self.out.privates.push((name, decl_at)),
+                (Some(name), Some(at)) => {
+                    if let Some(scope) = scope {
+                        self.out.privates.push((name.clone(), decl_at));
+                        self.out.scopes.push((name, scope, at));
                     }
                 }
+                (None, Some(at)) if rust.is_none() => {
+                    self.push(PErr {
+                        code: DiagCode::PubNotAllowed,
+                        args: vec![("what", DiagArg::Str(word.to_string()))],
+                        pos: at,
+                    });
+                }
+                (None, _) => {}
+            }
+            let taken = self.take_attrs(
+                word,
+                false,
+                declared_name(t).map(crate::syntax::ast::AttrTarget::Item),
+            );
+            if let Some(head) = super::embed::head(t, off) {
+                self.parse_embed(raw, no, off, head);
+                continue;
             }
             let constant = is_const_decl(t);
-            let joined = if matches!(word, "save" | "persistent") || constant {
+            let joined = if matches!(word, "save" | "persistent" | "use") || constant {
                 match self.join_statement(raw, no, off, off) {
                     Ok(j) => j,
                     Err(e) => {
@@ -51,48 +108,89 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                 }
+            } else if matches!(word, "fn" | "label" | "impl" | "trait") {
+                match self.join_header(raw, no, off) {
+                    Ok(j) => j,
+                    Err(e) => {
+                        self.out.poisoned.extend(declared_name(t));
+                        self.push(e);
+                        continue;
+                    }
+                }
             } else {
                 None
             };
-            let line = match &joined {
+            let full = match &joined {
                 Some(j) => Line::joined(&j.text, no, j.segs.clone()).with_blocks(&j.blocks),
                 None => Line::new(raw, no),
+            };
+            let cut;
+            let line = match item_semi(full.text) {
+                Some(end) => {
+                    cut = full.truncated(end);
+                    &cut
+                }
+                None => &full,
             };
             let res: PResult<()> = match word {
                 _ if constant => {
                     self.seen_decl = true;
-                    self.parse_const(&line, off)
+                    self.parse_const(line, off)
                 }
-                "use" => self.parse_import(&line, off, "use"),
+                "use" => self.parse_import(line, off, "use", reexport, decl_at),
                 // The old form: read it as `use` (so that its uses are not reported again), then report it
                 "import" if is_legacy_import(t) => self
-                    .parse_import(&line, off, "import")
+                    .parse_import(line, off, "import", None, decl_at)
                     .and_then(|()| err(DiagCode::LegacyImport, vec![], line.pos(off))),
                 "save" | "persistent" => {
                     self.seen_decl = true;
-                    self.parse_var_decl(&line, off, word == "persistent")
+                    self.parse_var_decl(line, off, word == "persistent")
                 }
                 "label" | "fn" => {
                     self.seen_decl = true;
-                    self.parse_label(&line, off, word == "fn")
+                    self.parse_label(line, off, word == "fn")
                 }
                 "identity" => {
                     self.seen_decl = true;
-                    self.parse_identity(&line, off)
+                    self.parse_identity(line, off)
                 }
                 "enum" | "struct" => {
                     self.seen_decl = true;
-                    self.parse_type_decl(&line, off, word == "enum")
+                    self.parse_type_decl(line, off, word == "enum")
                 }
                 "trait" => {
                     self.seen_decl = true;
-                    self.parse_trait(&line, off)
+                    self.parse_trait(line, off)
+                }
+                "type" => {
+                    self.seen_decl = true;
+                    self.parse_type_alias(line, off)
                 }
                 "impl" => {
                     self.seen_decl = true;
-                    self.parse_impl(&line, off)
+                    self.parse_impl(line, off)
                 }
                 _ if t.starts_with('}') => err(DiagCode::UnexpectedClose, vec![], line.pos(off)),
+                _ if let Some(found) = super::foreign::fn_head(t) => {
+                    if opens_block(raw) {
+                        self.skip_block();
+                    }
+                    Err(super::foreign::report(found, line.pos(off)))
+                }
+                // A variable of the module: `save var`
+                _ if let Some((what, _)) = super::foreign::declaration(t) => {
+                    if opens_block(raw) {
+                        self.skip_block();
+                    }
+                    let found = (what, Some("save var".to_string()));
+                    Err(super::foreign::report(found, line.pos(off)))
+                }
+                _ if let Some((what, name)) = rust => {
+                    if opens_block(raw) {
+                        self.skip_block();
+                    }
+                    rust_only(what, &name, line.pos(off))
+                }
                 _ => {
                     if starts_block(word) && opens_block(raw) {
                         self.skip_block();
@@ -103,10 +201,89 @@ impl<'a> Parser<'a> {
             if let Err(e) = res {
                 self.push(e);
             }
+            self.record_attrs(taken);
+        }
+        self.drop_attrs();
+    }
+
+    /// Keeps `seen_decl` apart for the lines of each lowered block embedding.
+    fn enter_lowered(&mut self, no: u32) {
+        let at = self.lowered.iter().position(|r| r.contains(&no));
+        if at == self.in_lowered.map(|(i, _)| i) {
+            return;
+        }
+        if let Some((_, before)) = self.in_lowered.take() {
+            self.seen_decl |= before;
+        }
+        if let Some(i) = at {
+            self.in_lowered = Some((i, core::mem::take(&mut self.seen_decl)));
         }
     }
 
-    pub(super) fn parse_import(&mut self, line: &Line<'_>, off: usize, word: &str) -> PResult<()> {
+    /// A block embedding at the top level (`spec/language/03-items/08-embed.md` 3.8): the content of `script name { }` is
+    /// skipped (it is lowered before parsing), and that of `script { }` is read as script DSL lines.
+    fn parse_embed(&mut self, raw: &'a str, no: u32, off: usize, head: super::embed::Head) {
+        use super::embed::Head;
+        let pos = Line::new(raw, no).pos(off);
+        let block = head != Head::Invalid || opens_block(raw);
+        if head == Head::Invalid {
+            self.push(PErr {
+                code: DiagCode::InvalidEmbedHead,
+                args: vec![],
+                pos,
+            });
+        } else if !self.core || self.in_embed {
+            self.push(PErr {
+                code: DiagCode::EmbedNotAllowed,
+                args: vec![],
+                pos,
+            });
+        }
+        if !block {
+            return;
+        }
+        let indent = &raw[..indent_len(raw)];
+        let Some(close) = super::embed::close(&self.lines, self.i, indent) else {
+            if head != Head::Invalid {
+                self.push(PErr {
+                    code: DiagCode::UnclosedEmbed,
+                    args: vec![],
+                    pos,
+                });
+            }
+            self.i = self.lines.len();
+            return;
+        };
+        if head == Head::Script && self.core && !self.in_embed {
+            let rest = self.lines.split_off(close);
+            self.out.script_lines.push((
+                Pos {
+                    line: no + 1,
+                    col: 1,
+                },
+                Pos {
+                    line: close as u32 + 1,
+                    col: 1,
+                },
+            ));
+            self.core = false;
+            self.in_embed = true;
+            self.parse_module();
+            self.core = true;
+            self.in_embed = false;
+            self.lines.extend(rest);
+        }
+        self.i = close + 1;
+    }
+
+    pub(super) fn parse_import(
+        &mut self,
+        line: &Line<'_>,
+        off: usize,
+        word: &str,
+        reexport: Option<Option<VisScope>>,
+        decl_at: Pos,
+    ) -> PResult<()> {
         let pos = line.pos(off);
         let mut ep = ExprParser::new(line, off + word.len());
         let mut items = Vec::new();
@@ -114,6 +291,14 @@ impl<'a> Parser<'a> {
         let legacy = word == "import";
         parse_import_tree(&mut ep, &mut Vec::new(), &mut items, 0, legacy)?;
         ep.expect_end()?;
+        for i in &mut items {
+            i.decl_at = decl_at;
+            i.reexport = reexport.clone();
+            i.lowered = self.in_lowered.is_some();
+        }
+        let (globs, items): (Vec<Import>, Vec<Import>) =
+            items.into_iter().partition(|i| i.local == GLOB);
+        self.out.globs.extend(globs);
         self.out.imports.extend(items);
         if self.seen_decl {
             return err(DiagCode::ImportNotFirst, vec![], pos);
@@ -154,15 +339,45 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// `type name<params> = type`.
+    pub(super) fn parse_type_alias(&mut self, line: &Line<'_>, off: usize) -> PResult<()> {
+        let mut ep = ExprParser::new(line, off + "type".len());
+        let (name, pos) = ep.expect_name()?;
+        ep.skip_ws()?;
+        let params = if ep.peek() == Some('<') {
+            no_type_defaults(parse_type_params(&mut ep)?)?
+        } else {
+            Vec::new()
+        };
+        ep.skip_ws()?;
+        ep.expect_char('=')?;
+        let ty = parse_type(&mut ep)?;
+        ep.expect_end()?;
+        self.out.aliases.push(crate::syntax::ast::TypeAliasDecl {
+            name,
+            params,
+            ty,
+            pos,
+        });
+        Ok(())
+    }
+
     /// `const name: type = constant expression` (the type can be omitted).
     pub(super) fn parse_const(&mut self, line: &Line<'_>, off: usize) -> PResult<()> {
+        let d = self.read_const(line, off)?;
+        self.out.consts.push(d);
+        Ok(())
+    }
+
+    /// Reads `const name[: type] = value` (a failed one poisons its name).
+    fn read_const(&mut self, line: &Line<'_>, off: usize) -> PResult<ConstDecl> {
         let mut ep = ExprParser::new(line, off + "const".len());
         let (name, pos) = ep.expect_name()?;
         let rest = (|| {
             ep.skip_ws()?;
             let ty = if ep.peek() == Some(':') {
                 ep.bump();
-                Some(ep.parse_type_name()?)
+                Some(ep.parse_declared_type()?)
             } else {
                 None
             };
@@ -172,15 +387,12 @@ impl<'a> Parser<'a> {
             Ok((ty, value))
         })();
         match rest {
-            Ok((ty, value)) => {
-                self.out.consts.push(ConstDecl {
-                    name,
-                    ty,
-                    value,
-                    pos,
-                });
-                Ok(())
-            }
+            Ok((ty, value)) => Ok(ConstDecl {
+                name,
+                ty,
+                value,
+                pos,
+            }),
             Err(e) => {
                 self.out.poisoned.insert(name);
                 Err(e)
@@ -205,7 +417,7 @@ impl<'a> Parser<'a> {
         let (name, pos) = ep.expect_name()?;
         let rest = (|| {
             ep.expect_char(':')?;
-            let ty = ep.parse_type_name()?;
+            let ty = ep.parse_declared_type()?;
             ep.expect_char('=')?;
             let init = ep.parse_expr()?;
             ep.expect_end()?;
@@ -242,6 +454,12 @@ impl<'a> Parser<'a> {
                 return Err(e);
             }
         };
+        // A `fn` declared in a body is named after the bodies that hold it (`outer::inner`)
+        let name = if core::mem::take(&mut self.local_fn) {
+            format!("{}::{name}", self.outer_name)
+        } else {
+            name
+        };
         let header = (|| {
             let mut params = Vec::new();
             let mut type_params = Vec::new();
@@ -262,7 +480,10 @@ impl<'a> Parser<'a> {
                 ep.skip_ws()?;
                 if ep.rest().starts_with("->") {
                     ep.pos += 2;
-                    ret = Some(parse_type(&mut ep)?);
+                    ret = Some(parse_type(&mut ep)?).filter(|t| !t.is_unit());
+                }
+                if is_fn {
+                    parse_where(&mut ep, &mut type_params)?;
                 }
                 ep.skip_ws()?;
                 if !is_fn && first_word(ep.rest()) == "yields" {
@@ -283,6 +504,7 @@ impl<'a> Parser<'a> {
             ep.expect_char('{')?;
             Ok((type_params, params, ret, yields))
         })();
+        let after = ep.pos;
         let (type_params, params, ret, yields) = match header {
             Ok(h) => h,
             Err(e) => {
@@ -293,14 +515,18 @@ impl<'a> Parser<'a> {
                 return Err(e);
             }
         };
-        // Even if characters follow `{`, the body is read (so errors do not cascade).
-        if let Err(e) = ep.expect_end() {
-            self.push(e);
-        }
-        let (body, close) = self.parse_block(pos);
-        if let Some(c) = close {
-            self.check_tail(c);
-        }
+        let outer = core::mem::replace(&mut self.outer_name, name.clone());
+        let body = if is_fn {
+            self.parse_fn_body(line, after, pos)
+        } else {
+            let inline = (!matches!(ep.at_end(), Ok(true))).then_some(after);
+            let (body, rest) = self.read_body(line, pos, inline);
+            self.finish_body(line, rest);
+            body
+        };
+        self.outer_name = outer;
+        let (mut type_params, mut params) = (type_params, params);
+        impl_params(&mut params, &mut type_params);
         let decl = LabelDecl {
             name,
             type_params,
@@ -310,6 +536,7 @@ impl<'a> Parser<'a> {
             body,
             pos,
             infix: self.infix_at.take(),
+            const_fn: self.const_fn_at.take(),
         };
         if is_fn {
             self.out.fns.push(decl);
@@ -317,271 +544,6 @@ impl<'a> Parser<'a> {
             self.out.labels.push(decl);
         }
         Ok(())
-    }
-
-    /// Reads `trait Name {` and its methods up to the matching `}`.
-    pub(super) fn parse_trait(&mut self, line: &Line<'_>, off: usize) -> PResult<()> {
-        let mut ep = ExprParser::new(line, off + "trait".len());
-        let head = (|| {
-            let n = ep.expect_name()?;
-            ep.expect_char('{')?;
-            ep.expect_end()?;
-            Ok(n)
-        })();
-        let (name, pos) = match head {
-            Ok(n) => n,
-            Err(e) => {
-                if opens_block(line.text) {
-                    self.skip_block();
-                }
-                return Err(e);
-            }
-        };
-        let self_ty = TyName {
-            name: "Self".to_string(),
-            args: Vec::new(),
-            pos,
-        };
-        let type_params = vec![TypeParamAst {
-            name: "Self".to_string(),
-            pos,
-            constraints: vec![(Constraint::Trait(name.clone()), pos)],
-        }];
-        let methods = self.parse_methods(pos, &self_ty, &type_params, &name, None);
-        self.out.traits.push(TraitDecl { name, pos, methods });
-        Ok(())
-    }
-
-    /// Reads `impl<T: C> Trait for Type<T> {` and its methods up to the matching `}`.
-    pub(super) fn parse_impl(&mut self, line: &Line<'_>, off: usize) -> PResult<()> {
-        let pos = line.pos(off);
-        let mut ep = ExprParser::new(line, off + "impl".len());
-        let head = (|| {
-            ep.skip_ws()?;
-            let type_params = if ep.peek() == Some('<') {
-                parse_type_params(&mut ep)?
-            } else {
-                Vec::new()
-            };
-            let (mut trait_name, trait_pos) = ep.expect_name()?;
-            ep.path_tail(&mut trait_name)?;
-            ep.reject_dot_path(&trait_name, trait_pos)?;
-            ep.skip_ws()?;
-            let trait_arg = if ep.peek() == Some('<') {
-                ep.bump();
-                let t = parse_type(&mut ep)?;
-                ep.skip_ws()?;
-                ep.expect_char('>')?;
-                Some(t)
-            } else {
-                None
-            };
-            match ep.ident()? {
-                Some((w, _)) if w == "for" => {}
-                Some((w, p)) => return unexpected(&w, p),
-                None => return unexpected_eol(ep.here()),
-            }
-            let target = parse_type(&mut ep)?;
-            ep.expect_char('{')?;
-            ep.expect_end()?;
-            Ok((type_params, trait_name, trait_pos, trait_arg, target))
-        })();
-        let (type_params, trait_name, trait_pos, trait_arg, target) = match head {
-            Ok(h) => h,
-            Err(e) => {
-                if opens_block(line.text) {
-                    self.skip_block();
-                }
-                return Err(e);
-            }
-        };
-        let prefix = format!("{}.{trait_name}", target.name);
-        let mut outputs = Vec::new();
-        let methods = self.parse_methods(pos, &target, &type_params, &prefix, Some(&mut outputs));
-        self.out.impls.push(ImplDecl {
-            pos,
-            type_params,
-            trait_name,
-            trait_pos,
-            trait_arg,
-            target,
-            methods,
-            outputs,
-        });
-        Ok(())
-    }
-
-    /// Reads the methods of a `trait` or `impl` up to the closing `}`. A method with a body becomes a `fn` of the module named
-    /// `prefix.method` (not an identifier, so scripts cannot name it), whose first parameter is `self: self_ty`; `Self` in
-    /// the other types is replaced by `self_ty`.
-    fn parse_methods(
-        &mut self,
-        open: Pos,
-        self_ty: &TyName,
-        type_params: &[TypeParamAst],
-        prefix: &str,
-        mut outputs: Option<&mut Vec<(TyName, Pos)>>,
-    ) -> Vec<MethodAst> {
-        let in_trait = outputs.is_none();
-        let mut methods = Vec::new();
-        while self.i < self.lines.len() {
-            let raw = self.lines[self.i];
-            let no = self.i as u32 + 1;
-            self.i += 1;
-            let off = indent_len(raw);
-            let t = &raw[off..];
-            if t.is_empty() || t.starts_with("//") {
-                continue;
-            }
-            if t.starts_with('}') {
-                self.check_tail(Close {
-                    raw,
-                    no,
-                    off: off + 1,
-                });
-                return methods;
-            }
-            let line = Line::new(raw, no);
-            if first_word(t) == "type"
-                && let Some(out) = outputs.as_deref_mut()
-            {
-                match parse_output(&line, off) {
-                    Ok(o) => out.push(o),
-                    Err(e) => self.push(e),
-                }
-                continue;
-            }
-            if first_word(t) != "fn" {
-                if starts_block(first_word(t)) && opens_block(raw) {
-                    self.skip_block();
-                }
-                let e: PResult<()> = unexpected(first_word(t), line.pos(off));
-                if let Err(e) = e {
-                    self.push(e);
-                }
-                continue;
-            }
-            match self.parse_method(&line, off, self_ty, type_params, prefix, in_trait) {
-                Ok(m) => methods.push(m),
-                Err(e) => self.push(e),
-            }
-        }
-        self.push(PErr {
-            code: DiagCode::UnterminatedBlock,
-            args: vec![],
-            pos: open,
-        });
-        methods
-    }
-
-    fn parse_method(
-        &mut self,
-        line: &Line<'_>,
-        off: usize,
-        self_ty: &TyName,
-        type_params: &[TypeParamAst],
-        prefix: &str,
-        in_trait: bool,
-    ) -> PResult<MethodAst> {
-        let mut ep = ExprParser::new(line, off + "fn".len());
-        let header = (|| {
-            let (name, pos) = ep.expect_name()?;
-            ep.expect_char('(')?;
-            ep.skip_ws()?;
-            let self_mut = ep.mut_ref_prefix()?;
-            ep.skip_ws()?;
-            let self_pos = ep.here();
-            match ep.ident()? {
-                Some((w, _)) if w == "self" => {}
-                Some((w, p)) => return unexpected(&w, p),
-                None => return unexpected_char(ep.peek(), ep.here()),
-            }
-            ep.skip_ws()?;
-            let params = if ep.peek() == Some(',') {
-                ep.bump();
-                parse_params(&mut ep)?
-            } else {
-                ep.expect_char(')')?;
-                Vec::new()
-            };
-            ep.skip_ws()?;
-            let mut ret = None;
-            if ep.rest().starts_with("->") {
-                ep.pos += 2;
-                ret = Some(parse_type(&mut ep)?);
-            }
-            ep.skip_ws()?;
-            let has_body = ep.peek() == Some('{');
-            if has_body {
-                ep.bump();
-            }
-            Ok((name, pos, self_pos, self_mut, params, ret, has_body))
-        })();
-        let (name, pos, self_pos, self_mut, mut params, mut ret, has_body) = match header {
-            Ok(h) => h,
-            Err(e) => {
-                if opens_block(line.text) {
-                    self.skip_block();
-                }
-                return Err(e);
-            }
-        };
-        if !has_body && !in_trait {
-            ep.expect_char('{')?;
-        }
-        if let Err(e) = ep.expect_end() {
-            if has_body {
-                self.push(e);
-            } else {
-                return Err(e);
-            }
-        }
-        if self_ty.name != "Self" {
-            for p in &mut params {
-                put_self(&mut p.ty, self_ty);
-            }
-            if let Some(r) = &mut ret {
-                put_self(r, self_ty);
-            }
-        }
-        let body = if has_body {
-            let (stmts, close) = self.parse_block(pos);
-            if let Some(c) = close {
-                self.check_tail(c);
-            }
-            let mut all = vec![Param {
-                name: "self".to_string(),
-                pos: self_pos,
-                mut_ref: self_mut,
-                ty: TyName {
-                    pos: self_pos,
-                    ..self_ty.clone()
-                },
-                default: None,
-            }];
-            all.extend(params.iter().cloned());
-            self.out.fns.push(LabelDecl {
-                name: format!("{prefix}.{name}"),
-                type_params: type_params.to_vec(),
-                params: all,
-                ret: ret.clone(),
-                yields: None,
-                body: stmts,
-                pos,
-                infix: None,
-            });
-            Some(self.out.fns.len() - 1)
-        } else {
-            None
-        };
-        Ok(MethodAst {
-            name,
-            pos,
-            self_mut,
-            params,
-            ret,
-            body,
-        })
     }
 
     /// Reads a `struct` / `enum` declaration (multiple lines from `{` to the matching `}` together).
@@ -645,26 +607,55 @@ impl<'a> Parser<'a> {
             ep.expect_name()?;
             ep.skip_ws()?;
             let type_params = if ep.peek() == Some('<') {
-                parse_type_params(&mut ep)?
+                no_type_defaults(parse_type_params(&mut ep)?)?
             } else {
                 Vec::new()
             };
+            ep.skip_ws()?;
+            // `struct Name(type, ...)`: a tuple struct, its fields named by position
+            if !is_enum && ep.peek() == Some('(') {
+                let (fields, privates, scopes) = parse_tuple_fields(&mut ep)?;
+                ep.expect_end()?;
+                return Ok((
+                    type_params,
+                    TypeDeclKind::Struct(fields),
+                    (privates, scopes),
+                    Vec::new(),
+                ));
+            }
+            // `struct Name` (no braces): a struct with no fields
+            if !is_enum && ep.peek().is_none() {
+                return Ok((
+                    type_params,
+                    TypeDeclKind::Struct(Vec::new()),
+                    (Vec::new(), Vec::new()),
+                    Vec::new(),
+                ));
+            }
             ep.expect_char('{')?;
+            let mut private_fields = (Vec::new(), Vec::new());
+            let mut field_defaults = Vec::new();
             let kind = if is_enum {
                 TypeDeclKind::Enum(parse_variants(&mut ep)?)
             } else {
-                TypeDeclKind::Struct(parse_fields(&mut ep)?)
+                let parsed = parse_fields_private(&mut ep)?;
+                private_fields = (parsed.privates, parsed.scopes);
+                field_defaults = parsed.defaults;
+                TypeDeclKind::Struct(parsed.fields)
             };
             ep.expect_end()?;
-            Ok((type_params, kind))
+            Ok((type_params, kind, private_fields, field_defaults))
         })();
         match res {
-            Ok((type_params, kind)) => {
+            Ok((type_params, kind, (private_fields, field_scopes), field_defaults)) => {
                 self.out.types.push(TypeDeclAst {
                     name,
                     pos,
                     type_params,
                     kind,
+                    private_fields,
+                    field_scopes,
+                    field_defaults,
                 });
                 Ok(())
             }
@@ -676,8 +667,83 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// The fields of a struct (name, position, type).
+type Fields = Vec<(String, Pos, TyName)>;
+
+/// `(pub type, type, ...)` of a tuple struct: the fields `0`, `1`, ... and the private ones (those without `pub`), with where
+/// `pub` would go.
+fn parse_tuple_fields(ep: &mut ExprParser<'_>) -> PResult<TupleFields> {
+    ep.expect_char('(')?;
+    let mut fields = Vec::new();
+    let mut privates = Vec::new();
+    let mut scopes = Vec::new();
+    loop {
+        ep.skip_ws()?;
+        if ep.peek() == Some(')') && !fields.is_empty() {
+            break;
+        }
+        let pos = ep.here();
+        let name = fields.len().to_string();
+        if word_then_space(ep.rest(), "private") {
+            return Err(PErr {
+                code: DiagCode::PrivateRemoved,
+                args: vec![],
+                pos,
+            });
+        }
+        match read_vis(ep.rest()) {
+            Some((n, Ok(scope))) => {
+                ep.pos += n;
+                if let Some(scope) = scope {
+                    privates.push((name.clone(), pos));
+                    scopes.push((name.clone(), scope, pos));
+                }
+            }
+            // `pub (int, str)`: `pub` before a tuple type
+            Some((_, Err(()))) => {
+                ep.pos += "pub".len();
+                ep.skip_ws()?;
+            }
+            None => privates.push((name.clone(), pos)),
+        }
+        let ty = parse_type(ep)?;
+        fields.push((name, pos, ty));
+        ep.skip_ws()?;
+        if ep.peek() == Some(',') {
+            ep.bump();
+        } else {
+            break;
+        }
+    }
+    ep.expect_char(')')?;
+    Ok((fields, privates, scopes))
+}
+
+/// The fields of a tuple `struct`, its private fields and the fields written with `pub(…)`.
+type TupleFields = (Fields, Vec<(String, Pos)>, Vec<(String, VisScope, Pos)>);
+
+/// Whether `rest` starts with the word `word` followed by a space or tab.
+pub(crate) fn word_then_space(rest: &str, word: &str) -> bool {
+    rest.strip_prefix(word)
+        .is_some_and(|r| r.starts_with([' ', '\t']))
+}
+
 /// Replaces `Self` in a type name with `to`.
 fn put_self(t: &mut TyName, to: &TyName) {
+    // `Self::Item`: the associated type of the type the `impl` is for
+    if let Some(name) = t.name.strip_prefix("Self::")
+        && t.args.is_empty()
+    {
+        *t = TyName {
+            name: format!("::{name}"),
+            args: vec![TyName {
+                pos: t.pos,
+                ..to.clone()
+            }],
+            pos: t.pos,
+        };
+        return;
+    }
     if t.name == "Self" && t.args.is_empty() {
         *t = TyName {
             pos: t.pos,
@@ -686,191 +752,6 @@ fn put_self(t: &mut TyName, to: &TyName) {
         return;
     }
     t.args.iter_mut().for_each(|a| put_self(a, to));
-}
-
-/// Reads `<T, U: Ord + Key>` (at `<`) and the spaces after it.
-pub(crate) fn parse_type_params(ep: &mut ExprParser<'_>) -> PResult<Vec<TypeParamAst>> {
-    ep.expect_char('<')?;
-    let mut out = Vec::new();
-    loop {
-        let (name, pos) = ep.expect_name()?;
-        let mut constraints = Vec::new();
-        ep.skip_ws()?;
-        if ep.peek() == Some(':') {
-            ep.bump();
-            loop {
-                let (mut c, cpos) = ep.expect_name()?;
-                match Constraint::from_name(&c) {
-                    Some(c) => constraints.push((c, cpos)),
-                    None => {
-                        ep.path_tail(&mut c)?;
-                        ep.reject_dot_path(&c, cpos)?;
-                        constraints.push((Constraint::Trait(c), cpos));
-                    }
-                }
-                ep.skip_ws()?;
-                if ep.peek() != Some('+') {
-                    break;
-                }
-                ep.bump();
-            }
-        }
-        out.push(TypeParamAst {
-            name,
-            pos,
-            constraints,
-        });
-        ep.skip_ws()?;
-        match ep.bump() {
-            Some(',') => {}
-            Some('>') => break,
-            c => return unexpected_char(c, ep.here()),
-        }
-    }
-    ep.skip_ws()?;
-    Ok(out)
-}
-
-/// The maximum nesting depth of `{ }` (so deeply nested input on one line does not exhaust the stack).
-const IMPORT_MAX_DEPTH: usize = 16;
-
-/// Reads the tree of a `use`.
-///
-/// ```text
-/// import_tree = "{" import_tree { "," import_tree } [ "," ] "}"
-///             | path [ "as" identifier ]
-///             | path "::" "{" import_tree { "," import_tree } [ "," ] "}" ;
-/// path        = identifier { "::" identifier } ;
-/// ```
-///
-/// `prefix` is the first part of the path already read. For each leaf (one name, including `as`), adds an `Import` to
-/// `out`.
-fn parse_import_tree(
-    ep: &mut ExprParser<'_>,
-    prefix: &mut Vec<String>,
-    out: &mut Vec<Import>,
-    depth: usize,
-    legacy: bool,
-) -> PResult<()> {
-    ep.skip_ws()?;
-    if ep.peek() == Some('{') {
-        return parse_import_group(ep, prefix, out, depth, legacy);
-    }
-    let base = prefix.len();
-    let result = parse_import_path(ep, prefix, out, depth, legacy);
-    prefix.truncate(base);
-    result
-}
-
-/// Reads one path of an `use` (`a::b::c`, an `as` alias, `{…}` groups) and adds it to `out`. `prefix` is the levels so
-/// far.
-fn parse_import_path(
-    ep: &mut ExprParser<'_>,
-    prefix: &mut Vec<String>,
-    out: &mut Vec<Import>,
-    depth: usize,
-    legacy: bool,
-) -> PResult<()> {
-    // Attach diagnostics to the start of this item (the first word of the path)
-    let mut item_pos = None;
-    loop {
-        let (seg, seg_pos) = ep.expect_name()?;
-        let item_pos = *item_pos.get_or_insert(seg_pos);
-        prefix.push(seg.clone());
-        if ep.eat("::")? || (legacy && ep.eat(".")?) {
-            ep.skip_ws()?;
-            if ep.peek() == Some('{') {
-                return parse_import_group(ep, prefix, out, depth, legacy);
-            }
-            continue;
-        }
-        // A leaf. Read `as alias` if present
-        ep.skip_ws()?;
-        let (local, aliased) = match ep.rest().strip_prefix("as") {
-            Some(after) if !after.chars().next().is_some_and(is_ident_continue) => {
-                ep.bump();
-                ep.bump();
-                let (alias, _) = ep.expect_name()?;
-                (alias, true)
-            }
-            _ => (seg, false),
-        };
-        out.push(Import {
-            path: prefix.join("::"),
-            local,
-            aliased,
-            pos: item_pos,
-        });
-        return Ok(());
-    }
-}
-
-/// Reads a `{…}` group of an `use` (`a::{b, c}`).
-fn parse_import_group(
-    ep: &mut ExprParser<'_>,
-    prefix: &mut Vec<String>,
-    out: &mut Vec<Import>,
-    depth: usize,
-    legacy: bool,
-) -> PResult<()> {
-    if depth >= IMPORT_MAX_DEPTH {
-        return unexpected_char(ep.peek(), ep.here());
-    }
-    ep.expect_char('{')?;
-    loop {
-        parse_import_tree(ep, prefix, out, depth + 1, legacy)?;
-        if ep.eat(",")? {
-            // A trailing comma is allowed
-            ep.skip_ws()?;
-            if ep.peek() == Some('}') {
-                break;
-            }
-            continue;
-        }
-        break;
-    }
-    ep.expect_char('}')
-}
-
-/// Whether a line outside labels is a `const` declaration: the contextual word `const` followed by a name (section 1.6).
-pub(crate) fn is_const_decl(t: &str) -> bool {
-    t.strip_prefix("const").is_some_and(|r| {
-        let r2 = r.trim_start_matches([' ', '\t']);
-        r2.len() < r.len() && r2.chars().next().is_some_and(is_ident_start)
-    })
-}
-
-/// The length of `private` and the spaces after it, when the line starts with `private` followed by a declaration word (or
-/// `use`, which cannot be private).
-pub(crate) fn private_prefix(t: &str) -> Option<usize> {
-    if first_word(t) != "private" {
-        return None;
-    }
-    let rest = &t["private".len()..];
-    let after = rest.trim_start_matches([' ', '\t']);
-    if after.len() == rest.len() {
-        return None;
-    }
-    let w = first_word(after);
-    let decl = matches!(
-        w,
-        "label" | "fn" | "save" | "persistent" | "struct" | "enum" | "trait" | "identity" | "use"
-    ) || is_const_decl(after)
-        || infix_prefix(after).is_some();
-    decl.then_some(t.len() - after.len())
-}
-
-/// The length of `infix` and the spaces after it, when the line starts with `infix` followed by `fn`.
-pub(crate) fn infix_prefix(t: &str) -> Option<usize> {
-    let rest = t.strip_prefix("infix")?;
-    let after = rest.trim_start_matches([' ', '\t']);
-    (after.len() < rest.len() && first_word(after) == "fn").then_some(t.len() - after.len())
-}
-
-/// Whether the line is the old form `import path` (`import` followed by a space or `{`).
-pub(super) fn is_legacy_import(t: &str) -> bool {
-    t.strip_prefix("import")
-        .is_some_and(|r| r.starts_with([' ', '\t', '{']))
 }
 
 /// The name a declaration line declares (`None` for `use`).
@@ -882,7 +763,7 @@ fn declared_name(t: &str) -> Option<String> {
             let v = first_word(rest);
             rest = rest[v.len()..].trim_start_matches([' ', '\t']);
         }
-        "label" | "fn" | "struct" | "enum" | "trait" | "identity" | "const" => {}
+        "label" | "fn" | "struct" | "enum" | "trait" | "type" | "identity" | "const" => {}
         _ => return None,
     }
     let name = first_word(rest);
@@ -890,17 +771,111 @@ fn declared_name(t: &str) -> Option<String> {
 }
 
 /// `type Output = T` in the body of an `impl` (the result type of an operator trait).
-fn parse_output(line: &Line<'_>, off: usize) -> PResult<(TyName, Pos)> {
+pub(crate) fn parse_output(line: &Line<'_>, off: usize) -> PResult<(String, TyName, Pos)> {
     let pos = line.pos(off);
     let mut ep = ExprParser::new(line, off + "type".len());
-    match ep.ident()? {
-        Some((w, _)) if w == "Output" => {}
-        Some((w, p)) => return unexpected(&w, p),
+    let name = match ep.ident()? {
+        Some((w, _)) => w,
         None => return unexpected_eol(ep.here()),
-    }
+    };
     ep.skip_ws()?;
     ep.expect_char('=')?;
     let ty = parse_type(&mut ep)?;
+    ep.skip_ws()?;
+    if ep.peek() == Some(';') {
+        ep.bump();
+    }
     ep.expect_end()?;
-    Ok((ty, pos))
+    Ok((name, ty, pos))
+}
+
+/// `type Item` (with `: bounds` and `;` if written) in a trait: an associated type.
+pub(crate) fn parse_assoc_type(line: &Line<'_>, off: usize) -> PResult<AssocTypeAst> {
+    let mut ep = ExprParser::new(line, off + "type".len());
+    let (name, pos) = ep.expect_name()?;
+    let mut bounds = TypeParamAst {
+        name: format!("Self::{name}"),
+        pos,
+        constraints: Vec::new(),
+        op_args: Vec::new(),
+        trait_args: Vec::new(),
+        default: None,
+    };
+    ep.skip_ws()?;
+    if ep.peek() == Some(':') {
+        ep.bump();
+        parse_bounds(
+            &mut ep,
+            &mut bounds.constraints,
+            (&mut bounds.op_args, &mut bounds.trait_args),
+        )?;
+        ep.skip_ws()?;
+    }
+    if ep.peek() == Some(';') {
+        ep.bump();
+    }
+    ep.expect_end()?;
+    Ok(AssocTypeAst { name, pos, bounds })
+}
+
+/// Gives each parameter of the type `impl A + B` a type parameter of its own with those constraints (`fn f(x: impl A)`
+/// is `fn f<T: A>(x: T)`). The type parameter is named after the type as written, which no written name can be.
+fn impl_params(params: &mut [Param], tps: &mut Vec<TypeParamAst>) {
+    for p in params.iter_mut() {
+        if p.ty.name != "impl" || p.ty.args.is_empty() {
+            continue;
+        }
+        let text = crate::syntax::canon::ty(&p.ty);
+        let mut name = text.clone();
+        let mut n = 1;
+        while tps.iter().any(|t| t.name == name) {
+            n += 1;
+            name = format!("{text} #{n}");
+        }
+        let mut tp = TypeParamAst {
+            name: name.clone(),
+            pos: p.ty.pos,
+            constraints: Vec::new(),
+            op_args: Vec::new(),
+            trait_args: Vec::new(),
+            default: None,
+        };
+        for a in &p.ty.args {
+            match Constraint::from_name(&a.name).filter(|_| a.args.is_empty()) {
+                Some(c) => tp.constraints.push((c, a.pos)),
+                None => {
+                    if !a.args.is_empty() {
+                        tp.trait_args.push((tp.constraints.len(), a.args.clone()));
+                    }
+                    tp.constraints
+                        .push((Constraint::Trait(a.name.clone()), a.pos));
+                }
+            }
+        }
+        tps.push(tp);
+        p.ty.name = name;
+    }
+}
+
+/// `by self.field` after the type of an `impl Trait for Type`: the field the trait's other methods are passed on to.
+pub(crate) fn parse_by(ep: &mut ExprParser<'_>) -> PResult<Option<(String, Pos)>> {
+    ep.skip_ws()?;
+    let save = ep.pos;
+    match ep.ident()? {
+        Some((w, at)) if w == "by" => {
+            ep.skip_ws()?;
+            match ep.ident()? {
+                Some((w, _)) if w == "self" => {}
+                Some((w, p)) => return unexpected(&w, p),
+                None => return unexpected_char(ep.peek(), ep.here()),
+            }
+            ep.expect_char('.')?;
+            let (field, _) = ep.expect_name()?;
+            Ok(Some((field, at)))
+        }
+        _ => {
+            ep.pos = save;
+            Ok(None)
+        }
+    }
 }

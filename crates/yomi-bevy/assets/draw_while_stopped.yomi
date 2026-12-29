@@ -1,0 +1,17 @@
+// Draws one frame with frame::next, then waits two seconds with flow::wait. While it waits, the host calls draw every
+// frame, which moves the circle down as the time goes by.
+use sketch::gfx
+use std::color
+use sketch::frame
+use std::flow
+
+save var x: float = 40.0
+
+fn draw(waited: float) -> list<gfx::Shape> {
+  return [gfx::circle(x, 10 + waited * 10, 5, gfx::fill(color::gray(1)))]
+}
+
+label start {
+  @frame::next([gfx::circle(x, 0, 5, gfx::fill(color::gray(1)))])
+  @flow::wait(2)
+}

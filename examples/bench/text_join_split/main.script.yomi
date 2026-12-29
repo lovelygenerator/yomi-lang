@@ -2,12 +2,12 @@
 use std::text
 
 label start {
-    let parts: list<str> = []
-    for i in range(0, 10000) {
+    let mut parts: list<str> = []
+    for i in 0..10000 {
         parts.push(text::pad_left("${i}", 6, "0"))
     }
-    let joined = text::join(parts, ",")
-    let back = text::split(joined, ",")
-    let replaced = text::replace(joined, "0", "o")
-    結果: ${back.len()} 個、全体 ${text::len(joined)} 文字、置換後 ${text::len(replaced)} 文字
+    let joined = parts.join(",")
+    let back = joined.split(",")
+    let replaced = joined.replace("0", "o")
+    結果: ${back.len()} 個、全体 ${joined.graphemes().count()} 文字、置換後 ${replaced.graphemes().count()} 文字
 }

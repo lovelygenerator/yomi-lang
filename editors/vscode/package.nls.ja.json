@@ -1,0 +1,15 @@
+{
+  "description": "Yomi スクリプト言語のシンタックスハイライト、Language Server（診断・補完・定義・参照・ホバー・名前の変更・整形・コードアクション）、デバッガ",
+  "config.server.path": "`yomi` コマンドのパス（`yomi lsp`・`yomi dap` を起動する）。",
+  "config.server.decls": "ホストの登録表の宣言ファイル（`yomi decls` が書く JSON）。空なら、`yomi.toml` の `host.decls`、それもなければ組み込みの登録表。",
+  "debug.launch.program": "起動ファイルのパス。",
+  "debug.launch.root": "モジュールを探すディレクトリ。",
+  "debug.launch.start": "開始するラベル。",
+  "debug.launch.seed": "乱数の種。",
+  "debug.launch.texts": "本文の差し替え表のファイル。",
+  "debug.launch.store": "store の停止型コマンドに答える SQLite のファイル。なければ空のメモリ（yomi.toml があれば、その store.path）。",
+  "debug.launch.stopOnEntry": "最初の行で止まる。",
+  "debug.initial.name": "Yomi: 現在のファイルを実行",
+  "debug.snippet.label": "Yomi: 起動",
+  "debug.snippet.description": "台本をデバッグする"
+}

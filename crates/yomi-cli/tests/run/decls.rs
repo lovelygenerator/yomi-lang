@@ -9,10 +9,11 @@ pub(super) fn write_file(dir: &Path, name: &str, content: &str) -> PathBuf {
     path
 }
 
+// @spec: decls.export decls.sorted decls.cli
 #[test]
 fn decls_prints_builtin_registry_stably_and_matches_golden() {
-    let a = yomi(&["decls"], "");
-    let b = yomi(&["decls"], "");
+    let a = yomi(&["decls", "--lang", "en"], "");
+    let b = yomi(&["decls", "--lang", "en"], "");
     assert_eq!(a.code, 0);
     assert_eq!(a.stderr, "");
     assert_eq!(a.stdout, b.stdout);
@@ -27,6 +28,21 @@ fn decls_prints_builtin_registry_stably_and_matches_golden() {
     assert!(a.stdout.contains("\"format\": \"yomi-decls\""));
 }
 
+#[test]
+fn decls_writes_descriptions_in_the_display_language() {
+    let en = yomi(&["decls", "--lang", "en"], "");
+    let ja = yomi(&["decls", "--lang", "ja"], "");
+    assert!(
+        en.stdout
+            .contains("\"doc\": \"An opaque color (each component 0.0 to 1.0).\"")
+    );
+    assert!(
+        ja.stdout
+            .contains("\"doc\": \"不透明度 1.0 の色（各成分は 0.0〜1.0）。\"")
+    );
+}
+
+// @spec: cli-check.output cli-check.exit-code cli-check.no-start-needed
 #[test]
 fn check_validates_without_running_and_prints_diagnostics_to_stderr() {
     let dir = scratch("check_plain");
@@ -48,6 +64,7 @@ fn check_validates_without_running_and_prints_diagnostics_to_stderr() {
     assert!(o.stdout.contains("errors"), "{}", o.stdout);
 }
 
+// @spec: decls-load.same-diagnostics
 #[test]
 fn check_with_decls_gives_same_diagnostics_without_host_rust() {
     let dir = scratch("check_decls");
@@ -55,7 +72,7 @@ fn check_with_decls_gives_same_diagnostics_without_host_rust() {
     let script = write_file(
         &dir,
         "a.yomi",
-        "use std::audio\nlabel start {\n  @audio::play(\"bgm\", \"x\", fade: 1)\n  @audio::nope()\n  @audio::se(1)\n}\n",
+        "use present::audio\nlabel start {\n  @audio::play(\"bgm\", \"x\", fade: 1)\n  @audio::nope()\n  @audio::se(1)\n}\n",
     );
     let with = yomi(
         &[
@@ -75,6 +92,7 @@ fn check_with_decls_gives_same_diagnostics_without_host_rust() {
     assert!(with.stderr.contains("audio::nope"), "{}", with.stderr);
 }
 
+// @spec: cli-check.bad-decls
 #[test]
 fn check_with_unreadable_decls_reports_in_ja_and_en_and_returns_1() {
     let dir = scratch("check_decls_bad");
@@ -84,7 +102,7 @@ fn check_with_unreadable_decls_reports_in_ja_and_en_and_returns_1() {
         (
             "{\"format\":\"x\",\"version\":1}",
             "宣言ファイルではありません",
-            "not a yomi declaration file",
+            "not a Yomi declaration file",
         ),
         (
             "{\"format\":\"yomi-decls\",\"version\":9}",

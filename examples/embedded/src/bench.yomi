@@ -1,0 +1,51 @@
+// The same work in float and in fixed, for counting instructions on QEMU (bench.sh).
+
+fn float_work(n: int) -> float {
+    let mut x = 0.0
+    let mut v = 1.0
+    for i in range(0, n) {
+        v = v * 1.0009765625 + 0.125
+        x = x + (v / 3.0).sqrt() - (v * 0.5).sin()
+        if v > 1000.0 {
+            v = 1.0
+        }
+    }
+    return x
+}
+
+fn fixed_work(n: int) -> fixed {
+    let mut x = 0.0fx
+    let mut v = 1.0fx
+    for i in range(0, n) {
+        v = v * 1.0009765625fx + 0.125fx
+        x = x + (v / 3.0fx).sqrt() - (v * 0.5fx).sin()
+        if v > 1000.0fx {
+            v = 1.0fx
+        }
+    }
+    return x
+}
+
+fn float_arith(n: int) -> float {
+    let mut x = 0.0
+    for i in range(0, n) {
+        x = (x + 1.5) * 0.75 - 0.25
+    }
+    return x
+}
+
+fn fixed_arith(n: int) -> fixed {
+    let mut x = 0.0fx
+    for i in range(0, n) {
+        x = (x + 1.5fx) * 0.75fx - 0.25fx
+    }
+    return x
+}
+
+fn empty_loop(n: int) -> int {
+    let mut k = 0
+    for i in range(0, n) {
+        k += 1
+    }
+    return k
+}

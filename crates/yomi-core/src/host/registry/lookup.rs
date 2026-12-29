@@ -33,6 +33,7 @@ impl Registry {
             depends: e.depends.iter().map(|d| (*d).to_string()).collect(),
             namespace: e.namespace.clone(),
             source: e.source.clone(),
+            modules: e.modules.clone(),
         })
     }
 
@@ -51,6 +52,13 @@ impl Registry {
         )
     }
 
+    /// Whether a registered command is written with `name::` in front (`agent::request`).
+    pub(crate) fn has_command_namespace(&self, name: &str) -> bool {
+        self.command_names()
+            .filter_map(crate::base::ident::split_first)
+            .any(|(ns, _)| ns == name)
+    }
+
     /// The operators of host types (in registration order).
     pub(crate) fn operators(&self) -> &[OperatorEntry] {
         &self.operators
@@ -67,7 +75,9 @@ impl Registry {
             }
             return Some(info);
         }
-        self.find_canonical(name)
+        let mut info = self.find_canonical(name)?;
+        info.deprecated = self.deprecated.get(name).cloned();
+        Some(info)
     }
 
     /// Looks up only commands with official names, without resolving aliases.
@@ -77,6 +87,7 @@ impl Registry {
             return Some(CommandInfo {
                 name: d.name.clone(),
                 via_alias: false,
+                deprecated: None,
                 kind: CommandKind::Stop,
                 args: d.args.clone(),
                 ret: d.ret.clone(),
@@ -84,6 +95,9 @@ impl Registry {
                 params: d.params.clone(),
                 defaults: d.defaults.clone(),
                 muts: Vec::new(),
+                type_param: d.type_param.clone(),
+                constant: false,
+                ranges: d.ranges.clone(),
             });
         }
         let i = self.natives.iter().position(|d| d.name == name)?;
@@ -91,6 +105,7 @@ impl Registry {
         Some(CommandInfo {
             name: d.name.clone(),
             via_alias: false,
+            deprecated: None,
             kind: match d.kind {
                 NativeKind::Effect => CommandKind::Effect,
                 NativeKind::Query => CommandKind::Query,
@@ -101,6 +116,9 @@ impl Registry {
             params: d.params.clone(),
             defaults: d.defaults.clone(),
             muts: d.muts.clone(),
+            type_param: d.type_param.clone(),
+            constant: d.pure.is_some(),
+            ranges: d.ranges.clone(),
         })
     }
 
@@ -114,10 +132,16 @@ impl Registry {
         &self.types
     }
 
-    /// The description of a type.
+    /// The description of a type (in the display language when reference texts are set; [`Registry::set_reference`]).
     pub fn type_doc(&self, name: &str) -> Option<&str> {
-        let i = self.types.iter().position(|t| t.name == name)?;
-        self.type_docs[i].as_deref()
+        let i = crate::value::type_index(&self.types, name)?;
+        self.doc_of(super::DocTable::Types, name, self.type_docs[i].as_deref())
+    }
+
+    /// The description of a variable declared by the host (in the display language when reference texts are set).
+    pub fn var_doc(&self, name: &str) -> Option<&str> {
+        let v = self.vars.iter().find(|v| v.name == name)?;
+        self.doc_of(super::DocTable::Vars, name, v.doc.as_deref())
     }
 
     /// Whether the registry was made from a declaration file. If so, it can only be used for compiling (checking) scripts
@@ -134,7 +158,8 @@ impl Registry {
         }
     }
 
-    /// The declarations of all commands (in name order; stop, effect and query).
+    /// The declarations of all commands (in name order; stop, effect and query). Descriptions are in the display language
+    /// when reference texts are set ([`Registry::set_reference`]).
     pub fn commands(&self) -> Vec<CommandDecl> {
         let aliases_of = |name: &str| -> Vec<String> {
             let mut v: Vec<String> = self
@@ -155,14 +180,21 @@ impl Registry {
                 ret: d.ret.clone(),
                 params: d.params.clone(),
                 aliases: aliases_of(&d.name),
-                doc: d.doc.clone(),
+                doc: self
+                    .doc_of(super::DocTable::Commands, &d.name, d.doc.as_deref())
+                    .map(str::to_string),
                 package: d.package.clone(),
                 defaults: d.defaults.clone(),
                 infix: false,
                 muts: Vec::new(),
                 internal: false,
+                constant: false,
+                type_params: d.type_param.iter().cloned().collect(),
                 allowed: self.allowed_of(&d.name, d.args.len()),
                 allowed_keys: self.allowed_keys_of(&d.name, d.args.len()),
+                deprecated: self.deprecated.get(&d.name).cloned(),
+                ranges: d.ranges.clone(),
+                returns_range: d.returns_range,
             });
         }
         for d in self.natives.iter().filter(|d| !is_operator_native(&d.name)) {
@@ -176,14 +208,21 @@ impl Registry {
                 ret: d.ret.clone(),
                 params: d.params.clone(),
                 aliases: aliases_of(&d.name),
-                doc: d.doc.clone(),
+                doc: self
+                    .doc_of(super::DocTable::Commands, &d.name, d.doc.as_deref())
+                    .map(str::to_string),
                 package: Some(self.packages[d.package].name.to_string()),
                 defaults: d.defaults.clone(),
                 infix: d.infix,
                 muts: d.muts.clone(),
                 internal: d.internal,
+                constant: d.pure.is_some(),
+                type_params: d.type_param.iter().cloned().collect(),
                 allowed: self.allowed_of(&d.name, d.args.len()),
                 allowed_keys: self.allowed_keys_of(&d.name, d.args.len()),
+                deprecated: self.deprecated.get(&d.name).cloned(),
+                ranges: d.ranges.clone(),
+                returns_range: d.returns_range,
             });
         }
         out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -215,7 +254,7 @@ impl Registry {
     }
 
     /// The list of declarations of effect and query commands (in registration order).
-    pub(crate) fn natives(&self) -> &[NativeDecl] {
+    pub(crate) fn natives(&self) -> &[alloc::sync::Arc<NativeDecl>] {
         &self.natives
     }
 
@@ -280,23 +319,27 @@ impl Registry {
     /// Whether the name can be `use`d (a package, a namespace in which the host declared variables or types, or the
     /// namespace of an old command name).
     pub(crate) fn has_namespace(&self, name: &str) -> bool {
-        self.namespaces().iter().any(|n| n == name)
+        self.packages.iter().any(|e| e.name == name) || self.namespace_names().any(|n| n == name)
+    }
+
+    /// The namespaces of variables, types and old command names (the first name of each path, with repeats).
+    fn namespace_names(&self) -> impl Iterator<Item = &str> {
+        self.vars
+            .iter()
+            .map(|v| v.name.as_str())
+            .chain(self.types.iter().map(|t| t.name.as_ref()))
+            .chain(self.aliases.iter().map(|(old, _)| old.as_str()))
+            .filter_map(|name| crate::base::ident::split_first(name).map(|(ns, _)| ns))
     }
 
     /// The list of names that can be `use`d (no duplicates; packages, then namespaces of variables).
     pub(crate) fn namespaces(&self) -> Vec<String> {
         let mut out: Vec<String> = self.packages.iter().map(|e| e.name.to_string()).collect();
+        let mut seen: crate::base::hash::HashSet<&str> =
+            self.packages.iter().map(|e| e.name.as_str()).collect();
         // Namespaces of variables, types and old command names can also be `use`d
-        let named = self
-            .vars
-            .iter()
-            .map(|v| v.name.as_str())
-            .chain(self.types.iter().map(|t| t.name.as_str()))
-            .chain(self.aliases.iter().map(|(old, _)| old.as_str()));
-        for name in named {
-            if let Some((ns, _)) = crate::base::ident::split_first(name)
-                && !out.iter().any(|n| n == ns)
-            {
+        for ns in self.namespace_names() {
+            if seen.insert(ns) {
                 out.push(ns.to_string());
             }
         }

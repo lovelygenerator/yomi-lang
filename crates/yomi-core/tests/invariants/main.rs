@@ -15,15 +15,16 @@
 
 #[path = "../common/mod.rs"]
 mod common;
-use common::crc32;
+use common::broken;
+use common::reseal;
 use common::rng::{self, Rng};
 
 use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use yomi_core::{
-    CompileOptions, Diagnostic, Identity, Input, Program, Registry, ResolvedBy, Severity, Sugar,
-    Value, Vm, VmConfig, VmErrorKind, Yield,
+    CompileOptions, Diagnostic, Identity, Input, LoadPolicy, Program, Registry, ResolvedBy,
+    Severity, Sugar, Value, Vm, VmConfig, VmErrorKind, Yield,
 };
 
 fn compile_modules_with_warnings(
@@ -31,7 +32,21 @@ fn compile_modules_with_warnings(
     registry: &Registry,
 ) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
     // Generated scripts use script syntax, so every module is a script file
-    yomi_core::compile(&scripts(modules), registry, &CompileOptions::default())
+    let (program, warnings) =
+        yomi_core::compile(&scripts(modules), registry, &CompileOptions::default())?;
+    Ok((read_back(&program, registry), warnings))
+}
+
+/// The program written as bytes and read back (the tests run on it, so they also check that a program read back runs the
+/// same as the compiled one). Writing it again must give the same bytes.
+fn read_back(program: &Program, registry: &Registry) -> Program {
+    let bytes = program.to_bytes(registry).unwrap();
+    let back = Program::from_bytes(&bytes, registry).expect("a compiled program can be read back");
+    assert!(
+        back.to_bytes(registry).unwrap() == bytes,
+        "writing a program read back gives other bytes"
+    );
+    back
 }
 
 /// The modules as scripts.
@@ -62,18 +77,27 @@ fn compile(source: &str, module: &str, registry: &Registry) -> Result<Program, V
 }
 
 mod api_misuse;
+#[cfg(feature = "dev")]
 mod assign_ids;
 mod choices;
 mod composite;
+mod decls;
+mod edits;
+mod exits;
+mod fibers;
 mod functions;
 mod fuzz;
 mod generate;
 mod harness;
+mod label_values;
 mod map_for;
 mod map_index;
 mod multi_module;
+mod mut_heads;
+mod packages;
 mod persistence;
 mod rand;
+mod repl;
 mod save_bytes;
 mod save_check;
 mod texts;

@@ -1,0 +1,10 @@
+6:5 not_allowed_in_fn what="join"
+16:19 unexpected_token found="?"
+17:21 unexpected_token found="?"
+18:14 wait_in_expression what="join"
+19:21 question_outside_fn
+20:9 wait_in_expression what="join"
+21:20 wait_in_expression what="join"
+22:28 wait_in_expression what="join"
+23:21 wait_in_expression what="join"
+24:11 not_allowed_in_defer what="join"

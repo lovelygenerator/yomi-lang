@@ -20,7 +20,7 @@ fn mood_of(level: int) -> Mood {
 }
 
 label start {
-  let gold = 100
+  let mut gold = 100
   gold += 0
   if favor < 0 {
     call ask()
@@ -42,7 +42,7 @@ label shop {
 }
 
 label talk {
-  let gold = 100
+  let mut gold = 100
   gold += 0
   案内人「信頼度は${favor}」
   jump shop

@@ -36,6 +36,7 @@ fn advance(vm: &mut Vm<'_>) {
     vm.resume(Input::Return(Value::Unit)).expect("再開できる");
 }
 
+mod ctx_rules;
 mod cues;
 mod fn_queries;
 mod host_access;

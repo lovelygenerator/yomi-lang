@@ -214,6 +214,7 @@ mod tests {
         )
     }
 
+    // @spec: dap-condition.literals dap-condition.operators
     #[test]
     fn it_compares_values_and_literals() {
         let vars = [("n", Value::Int(3)), ("f", Value::Float(1.5))];
@@ -231,6 +232,7 @@ mod tests {
         assert_eq!(eval("s", &vars), Ok(true));
     }
 
+    // @spec: dap-condition.expression
     #[test]
     fn it_treats_what_is_not_one_comparison_as_an_expression() {
         for bad in [

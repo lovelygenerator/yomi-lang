@@ -1,0 +1,20 @@
+// @spec: string.raw
+fn tail() -> str {
+    r"C:\data"
+}
+
+fn one_line() -> str { r"a\b" }
+
+fn arm(n: int) -> str {
+    match n {
+        0 => r"zero\0",
+        _ => {
+            r"${n}\"
+        }
+    }
+}
+
+label start {
+    ${tail()} ${one_line()} ${arm(0)} ${arm(1)}
+    end
+}

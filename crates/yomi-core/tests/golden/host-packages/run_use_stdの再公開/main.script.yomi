@@ -1,0 +1,11 @@
+use facade
+use hub::*
+use consts2
+
+const P2: float = facade::PI * 2.0
+
+label start {
+  ${facade::get()} ${get()}
+  ${facade::PI} ${PI} ${P2 == facade::twice()} ${facade::T2 == consts2::TAU}
+  ${consts2::E}
+}

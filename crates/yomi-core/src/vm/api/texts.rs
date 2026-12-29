@@ -5,10 +5,12 @@
 //! ([`Vm::render`]). It has nothing to do with position, variables, saves, history, passed stop points or the random
 //! generator (the language is not included in saves).
 
+use crate::prelude::*;
+
 use crate::host::texts::{StopCtx, TextIssue, TextTable, localize_args};
 use crate::program::StopKind;
 use crate::value::Value;
-use crate::vm::{StopRecord, StopSrc, Vm, VmError, VmErrorKind, Yield, label_path};
+use crate::vm::{StopRecord, StopSrc, Vm, VmError, VmErrorKind, Yield};
 
 impl<'a> Vm<'a> {
     /// Sets the text table that replaces bodies. `None` goes back to the originals.
@@ -44,15 +46,20 @@ impl<'a> Vm<'a> {
         let crate::vm::State::Stopped { ordinal } = self.state else {
             return Err(self.misuse(VmErrorKind::NotStopped));
         };
-        let (Some(Yield::Stop { command, id, .. }), Some(src)) = (&self.current, &self.cur_src)
+        let (
+            Some(Yield::Stop {
+                command,
+                id,
+                type_arg,
+                ..
+            }),
+            Some(src),
+        ) = (&self.current, &self.cur_src)
         else {
             return Err(self.misuse(VmErrorKind::NotStopped));
         };
-        let y = Yield::Stop {
-            command: *command,
-            args: self.localize(ordinal, id.as_deref(), &src.args, &src.values),
-            id: id.clone(),
-        };
+        let (command, id, type_arg, src) = (*command, id.clone(), type_arg.clone(), src.clone());
+        let (y, ..) = self.localized_stop(ordinal, command, id, type_arg, &src);
         self.current = Some(y.clone());
         Ok(y)
     }
@@ -106,44 +113,74 @@ impl<'a> Vm<'a> {
     }
 
     /// Rebuilds the original arguments with the current text table (the `ordinal`-th stop point of the current label).
+    /// `label` and `key` are `module::label` and `module::label#id` of the stop point.
     pub(in crate::vm) fn localize(
         &self,
         ordinal: u32,
-        id: Option<&str>,
+        label: &str,
+        key: Option<&str>,
         args: &[Value],
         values: &[Vec<String>],
     ) -> Vec<Value> {
-        let label = label_path(&self.program, self.label);
         let stop = &self.program.labels[self.label].stops[ordinal as usize];
-        let key = id.map(|id| format!("{label}#{id}"));
         let ctx = StopCtx {
             program: &self.program,
             kind: stop.kind,
-            label: &label,
-            key: key.as_deref(),
+            label,
+            key,
             text_arg: stop.text_arg,
             at: Some((self.label, ordinal as usize)),
         };
         localize_args(self.texts.as_ref(), &ctx, args, values)
     }
 
+    /// The stop notification of the `ordinal`-th stop point of the current label, with the arguments rebuilt from `src` with
+    /// the current text table. Also returns `module::label` and `module::label#id` of the stop point.
+    pub(in crate::vm) fn localized_stop(
+        &mut self,
+        ordinal: u32,
+        command: crate::CommandId,
+        id: Option<String>,
+        type_arg: Option<Box<crate::TypeArg>>,
+        src: &StopSrc,
+    ) -> (Yield, Shared<str>, Option<Shared<str>>) {
+        let label = self.names.label(&self.program, self.label);
+        let key = id
+            .as_deref()
+            .map(|id| self.names.key(&self.program, self.label, ordinal, id));
+        let y = Yield::Stop {
+            command,
+            args: self.localize(ordinal, &label, key.as_deref(), &src.args, &src.values),
+            id,
+            type_arg,
+            fiber: self.fibers.cur,
+        };
+        (y, label, key)
+    }
+
     /// Reached a stop point. Remembers the original notification `orig` and the current `${expr}` values, records it in the
     /// history, and returns the replaced notification after making it `current`.
     pub(in crate::vm) fn arrive(&mut self, orig: Yield, ordinal: u32) -> Yield {
-        let Yield::Stop { command, args, id } = &orig else {
+        let Yield::Stop {
+            command,
+            args,
+            id,
+            type_arg,
+            ..
+        } = &orig
+        else {
             return orig;
         };
-        let src = StopSrc {
-            args: args.clone(),
-            values: self.cap.clone(),
-        };
-        let y = Yield::Stop {
-            command: *command,
-            args: self.localize(ordinal, id.as_deref(), &src.args, &src.values),
-            id: id.clone(),
-        };
-        self.cur_src = Some(src);
-        self.record_current(&orig, ordinal);
+        let src = Arc::new(StopSrc {
+            args: args.as_slice().into(),
+            values: core::mem::take(&mut self.cap).into(),
+        });
+        let command = *command;
+        let (y, label, key) =
+            self.localized_stop(ordinal, command, id.clone(), type_arg.clone(), &src);
+        self.cur_src = Some(src.clone());
+        self.mark_stop_order();
+        self.record_current(command, ordinal, label, key, &src);
         self.current = Some(y.clone());
         y
     }
@@ -151,20 +188,23 @@ impl<'a> Vm<'a> {
     /// Makes the original notification rebuilt by a load or by reading persistent data the current stop point (not recorded
     /// in the history). `cap` are the `${expr}` values when it was rebuilt.
     pub(in crate::vm) fn install_current(&mut self, orig: Yield, ordinal: u32) {
-        let Yield::Stop { command, args, id } = &orig else {
+        let Yield::Stop {
+            command,
+            args,
+            id,
+            type_arg,
+            ..
+        } = &orig
+        else {
             self.current = Some(orig);
             return;
         };
         let src = StopSrc {
-            args: args.clone(),
-            values: self.cap.clone(),
+            args: args.as_slice().into(),
+            values: self.cap.as_slice().into(),
         };
-        let y = Yield::Stop {
-            command: *command,
-            args: self.localize(ordinal, id.as_deref(), &src.args, &src.values),
-            id: id.clone(),
-        };
-        self.cur_src = Some(src);
+        let (y, ..) = self.localized_stop(ordinal, *command, id.clone(), type_arg.clone(), &src);
+        self.cur_src = Some(Arc::new(src));
         self.current = Some(y);
     }
 }

@@ -1,3 +1,5 @@
+//! Unit tests of the JSON reader of `json`: paths, getters by type, null, integers and floats, and the depth limit.
+
 use super::*;
 
 const DOC: &str = r#"{"name":"太郎","age":20,"score":1.5,"ok":true,"none":null,
@@ -10,6 +12,7 @@ fn get_str(s: &str, p: &str) -> Option<String> {
     }
 }
 
+// @spec: pkg-json.path.chaining
 #[test]
 fn path_parsing_accepts_keys_indices_and_quoted_keys() {
     assert_eq!(parse_path("").unwrap(), vec![]);
@@ -31,6 +34,7 @@ fn path_parsing_accepts_keys_indices_and_quoted_keys() {
     );
 }
 
+// @spec: pkg-json.path.malformed
 #[test]
 fn malformed_paths_find_nothing() {
     for p in [
@@ -145,6 +149,7 @@ fn quote_escapes_only_what_json_requires() {
     assert_eq!(get_str(&q, "").as_deref(), Some("x\ty"));
 }
 
+// @spec: pkg-json.set.last-segment pkg-json.set.value
 #[test]
 fn set_replaces_adds_and_appends() {
     assert!(set(DOC, "age", "21").unwrap().contains("\"age\":21"));
@@ -174,6 +179,7 @@ fn set_rejects_a_result_nested_too_deeply() {
     assert!(set(&d(60), &"[0]".repeat(59), &d(60)).is_some());
 }
 
+// @spec: pkg-json.remove
 #[test]
 fn remove_deletes_keys_and_shifts_array_elements() {
     assert_eq!(

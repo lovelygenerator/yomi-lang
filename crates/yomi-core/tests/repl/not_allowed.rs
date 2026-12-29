@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: repl-stmt.not-allowed
 #[test]
 fn not_allowed_things_are_repl_not_allowed_with_kind_in_what() {
     let reg = registry();
@@ -43,6 +44,7 @@ fn return_can_be_written_in_fn() {
     assert_eq!(eval(&mut repl, "f()"), "1");
 }
 
+// @spec: repl-multiline.diag-position
 #[test]
 fn diagnostic_position_is_line_and_column_in_whole_committed_input() {
     let reg = registry();

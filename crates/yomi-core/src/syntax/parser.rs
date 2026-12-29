@@ -1,35 +1,60 @@
 //! Line parsing: classifies lines and builds the syntax tree.
 
+use crate::prelude::*;
+
 pub(crate) mod text;
 
 pub(crate) use text::*;
 
-use std::collections::{HashMap, HashSet};
+use crate::base::hash::{HashMap, HashSet};
 
 use super::ast::{
     AssignOp, ChoiceOpt, ConstDecl, Expr, FieldBind, IdentRef, IdentityDecl, ImplDecl, Import,
-    InterpLoc, LabelCall, LabelDecl, LabelRef, MatchArm, MethodAst, Module, Param, PathElem,
-    Pattern, Pos, STATEMENT_METHODS, StableId, Stmt, StrPart, SugarLine, SugarLineKind, TextLoc,
-    TraitDecl, TyName, TypeDeclAst, TypeDeclKind, TypeParamAst, VarDecl, VariantAst,
+    InherentFnAst, InherentImplDecl, InterpLoc, LabelCall, LabelDecl, LabelRef, MatchArm,
+    MethodAst, Module, Param, PathElem, Pattern, Pos, STATEMENT_METHODS, StableId, Stmt, StrPart,
+    SugarLine, SugarLineKind, TextLoc, TraitDecl, TyName, TypeDeclAst, TypeDeclKind, TypeParamAst,
+    VarDecl, VariantAst, VisScope,
 };
 use super::expr::{
     BLOCK_MARK, ExprParser, Line, PErr, PResult, Seg, VBlock, err, first_word, is_ident_continue,
-    is_ident_start, unexpected, unexpected_char, unexpected_eol,
+    is_ident_start, rust_only, unexpected, unexpected_char, unexpected_eol,
 };
 use super::keywords::{is_block_statement, is_declaration, is_reserved, starts_block};
 use crate::diag::{DiagArg, DiagCode, Diagnostic, Severity};
 use crate::value::Constraint;
 
+pub(crate) mod attrs;
 pub(crate) mod block;
 mod branch;
 pub(crate) mod continuation;
 pub(crate) mod decl;
+pub(crate) mod embed;
+pub(crate) mod foreign;
 mod let_stmt;
+pub(crate) mod rust_only;
 pub(crate) mod script;
+#[cfg(any(feature = "fmt", feature = "repl"))]
+pub(crate) use decl::const_fn_prefix as decl_const_fn_prefix;
+#[cfg(any(feature = "fmt", feature = "repl"))]
 pub(crate) use decl::infix_prefix as decl_infix_prefix;
+#[cfg(any(feature = "fmt", feature = "repl"))]
 pub(crate) use decl::is_const_decl as decl_is_const;
+#[cfg(feature = "repl")]
 pub(crate) use decl::private_prefix as decl_private_prefix;
+#[cfg(any(feature = "fmt", feature = "repl"))]
+pub(crate) use decl::pub_vis as decl_pub_vis;
+#[cfg(any(feature = "fmt", feature = "dev"))]
+pub(crate) use decl::read_vis as decl_read_vis;
 pub(crate) mod schema;
+
+mod arms;
+mod fields;
+mod imports;
+mod label_call;
+pub(crate) use arms::*;
+pub(crate) use fields::*;
+pub(crate) use imports::*;
+pub(crate) use label_call::*;
 
 /// Module name → the identity names declared by that module. Used to classify lines (whether `name「` is a quote line).
 pub(crate) type IdentMap = HashMap<String, HashSet<String>>;
@@ -39,120 +64,194 @@ pub(crate) type IdentMap = HashMap<String, HashSet<String>>;
 /// module name.
 pub(crate) const ANY_IDENTITY: &str = "*";
 
-/// Picks up the paths of `use`d modules (or packages) (`story::ch1`) from the `use` lines of the source (a
-/// preliminary scan, like `scan_identities`; `{ }` is expanded and `as` aliases are skipped; the correctness of the syntax
-/// is checked by the real parse).
-pub(crate) fn scan_imports(source: &str) -> Vec<String> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let mut out = Vec::new();
-    for l in source.split('\n') {
-        let t = l.trim_start_matches([' ', '\t']);
-        if let Some(rest) = t.strip_prefix("use").or_else(|| t.strip_prefix("import"))
-            && rest.starts_with([' ', '\t', '{'])
-        {
-            scan_import_tree(rest, &mut Vec::new(), &mut out, 0);
-        }
-    }
-    out
-}
-
-/// The body of `scan_imports`. Returns the rest after reading (`None` if it cannot be read).
-fn scan_import_tree<'a>(
-    s: &'a str,
-    prefix: &mut Vec<String>,
-    out: &mut Vec<String>,
-    depth: usize,
-) -> Option<&'a str> {
-    const WS: [char; 2] = [' ', '\t'];
-    if depth > 16 {
-        return None;
-    }
-    let s = s.trim_start_matches(WS);
-    if let Some(mut r) = s.strip_prefix('{') {
-        loop {
-            r = scan_import_tree(r, prefix, out, depth + 1)?.trim_start_matches(WS);
-            match r.strip_prefix(',') {
-                Some(n) => {
-                    let n = n.trim_start_matches(WS);
-                    if let Some(end) = n.strip_prefix('}') {
-                        return Some(end);
-                    }
-                    r = n;
-                }
-                None => return r.strip_prefix('}'),
-            }
-        }
-    }
-    let base = prefix.len();
-    let mut cur = s;
-    let result = loop {
-        let w = first_word(cur);
-        if w.is_empty() {
-            break None;
-        }
-        prefix.push(crate::base::ident::normalize_name(w));
-        cur = cur[w.len()..].trim_start_matches(WS);
-        if let Some(r) = cur.strip_prefix("::") {
-            let r = r.trim_start_matches(WS);
-            if r.starts_with('{') {
-                break scan_import_tree(r, prefix, out, depth + 1);
-            }
-            cur = r;
-            continue;
-        }
-        out.push(prefix.join("::"));
-        break Some(match cur.strip_prefix("as") {
-            Some(a) if !a.starts_with(is_ident_continue) => {
-                let a = a.trim_start_matches(WS);
-                &a[first_word(a).len()..]
-            }
-            _ => cur,
-        });
-    };
-    prefix.truncate(base);
-    result
-}
-
-/// Picks up declared identity names from `identity name = ...` in the source (a preliminary scan for classifying lines;
-/// the correctness of the syntax is checked by the real parse).
-pub(crate) fn scan_identities(source: &str) -> HashSet<String> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    let mut out = HashSet::new();
-    for l in source.split('\n') {
-        let t = l.trim_start_matches([' ', '\t']);
-        let t = &t[decl::private_prefix(t).unwrap_or(0)..];
-        if let Some(rest) = t.strip_prefix("identity")
-            && rest.starts_with([' ', '\t'])
-        {
-            let name = first_word(rest.trim_start_matches([' ', '\t']));
-            if !name.is_empty() {
-                out.insert(crate::base::ident::normalize_name(name));
-            }
-        }
-    }
-    out
-}
-
 /// Parses the source of a module (knowing only that module's identities).
 #[cfg(test)]
 pub(crate) fn parse(source: &str, module: &str) -> (Module, Vec<Diagnostic>) {
-    let mut idents = IdentMap::new();
+    let mut idents = IdentMap::default();
     idents.insert(module.to_string(), scan_identities(source));
     parse_with(source, module, &idents)
 }
 
 /// Parses the source of a module. Diagnostics are returned in the order found (reads line by line so errors do not
 /// cascade). `idents` are the identities of all modules (used to classify lines).
+#[cfg(any(test, feature = "repl"))]
 pub(crate) fn parse_with(
     source: &str,
     module: &str,
     idents: &IdentMap,
 ) -> (Module, Vec<Diagnostic>) {
-    let mut p = Parser::new(source, module, idents);
+    parse_with_kind(source, module, idents, false)
+}
+
+/// Like [`parse_with`]; `core` tells whether the module is a core language file (lines in the shape of a call are call
+/// statements).
+pub(crate) fn parse_with_kind(
+    source: &str,
+    module: &str,
+    idents: &IdentMap,
+    core: bool,
+) -> (Module, Vec<Diagnostic>) {
+    parse_lowered(source, module, idents, core, &[])
+}
+
+/// [`parse_with_kind`] for a source whose lines `lowered` replaced block embeddings in a dialect.
+pub(crate) fn parse_lowered(
+    source: &str,
+    module: &str,
+    idents: &IdentMap,
+    core: bool,
+    lowered: &[core::ops::Range<u32>],
+) -> (Module, Vec<Diagnostic>) {
+    let scan = embed::scan(source, core);
+    let mut p = Parser::new(&scan.text, module, idents);
+    p.core = core;
+    p.lowered = lowered;
     p.parse_module();
+    if let Some(pos) = scan.open {
+        p.push(PErr {
+            code: DiagCode::UnterminatedComment,
+            args: vec![],
+            pos,
+        });
+    }
     (p.out, p.diags)
 }
 
+/// Replaces the block comments (`/* … */`, which nest) of `source` with spaces, one for each character, keeping line ends
+/// (so positions stay the same). In a core language file (`core`) a block comment starts at any `/*` outside a string
+/// literal and a `//` comment; in a script DSL file only at a `/*` that starts a line (after its indentation), as a `//`
+/// comment of a line of text does (`spec/language/01-lexical.md` 1.3). The second value is where an unclosed one starts,
+/// and the third the numbers (1-based) of the lines that start inside one.
+pub(crate) fn blank_block_comments(
+    source: &str,
+    core: bool,
+) -> (alloc::borrow::Cow<'_, str>, Option<Pos>, Vec<u32>) {
+    if !source.contains("/*") {
+        return (alloc::borrow::Cow::Borrowed(source), None, Vec::new());
+    }
+    let mut inside = Vec::new();
+    let b = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut depth = 0u32;
+    let mut open = None;
+    // Where the outermost block comment starts, in `source` and in `out`
+    let mut open_at = (0, 0);
+    let (mut line, mut col) = (1u32, 1u32);
+    let mut in_str = false;
+    let mut esc = false;
+    let mut line_comment = false;
+    let mut line_start = true;
+    let mut raw_until = 0;
+    let mut i = 0;
+    while i < b.len() {
+        let c = source[i..].chars().next().unwrap_or(' ');
+        let n = c.len_utf8();
+        if c == '\n' {
+            out.push('\n');
+            (line, col) = (line + 1, 1);
+            if depth > 0 {
+                inside.push(line);
+            }
+            // In a core language file a string literal can go on to the next line (`\` at the end of a line too)
+            if !core {
+                in_str = false;
+            }
+            esc = false;
+            line_comment = false;
+            line_start = true;
+            i += 1;
+            continue;
+        }
+        if depth > 0 {
+            if source[i..].starts_with("/*") {
+                depth += 1;
+                out.push_str("  ");
+                (i, col) = (i + 2, col + 2);
+            } else if source[i..].starts_with("*/") {
+                depth -= 1;
+                out.push_str("  ");
+                (i, col) = (i + 2, col + 2);
+            } else {
+                out.push(if c == '\r' { '\r' } else { ' ' });
+                (i, col) = (i + n, col + 1);
+            }
+            continue;
+        }
+        // Inside a raw string literal (it can go on to later lines)
+        if i < raw_until {
+            out.push(c);
+            (i, col) = (i + n, col + 1);
+            continue;
+        }
+        let starts =
+            source[i..].starts_with("/*") && !in_str && !line_comment && (core || line_start);
+        if starts {
+            depth = 1;
+            open = Some(Pos { line, col });
+            open_at = (i, out.len());
+            out.push_str("  ");
+            (i, col) = (i + 2, col + 2);
+            continue;
+        }
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+        } else if !line_comment && c == '"' {
+            if let Some(end) = raw_string_end(source, i).filter(|_| core) {
+                raw_until = end;
+                out.push(c);
+                (i, col) = (i + n, col + 1);
+                line_start = false;
+                continue;
+            }
+            in_str = core;
+        } else if !line_comment
+            && core
+            && c == '\''
+            && let Some(end) = char_literal_end(source, i)
+        {
+            // `'"'` and `'/'` are `char` literals, not the start of a string or a comment
+            out.push_str(&source[i..end]);
+            col += source[i..end].chars().count() as u32;
+            i = end;
+            line_start = false;
+            continue;
+        } else if source[i..].starts_with("//") {
+            line_comment = true;
+        }
+        if c != ' ' && c != '\t' {
+            line_start = false;
+        }
+        out.push(c);
+        (i, col) = (i + n, col + 1);
+    }
+    if depth > 0
+        && let Some(p) = open
+        && let Some(nl) = source[open_at.0..].find('\n')
+    {
+        // An unclosed one is the rest of its line only, so that the lines after it are still read
+        let cut = out[open_at.1..]
+            .find('\n')
+            .map_or(out.len(), |c| open_at.1 + c);
+        out.truncate(cut);
+        inside.retain(|&l| l <= p.line);
+        let (rest, _, rest_inside) = blank_block_comments(&source[open_at.0 + nl..], core);
+        out.push_str(&rest);
+        inside.extend(rest_inside.into_iter().map(|l| l + p.line - 1));
+    }
+    (
+        alloc::borrow::Cow::Owned(out),
+        open.filter(|_| depth > 0),
+        inside,
+    )
+}
+
+#[cfg(feature = "repl")]
 /// Parses a sequence of statements of REPL input (the same grammar as a label body; a top-level `}` is
 /// `unexpected_close`). Diagnostics are in the order found (same as `parse_with`).
 pub(crate) fn parse_repl_body(
@@ -160,7 +259,15 @@ pub(crate) fn parse_repl_body(
     module: &str,
     idents: &IdentMap,
 ) -> (Vec<Stmt>, Vec<Diagnostic>) {
-    let mut p = Parser::new(source, module, idents);
+    let (blanked, open, _) = blank_block_comments(source, false);
+    let mut p = Parser::new(&blanked, module, idents);
+    if let Some(pos) = open {
+        p.push(PErr {
+            code: DiagCode::UnterminatedComment,
+            args: vec![],
+            pos,
+        });
+    }
     let mut body = Vec::new();
     while p.i < p.lines.len() {
         let raw = p.lines[p.i];
@@ -206,6 +313,7 @@ pub(crate) fn parse_repl_body(
     (body, p.diags)
 }
 
+#[cfg(feature = "repl")]
 /// Checks whether one line of REPL input can be read as a single expression (③ of section 7.2.1 of
 /// `spec/host/07-repl/`). If not, returns the diagnostics.
 pub(crate) fn parse_expr_line(text: &str, module: &str, line_no: u32) -> Result<Expr, Diagnostic> {
@@ -270,7 +378,7 @@ enum TailKind {
     /// `else {` (the position of `else`, and the byte position after `{` for a one-line block).
     Else(Pos, Option<usize>),
     /// `else if cond {` (the condition, the position of `if`, and the byte position after `{` for a one-line block).
-    ElseIf(Head, Pos, Option<usize>),
+    ElseIf(Box<Head>, Pos, Option<usize>),
 }
 
 /// Where a body ended: at a `}` line (if any), or in the middle of the header's line (the byte position after `}`).
@@ -300,16 +408,42 @@ pub(crate) struct Parser<'a> {
     pub(crate) depth: u32,
     /// Stopped reading because the nesting was too deep.
     pub(crate) aborted: bool,
+    /// An unclosed bracket ran to the end of the file, taking the closing `}` of the open blocks with it (their
+    /// `unterminated_block` is not reported).
+    pub(crate) bracket_at_eof: bool,
     /// Whether a declaration other than `use` has already been read (`use`s are written before other declarations).
     pub(crate) seen_decl: bool,
+    /// The lines (1-based) that replaced the block embeddings in a dialect: the `use`s of each are only written before the
+    /// other declarations of the same lines (`spec/language/03-items/08-embed.md` 3.8).
+    pub(crate) lowered: &'a [core::ops::Range<u32>],
+    /// The index in `lowered` of the lines being read, and whether a declaration was read before them.
+    pub(crate) in_lowered: Option<(usize, bool)>,
     /// The position of `infix` on the declaration line being read (taken by the `fn` it marks).
     pub(crate) infix_at: Option<Pos>,
+    /// Where `const` is, for the `const fn` being read.
+    pub(crate) const_fn_at: Option<Pos>,
     /// How many block arguments the lines being read are inside (their lines that are not statements are expressions).
     pub(crate) block_args: u32,
+    /// Whether the lines being read are in the body of a `fn` (a line that is not a statement is an expression, and the
+    /// last line of a block may be its value).
+    pub(crate) fn_body: bool,
+    /// Whether the module is a core language file, where a line in the shape of a call is a call statement without `@`
+    /// (`spec/language/02-lines.md` 2.1).
+    pub(crate) core: bool,
+    /// The name of the `fn` or `label` whose body is being read (`Type::method` for a method), which names the `fn`s
+    /// declared in it.
+    pub(crate) outer_name: String,
+    /// Whether the `fn` about to be read is declared in a body.
+    pub(crate) local_fn: bool,
+    /// Whether the lines being read are the content of a `script { }` embedding.
+    pub(crate) in_embed: bool,
+    /// The attribute lines read since the last declaration (taken by the declaration that follows them).
+    pub(crate) pending_attrs: Vec<attrs::PendingAttr>,
 }
 
-/// A DSL (`spec/dsl/`): reads, into the core syntax tree, the lines that the core grammar does not classify (④〜⑥ of
-/// section 2.1 of `spec/language/02-lines.md`) and the text of options written in `「」`.
+/// A DSL (`spec/dsl/`): reads, into the core syntax tree, the lines that the core grammar does not classify (④ of section
+/// 2.1 of `spec/language/02-lines.md`; section 1.1 of `spec/dsl/script/01-lines.md`) and the text of options written in
+/// `「」`.
 pub(crate) trait Dsl {
     /// The DSL name (`name.<dsl>.yomi`).
     fn name(&self) -> &'static str;
@@ -323,6 +457,10 @@ pub(crate) trait Dsl {
         off: usize,
     ) -> PResult<(Joined, Vec<StrPart>)>;
     /// The standard form (`yomi fmt`) of a one-line DSL line. `written` is the line as written, from its first character.
+    #[cfg_attr(
+        not(feature = "fmt"),
+        allow(dead_code, reason = "used only by the formatter")
+    )]
     fn canonical(&self, line: &SugarLine, written: &str) -> String;
 }
 
@@ -343,9 +481,19 @@ impl<'a> Parser<'a> {
             out: Module::default(),
             depth: 0,
             aborted: false,
+            bracket_at_eof: false,
             seen_decl: false,
+            lowered: &[],
+            in_lowered: None,
             infix_at: None,
+            const_fn_at: None,
             block_args: 0,
+            fn_body: false,
+            core: false,
+            outer_name: String::new(),
+            local_fn: false,
+            in_embed: false,
+            pending_attrs: Vec::new(),
         }
     }
 }
@@ -358,8 +506,63 @@ pub(crate) fn indent_len(raw: &str) -> usize {
     raw.len() - raw.trim_start_matches([' ', '\t']).len()
 }
 
+/// If the `"` at byte `at` of `text` opens a raw string (`r"…"`, `r#"…"#`), the byte after its end (the end of `text` if
+/// it is not closed).
+pub(crate) fn raw_string_end(text: &str, at: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    let hashes = b[..at].iter().rev().take_while(|&&c| c == b'#').count();
+    let r = at.checked_sub(hashes + 1)?;
+    if b[r] != b'r'
+        || r > 0
+            && (b[r - 1].is_ascii_alphanumeric()
+                || matches!(b[r - 1], b'_' | b'#')
+                || b[r - 1] >= 0x80)
+    {
+        return None;
+    }
+    let close = format!("\"{}", "#".repeat(hashes));
+    Some(
+        text[at + 1..]
+            .find(&close)
+            .map_or(text.len(), |e| at + 1 + e + close.len()),
+    )
+}
+
+/// If the `'` at byte `at` of `text` opens a `char` literal (`'a'`, `'\n'`, `'\x41'`, `'\u{1F600}'`), the byte after its closing
+/// `'`. A loop label (`'outer`) has no closing `'` and gives `None`.
+pub(crate) fn char_literal_end(text: &str, at: usize) -> Option<usize> {
+    let rest = text.get(at + 1..)?;
+    let mut cs = rest.char_indices();
+    let (_, c) = cs.next()?;
+    let len = match c {
+        '\\' => match cs.next()?.1 {
+            'n' | 't' | 'r' | '0' | '\\' | '\'' | '"' | '$' => 2,
+            'x' => 4,
+            'u' => {
+                let close = rest.get(2..)?.strip_prefix('{')?.find('}')?;
+                3 + close + 1
+            }
+            _ => return None,
+        },
+        '\'' | '\n' => return None,
+        c => c.len_utf8(),
+    };
+    (rest.as_bytes().get(len) == Some(&b'\'')).then_some(at + 1 + len + 1)
+}
+
+/// [`char_literal_end`] for text held as `char`s: the number of `char`s of the literal at `at` (quotes included).
+#[cfg(any(feature = "dev", feature = "editor"))]
+pub(crate) fn char_literal_len(chars: &[char], at: usize) -> Option<usize> {
+    // The longest literal is `'\u{10FFFF}'`
+    let tail: String = chars.get(at..)?.iter().take(12).collect();
+    char_literal_end(&tail, 0).map(|e| tail[..e].chars().count())
+}
+
 /// Removes a comment in the middle of a line (`//` outside string literals).
 pub(crate) fn strip_comment(s: &str) -> &str {
+    if !s.as_bytes().contains(&b'/') {
+        return s;
+    }
     let mut in_str = false;
     let mut esc = false;
     let b = s.as_bytes();
@@ -375,7 +578,16 @@ pub(crate) fn strip_comment(s: &str) -> &str {
                 in_str = false;
             }
         } else if c == b'"' {
+            if let Some(end) = raw_string_end(s, i) {
+                i = end;
+                continue;
+            }
             in_str = true;
+        } else if c == b'\''
+            && let Some(end) = char_literal_end(s, i)
+        {
+            i = end;
+            continue;
         } else if c == b'/' && b.get(i + 1) == Some(&b'/') {
             return &s[..i];
         }
@@ -385,7 +597,7 @@ pub(crate) fn strip_comment(s: &str) -> &str {
 }
 
 /// Whether the line ends with `{` (opens a block).
-fn opens_block(s: &str) -> bool {
+pub(crate) fn opens_block(s: &str) -> bool {
     strip_comment(s).trim_end().ends_with('{')
 }
 
@@ -419,7 +631,18 @@ fn assign_op_at(rest: &str) -> Option<(AssignOp, usize)> {
 
 impl<'a> Parser<'a> {
     /// Collects syntax errors as diagnostics.
-    fn push(&mut self, e: PErr) {
+    fn push(&mut self, mut e: PErr) {
+        if e.code == DiagCode::UnterminatedBlock && self.bracket_at_eof {
+            return;
+        }
+        // A comment where more was expected: the line ended early (the comment is not a token)
+        if e.code == DiagCode::UnexpectedToken
+            && matches!(e.args.as_slice(), [(_, DiagArg::Str(f))] if f == "/")
+            && self.comment_at(e.pos)
+        {
+            e.code = DiagCode::UnexpectedEol;
+            e.args.clear();
+        }
         self.diags.push(Diagnostic {
             module: self.module.to_string(),
             line: e.pos.line,
@@ -430,17 +653,49 @@ impl<'a> Parser<'a> {
         });
     }
 
+    /// Whether a comment (`//`) starts at the position.
+    fn comment_at(&self, pos: Pos) -> bool {
+        let Some(l) = (pos.line as usize)
+            .checked_sub(1)
+            .and_then(|i| self.lines.get(i))
+        else {
+            return false;
+        };
+        l.chars()
+            .skip((pos.col as usize).saturating_sub(1))
+            .take(2)
+            .eq("//".chars())
+    }
+
     /// Whether the name is a usable identity (this module's or an `use`d module's).
     fn is_identity(&self, name: &str) -> bool {
         if self.idents.contains_key(ANY_IDENTITY) {
             return true;
         }
         let has = |m: &str| self.idents.get(m).is_some_and(|s| s.contains(name));
-        has(self.module) || self.out.imports.iter().any(|i| has(&i.path))
+        has(self.module)
+            || self
+                .out
+                .imports
+                .iter()
+                .chain(&self.out.globs)
+                .any(|i| has(&i.path))
+            // `use cast::門番`: one identity brought in
+            || self.out.imports.iter().any(|i| {
+                i.local == name
+                    && i.path
+                        .rsplit_once("::")
+                        .is_some_and(|(h, n)| self.idents.get(h).is_some_and(|s| s.contains(n)))
+            })
     }
 
-    /// Whether `module.name` is a declared identity.
+    /// Whether `module::name` is a declared identity (`self::name` is one of this module).
     fn is_qualified_identity(&self, module: &str, name: &str) -> bool {
+        let module = if module == "self" {
+            self.module
+        } else {
+            module
+        };
         self.idents.contains_key(ANY_IDENTITY)
             || self.idents.get(module).is_some_and(|s| s.contains(name))
     }
@@ -468,15 +723,17 @@ fn parse_target_stmt(line: &Line<'_>, off: usize, word: &str, pos: Pos) -> PResu
     let mut name = word_nfc.clone();
     let mut path: Vec<PathElem> = Vec::new();
     if ep.at_path_sep() {
-        // `module::variable`
-        ep.pos += 2;
-        let Some((member, _)) = ep.ident().ok().flatten() else {
-            return Ok(None);
-        };
-        if ep.at_path_sep() {
-            return Ok(None);
+        // `module::variable` (`story::ch1::gold` through modules)
+        let mut words = vec![core::mem::take(&mut name)];
+        while ep.at_path_sep() {
+            ep.pos += 2;
+            let Some((member, _)) = ep.ident().ok().flatten() else {
+                return Ok(None);
+            };
+            words.push(member);
         }
-        module = Some((std::mem::replace(&mut name, member), pos));
+        name = words.pop().expect("2 つ以上の語");
+        module = Some((words.join("::"), pos));
     }
     loop {
         match ep.peek() {
@@ -493,7 +750,20 @@ fn parse_target_stmt(line: &Line<'_>, off: usize, word: &str, pos: Pos) -> PResu
                         return Ok(None);
                     }
                     ep.bump();
-                    let args = ep.parse_call_args()?;
+                    let args = if member == "drain" {
+                        ep.drain_args()?
+                    } else {
+                        ep.parse_call_args()?
+                    };
+                    if ep.peek() == Some('?')
+                        && args.is_empty()
+                        && super::ast::is_wait_name(&member)
+                    {
+                        let mut ep = ExprParser::new(line, off);
+                        let e = ep.parse_expr()?;
+                        ep.expect_end()?;
+                        return Ok(Some(Stmt::MethodCall(e, pos)));
+                    }
                     ep.expect_end()?;
                     return Ok(Some(Stmt::ListMethod {
                         module,
@@ -556,7 +826,11 @@ pub(crate) fn brace_balance(s: &str) -> i32 {
     let mut d = 0;
     let mut in_str = false;
     let mut esc = false;
-    for c in s.chars() {
+    let mut skip = 0;
+    for (i, c) in s.char_indices() {
+        if i < skip {
+            continue;
+        }
         if in_str {
             if esc {
                 esc = false;
@@ -568,7 +842,15 @@ pub(crate) fn brace_balance(s: &str) -> i32 {
             continue;
         }
         match c {
-            '"' => in_str = true,
+            '"' => match raw_string_end(s, i) {
+                Some(end) => skip = end,
+                None => in_str = true,
+            },
+            '\'' => {
+                if let Some(end) = char_literal_end(s, i) {
+                    skip = end;
+                }
+            }
             '{' => d += 1,
             '}' => d -= 1,
             _ => {}
@@ -577,172 +859,9 @@ pub(crate) fn brace_balance(s: &str) -> i32 {
     d
 }
 
-/// Reads the fields `name: type, ...` of a `struct` up to the closing `}` (the `{` has been read).
-pub(crate) fn parse_fields(ep: &mut ExprParser<'_>) -> PResult<Vec<(String, Pos, TyName)>> {
-    let mut fields = Vec::new();
-    ep.skip_ws()?;
-    if ep.peek() == Some('}') {
-        ep.bump();
-        return Ok(fields);
-    }
-    loop {
-        let (name, pos) = ep.expect_field_name()?;
-        ep.expect_char(':')?;
-        let ty = ep.parse_type_name()?;
-        fields.push((name, pos, ty));
-        ep.skip_ws()?;
-        if ep.peek() == Some(',') {
-            ep.bump();
-            ep.skip_ws()?;
-            if ep.peek() == Some('}') {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-    ep.expect_char('}')?;
-    Ok(fields)
-}
-
-/// Reads the variants `name`, `name(type, ...)` of an `enum` up to the closing `}` (the `{` has been read).
-pub(crate) fn parse_variants(ep: &mut ExprParser<'_>) -> PResult<Vec<VariantAst>> {
-    let mut variants = Vec::new();
-    loop {
-        let (name, pos) = ep.expect_name()?;
-        let mut args = Vec::new();
-        ep.skip_ws()?;
-        if ep.peek() == Some('(') {
-            ep.bump();
-            loop {
-                args.push(ep.parse_type_name()?);
-                ep.skip_ws()?;
-                if ep.peek() == Some(',') {
-                    ep.bump();
-                } else {
-                    break;
-                }
-            }
-            ep.expect_char(')')?;
-        }
-        variants.push(VariantAst { name, pos, args });
-        ep.skip_ws()?;
-        if ep.peek() == Some(',') {
-            ep.bump();
-            ep.skip_ws()?;
-            if ep.peek() == Some('}') {
-                break;
-            }
-        } else {
-            break;
-        }
-    }
-    ep.expect_char('}')?;
-    Ok(variants)
-}
-
-/// Reads `pattern [if cond] =>` of an arm. Returns the pattern, the condition and the starting byte position of the body.
-/// Not on the recursive path.
-#[inline(never)]
-pub(crate) fn parse_arm_head(
-    line: &Line<'_>,
-    off: usize,
-) -> PResult<(super::ast::Pattern, Option<Expr>, usize)> {
-    let mut ep = ExprParser::new(line, off);
-    let pattern = ep.parse_pattern()?;
-    ep.skip_ws()?;
-    let guard = if first_word(ep.rest()) == "if" {
-        ep.pos += 2;
-        Some(ep.parse_expr()?)
-    } else {
-        None
-    };
-    ep.skip_ws()?;
-    if ep.rest().starts_with("=>") {
-        ep.pos += 2;
-    } else if ep.rest().is_empty() {
-        return unexpected_eol(ep.here());
-    } else {
-        return unexpected(&ep.found_here(), ep.here());
-    }
-    ep.skip_ws()?;
-    Ok((pattern, guard, ep.pos))
-}
-
-/// The initial value of `let` or the right-hand side of `=`. An expression, a label call with `call`, or a command call
-/// with `@` (receives the return value; can have a stable ID).
-pub(crate) fn parse_value(ep: &mut ExprParser<'_>) -> PResult<Expr> {
-    ep.skip_ws()?;
-    if ep.peek() == Some('@') {
-        let mut call = ep.parse_command_call()?;
-        call.id = read_stable_id(ep)?;
-        return Ok(Expr::Command(call));
-    }
-    if first_word(ep.rest()) == "call" {
-        let pos = ep.here();
-        ep.pos += "call".len();
-        return Ok(Expr::LabelCall(parse_label_call(ep, pos)?));
-    }
-    ep.parse_expr()
-}
-
-/// Reads a label name (`label` or `module::label`).
-fn parse_label_ref(ep: &mut ExprParser<'_>) -> PResult<LabelRef> {
-    let (first, first_pos) = ep.expect_name()?;
-    ep.reject_dot_path(&first, first_pos)?;
-    if ep.at_path_sep() {
-        ep.pos += 2;
-        let (name, _) = ep.expect_name()?;
-        ep.reject_dot_path(&format!("{first}::{name}"), first_pos)?;
-        return Ok(LabelRef {
-            module: Some((first, first_pos)),
-            name,
-        });
-    }
-    Ok(LabelRef {
-        module: None,
-        name: first,
-    })
-}
-
-/// Reads `label(expr, ...)` after `call` (`call` has been read). `pos` is the position of `call`.
-fn parse_label_call(ep: &mut ExprParser<'_>, pos: Pos) -> PResult<LabelCall> {
-    let target = parse_label_ref(ep)?;
-    ep.expect_char('(')?;
-    let args = ep.parse_call_args()?;
-    Ok(LabelCall {
-        target,
-        args,
-        pos,
-        block: label_block_head(ep)?,
-    })
-}
-
-/// After the `)` of a label call: `{` (with `name, … =>`) ending the line opens the block of the call, whose lines the
-/// parser reads afterwards ([`Parser::read_label_blocks`]).
-fn label_block_head(
-    ep: &mut ExprParser<'_>,
-) -> PResult<Option<Box<crate::syntax::ast::LabelBlock>>> {
-    let save = ep.pos;
-    ep.skip_ws()?;
-    if ep.peek() != Some('{') {
-        ep.pos = save;
-        return Ok(None);
-    }
-    let pos = ep.here();
-    ep.bump();
-    let params = ep.block_params()?;
-    Ok(Some(Box::new(crate::syntax::ast::LabelBlock {
-        params,
-        body: Vec::new(),
-        pos,
-        src: crate::syntax::ast::Src::default(),
-    })))
-}
-
 /// Reads a type name.
 pub(crate) fn parse_type(ep: &mut ExprParser<'_>) -> PResult<TyName> {
-    ep.parse_type_name()
+    ep.parse_declared_type()
 }
 
 /// Reads the parameters `name: type [= default], ...` of a label or `fn` up to the closing `)` (the `(` has been read).
@@ -754,9 +873,18 @@ pub(crate) fn parse_params(ep: &mut ExprParser<'_>) -> PResult<Vec<Param>> {
         return Ok(params);
     }
     loop {
+        let mutable = ep.eat_mut()?;
+        ep.skip_ws()?;
         let (name, pos) = ep.expect_name()?;
         ep.expect_char(':')?;
         let mut_ref = ep.mut_ref_prefix()?;
+        if let (Some(_), Some(at)) = (mutable, mut_ref) {
+            return unexpected("&", at);
+        }
+        let amp = match mut_ref {
+            None => ep.amp_prefix()?,
+            Some(_) => None,
+        };
         let ty = parse_type(ep)?;
         ep.skip_ws()?;
         let default = if ep.peek() == Some('=') {
@@ -769,12 +897,18 @@ pub(crate) fn parse_params(ep: &mut ExprParser<'_>) -> PResult<Vec<Param>> {
             name,
             pos,
             mut_ref,
+            mutable,
+            amp,
             ty,
             default,
         });
         ep.skip_ws()?;
         if ep.peek() == Some(',') {
             ep.bump();
+            ep.skip_ws()?;
+            if ep.peek() == Some(')') {
+                break;
+            }
         } else {
             break;
         }

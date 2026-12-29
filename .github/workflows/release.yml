@@ -1,0 +1,95 @@
+# yomi-cli のタグ（yomi-cli-v0.5.0 など）を push すると、yomi コマンドのビルド済みのバイナリと VS Code 拡張（.vsix）を作り、
+# 下書きの Release に添える。公開側だけで動く。Release の本文と公開（下書きを外す）は手で行う。
+name: release
+
+on:
+  push:
+    tags: ["yomi-cli-v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  # 予算（tools/bench/budget.txt）：命令の数・起動・セーブの大きさ・no_std の大きさが上限を超えたら、リリースを止める
+  budget:
+    if: github.repository == 'lovelygenerator/yomi-lang'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: tools/bench
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabihf
+      - run: sudo apt-get update && sudo apt-get install -y valgrind
+      # gungraun-runner は、Cargo.lock の gungraun と同じ版にする
+      - run: cargo install gungraun-runner --locked --version "$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "gungraun") | .version')"
+      - run: ./budget.sh --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+  binaries:
+    needs: budget
+    if: github.repository == 'lovelygenerator/yomi-lang'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked -p yomi-cli --target ${{ matrix.target }}
+      - name: Archive
+        shell: bash
+        run: |
+          name="yomi-${GITHUB_REF_NAME#yomi-cli-}-${{ matrix.target }}"
+          mkdir "$name"
+          cp LICENSE-MIT LICENSE-APACHE README.md CHANGELOG.md "$name/"
+          if [[ "${{ matrix.archive }}" == zip ]]; then
+            cp "target/${{ matrix.target }}/release/yomi.exe" "$name/"
+            7z a "$name.zip" "$name" > /dev/null
+          else
+            cp "target/${{ matrix.target }}/release/yomi" "$name/"
+            tar czf "$name.tar.gz" "$name"
+          fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: yomi-*.${{ matrix.archive }}
+  vscode:
+    needs: budget
+    if: github.repository == 'lovelygenerator/yomi-lang'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: editors/vscode
+      - run: npm test
+        working-directory: editors/vscode
+      # 拡張の版は package.json の版（yomi-cli の版とは別）
+      - run: npx --yes @vscode/vsce@3 package -o "../../yomi-vscode-v$(node -p 'require("./package.json").version').vsix"
+        working-directory: editors/vscode
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: yomi-vscode-*.vsix

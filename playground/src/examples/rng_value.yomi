@@ -1,0 +1,40 @@
+// rand::Rng：値として持つ乱数。状態の中に入れると、純粋な fn だけで規則を書ける
+// 同じ状態と同じ手からは、いつも同じ結果になる（巻き戻し・先読み・検証に使える）
+
+use std::rand
+
+struct Duel { rng: rand::Rng, hero: int, slime: int, deck: list<str> }
+
+fn init(seed: int) -> Duel {
+    let mut rng = rand::Rng::new(seed)
+    let mut deck = ["剣", "盾", "薬草", "鍵"]
+    rng.shuffle(&mut deck)
+    return Duel { rng: rng, hero: 20, slime: 15, deck: deck }
+}
+
+fn attack(mut s: Duel) -> (Duel, str) {
+    let damage = s.rng.between(1, 6)
+    if s.rng.ratio(1, 8) {
+        s.slime -= damage * 2
+        return (s, "会心の一撃！ ${damage * 2} のダメージ")
+    }
+    s.slime -= damage
+    s.hero -= s.rng.between(1, 3)
+    return (s, "${damage} のダメージ")
+}
+
+label start {
+    let first = init(7)
+    @ui::say("山札：${first.deck}")
+    let mut now = first
+    while now.slime > 0 {
+        let (next, text) = attack(now)
+        now = next
+        @ui::say("${text}（スライム ${now.slime}、勇者 ${now.hero}）")
+    }
+
+    // 初めの状態は変わっていないので、もう一度引くと同じ結果になる
+    let (a, _) = attack(first)
+    let (b, _) = attack(first)
+    @ui::say("やり直しても同じ：${a == b}")
+}

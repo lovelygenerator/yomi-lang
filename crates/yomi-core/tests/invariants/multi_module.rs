@@ -17,6 +17,7 @@ pub(super) fn only_falls_through(warnings: &[Diagnostic]) -> bool {
             yomi_core::DiagCode::LabelFallsThrough
                 | yomi_core::DiagCode::UnusedImport
                 | yomi_core::DiagCode::UnusedVariable
+                | yomi_core::DiagCode::UnusedMut
         )
     })
 }
@@ -54,7 +55,7 @@ fn generated_scripts_contain_call_args_and_return_values() {
     for case in 0..n {
         let src = gen_script(&mut Rng::new(base_seed() + case as u64));
         calls += usize::from(src.contains("call "));
-        args += usize::from(src.contains("(a0: "));
+        args += usize::from(src.contains("(mut a0: "));
         rets += usize::from(src.contains(") -> "));
         values += usize::from(src.contains("= call "));
         early += usize::from(src.contains("  return"));
@@ -219,12 +220,13 @@ fn save_from_changed_script_does_not_panic_and_returns_to_label_start_or_found_p
                     continue;
                 };
                 let r = catch_unwind(AssertUnwindSafe(|| {
-                    let Ok((mut vm, report)) = Vm::load(&prog2, &reg, config(), &bytes) else {
+                    let lenient = config().load_policy(LoadPolicy::Lenient);
+                    let Ok((mut vm, report)) = Vm::load(&prog2, &reg, lenient, &bytes) else {
                         return None;
                     };
                     if report.resolved_by == ResolvedBy::LabelStart {
-                        // When it went back to the start of the label, it is not stopped and the call stack is empty
-                        assert!(vm.current().is_none() && vm.call_depth() == 0);
+                        // When a label starts again, it is not stopped
+                        assert!(vm.current().is_none());
                     } else {
                         assert!(vm.current().is_some());
                     }

@@ -1,0 +1,27 @@
+// 自分と子のモジュールだけが使える
+fn own() -> int {
+    return 1
+}
+pub(crate) fn wide() -> int {
+    return 2
+}
+pub(self) fn mine() -> int {
+    return 3
+}
+pub(in crate::story) fn here() -> int {
+    return 4
+}
+pub(in crate::other) fn bad() -> int {
+    return 5
+}
+pub(oops) fn broken() -> int {
+    return 6
+}
+pub struct Box {
+    pub(crate) a: int,
+    pub(super) b: int,
+    c: int,
+}
+pub fn make() -> Box {
+    return Box { a: 1, b: 2, c: 3 }
+}

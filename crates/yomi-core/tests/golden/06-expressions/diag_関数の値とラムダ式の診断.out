@@ -1,0 +1,7 @@
+2:33 fn_not_saveable type="fn(int) -> int" what="lambda"
+16:12 cannot_infer_type
+18:21 invalid_operation op="==" type="fn(int) -> int"
+19:31 type_mismatch expected="int" found="str"
+20:19 arg_count name="|…|" expected=1 found=2
+20:23 cannot_infer_type
+33:23 fn_not_saveable type="Option<Fiber<()>>" what="persistent"

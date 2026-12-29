@@ -1,11 +1,18 @@
 //! Tests of the REPL core API (sections 7.2 to 7.8 of `spec/host/07-repl/`).
+#![cfg(feature = "repl")]
 
 #[path = "../common/mod.rs"]
 mod common;
 
+use yomi_core::tools::repl::ApplyError;
+use yomi_core::tools::repl::Completeness;
+use yomi_core::tools::repl::InputKind;
+use yomi_core::tools::repl::Repl;
+use yomi_core::tools::repl::ReplYield;
+use yomi_core::tools::repl::completeness;
 use yomi_core::{
-    ApplyError, Completeness, DiagCode, Diagnostic, Input, InputKind, Program, Registry, Repl,
-    ReplYield, Severity, SourceKind, Ty, Value, Vm, VmConfig, VmErrorKind, Yield, completeness,
+    DiagCode, Diagnostic, Input, Program, Registry, Severity, SourceKind, Ty, Value, Vm, VmConfig,
+    VmErrorKind, Yield,
 };
 
 /// A script (close to `game.script.yomi` of 7.1; uses a test package instead of `math`).
@@ -30,7 +37,7 @@ fn mood_of(level: int) -> Mood {
 }
 
 label start {
-  let gold = 100
+  let mut gold = 100
   案内人「旅の人、遅い！」
   jump shop
 }

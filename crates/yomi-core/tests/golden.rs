@@ -22,6 +22,7 @@
 //!   (`persistent var`s and passed stop points do not go back).
 //! - `// @second-run: yes` runs to the end, then runs a second round from the start, carrying over the persistent data.
 //! - `// @require-text-ids: yes` makes text lines without stable IDs compile_script errors (`CompileOptions::require_text_ids`).
+//! - `// @migrate: yes` compiles with `CompileOptions::migrate` (the warnings `yomi fix --migrate` rewrites).
 //! - Text tables: if there is an `X.texts` with the same name as the script `X.yomi` (`table.texts` for directory cases),
 //!   it is read with `TextTable::from_file` and set from the start with `Vm::set_texts`. If the table cannot be read or
 //!   set, the error is written as `表の誤り ...` and it runs without a table (the original). `// @lang-at: K` sets the
@@ -72,11 +73,30 @@ struct Case {
     schemas: Vec<(String, String)>,
 }
 
+/// The files and directories of the cases. They are grouped in directories by the chapter of the spec that the case
+/// belongs to (`tests/golden/<chapter>/<case>`).
+fn case_entries() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for group in fs::read_dir(golden_dir()).expect("golden ディレクトリを読める") {
+        let group = group.expect("読める").path();
+        assert!(
+            group.is_dir(),
+            "{} が章のディレクトリの外にある",
+            group.display()
+        );
+        out.extend(
+            fs::read_dir(&group)
+                .expect("章のディレクトリを読める")
+                .map(|e| e.expect("読める").path()),
+        );
+    }
+    out
+}
+
 /// The list of cases (in name order).
 fn all_cases() -> Vec<Case> {
     let mut cases = Vec::new();
-    for e in fs::read_dir(golden_dir()).expect("golden ディレクトリを読める") {
-        let p = e.expect("読める").path();
+    for p in case_entries() {
         if p.is_dir() {
             let mut files: Vec<PathBuf> = fs::read_dir(&p)
                 .expect("ケースのディレクトリを読める")
@@ -262,8 +282,22 @@ fn compile_case(
         sources.push(Source::new(SourceKind::Schema, path.as_str(), src));
     }
     let options = CompileOptions::default()
-        .require_text_ids(header(&case.sources, "require-text-ids").is_some());
+        .require_text_ids(header(&case.sources, "require-text-ids").is_some())
+        .migrate(header(&case.sources, "migrate").is_some());
     yomi_core::compile(&sources, reg, &options)
+}
+
+/// The program written as bytes and read back (the rest of the case runs on it, so every case also checks that a program
+/// read back runs the same). Writing it again must give the same bytes.
+fn read_back(program: &Program, reg: &Registry, name: &str) -> Program {
+    let bytes = program.to_bytes(reg).unwrap();
+    let back = Program::from_bytes(&bytes, reg)
+        .unwrap_or_else(|e| panic!("{name}: the compiled program cannot be read back: {e}"));
+    assert!(
+        back.to_bytes(reg).unwrap() == bytes,
+        "{name}: writing the program again gives other bytes"
+    );
+    back
 }
 
 /// One line of the result of checking the text table.
@@ -287,13 +321,15 @@ fn show_value(v: &Value) -> String {
         Value::Float(x) => format!("{x:?}"),
         Value::Bool(b) => b.to_string(),
         Value::Unit => "()".to_string(),
-        Value::Identity(i) => format!("Identity({}, {:?})", i.id, i.name),
+        Value::Identity(i) => format!("Identity({}, {:?})", i.id(), i.name()),
         Value::List(items) => {
-            let parts: Vec<String> = items.iter().map(show_value).collect();
+            let parts: Vec<String> = items.iter().map(|v| show_value(&v)).collect();
             format!("[{}]", parts.join(", "))
         }
-        Value::Option(None) => "None".to_string(),
-        Value::Option(Some(v)) => format!("Some({})", show_value(v)),
+        Value::Option(o) => match o.get() {
+            None => "None".to_string(),
+            Some(v) => format!("Some({})", show_value(v)),
+        },
         other => format!("{other:?}"),
     }
 }
@@ -330,7 +366,7 @@ fn render(case: &Case) -> String {
             for d in &warnings {
                 writeln!(out, "{}", show_diag(d, multi)).unwrap();
             }
-            p
+            read_back(&p, &reg, &case.name)
         }
         Err(diags) => {
             for d in &diags {
@@ -437,8 +473,12 @@ fn render(case: &Case) -> String {
     // Second round: carry over the persistent data (`persistent var`s and passed stop points) and start from the beginning
     if ended && second_run {
         writeln!(out, "== 2 周目（永続データを引き継ぐ）").unwrap();
-        let mut vm2 =
-            Vm::new(&prog, &reg, cfg.persistent_data(vm.save_persistent())).expect("作れる");
+        let mut vm2 = Vm::new(
+            &prog,
+            &reg,
+            cfg.persistent_data(vm.save_persistent().unwrap()),
+        )
+        .expect("作れる");
         player.play(&mut vm2, &choices, None, &mut None, &mut None, &mut out);
         show_state(&vm2, &show, &mut out);
     }
@@ -476,7 +516,9 @@ impl Player<'_> {
                 _ => vm.run(),
             };
             match y {
-                Ok(Yield::Stop { command, args, id }) => {
+                Ok(Yield::Stop {
+                    command, args, id, ..
+                }) => {
                     let name = &reg.command(command).name;
                     let shown: Vec<String> = args.iter().map(show_value).collect();
                     write!(out, "停止 {name}({})", shown.join(", ")).unwrap();
@@ -718,9 +760,17 @@ fn every_diagnostic_code_appears_in_at_least_one_script() {
         .map(|c| c.as_str())
         // `repl_not_allowed` occurs only with REPL input (not when compiling scripts; `tests/repl/` checks it).
         // `too_many_registers` occurs only with very large labels (unit tests check it)
-        // `unknown_dsl` comes from `module_from_path`, not from compiling (`tests/source_kind.rs` checks it)
-        // `internal_command` and `invalid_package_source` need a package with a source (`tests/package_source.rs`)
-        // `value_not_allowed`, `literal_required` and `key_not_allowed` need a parameter with allowed values (`tests/allowed_values.rs`)
+        // `unknown_dsl` comes from `module_from_path`, not from compiling (`tests/language/source_kind.rs` checks it)
+        // `internal_command` and `invalid_package_source` need a package with a source (`tests/host/package_source.rs`)
+        // `non_exhaustive_struct` needs a type of another crate (`tests/language/attributes.rs`)
+        // `migrate_foreign_package` needs a package given in the compile options (`tests/save/package_migrations.rs`)
+        // `value_not_allowed`, `literal_required` and `key_not_allowed` need a parameter with allowed values (`tests/host/allowed_values.rs`)
+        // `value_out_of_range` needs a parameter or field with a range (`tests/host/int_ranges.rs`)
+        // `invalid_type_arg` needs a package type with a type argument check (`tests/language/question_after_stops.rs`)
+        // `dialect_cycle`, `dialect_failed`, `dialect_error`, `dialect_warning`, `dialect_converter_missing` and `dialect_not_formattable`
+        // need a dialect and its converter (`tests/host/dialect.rs`); `dialect_feature_disabled` needs a build without the
+        // feature (`tests/language/source_kind.rs`)
+        // `fn_signature_changed` occurs only with REPL input (`tests/repl/scope.rs`)
         .filter(|c| {
             !matches!(
                 *c,
@@ -729,9 +779,21 @@ fn every_diagnostic_code_appears_in_at_least_one_script() {
                     | "unknown_dsl"
                     | "internal_command"
                     | "invalid_package_source"
+                    | "non_exhaustive_struct"
+                    | "migrate_foreign_package"
                     | "value_not_allowed"
                     | "literal_required"
                     | "key_not_allowed"
+                    | "value_out_of_range"
+                    | "invalid_type_arg"
+                    | "dialect_cycle"
+                    | "dialect_failed"
+                    | "dialect_error"
+                    | "dialect_warning"
+                    | "dialect_converter_missing"
+                    | "dialect_not_formattable"
+                    | "dialect_feature_disabled"
+                    | "fn_signature_changed"
             )
         })
         .filter(|c| !seen.contains(c))
@@ -789,8 +851,7 @@ fn diagnostics_have_lines_and_columns_at_least_1_ordered_by_module_and_position(
 #[test]
 fn no_script_has_only_expectation_file_left() {
     let names: BTreeSet<String> = all_cases().into_iter().map(|c| c.name).collect();
-    for e in fs::read_dir(golden_dir()).unwrap() {
-        let p = e.unwrap().path();
+    for p in case_entries() {
         if p.extension().is_some_and(|x| x == "out") {
             let stem = p.file_stem().unwrap().to_str().unwrap().to_string();
             assert!(names.contains(&stem), "{stem}.out に対応する .yomi がない");
@@ -802,5 +863,26 @@ fn no_script_has_only_expectation_file_left() {
                 p.display()
             );
         }
+    }
+}
+
+/// The baseline of compiled tables and the reports name a case without its chapter.
+#[test]
+fn case_names_are_unique_across_chapters() {
+    let mut seen = BTreeSet::new();
+    for case in all_cases() {
+        assert!(seen.insert(case.name.clone()), "{} が 2 つある", case.name);
+    }
+}
+
+/// `cargo package` and Windows refuse these characters in file names.
+#[test]
+fn case_file_names_can_be_packaged() {
+    for p in case_entries() {
+        let name = p.file_name().unwrap().to_str().unwrap().to_string();
+        assert!(
+            !name.contains(['?', '*', ':', '"', '<', '>', '|', '\\']),
+            "{name}"
+        );
     }
 }

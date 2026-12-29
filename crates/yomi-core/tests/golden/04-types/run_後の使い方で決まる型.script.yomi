@@ -1,0 +1,64 @@
+// @spec: let.infer.first-use let.infer.by-assign let.infer.by-method let.infer.by-typed-position let.infer.literal let.infer.type-args
+struct Foe { name: str, hp: int }
+struct Stack<T> { items: list<T> }
+impl<T> Stack<T> {
+    fn new() -> Stack<T> { Stack { items: [] } }
+    fn push(&mut self, v: T) { self.items.push(v) }
+    fn top(self) -> Option<T> { self.items.last() }
+}
+fn empty<T>() -> list<T> { [] }
+fn add(xs: &mut list<int>) { xs.push(9) }
+fn count(xs: list<str>) -> int { xs.len() }
+
+fn strong(foes: list<Foe>, limit: int) -> list<str> {
+    let mut names = []
+    let mut best = None
+    for f in foes {
+        if f.hp > limit {
+            names.push(f.name)
+            if best == None { best = Some(f) }
+        }
+    }
+    if let Some(b) = best { names.push("best ${b.name} ${b.hp}") }
+    names
+}
+
+fn ret() -> list<int> {
+    let xs = []
+    xs
+}
+
+label start {
+    let foes = [Foe { name: "a", hp: 5 }, Foe { name: "b", hp: 1 }, Foe { name: "c", hp: 9 }]
+    ${strong(foes, 2)} ${ret()}
+    let mut m = map {}
+    let mut st = Stack::new()
+    let mut e = empty()
+    let mut z = []
+    @add(&mut z)
+    let w = []
+    let mut noticed = []
+    let mut grid = []
+    before ${z.len()}
+    for f in foes {
+        m[f.name] = f.hp
+        st.push(f.hp)
+        e.push(f.hp * 2)
+        if !noticed.contains(f.name) { noticed.push(f.name) }
+        grid.push([f.hp])
+    }
+    let mut copy = []
+    let alias = copy
+    copy.push(1.5)
+    let mut it = None
+    it = Some(foes.iter().map(|f| f.hp).sum())
+    let add_all = |k: int| {
+        let mut o = []
+        o.push(k)
+        o
+    }
+    let mut ls = []
+    ls.extend(foes)
+    ${m} ${st.top()} ${e} ${z} ${count(w)} ${noticed} ${grid} ${alias} ${it} ${add_all(4)} ${ls.len()} ${ls[0].hp}
+    end
+}

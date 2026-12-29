@@ -1,0 +1,18 @@
+// @spec: list.sort.compare-fn
+// 比較の関数で並べ替える（関数の中でさらに並べ替える・捕まえた値・ほかの fn の呼び出し）
+struct Item { n: int, tags: list<int> }
+fn weight(x: Item, base: int) -> int {
+    let sorted = x.tags.sorted_by(|a, b| b.cmp(a))
+    return sorted.get(0).unwrap_or(0) * base + x.n
+}
+label start {
+    let base = 10
+    let xs = [Item { n: 3, tags: [1, 5] }, Item { n: 1, tags: [2] }, Item { n: 2, tags: [] }, Item { n: 0, tags: [5, 1] }]
+    let ys = xs.sorted_by(|a, b| weight(a, base).cmp(weight(b, base)))
+    let ns: list<int> = ys.iter().map(|x| x.n).collect()
+    let zs = ns.sorted_by(|a, b| {
+        let inner = [a, b].sorted_by(|p, q| q.cmp(p))
+        inner[0].cmp(inner[1]).then(a.cmp(b))
+    })
+    @ui::say("${ns} ${zs}")
+}

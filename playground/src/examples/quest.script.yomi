@@ -1,0 +1,39 @@
+use std::rand
+
+identity guild = "ギルドの受付"
+
+save var gold: int = 50
+save var herbs: int = 0
+
+label start {
+    guild「依頼が 2 件あります。どちらを受けますか？」 #offer
+    choice {
+        「薬草を 3 つ集める」 #herbs => jump gather
+        「森の見回り」 #patrol       => jump patrol
+    }
+}
+
+label gather {
+    while herbs < 3 {
+        let found = rand::between(1, 2)
+        herbs += found
+        「薬草を ${found} つ見つけた。（いま ${herbs} つ）」 #found
+    }
+    jump reward
+}
+
+label patrol {
+    「森を一回りした。異常はなかった。」 #quiet
+    jump reward
+}
+
+label reward {
+    // A `call` can have a stable ID too: a save made inside `pay` finds this line again after it is edited
+    call pay(30) #pay
+    guild「お疲れさまでした。（所持金 ${gold}）」 #paid
+}
+
+label pay(amount: int) {
+    gold += amount
+    「報酬の ${amount} ゴールドを受け取った。」 #got
+}

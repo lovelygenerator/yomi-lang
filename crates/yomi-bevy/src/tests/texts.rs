@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: bevy-plugin.script bevy-assets.script-loader
 #[test]
 fn a_script_file_is_loaded_as_an_asset_and_runs() {
     let dir = std::env::temp_dir().join(format!("yomi-bevy-test-{}", std::process::id()));
@@ -79,6 +80,7 @@ fn texts_app(source: &str) -> App {
     app
 }
 
+// @spec: bevy-texts.switch-while-stopped bevy-texts.asset
 #[test]
 fn a_stopped_body_is_sent_again_when_the_table_changes_it() {
     let mut app = texts_app(LOCALIZED);
@@ -142,6 +144,7 @@ fn a_command_without_a_body_is_not_sent_again() {
     assert_eq!(seen(&app).commands.len(), count);
 }
 
+// @spec: bevy-texts.one-table
 #[test]
 fn the_table_applies_to_the_stops_after_the_switch() {
     let mut app = texts_app("label start {\n    朝 #a\n    夜 #b\n    end\n}\n");
@@ -161,6 +164,7 @@ fn the_table_applies_to_the_stops_after_the_switch() {
     assert_eq!(text_of(seen(&app).commands.last().unwrap()), "Night");
 }
 
+// @spec: bevy-texts.wait-loaded
 #[test]
 fn a_table_that_cannot_be_set_keeps_the_previous_one() {
     let mut app = texts_app(LOCALIZED);
@@ -192,6 +196,7 @@ fn a_table_that_cannot_be_set_keeps_the_previous_one() {
     assert_eq!(text_of(seen(&app).commands.last().unwrap()), "Morning");
 }
 
+// @spec: bevy-texts.one-table bevy-texts.wait-loaded
 #[test]
 fn a_runner_started_with_a_table_uses_it_from_the_first_stop() {
     let mut app = texts_app(LOCALIZED);
@@ -202,6 +207,7 @@ fn a_runner_started_with_a_table_uses_it_from_the_first_stop() {
     assert_eq!(seen(&app).commands.len(), 1);
 }
 
+// @spec: bevy-texts.file-changed
 #[test]
 fn a_changed_table_file_is_set_again() {
     let mut app = texts_app(LOCALIZED);
@@ -218,6 +224,7 @@ fn a_changed_table_file_is_set_again() {
     assert_eq!(text_of(seen(&app).commands.last().unwrap()), "Good morning");
 }
 
+// @spec: bevy-texts.after-reload-load
 #[test]
 fn the_table_stays_after_a_reload_and_a_load() {
     let mut app = texts_app(LOCALIZED);

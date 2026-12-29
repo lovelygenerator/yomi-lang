@@ -1,0 +1,221 @@
+[commands."color::analogous"]
+doc = "An analogous scheme: the hue rotated by −`angle`, `c`, and the hue rotated by `angle`."
+examples = ['let scheme = color::analogous(color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::apply"]
+doc = "Applies a color matrix to a color (the result is clamped to 0.0 to 1.0)."
+examples = ['let dim = color::apply(color::brightness(0.5), color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::at"]
+doc = "The color at index `i` (from 0), or `None`."
+examples = ['let first = color::at(color::palette([("grass", color::rgb(0.2, 0.7, 0.2)), ("sea", color::rgb(0.1, 0.4, 0.9))]), 0)']
+
+[commands."color::brightness"]
+doc = "A matrix that multiplies brightness by `k` (0 or more)."
+examples = ['let m = color::brightness(1.2)']
+
+[commands."color::complementary"]
+doc = "A complementary scheme: `c` and its hue rotated by π."
+examples = ['let pair = color::complementary(color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::contrast"]
+doc = "A matrix that multiplies contrast by `k` (0 or more)."
+examples = ['let m = color::contrast(1.5)']
+
+[commands."color::get"]
+doc = "The color named `name`, or `None`."
+examples = ['let sea = color::get(color::palette([("grass", color::rgb(0.2, 0.7, 0.2)), ("sea", color::rgb(0.1, 0.4, 0.9))]), "sea")']
+
+[commands."color::gradient"]
+doc = "Colors at positions (in ascending order), mixed in `space`."
+examples = ['let sky = color::gradient([(0.0, color::rgb(0.1, 0.2, 0.5)), (1.0, color::rgb(0.9, 0.6, 0.3))], color::Space::Oklab)']
+
+[commands."color::gray"]
+doc = "A gray (`rgb(v, v, v)`)."
+examples = ['let shadow = color::gray(0.2)']
+
+[commands."color::grayscale"]
+doc = "A matrix that turns colors gray by luminance (`amount` is 0.0 to 1.0)."
+examples = ['let m = color::grayscale()']
+
+[commands."color::hex"]
+doc = "A color from `#RRGGBB` or `#RRGGBBAA`."
+examples = ['let gold = color::hex("#FFD700")']
+
+[commands."color::hsv"]
+doc = "An opaque color from hue (radians), saturation and value."
+examples = ['let c = color::hsv(2.0, 0.8, 0.9)']
+
+[commands."color::hue_rotate"]
+doc = "A matrix that rotates hue by `angle` radians."
+examples = ['let m = color::hue_rotate(1.0)']
+
+[commands."color::identity"]
+doc = "The color matrix that changes nothing."
+examples = ['let m = color::identity()']
+
+[commands."color::invert"]
+doc = "A matrix that inverts colors (`amount` is 0.0 to 1.0)."
+examples = ['let m = color::invert()']
+
+[commands."color::len"]
+doc = "The number of colors in a palette."
+examples = ['let n = color::len(color::palette([("grass", color::rgb(0.2, 0.7, 0.2)), ("sea", color::rgb(0.1, 0.4, 0.9))]))']
+
+[commands."color::luminance"]
+doc = "The relative luminance."
+examples = ['let l = color::luminance(color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::mix"]
+doc = "Interpolates linearly in `space` (the result is clamped to 0.0 to 1.0)."
+examples = ['let c = color::mix(color::WHITE, color::rgb(0.9, 0.3, 0.1), 0.25)']
+
+[commands."color::nearest"]
+doc = "The index of the palette color nearest to `c` (distance in OKLab), or `None` for an empty palette."
+examples = ['let i = color::nearest(color::palette([("grass", color::rgb(0.2, 0.7, 0.2)), ("sea", color::rgb(0.1, 0.4, 0.9))]), color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::opacity"]
+doc = "A matrix that multiplies opacity by `k` (0.0 to 1.0)."
+examples = ['let m = color::opacity(0.5)']
+
+[commands."color::palette"]
+doc = "Named colors in order."
+examples = ['let p = color::palette([("grass", color::rgb(0.2, 0.7, 0.2)), ("sea", color::rgb(0.1, 0.4, 0.9))])']
+
+[commands."color::ramp"]
+doc = "`n` colors at equal steps from the first position to the last."
+examples = ['let steps = color::ramp(color::gradient([(0.0, color::BLACK), (1.0, color::WHITE)]), 5)']
+
+[commands."color::rgb"]
+doc = "An opaque color (each component 0.0 to 1.0)."
+examples = ['let orange = color::rgb(1.0, 0.5, 0.0)']
+
+[commands."color::rgb255"]
+doc = "An opaque color from integers 0 to 255."
+examples = ['let teal = color::rgb255(0, 128, 128)']
+
+[commands."color::rgba"]
+doc = "A color (each component 0.0 to 1.0)."
+examples = ['let glass = color::rgba(0.6, 0.8, 1.0, 0.4)']
+
+[commands."color::rgba255"]
+doc = "A color from integers 0 to 255."
+examples = ['let c = color::rgba255(255, 0, 0, 128)']
+
+[commands."color::rotate_hue"]
+doc = "The color with its hue (HSV) rotated by `angle` radians."
+examples = ['let c = color::rotate_hue(color::rgb(0.9, 0.3, 0.1), 3.14)']
+
+[commands."color::sample"]
+doc = "The color at position `x`."
+examples = ['let mid = color::sample(color::gradient([(0.0, color::BLACK), (1.0, color::WHITE)]), 0.5)']
+
+[commands."color::saturate"]
+doc = "A matrix that multiplies saturation by `k` (0 or more)."
+examples = ['let m = color::saturate(0.0)']
+
+[commands."color::sepia"]
+doc = "A sepia matrix (`amount` is 0.0 to 1.0)."
+examples = ['let m = color::sepia(0.8)']
+
+[commands."color::shades"]
+doc = "`n` colors from `c` toward black (mixed in OKLab; black not included)."
+examples = ['let darker = color::shades(color::rgb(0.9, 0.3, 0.1), 4)']
+
+[commands."color::split_complementary"]
+doc = "A split-complementary scheme: `c` and its hue rotated by π − `angle` and π + `angle`."
+examples = ['let scheme = color::split_complementary(color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::tetradic"]
+doc = "A tetradic scheme: `c` and its hue rotated by π/2, π and 3π/2."
+examples = ['let scheme = color::tetradic(color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::tints"]
+doc = "`n` colors from `c` toward white (mixed in OKLab; white not included)."
+examples = ['let lighter = color::tints(color::rgb(0.9, 0.3, 0.1), 4)']
+
+[commands."color::to_hex"]
+doc = "`#rrggbbaa` in lowercase."
+examples = ['let code = color::to_hex(color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::to_hsv"]
+doc = "Hue (radians), saturation and value."
+examples = ['let (h, s, v) = color::to_hsv(color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::to_rgba255"]
+doc = "Four integers 0 to 255: red, green, blue and opacity."
+examples = ['let bytes = color::to_rgba255(color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::triadic"]
+doc = "A triadic scheme: `c` and its hue rotated by 2π/3 and 4π/3."
+examples = ['let scheme = color::triadic(color::rgb(0.9, 0.3, 0.1))']
+
+[commands."color::with_alpha"]
+doc = "The color with only its opacity replaced."
+examples = ['let ghost = color::with_alpha(color::rgb(0.9, 0.3, 0.1), 0.3)']
+
+[commands."color::Palette::iter"]
+doc = "Iterates over the names and colors in order."
+examples = ['''
+for (name, c) in color::palette([("grass", color::rgb(0.2, 0.7, 0.2)), ("sea", color::rgb(0.1, 0.4, 0.9))]).iter() {
+    let hex = color::to_hex(c)
+}
+''']
+
+[commands."color::Gradient::iter"]
+doc = "Iterates over the positions and colors in order."
+examples = ['''
+for (x, c) in color::gradient([(0.0, color::BLACK), (1.0, color::WHITE)]).iter() {
+    let hex = color::to_hex(c)
+}
+''']
+
+[commands."color::Gradient::space"]
+doc = "The color space the gradient mixes in."
+examples = ['let s = color::gradient([(0.0, color::BLACK), (1.0, color::WHITE)]).space()']
+
+[consts."color::WHITE"]
+doc = "Opaque white."
+
+[consts."color::BLACK"]
+doc = "Opaque black."
+
+[consts."color::TRANSPARENT"]
+doc = "Fully transparent (black with opacity 0.0)."
+
+[types."color::Color"]
+doc = "A color in sRGB with opacity (each component 0.0 to 1.0)."
+fields.r = "Red (0.0 to 1.0)."
+fields.g = "Green (0.0 to 1.0)."
+fields.b = "Blue (0.0 to 1.0)."
+fields.a = "Opacity (0.0 to 1.0)."
+
+[types."color::Palette"]
+doc = "Named colors in order. Make it with `color::palette`."
+
+[types."color::Gradient"]
+doc = "Colors at positions. Make it with `color::gradient`."
+
+[types."color::Matrix"]
+doc = "A color matrix: each row gives one output component from the input."
+fields.r = "The row for red."
+fields.g = "The row for green."
+fields.b = "The row for blue."
+fields.a = "The row for opacity."
+
+[types."color::Row"]
+doc = "One row of a color matrix: `r·R + g·G + b·B + a·A + k`."
+fields.r = "The weight of red."
+fields.g = "The weight of green."
+fields.b = "The weight of blue."
+fields.a = "The weight of opacity."
+fields.k = "The constant added."
+
+[types."color::Space"]
+doc = "A color space to mix colors in."
+variants.Srgb = "sRGB as it is (gamma encoded)."
+variants.LinearSrgb = "Linear sRGB (light intensity)."
+variants.Oklab = "OKLab (perceptually even)."
+
+[operators."mul(color::Matrix, color::Matrix)"]
+doc = "Composes color matrices (applies the right one first, then the left one)."

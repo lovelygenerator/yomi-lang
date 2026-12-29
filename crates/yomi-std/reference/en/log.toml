@@ -1,0 +1,42 @@
+[commands."log::debug"]
+doc = "Adds a record of severity DEBUG."
+examples = ['@log::debug("path found", map { "steps": Int(12) })']
+
+[commands."log::error"]
+doc = "Adds a record of severity ERROR."
+examples = ['@log::error("save slot is broken", map { "slot": Int(2) })']
+
+[commands."log::fail"]
+doc = "Marks the current span as failed (outside a span, the current step)."
+examples = ['@log::fail("the shop closed")']
+
+[commands."log::fatal"]
+doc = "Adds a record of severity FATAL (it does not stop the script)."
+examples = ['@log::fatal("quest data is missing")']
+
+[commands."log::info"]
+doc = "Adds a record of severity INFO."
+examples = ['@log::info("quest accepted", map { "quest": Str("herbs"), "reward": Int(50) })']
+
+[commands."log::trace"]
+doc = "Adds a record of severity TRACE."
+examples = ['@log::trace("entered the shop")']
+
+[commands."log::warn"]
+doc = "Adds a record of severity WARN."
+examples = ['@log::warn("gold is low", map { "gold": Int(3) })']
+
+[commands."log::span"]
+doc = "Runs the block as a span with the name `name` and the attributes `attrs`. The span may stay open across saves."
+examples = ['''
+call log::span("battle", map { "enemy": Str("slime") }) {
+    @log::info("battle started")
+}
+''']
+
+[types."log::Attr"]
+doc = "The value of an attribute of a record or span."
+variants.Str = "A string."
+variants.Int = "An integer."
+variants.Float = "A number."
+variants.Bool = "A boolean."

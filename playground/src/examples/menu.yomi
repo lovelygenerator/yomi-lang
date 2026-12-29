@@ -1,0 +1,134 @@
+use ui
+use sketch::frame
+
+struct Item { name: str, note: str, count: int }
+
+struct Settings { volume: float, voice: bool, speed: int }
+
+enum Page { Bag, Settings }
+
+save var settings: Settings = Settings { volume: 60.0, voice: true, speed: 1 }
+
+fn bag(items: list<Item>, chosen: int) -> ui::Node {
+    let item = items[chosen]
+    ui::row(gap: 12) {
+        scroll("items", gap: 6) {
+            for (i, item) in items.iter().enumerate() {
+                button("item${i}", "${item.name} × ${item.count}")
+                    .selected(i == chosen)
+                    .align(ui::Align::Start)
+                    .width(190)
+            }
+        }.width(200)
+        panel(gap: 8) {
+            text(item.name, size: 24)
+            text(item.note, size: 16)
+            spacer()
+            button("use", "使う").enabled(item.count > 0).anchor(ui::Anchor::Right)
+        }.grow(1)
+    }.grow(1)
+}
+
+fn options(s: Settings) -> ui::Node {
+    ui::panel(gap: 16) {
+        row(gap: 12) {
+            text("音量", size: 18).width(80)
+            slider("volume", s.volume, max: 100, step: 5).grow(1)
+            text("${s.volume}", size: 18).width(48)
+        }
+        row(gap: 12) {
+            text("ボイス", size: 18).width(80)
+            check("voice", s.voice)
+        }
+        row(gap: 12) {
+            text("文字", size: 18).width(80)
+            picker("speed", ["遅い", "ふつう", "速い"], s.speed).tooltip("文字を出す速さ")
+        }
+    }.grow(1)
+}
+
+fn ask() -> ui::Node {
+    ui::dialog {
+        panel(gap: 12) {
+            text("メニューを閉じますか？", size: 18)
+            row(gap: 8) {
+                button("yes", "はい")
+                button("no", "いいえ")
+            }.anchor(ui::Anchor::Center)
+        }
+    }
+}
+
+fn menu(page: Page, items: list<Item>, chosen: int, asking: bool) -> ui::Node {
+    ui::column(gap: 12) {
+        if asking {
+            ask()
+        }
+        row(gap: 8) {
+            button("bag", "持ち物").selected(page == Page::Bag)
+            button("settings", "設定").selected(page == Page::Settings)
+            spacer()
+            button("close", "閉じる")
+        }
+        match page {
+            Page::Bag => bag(items, chosen)
+            Page::Settings => options(settings)
+        }
+    }.padding4(16, 16, 16, 40)
+}
+
+// The gauge is behind the menu
+fn hud(hp: float) -> ui::Node {
+    ui::row(gap: 8) {
+        text("HP", size: 16)
+        gauge(hp, 100).size(160, 12)
+    }.anchor(ui::Anchor::BottomLeft).margin(12)
+}
+
+label start {
+    @frame::size(560, 380)
+    let mut items = [
+        Item { name: "薬草", note: "HP を 20 回復する。", count: 3 },
+        Item { name: "地図", note: "森の道が書いてある。古くて、ところどころ読めない。", count: 0 },
+        Item { name: "たいまつ", note: "暗い所を照らす。", count: 2 },
+        Item { name: "干し肉", note: "HP を 5 回復する。", count: 6 },
+        Item { name: "鍵", note: "どこかの扉を開ける。", count: 0 },
+        Item { name: "笛", note: "遠くまで音が届く。", count: 0 },
+        Item { name: "手紙", note: "宿屋の主人に渡す。", count: 0 },
+        Item { name: "石", note: "投げられる。", count: 9 },
+    ]
+    let mut hp = 40.0
+    let mut chosen = 0
+    let mut page = Page::Bag
+    let mut asking = false
+    ui::overlay("hud", hud(hp))
+    loop {
+        match @ui::show(menu(page, items, chosen, asking)) {
+            ui::Event::Pressed(id) => {
+                match id {
+                    "bag" => { page = Page::Bag }
+                    "settings" => { page = Page::Settings }
+                    "close" => { asking = true }
+                    "yes" => { break }
+                    "no" => { asking = false }
+                    "use" => {
+                        items[chosen].count -= 1
+                        hp = (hp + 20.0).min(100.0)
+                        ui::overlay("hud", hud(hp))
+                    }
+                    _ => { chosen = id.replace("item", "").parse::<int>().unwrap_or(0) }
+                }
+            }
+            ui::Event::Changed(id, value) => {
+                match id {
+                    "volume" => { settings.volume = value }
+                    "speed" => { settings.speed = to_int(value) }
+                    _ => { settings.voice = value == 1.0 }
+                }
+            }
+            ui::Event::Dismissed => { asking = !asking }
+            _ => {}
+        }
+    }
+    ui::remove("hud")
+}

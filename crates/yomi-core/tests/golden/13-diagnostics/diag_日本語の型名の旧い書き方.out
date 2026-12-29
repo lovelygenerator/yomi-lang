@@ -1,0 +1,4 @@
+5:11 legacy_path_dot written="main.人" suggestion="main::人"
+6:10 legacy_path_dot written="main.人" suggestion="main::人"
+7:11 legacy_path_dot written="向き.北" suggestion="向き::北"
+8:11 legacy_path_dot written="向き.南" suggestion="向き::南"

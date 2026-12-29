@@ -1,0 +1,9 @@
+11:1 duplicate_impl trait="Default" type="Stats"
+17:1 orphan_impl trait="Default" type="int"
+24:8 impl_signature_mismatch name="make"
+48:16 invalid_dyn trait="Make" reason="associated_fn"
+49:16 invalid_dyn trait="Default" reason="associated_fn"
+50:18 constraint_not_met name="T" type="main::Raw" constraint="Default" form="param"
+51:13 cannot_infer_type
+52:18 constraint_not_met name="" type="str" constraint="Make" form="type"
+53:13 arg_count name="int::default" expected=0 found=1

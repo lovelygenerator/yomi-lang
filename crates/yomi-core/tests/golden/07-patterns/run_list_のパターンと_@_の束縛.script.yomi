@@ -1,0 +1,43 @@
+// @spec: pattern.list pattern.at-binding
+fn sum(xs: list<int>) -> int {
+    return match xs {
+        [] => 0,
+        [a] => a,
+        [first, rest @ ..] => first + sum(rest),
+    }
+}
+
+fn ends(xs: list<str>) -> str {
+    return match xs {
+        [.., last] => last,
+        [] => "なし",
+    }
+}
+
+fn kind(n: int) -> str {
+    return match n {
+        x @ 1..=5 => "小 ${x}",
+        x @ (6 | 7) => "中 ${x}",
+        _ => "大",
+    }
+}
+
+fn mid(xs: list<int>) -> int {
+    return match xs {
+        [a, b, .., y, z] => a + b + y + z,
+        [_, ..] => -1,
+        [] => 0,
+    }
+}
+
+label start {
+    ${sum([1, 2, 3])} ${ends(["a", "b"])} ${ends([])} ${kind(3)} ${kind(7)} ${kind(9)} ${mid([1, 2, 3, 4, 5])} ${mid([1, 2, 3])}
+    if let [x, ..] = [9, 8] {
+        先頭 ${x}
+    }
+    let opt = Some([4, 5])
+    match opt {
+        Some(whole @ [_, second]) => 二つ ${whole} ${second}
+        _ => 他
+    }
+}

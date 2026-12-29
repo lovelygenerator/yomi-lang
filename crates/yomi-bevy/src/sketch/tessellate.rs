@@ -8,7 +8,7 @@ use lyon_tessellation::{
 };
 use std::f64::consts::TAU;
 use yomi_sketch::gfx::{
-    Anchor, Cap, Color, FillRule, Join, Paint, Point, Seg, Shape, Stroke, Transform,
+    Cap, Color, FillRule, Join, Label, Paint, Point, Rect, Seg, Shape, Sprite, Stroke, Transform,
 };
 
 /// An affine map of canvas coordinates (origin at the top-left, y down): `(x, y)` goes to
@@ -94,19 +94,22 @@ impl Affine {
 /// A shape with the map of the groups around it.
 pub type Placed<'a> = (&'a Shape, Affine);
 
-/// A part of a shape list drawn by one entity: a run of shapes that are neither text nor images (one mesh), one text, or
-/// one image. Groups are taken apart: each shape carries the map of its groups.
+/// A part of a shape list drawn by one entity: a run of shapes that are neither text nor images (one mesh), one text, one
+/// image, or the layers of a clip. Groups are taken apart: each shape carries the map of its groups.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Layer<'a> {
     /// Consecutive shapes drawn as one mesh.
     Mesh(Vec<Placed<'a>>),
-    /// The fields of `Shape::Text`, and the map.
-    Text(&'a str, f64, f64, f64, Color, Anchor, Affine),
-    /// The fields of `Shape::Image`, and the map.
-    Image(&'a str, f64, f64, Option<f64>, Option<f64>, f64, Affine),
+    /// A `Shape::Text`, and the map.
+    Text(&'a Label, Affine),
+    /// A `Shape::Image`, and the map.
+    Image(&'a Sprite, Affine),
+    /// Layers drawn only inside a rectangle of the canvas (already cut by the clips around it; it may be empty).
+    Clip(Rect, Vec<Layer<'a>>),
 }
 
-/// The shapes in drawing order with the maps of their groups (groups themselves are not listed).
+/// The shapes in drawing order with the maps of their groups (groups themselves are not listed; a clip is listed as one
+/// shape).
 pub fn flatten(shapes: &[Shape]) -> Vec<Placed<'_>> {
     fn walk<'a>(shapes: &'a [Shape], m: Affine, out: &mut Vec<Placed<'a>>) {
         for shape in shapes {
@@ -121,28 +124,128 @@ pub fn flatten(shapes: &[Shape]) -> Vec<Placed<'_>> {
     out
 }
 
-/// Splits shapes into layers, in drawing order.
+/// The canvas rectangle of a clip's range under a map: the smallest axis-aligned rectangle around its four corners.
+pub fn clip_bounds(r: &Rect, m: Affine) -> Rect {
+    let corners = [
+        (r.x, r.y),
+        (r.x + r.w, r.y),
+        (r.x, r.y + r.h),
+        (r.x + r.w, r.y + r.h),
+    ]
+    .map(|p| m.apply(p));
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for (x, y) in corners {
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    Rect {
+        x: x0,
+        y: y0,
+        w: x1 - x0,
+        h: y1 - y0,
+    }
+}
+
+fn overlap(a: &Rect, b: &Rect) -> Rect {
+    let (x0, y0) = (a.x.max(b.x), a.y.max(b.y));
+    let (x1, y1) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
+    Rect {
+        x: x0,
+        y: y0,
+        w: (x1 - x0).max(0.0),
+        h: (y1 - y0).max(0.0),
+    }
+}
+
+/// Splits shapes into layers, in drawing order. A `Clear` inside a clip fills the whole canvas, so it ends the clip's
+/// layer there and the rest of the clip continues in a new one.
 pub fn split_layers(shapes: &[Shape]) -> Vec<Layer<'_>> {
-    let mut out = Vec::new();
-    let mut run = Vec::new();
-    for (shape, m) in flatten(shapes) {
-        let layer = match shape {
-            Shape::Text(s, x, y, size, c, a) => Layer::Text(s, *x, *y, *size, c.resolved(), *a, m),
-            Shape::Image(n, x, y, w, h, alpha) => Layer::Image(n, *x, *y, *w, *h, *alpha, m),
-            _ => {
-                run.push((shape, m));
+    /// A piece in drawing order and the clips around it (each clip by its place in the walk, and its rectangle).
+    enum Piece<'a> {
+        Shape(Placed<'a>),
+        Text(&'a Label, Affine),
+        Image(&'a Sprite, Affine),
+    }
+    type Clips = Vec<(usize, Rect)>;
+    fn walk<'a>(
+        shapes: &'a [Shape],
+        m: Affine,
+        clips: &mut Clips,
+        next: &mut usize,
+        out: &mut Vec<(Piece<'a>, Clips)>,
+    ) {
+        for shape in shapes {
+            match shape {
+                Shape::Group(inner, t) => walk(inner, m.then(&Affine::of(t)), clips, next, out),
+                Shape::Clip(r, inner) => {
+                    let mut range = clip_bounds(r, m);
+                    if let Some((_, outer)) = clips.last() {
+                        range = overlap(outer, &range);
+                    }
+                    clips.push((*next, range));
+                    *next += 1;
+                    walk(inner, m, clips, next, out);
+                    clips.pop();
+                }
+                Shape::Ime(..) => {}
+                Shape::Clear(..) => out.push((Piece::Shape((shape, m)), Vec::new())),
+                Shape::Text(l) => out.push((Piece::Text(l, m), clips.clone())),
+                Shape::Image(s) => out.push((Piece::Image(s, m), clips.clone())),
+                _ => out.push((Piece::Shape((shape, m)), clips.clone())),
+            }
+        }
+    }
+    fn build<'a>(
+        pieces: &mut std::iter::Peekable<impl Iterator<Item = (Piece<'a>, Clips)>>,
+        depth: usize,
+        id: Option<usize>,
+    ) -> Vec<Layer<'a>> {
+        let mut out = Vec::new();
+        let mut run = Vec::new();
+        let inside = |clips: &Clips| match id {
+            None => true,
+            Some(id) => clips.get(depth - 1).is_some_and(|c| c.0 == id),
+        };
+        while let Some((_, clips)) = pieces.peek() {
+            if !inside(clips) {
+                break;
+            }
+            if let Some(&(inner, range)) = clips.get(depth) {
+                if !run.is_empty() {
+                    out.push(Layer::Mesh(std::mem::take(&mut run)));
+                }
+                out.push(Layer::Clip(range, build(pieces, depth + 1, Some(inner))));
                 continue;
             }
-        };
-        if !run.is_empty() {
-            out.push(Layer::Mesh(std::mem::take(&mut run)));
+            let Some((piece, _)) = pieces.next() else {
+                break;
+            };
+            let layer = match piece {
+                Piece::Shape(p) => {
+                    run.push(p);
+                    continue;
+                }
+                Piece::Text(l, m) => Layer::Text(l, m),
+                Piece::Image(s, m) => Layer::Image(s, m),
+            };
+            if !run.is_empty() {
+                out.push(Layer::Mesh(std::mem::take(&mut run)));
+            }
+            out.push(layer);
         }
-        out.push(layer);
+        if !run.is_empty() {
+            out.push(Layer::Mesh(run));
+        }
+        out
     }
-    if !run.is_empty() {
-        out.push(Layer::Mesh(run));
-    }
-    out
+    let mut pieces = Vec::new();
+    walk(
+        shapes,
+        Affine::IDENTITY,
+        &mut Vec::new(),
+        &mut 0,
+        &mut pieces,
+    );
+    build(&mut pieces.into_iter().peekable(), 0, None)
 }
 
 /// Triangles with one color per vertex. Positions are world units with the canvas center at the origin and y up.
@@ -433,7 +536,7 @@ pub fn triangulate(points: &[P]) -> Vec<[usize; 3]> {
 
 /// Tessellates `shapes` (groups included) for a canvas of `width` × `height` logical pixels. Script coordinates (origin at
 /// the top-left, y down) become world coordinates with the canvas center at the origin and y up. Later shapes come later in
-/// `indices`. Text and images are not drawn here ([`split_layers`]).
+/// `indices`. Text, images and clips are not drawn here ([`split_layers`]).
 pub fn tessellate(shapes: &[Shape], width: f64, height: f64) -> Geometry {
     tessellate_placed(&flatten(shapes), width, height)
 }
@@ -455,7 +558,11 @@ pub fn tessellate_placed(shapes: &[Placed<'_>], width: f64, height: f64) -> Geom
 
 fn draw(pen: &mut Pen<'_>, shape: &Shape) {
     match *shape {
-        Shape::Text(..) | Shape::Image(..) | Shape::Group(..) => {}
+        Shape::Text(..)
+        | Shape::Image(..)
+        | Shape::Group(..)
+        | Shape::Clip(..)
+        | Shape::Ime(..) => {}
         Shape::Clear(c) => {
             pen.m = Affine::IDENTITY;
             pen.quad(

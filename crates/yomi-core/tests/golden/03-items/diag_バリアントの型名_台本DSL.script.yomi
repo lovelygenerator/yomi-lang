@@ -1,0 +1,19 @@
+// @spec: script-pattern.variants
+enum Rank {
+    Common,
+    Rare(int),
+}
+
+fn bare(r: Rank) -> int {
+    match r {
+        Common => 0,
+        Rank::Rare(n) => n,
+    }
+}
+
+fn wrong(r: Rank) -> int {
+    match r {
+        Rank::Jump => 1,
+        _ => 0,
+    }
+}

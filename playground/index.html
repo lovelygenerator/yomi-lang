@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      document.documentElement.dataset.theme = localStorage.getItem("yomi-playground-theme") ?? "auto";
+    </script>
+    <title>Yomi Playground</title>
+  </head>
+  <body>
+    <header>
+      <h1>Yomi Playground</h1>
+      <nav id="views">
+        <button id="view-code" type="button" aria-pressed="true"></button>
+        <button id="view-quality" type="button" aria-pressed="false"></button>
+      </nav>
+      <select id="example" aria-label="example"></select>
+      <select id="kind" aria-label="kind of file"></select>
+      <button id="run"></button>
+      <button id="test"></button>
+      <button id="stop" disabled></button>
+      <button id="format"></button>
+      <button id="save" disabled></button>
+      <button id="load"></button>
+      <button id="share"></button>
+      <select id="lang" aria-label="language">
+        <option value="ja">日本語</option>
+        <option value="en">English</option>
+      </select>
+      <select id="theme"></select>
+    </header>
+    <main>
+      <div id="files">
+        <nav id="tabs" aria-label="files"></nav>
+        <section id="editor"></section>
+      </div>
+      <section id="side">
+        <div id="sketch-box" hidden>
+          <textarea id="sketch-writer" tabindex="-1" aria-hidden="true" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+          <canvas id="sketch" tabindex="0"></canvas>
+          <div id="frame-bar">
+            <button id="rewind" type="button"></button>
+            <button id="replay" type="button"></button>
+            <button id="record-save" type="button"></button>
+            <button id="record-open" type="button"></button>
+            <input id="record-file" type="file" accept=".json,application/json" hidden />
+          </div>
+        </div>
+        <details id="lowered-box" open hidden>
+          <summary id="lowered-title"></summary>
+          <pre id="lowered" aria-readonly="true"></pre>
+          <ul id="lowered-notes"></ul>
+        </details>
+        <details id="graph-box">
+          <summary id="graph-title"></summary>
+          <div id="graph-bar">
+            <select id="graph-dir" aria-label="direction">
+              <option value="TB">TB</option>
+              <option value="LR">LR</option>
+            </select>
+            <button id="graph-relayout" type="button"></button>
+            <button id="graph-save" type="button"></button>
+            <span id="graph-status"></span>
+          </div>
+          <div id="graph-canvas" class="label-graph"></div>
+        </details>
+        <details id="fiber-box"></details>
+        <div id="output" aria-live="polite"></div>
+        <div id="answer"></div>
+        <ul id="diagnostics"></ul>
+      </section>
+    </main>
+    <section id="quality" hidden></section>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

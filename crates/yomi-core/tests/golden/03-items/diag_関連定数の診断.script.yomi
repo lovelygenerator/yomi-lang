@@ -1,0 +1,20 @@
+// @spec: impl.assoc-const
+struct P { x: int }
+struct W<T> { v: T }
+
+impl P {
+    const A: int = 1
+    const A: int = 2
+    fn x() -> int {
+        return 1
+    }
+    const x: int = 3
+}
+
+impl<T> W<T> {
+    const C: int = 1
+}
+
+label start {
+    ${P::A}
+}

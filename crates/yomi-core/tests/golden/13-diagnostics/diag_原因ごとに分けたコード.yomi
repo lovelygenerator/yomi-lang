@@ -1,0 +1,55 @@
+use Point::*
+
+struct Point { x: int, y: int }
+
+struct V { n: int }
+
+impl Add<fn(int) -> int> for V {
+  type Output = V
+  fn add(self, rhs: fn(int) -> int) -> V {
+    return self
+  }
+}
+
+struct S0 { x: int }
+struct S1 { s: S0 }
+struct S2 { s: S1 }
+struct S3 { s: S2 }
+struct S4 { s: S3 }
+struct S5 { s: S4 }
+struct S6 { s: S5 }
+struct S7 { s: S6 }
+struct S8 { s: S7 }
+struct S9 { s: S8 }
+struct S10 { s: S9 }
+struct S11 { s: S10 }
+struct S12 { s: S11 }
+struct S13 { s: S12 }
+struct S14 { s: S13 }
+struct S15 { s: S14 }
+struct S16 { s: S15 }
+struct S17 { s: S16 }
+struct S18 { s: S17 }
+struct S19 { s: S18 }
+struct S20 { s: S19 }
+struct S21 { s: S20 }
+struct S22 { s: S21 }
+struct S23 { s: S22 }
+struct S24 { s: S23 }
+struct S25 { s: S24 }
+struct S26 { s: S25 }
+struct S27 { s: S26 }
+struct S28 { s: S27 }
+struct S29 { s: S28 }
+struct S30 { s: S29 }
+struct S31 { s: S30 }
+struct S32 { s: S31 }
+struct S33 { s: S32 }
+struct S34 { s: S33 }
+struct S35 { s: S34 }
+
+label start {
+  let p = Point { x: 1, y: 2 }
+  let q = p::x::y
+  end
+}

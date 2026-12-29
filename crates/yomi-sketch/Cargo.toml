@@ -1,7 +1,7 @@
 [package]
 name = "yomi-sketch"
-description = "Packages for drawing every frame with the yomi scripting language: gfx (shapes and colors) and frame"
-version.workspace = true
+description = "Packages for drawing every frame with the Yomi scripting language: gfx (shapes and colors) and frame"
+version = "0.5.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -15,7 +15,17 @@ categories = ["game-development", "graphics"]
 workspace = true
 
 [dependencies]
-yomi-core.workspace = true
+yomi-core = { workspace = true, features = ["std", "json"] }
+yomi-std.workspace = true
+serde = { version = "1", features = ["derive"] }
+# 入力の記録（`frame::FrameRecording`）の読み書き
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[features]
+# 診断・エラーの文面（`package_texts`。`yomi_core::messages` に渡す）
+messages = ["yomi-core/messages"]
+# 命令・型の説明と記載例（`reference_texts`。`yomi_core::reference` に渡す）
+reference = ["messages", "yomi-core/reference"]
 
 [dev-dependencies]
-yomi-std.workspace = true
+yomi-core = { workspace = true, features = ["compiler"] }

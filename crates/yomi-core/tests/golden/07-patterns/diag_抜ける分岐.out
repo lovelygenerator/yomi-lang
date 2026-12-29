@@ -1,0 +1,15 @@
+3:13 value_block_without_value
+4:30 type_mismatch expected="int" found="str"
+5:23 missing_return_value expected="int"
+6:23 outside_loop what="break"
+7:45 not_allowed_in_fn what="end"
+8:45 not_allowed_in_fn what="jump"
+10:27 unlabeled_break_in_block what="break"
+11:9 type_mismatch expected="()" found="int"
+13:34 invalid_operation op="+" type="()"
+16:4 missing_return name="forever"
+26:27 not_allowed_in_defer what="end"
+29:27 stop_in_block_argument what="end"
+33:27 not_allowed_in_label_block what="return"
+37:30 unexpected_return_value
+39:11 type_mismatch expected="str" found="int"

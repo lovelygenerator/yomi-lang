@@ -6,7 +6,7 @@
 | --- | --- |
 | `:help` | 使えるコマンドの一覧を、1 行に 1 つ、標準出力に出す |
 | `:vars` | 変数を、`名前 = 値` で 1 行ずつ、標準出力に出す。台本の変数（host/06-cli/ の 6.3.4 の `:vars` と同じ並びと名前の付け方）に、続けて、区切りの 1 行（`en` では `-- REPL variables --`）と、REPL の `let` の変数（`名前 = 値`）。REPL の変数がないときは、区切りの行も出さない。値は、7.2.4 の表示形（`yomi run` の `:vars` と同じ） |
-| `:defs` | REPL で宣言した `fn`・`struct`・`enum`・`trait`・`impl`・`use`・`identity` を、宣言の順に、`fn bonus(n: int) -> int`・`struct Prize`・`enum Mood`・`trait Describe`・`impl Describe for Prize`・`use std::math`・`identity 案内人` の形で、1 行ずつ出す |
+| `:defs` | REPL で宣言した `fn`・`struct`・`enum`・`trait`・`impl`・`use`・`identity` を、宣言の順に、`fn bonus(n: int) -> int`・`struct Prize`・`enum Mood`・`trait Describe`・`impl Describe for Prize`・`impl Prize`・`use std::math`・`identity 案内人` の形で、1 行ずつ出す |
 | `:type <式>` | 式の型を、台本での書き方（`int`・`list<str>`・`Mood`）で出す。現在のモジュールと REPL の型は、モジュール名を付けず、ほかのモジュールの型は `モジュール::型名`（`chara::Mood`）で書く。式は評価しない（コマンドも呼ばない）。式でない入力は、エラー |
 | `:dsl [<名前>]` | 入力の種類を変える。名前は DSL 名（`script`）か、コア言語の `core`。引数がなければ、いまの種類（`core`・`script`）を標準出力に出す。知らない名前は、エラー。宣言と環境は変わらない |
 | `:apply` | 複製で変えた変数の値を、停止中の台本本体へ書き戻す（7.3.6）。`yomi run` の停止中の `:repl` の、入力を待つプロンプトだけで使える |
@@ -27,5 +27,5 @@
 | `:quit` | 使える。同じ動作 |
 | `:save`・`:load`・`:back`・`:texts` | 使えない。標準エラーに、REPL の中では使えないことを知らせて、REPL に残る。使うときは、`:exit` で停止点へ戻ってから打つ |
 
-- `:repl` は、`yomi run` の停止点で使える対話コマンドである。`:exit` は、`yomi run` の停止点では、知らないコマンドになる（`:quit` を使う）。
-- 知らないコマンド・必要な引数がないコマンドは、標準エラーに知らせて、次の入力を待つ。使えるコマンドの一覧を添える。
+- `:repl` は、`yomi run` の停止点で使える対話コマンドである。`:exit` は、`yomi run` の停止点では、知らないコマンドになる（`:quit` を使う）。 <!-- rule: repl-command.repl-in-run -->
+- 知らないコマンド・必要な引数がないコマンドは、標準エラーに知らせて、次の入力を待つ。使えるコマンドの一覧を添える。 <!-- rule: repl-command.unknown -->

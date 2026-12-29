@@ -1,0 +1,7 @@
+main:7:11 private_item name="facade::inner" vis="private" decl_module="facade" decl_line=2 decl_col=1
+main:9:11 private_item name="story::ch1::secret" vis="private" decl_module="story::ch1" decl_line=5 decl_col=1
+main:10:11 unknown_function name="story::ch1::nope"
+main:11:11 unknown_command name="probe::nope"
+main:16:10 private_item name="facade::E" vis="private" decl_module="facade" decl_line=3 decl_col=1
+警告 main:20:3 stop_call_without_at name="facade::counter::wait"
+story:2:10 own_module_path name="story"

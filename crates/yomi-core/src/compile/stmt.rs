@@ -1,8 +1,10 @@
 //! Compilation: statements (control, assignment, local variables, return).
 
-mod assign;
+pub(in crate::compile) mod assign;
 mod control;
+mod defer;
 mod method;
+pub(super) use method::in_place_value_method;
 
 pub(super) mod body;
 pub(super) mod command;
@@ -21,7 +23,7 @@ impl Compiler<'_> {
         let c = self.cur.as_ref().expect("ラベルの中");
         for scope in c.scopes.iter().rev() {
             if let Some((slot, ty)) = scope.get(name) {
-                return Some((true, *slot, ty.clone()));
+                return Some((true, *slot, self.settled_opt(ty.clone())));
             }
         }
         self.md()
@@ -33,12 +35,16 @@ impl Compiler<'_> {
 
     /// Records that a local variable is read (for the warning `unused_variable`).
     pub(super) fn mark_read(&mut self, slot: u32) {
-        self.ctx().lets.read.insert(slot);
+        let c = self.ctx();
+        c.lets.read.insert(slot);
+        if c.defer_at.is_some() {
+            c.pinned.insert(slot);
+        }
     }
 
     /// The diagnostic for an undeclared name (with candidate close names). Not emitted for names whose declaration failed.
     pub(super) fn unknown_name(&mut self, name: &str, pos: Pos) {
-        if self.md().poisoned.contains(name) {
+        if self.md().poisoned.contains(name) || self.ambiguous_glob(name, pos) {
             return;
         }
         let c = self.cur.as_ref().expect("ラベルの中");
@@ -48,17 +54,55 @@ impl Compiler<'_> {
         }
         names.extend(self.repl_var_names());
         let found = suggest(name, names);
+        let in_label = (!c.in_fn)
+            .then(|| self.md().label_map.get(&c.name).copied())
+            .flatten();
+        let at = self.diags.len();
         self.error(pos, DiagCode::UnknownName, name_args(name, found));
+        if let Some(flat) = in_label
+            && self.diags.len() > at
+        {
+            self.unknown_in_labels.push((at, flat, name.to_string()));
+        }
+    }
+
+    /// `self.member` where there is no `self` (outside a method): reports `unknown_name` for `self`, suggesting
+    /// `self::member` when this module declares `member` (the module path is written with `::`). Returns whether it
+    /// reported.
+    pub(super) fn self_outside_method(&mut self, base: &Expr, member: &str) -> bool {
+        let Expr::Name(n, pos) = base else {
+            return false;
+        };
+        if n != "self" || self.lookup("self").is_some() {
+            return false;
+        }
+        let md = self.md();
+        let declared = md.global_map.contains_key(member)
+            || md.consts.contains_key(member)
+            || md.fn_map.contains_key(member)
+            || md.label_map.contains_key(member)
+            || md.identities.contains_key(member);
+        let found = if declared {
+            vec![format!("self::{member}")]
+        } else {
+            Vec::new()
+        };
+        self.error(*pos, DiagCode::UnknownName, name_args("self", found));
+        true
     }
 
     /// Compiles a sequence of statements in a new scope.
     pub(super) fn block(&mut self, body: &[Stmt]) -> Vec<StmtId> {
-        self.ctx().scopes.push(HashMap::new());
+        self.ctx().scopes.push(HashMap::default());
         let outer = self.fn_block_enter();
+        self.defer_block_enter();
+        let local = self.local_names_enter(body);
         let mut out = Vec::new();
         for st in body {
             self.stmt(st, &mut out);
         }
+        self.local_names_exit(local);
+        self.defer_block_exit(&mut out);
         self.fn_block_exit(outer);
         self.ctx().scopes.pop();
         out
@@ -83,9 +127,11 @@ impl Compiler<'_> {
     /// others are left to [`Compiler::simple_stmt`] (so that nesting up to the limit fits in the 1 MiB stack of debug
     /// builds).
     pub(super) fn stmt(&mut self, st: &Stmt, out: &mut Vec<StmtId>) {
+        let outer = self.fn_stmt_start();
         if !self.hoisted_stmt(st, out) {
             self.stmt_in_place(st, out);
         }
+        self.fn_stmt_end(outer);
     }
 
     /// A statement, without hoisting the stop points of a block argument in it (`hoisted_stmt`).
@@ -96,42 +142,31 @@ impl Compiler<'_> {
                 else_body,
                 pos,
             } => self.if_stmt(arms, else_body, *pos, out),
-            Stmt::While { cond, body, pos } => self.while_stmt(cond, body, *pos, out),
+            Stmt::While {
+                cond,
+                body,
+                label,
+                is_loop,
+                pos,
+            } => {
+                if *is_loop && self.ctx().next_loop.is_none() {
+                    self.ctx().next_loop = Some(LoopKind::Stmt);
+                }
+                self.while_stmt(cond, body, label.as_deref(), *pos, out)
+            }
             Stmt::IfChain {
                 terms,
                 body,
                 else_body,
                 pos,
             } => self.if_chain_stmt(terms, body, else_body, *pos, out),
-            Stmt::WhileLet { terms, body, pos } => self.while_let_stmt(terms, body, *pos, out),
-            Stmt::For {
-                key,
-                var,
-                var_pos,
-                pat: None,
-                iter,
+            Stmt::WhileLet {
+                terms,
                 body,
+                label,
                 pos,
-            } => self.for_stmt(key.as_ref(), (var, *var_pos), iter, body, *pos, out),
-            Stmt::For {
-                key,
-                var,
-                var_pos,
-                pat: Some(pat),
-                iter,
-                body,
-                pos,
-            } => {
-                let mut with_bind = Vec::with_capacity(body.len() + 1);
-                with_bind.push(Stmt::LetTuple {
-                    pattern: pat.clone(),
-                    ty: None,
-                    init: Expr::Name(var.clone(), *var_pos),
-                    pos: *var_pos,
-                });
-                with_bind.extend(body.iter().cloned());
-                self.for_stmt(key.as_ref(), (var, *var_pos), iter, &with_bind, *pos, out)
-            }
+            } => self.while_let_stmt(terms, body, label.as_deref(), *pos, out),
+            Stmt::For { .. } => self.for_ast(st, out),
             Stmt::Choice { options, pos } => {
                 if self.restricted() {
                     self.not_allowed_in_fn("choice", *pos);
@@ -144,6 +179,12 @@ impl Compiler<'_> {
                 arms,
                 pos,
             } => self.match_stmt(scrutinee, arms, *pos, out),
+            Stmt::Select {
+                arms,
+                else_body,
+                pos,
+            } => self.select_stmt(arms, else_body.as_deref(), *pos, out),
+            Stmt::Scope { body, pos } => self.scope_stmt(body, *pos, out),
             Stmt::LetElse {
                 pattern,
                 init,
@@ -166,6 +207,88 @@ impl Compiler<'_> {
         }
     }
 
+    /// `for` (with the element written as a tuple pattern, the pattern is bound from a hidden variable). Kept off the
+    /// recursive path ([`Compiler::stmt`]).
+    #[inline(never)]
+    fn for_ast(&mut self, st: &Stmt, out: &mut Vec<StmtId>) {
+        if let Stmt::For {
+            key,
+            var,
+            var_pos,
+            muts,
+            pat,
+            iter: Expr::MutRef(inner, _),
+            body,
+            label,
+            pos,
+        } = st
+        {
+            self.ctx().loop_muts = muts.as_deref().copied().unwrap_or_default();
+            self.for_mut_stmt(
+                key.as_ref(),
+                ((var, *var_pos), pat.as_deref()),
+                inner,
+                (body, label.as_deref()),
+                *pos,
+                out,
+            );
+            return;
+        }
+        match st {
+            Stmt::For {
+                key,
+                var,
+                var_pos,
+                muts,
+                pat: None,
+                iter,
+                body,
+                label,
+                pos,
+            } => {
+                self.ctx().loop_muts = muts.as_deref().copied().unwrap_or_default();
+                self.for_stmt(
+                    key.as_ref(),
+                    (var, *var_pos),
+                    iter,
+                    (body, label.as_deref()),
+                    *pos,
+                    out,
+                )
+            }
+            Stmt::For {
+                key,
+                var,
+                var_pos,
+                muts,
+                pat: Some(pat),
+                iter,
+                body,
+                label,
+                pos,
+            } => {
+                let mut with_bind = Vec::with_capacity(body.len() + 1);
+                with_bind.push(Stmt::LetTuple {
+                    pattern: (**pat).clone(),
+                    ty: None,
+                    init: Expr::Name(var.clone(), *var_pos),
+                    pos: *var_pos,
+                });
+                with_bind.extend(body.iter().cloned());
+                self.ctx().loop_muts = muts.as_deref().copied().unwrap_or_default();
+                self.for_stmt(
+                    key.as_ref(),
+                    (var, *var_pos),
+                    iter,
+                    (&with_bind, label.as_deref()),
+                    *pos,
+                    out,
+                )
+            }
+            _ => unreachable!("for の文"),
+        }
+    }
+
     /// Compiles statements that do not nest. The frame is large, so it is kept off the recursive path
     /// ([`Compiler::stmt`]).
     #[inline(never)]
@@ -174,12 +297,19 @@ impl Compiler<'_> {
             Stmt::Let {
                 name,
                 name_pos,
+                mutable,
                 ty,
                 init,
                 pos,
             } => {
                 let declared = ty.as_ref().and_then(|t| self.ty_from_name(t));
-                let (found, value) = self.rhs(init, declared.as_ref());
+                let open = if declared.is_none() && ty.is_none() && !self.repl_is_top_level() {
+                    self.open_let_hint(init)
+                } else {
+                    None
+                };
+                let (found, value) = self.rhs(init, declared.as_ref().or(open.as_ref()));
+                self.open_call = None;
                 let ty_final = match (declared, found) {
                     (Some(d), Some(f)) if d != f => {
                         self.type_mismatch(init.pos(), &d.name(), &f.name());
@@ -195,7 +325,8 @@ impl Compiler<'_> {
                     self.push_stmt(out, StmtKind::Store { place, value }, pos.line);
                     return;
                 }
-                if self.lookup(name).is_some() || self.is_import(name) || self.is_const(name) {
+                let alias = self.param_source(init);
+                if self.hides_non_local(name) {
                     self.name_error(*name_pos, DiagCode::DuplicateName, name);
                 }
                 self.warn_if_builtin(name, *name_pos);
@@ -214,12 +345,22 @@ impl Compiler<'_> {
                     .last_mut()
                     .expect("スコープ")
                     .insert(name.clone(), (slot, ty_final.clone()));
+                if let Some(m) = mutable {
+                    c.muts.insert(slot, Some(*m));
+                    if let Expr::Field(..) | Expr::Index(..) = init
+                        && let Some(from) = control::copied_place(init)
+                    {
+                        self.watch_copy(slot, &ty_final, from);
+                    }
+                }
+                let c = self.ctx();
+                c.decl_at.insert(slot, *name_pos);
                 if !name.starts_with('_') {
                     c.lets.decls.push((slot, name.clone(), *name_pos));
                 }
                 if matches!(
                     ty_final,
-                    Some(Ty::Int | Ty::Float | Ty::Fixed | Ty::Bool | Ty::Str)
+                    Some(Ty::Int | Ty::Float | Ty::Fixed | Ty::Bool | Ty::Char | Ty::Str)
                 ) {
                     let follow = self.ctx().name != crate::compile::expr::lambda::LAMBDA_NAME;
                     if let (Some(value), trace) = self.traced_const(init, ty_final.as_ref(), follow)
@@ -234,6 +375,10 @@ impl Compiler<'_> {
                             },
                         );
                     }
+                }
+                if let Some((param, mut slots)) = alias {
+                    slots.push(slot);
+                    self.ctx().lets.aliases.insert(slot, (param, slots));
                 }
                 let place = PlaceRef::Local(slot);
                 self.push_stmt(out, StmtKind::Store { place, value }, pos.line);
@@ -263,25 +408,15 @@ impl Compiler<'_> {
                     out,
                 );
             }
-            Stmt::Break(pos) | Stmt::Continue(pos) => {
-                let (kind, what) = match st {
-                    Stmt::Break(_) => (StmtKind::Break, "break"),
-                    _ => (StmtKind::Continue, "continue"),
-                };
-                let c = self.ctx();
-                if c.label_blocks.last() == Some(&c.loop_depth) && c.loop_depth > 0 {
-                    self.error(
-                        *pos,
-                        DiagCode::NotAllowedInLabelBlock,
-                        vec![("what", s(what))],
-                    );
-                } else if self.ctx().loop_depth == 0 {
-                    self.error(*pos, DiagCode::OutsideLoop, vec![("what", s(what))]);
-                } else {
-                    self.push_stmt(out, kind, pos.line);
-                }
+            Stmt::Break(pos, label, value) => {
+                self.break_stmt(true, "break", label.as_deref(), value.as_deref(), *pos, out);
             }
-            Stmt::Jump { pos, .. } if self.restricted() => self.not_allowed_in_fn("jump", *pos),
+            Stmt::Continue(pos, label) => {
+                self.break_stmt(false, "continue", label.as_deref(), None, *pos, out);
+            }
+            Stmt::Jump { pos, .. } if !self.can_leave_label() => {
+                self.cannot_leave_label("jump", *pos)
+            }
             Stmt::Jump { pos, .. } if !self.ctx().label_blocks.is_empty() => {
                 self.error(
                     *pos,
@@ -291,6 +426,8 @@ impl Compiler<'_> {
             }
             Stmt::Yield { args, pos } => self.yield_stmt(args, *pos, out),
             Stmt::Jump { target, pos } => {
+                let errors = self.error_count();
+                self.reject_script_syntax("jump", *pos);
                 let Some((flat, sig)) = self.resolve_label(target, *pos) else {
                     return;
                 };
@@ -301,7 +438,26 @@ impl Compiler<'_> {
                     let name = self.ctx().name.clone();
                     self.name_error(*pos, DiagCode::JumpInReturningLabel, &name);
                 }
+                if self.error_count() == errors
+                    && let Some(m) = self
+                        .modules
+                        .iter()
+                        .position(|m| m.label_map.get(&target.name) == Some(&flat))
+                {
+                    self.record_label_transition(
+                        m,
+                        &target.name,
+                        crate::tooling::source_map::TransitionKind::Jump,
+                        *pos,
+                    );
+                }
                 self.ctx().refs.targets.push(flat);
+                let c = self.ctx();
+                let in_scope: Vec<String> =
+                    c.scopes.iter().flat_map(|s| s.keys().cloned()).collect();
+                let from = crate::program::written_label(&c.name).to_string();
+                self.jump_locals.push((flat, from, in_scope));
+                out.extend(self.deferred(0));
                 self.push_stmt(out, StmtKind::JumpLabel(flat), pos.line);
             }
             Stmt::Call(call) => {
@@ -309,9 +465,14 @@ impl Compiler<'_> {
                 let (_, expr) = self.label_call(call, false);
                 self.push_stmt(out, StmtKind::Eval(expr), call.pos.line);
             }
-            Stmt::Return { pos, .. }
-                if !self.restricted() && !self.ctx().label_blocks.is_empty() =>
-            {
+            Stmt::Return { pos, .. } if self.ctx().defer_at.is_some() => {
+                self.error(
+                    *pos,
+                    DiagCode::NotAllowedInDefer,
+                    vec![("what", s("return"))],
+                );
+            }
+            Stmt::Return { pos, .. } if !self.ctx().label_blocks.is_empty() => {
                 self.error(
                     *pos,
                     DiagCode::NotAllowedInLabelBlock,
@@ -319,13 +480,33 @@ impl Compiler<'_> {
                 );
             }
             Stmt::Return { value, pos } => self.return_stmt(value.as_ref(), *pos, out),
-            Stmt::End(pos) if self.restricted() => self.not_allowed_in_fn("end", *pos),
-            Stmt::End(pos) => self.push_stmt(out, StmtKind::End, pos.line),
+            Stmt::End(pos) if !self.can_leave_label() => self.cannot_leave_label("end", *pos),
+            Stmt::End(pos) => {
+                let checks = self.invariant_checks(*pos);
+                out.extend(checks);
+                self.push_stmt(out, StmtKind::End, pos.line);
+            }
             Stmt::Command(call) => self.command(call, out),
             Stmt::MethodCall(e, pos) => self.method_call_stmt(e, *pos, out),
             Stmt::Sugar(line) => self.sugar_line(line, out),
+            Stmt::Collect(Expr::Turbofish(t), false)
+                if self.ctx().collect.last().is_none_or(Option::is_none)
+                    && self.turbofish_stmt(t, out) => {}
+            Stmt::Collect(e, false)
+                if self.ctx().collect.last().is_none_or(Option::is_none)
+                    && self.receiver_stmt(e, out) => {}
             Stmt::Collect(e, false) => self.collect_stmt(e, out),
             Stmt::Collect(e, true) => self.spread_stmt(e, out),
+            Stmt::Tail(t) => match (&t.stmt, &t.expr) {
+                (Some(s), _) => self.stmt(s, out),
+                (None, Expr::Turbofish(tf))
+                    if self.ctx().collect.last().is_none_or(Option::is_none)
+                        && self.turbofish_stmt(tf, out) => {}
+                (None, e) => self.collect_stmt(e, out),
+            },
+            Stmt::Defer { body, pos, .. } => self.defer_stmt(body, *pos, out),
+            // Their names are put in the tables when the block starts (`local_names_enter`)
+            Stmt::Use { .. } | Stmt::LocalFn { .. } => {}
             // Nesting statements are dispatched by `stmt`
             Stmt::If { .. }
             | Stmt::IfChain { .. }
@@ -336,7 +517,9 @@ impl Compiler<'_> {
             | Stmt::LetElse { .. }
             | Stmt::LetStruct { .. }
             | Stmt::LetTuple { .. }
-            | Stmt::Match { .. } => {
+            | Stmt::Match { .. }
+            | Stmt::Select { .. }
+            | Stmt::Scope { .. } => {
                 unreachable!("stmt が振り分ける")
             }
         }
@@ -372,7 +555,7 @@ impl Compiler<'_> {
             return;
         }
         if let Ty::Struct(n, _) = &value_ty
-            && let Some(idx) = self.types.iter().position(|t| t.name == *n)
+            && let Some(idx) = crate::value::type_index(&self.types, &n[..])
             && self.private_type_use(idx as u32, init.pos())
         {
             return;
@@ -381,7 +564,7 @@ impl Compiler<'_> {
         // compiler-made locals
         let c = self.ctx();
         let slot = c.locals.len() as u32;
-        let hidden = format!("$let{}:{}", pos.line, pos.col);
+        let hidden = c.hidden_name("$let");
         c.locals.push(LocalInfo {
             name: hidden.clone(),
             ty: value_ty.clone(),
@@ -399,12 +582,18 @@ impl Compiler<'_> {
             pos.line,
         );
         let mut seen: Vec<&str> = Vec::new();
+        let mut names: Vec<&str> = Vec::new();
         for b in binds {
             if seen.contains(&b.field.as_str()) {
                 self.name_error(b.field_pos, DiagCode::DuplicateField, &b.field);
                 continue;
             }
             seen.push(&b.field);
+            if names.contains(&b.name.as_str()) {
+                self.name_error(b.name_pos, DiagCode::DuplicateName, &b.name);
+                continue;
+            }
+            names.push(&b.name);
             let field = Expr::Field(
                 Box::new(Expr::Name(hidden.clone(), b.field_pos)),
                 b.field.clone(),
@@ -414,6 +603,7 @@ impl Compiler<'_> {
             let st = Stmt::Let {
                 name: b.name.clone(),
                 name_pos: b.name_pos,
+                mutable: b.mutable,
                 ty: None,
                 init: field,
                 pos,
@@ -426,10 +616,31 @@ impl Compiler<'_> {
     pub(super) fn not_allowed_in_fn(&mut self, what: &str, pos: Pos) {
         let code = if self.in_fn() {
             DiagCode::NotAllowedInFn
+        } else if self
+            .cur
+            .as_ref()
+            .and_then(|c| c.defer_at)
+            .is_some_and(|(_, v)| v == self.value_depth)
+        {
+            DiagCode::NotAllowedInDefer
+        } else if self.head_depths.last() == Some(&self.value_depth) {
+            DiagCode::StopInMutHead
         } else if self.value_kinds.last() == Some(&true) {
             DiagCode::StopInBlockArgument
         } else {
             DiagCode::NotAllowedInValueBlock
+        };
+        self.error(pos, code, vec![("what", s(what))]);
+    }
+
+    /// The diagnostic for `jump` and `end` where [`Compiler::can_leave_label`] is false.
+    fn cannot_leave_label(&mut self, what: &str, pos: Pos) {
+        let code = if self.in_fn() {
+            DiagCode::NotAllowedInFn
+        } else if self.ctx().defer_at.is_some() {
+            DiagCode::NotAllowedInDefer
+        } else {
+            DiagCode::StopInBlockArgument
         };
         self.error(pos, code, vec![("what", s(what))]);
     }
@@ -464,8 +675,8 @@ impl Compiler<'_> {
             self.arg_count_error("yield", yields.len(), args.len(), pos);
             return;
         }
-        for ((want, got), a) in yields.iter().zip(&types).zip(args) {
-            self.check_arg_type(a, want.as_ref(), got.as_ref());
+        for (i, ((want, got), a)) in yields.iter().zip(&types).zip(args).enumerate() {
+            self.check_arg_type(("yield", i, None), a, want.as_ref(), got.as_ref());
         }
         let written_args = crate::syntax::canon::args(args);
         let hash = crate::program::fnv1a(&[b"yield", written_args.as_bytes()]);
@@ -483,17 +694,49 @@ impl Compiler<'_> {
     pub(super) fn fn_statement(&mut self, call: &CommandCall, bind: bool) -> Option<Typed> {
         let name = call.name.as_str();
         let pos = call.pos;
+        let builtin = self.is_statement_builtin(name);
         if let Some(sid) = &call.id
-            && (self.lookup_fn(name).is_some() || self.module_part(name).is_some())
+            && (builtin || self.lookup_fn(name).is_some() || self.module_part(name).is_some())
         {
-            self.error(sid.pos, DiagCode::InvalidStableId, vec![("id", s(&sid.id))]);
+            self.error(
+                sid.pos,
+                DiagCode::StableIdNotAllowed,
+                vec![("id", s(&sid.id)), ("reason", s("fn"))],
+            );
+        }
+        if builtin {
+            if bind {
+                self.misplaced_command(call, "mid_expr");
+                return Some(self.failed());
+            }
+            return Some(if name == "todo" {
+                self.todo_call(&call.args, None, pos)
+            } else {
+                self.assert_call(name, &call.args, &call.spans, pos)
+            });
+        }
+        if let Some(recv) = self.receiver_for(name) {
+            return Some(self.method_expr(&Expr::Name(recv, pos), name, &call.args, pos, bind));
         }
         if let Some(flat) = self.lookup_fn(name) {
-            let (ty, id) = self.fn_call(flat, name, &call.args, pos, bind);
+            let (ty, id) = self.fn_call(flat, name, &call.args, (pos, bind), Some(&call.spans));
             return Some((ty, id));
         }
-        // `module.name` where the module exists but the `fn` does not
+        if matches!(self.lookup(name), Some((_, _, Some(Ty::Fn(..))))) {
+            return Some(self.call(name, &call.args, pos, Some(&call.spans)));
+        }
         let (m, member) = name.rsplit_once("::")?;
+        let head = match m.rsplit_once("::") {
+            Some((a, b)) => Expr::Qualified(a.to_string(), b.to_string(), pos),
+            None => Expr::Name(m.to_string(), pos),
+        };
+        if let Some(f) = self.inherent_path(&head, member) {
+            return Some(self.inherent_path_call(f, &call.args, pos, bind));
+        }
+        if let Some(r) = self.assoc_fn_call(&head, member, &call.args, pos, bind) {
+            return Some(r);
+        }
+        // `module.name` where the module exists but the `fn` does not
         if let Some(midx) = self.peek_module(m) {
             self.discard_exprs(&call.args);
             self.unknown_function(midx, m, member, pos);
@@ -501,7 +744,7 @@ impl Compiler<'_> {
         }
         if self.module_last.contains_key(m) && !self.registry.has_namespace(m) {
             self.discard_exprs(&call.args);
-            self.name_error(pos, DiagCode::ModuleNotImported, m);
+            self.module_not_imported(pos, m);
             return Some(self.failed());
         }
         None
@@ -513,8 +756,16 @@ impl Compiler<'_> {
         self.module_named(m)
     }
 
+    /// Whether a new local variable `name` would hide a module variable, a host or REPL variable, an import or a `const`
+    /// (local variables, parameters and bound names can be hidden).
+    pub(super) fn hides_non_local(&self, name: &str) -> bool {
+        matches!(self.lookup(name), Some((false, ..)))
+            || self.is_import(name)
+            || self.is_const(name)
+    }
+
     pub(super) fn declare_local(&mut self, name: &str, pos: Pos, ty: Option<Ty>) -> u32 {
-        if self.lookup(name).is_some() || self.is_import(name) || self.is_const(name) {
+        if self.hides_non_local(name) {
             self.name_error(pos, DiagCode::DuplicateName, name);
         }
         self.warn_if_builtin(name, pos);
@@ -532,6 +783,10 @@ impl Compiler<'_> {
             .last_mut()
             .expect("スコープ")
             .insert(name.to_string(), (slot, ty));
+        if let Some(m) = c.bind_mut.take() {
+            c.muts.insert(slot, Some(m));
+        }
+        c.decl_at.insert(slot, pos);
         slot
     }
 
@@ -540,7 +795,7 @@ impl Compiler<'_> {
         let ret = self.ctx().ret.clone();
         let value = match (ret, value) {
             (RetTy::Ty(t), Some(e)) => {
-                let (found, id) = self.expr_ir(e, Some(&t));
+                let (found, id) = self.rhs(e, Some(&t));
                 self.expect_ty(e, found, t);
                 Some(id)
             }
@@ -552,15 +807,36 @@ impl Compiler<'_> {
                 );
                 None
             }
-            (RetTy::Bad, Some(e)) => Some(self.expr(e).1),
-            (RetTy::Bad, None) => None,
+            (RetTy::Bad, Some(e)) => {
+                let (t, id) = self.rhs(e, None);
+                if let Some(rs) = &mut self.ctx().lambda_returns {
+                    rs.push((e.pos(), t));
+                }
+                Some(id)
+            }
+            (RetTy::Bad, None) => {
+                if let Some(rs) = &mut self.ctx().lambda_returns {
+                    rs.push((pos, Some(Ty::Unit)));
+                }
+                None
+            }
             (RetTy::None, Some(e)) => {
-                self.expr(e);
+                self.rhs(e, None);
                 self.error(e.pos(), DiagCode::UnexpectedReturnValue, vec![]);
                 None
             }
             (RetTy::None, None) => None,
+            (RetTy::Never, value) => {
+                if let Some(e) = value {
+                    self.rhs(e, None);
+                }
+                let name = self.ctx().name.clone();
+                self.name_error(pos, DiagCode::NeverReturns, &name);
+                None
+            }
         };
+        let value = self.contract_exit(value, pos.line, out);
+        let value = self.before_return(value, pos, out);
         self.push_stmt(out, StmtKind::Return(value), pos.line);
     }
 }
@@ -583,7 +859,12 @@ fn compound_binop(op: AssignOp) -> Option<BinOp> {
 }
 
 /// The expression that reads a place written as `module::name` or `name` followed by fields and indices.
-fn place_expr(module: Option<&(String, Pos)>, name: &str, path: &[PathElem], pos: Pos) -> Expr {
+pub(super) fn place_expr(
+    module: Option<&(String, Pos)>,
+    name: &str,
+    path: &[PathElem],
+    pos: Pos,
+) -> Expr {
     let mut place = match module {
         Some((m, mp)) => Expr::Qualified(m.clone(), name.to_string(), *mp),
         None => Expr::Name(name.to_string(), pos),

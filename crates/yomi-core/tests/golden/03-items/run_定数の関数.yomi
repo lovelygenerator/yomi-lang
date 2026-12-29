@@ -1,0 +1,42 @@
+// @spec: const-fn.where-callable const-fn.runtime-call const-fn.allowed
+// @packages: counter
+use counter
+
+struct Timer {
+    left: int,
+    looping: bool = false,
+}
+
+const fn after(frames: int) -> Timer {
+    return Timer { left: frames, .. }
+}
+
+impl Timer {
+    const fn every(frames: int) -> Timer {
+        return Timer { left: frames, looping: true }
+    }
+}
+
+const fn total(n: int, step: int = 1) -> int {
+    let mut acc = 0
+    for i in 0..n {
+        acc += i * step
+    }
+    return acc
+}
+
+const START: Timer = after(60)
+const SUM: int = total(total(4), step: 2)
+save var timer: Timer = Timer::every(30)
+
+fn left(t: Timer = after(5)) -> int {
+    return t.left
+}
+
+label start {
+    @counter::wait(START.left)
+    @counter::wait(SUM)
+    @counter::wait(timer.left)
+    @counter::wait(left())
+    @counter::wait(total(3))
+}

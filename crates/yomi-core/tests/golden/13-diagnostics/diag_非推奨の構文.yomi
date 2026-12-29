@@ -1,0 +1,32 @@
+// @spec: channel.deprecated select.deprecated fiber.spawn.block-form fiber.scope
+label work(n: int) -> int {
+    return n
+}
+
+struct Bag {
+    pub(self) size: int,
+}
+
+pub(super) fn helper(b: Bag) -> int {
+    b.size
+}
+
+label start {
+    let limit = helper(Bag { size: 1 })
+    scope {
+        let h = spawn work(1)
+        h.join()
+    }
+    let f = spawn {
+        return limit
+    }
+    f.join()
+    let (tx, rx): (Sender<int>, Receiver<int>) = broadcast(1)
+    let more = tx.subscribe()
+    let lost = more.lagged()
+    select {
+        tx.send(lost) => {}
+        let v = rx.recv() if limit > 0 => {}
+    }
+    end
+}

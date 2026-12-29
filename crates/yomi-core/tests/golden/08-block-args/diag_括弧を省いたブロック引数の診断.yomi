@@ -1,0 +1,20 @@
+// @spec: block-arg.body-mismatch block-arg.not-in-head-without-parens
+// Diagnostics of `Name { … }`: a struct literal for a type, a block argument for anything else
+struct Point { x: int, y: int }
+
+fn many(xs: list<int>) -> int {
+    return xs.len()
+}
+
+fn check() -> int {
+    let x = 1
+    let y = 2
+    // A function is not a type: fields cannot be written
+    let a = many { x: 1 }
+    // A type: block items cannot be written
+    let p = Point {
+        x
+        y + 1
+    }
+    return a + p.x
+}

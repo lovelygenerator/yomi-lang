@@ -1,0 +1,32 @@
+[commands."spatial::in_rect"]
+doc = "The indices (ascending) of the points `(xs[i], ys[i])` inside the rectangle `(x, y, w, h)`."
+examples = ['let hit = spatial::in_rect([10, 50, 90], [10, 20, 30], 0, 0, 60, 60) // [0, 1]']
+
+[commands."spatial::nearest"]
+doc = "The index of the point nearest to `(x, y)` within distance `r` (the smaller index on a tie), or `None`."
+examples = ['let target = spatial::nearest([10, 40], [0, 0], 12, 0, 50) // Some(0)']
+
+[commands."spatial::overlaps"]
+doc = "Every pair of circles of radius `rs[i]` that overlap (the distance is less than the sum of the radii), in ascending `(a, b)` order."
+examples = ['''
+for p in spatial::overlaps([0, 8, 100], [0, 0, 0], [5, 5, 5]) {
+    let (a, b) = (p.a, p.b)
+}
+''']
+
+[commands."spatial::pairs_within"]
+doc = "Every pair of points within distance `r` of each other, in ascending `(a, b)` order."
+examples = ['let near = spatial::pairs_within([0, 3, 50], [0, 4, 50], 5) // one pair: (0, 1)']
+
+[commands."spatial::rect_overlaps"]
+doc = "Every pair of rectangles that overlap (rectangles that only touch at an edge do not), in ascending `(a, b)` order."
+examples = ['let hits = spatial::rect_overlaps([0, 5], [0, 5], [10, 10], [10, 10])']
+
+[commands."spatial::within"]
+doc = "The indices (ascending) of the points within distance `r` of `(x, y)`."
+examples = ['let in_range = spatial::within([0, 30, 60], [0, 0, 0], 25, 0, 10) // [1]']
+
+[types."spatial::Pair"]
+doc = "A pair of indices, with `a < b`."
+fields.a = "The smaller index."
+fields.b = "The larger index."

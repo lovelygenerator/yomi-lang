@@ -1,0 +1,8 @@
+5:6 duplicate_name name="gold"
+7:9 duplicate_name name="LIMIT"
+10:14 duplicate_name name="n"
+12:13 duplicate_name name="x"
+24:5 unknown_name name="inside"
+27:13 unexpected_eol
+33:12 duplicate_name name="k"
+38:9 duplicate_name name="gold"

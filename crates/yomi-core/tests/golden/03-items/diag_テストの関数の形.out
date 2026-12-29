@@ -1,0 +1,2 @@
+3:4 invalid_test_fn name="takes_an_argument" reason="params"
+8:4 invalid_test_fn name="returns_a_value" reason="return"

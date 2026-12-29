@@ -1,0 +1,25 @@
+// @spec: loop-label.scope loop-label.not-on-each
+label start {
+  'a: for i in 0..2 {
+    'a: while true {
+      break 'b
+    }
+    continue 'outr
+  }
+  break 'a
+  'x: let y = 1
+}
+
+fn f() -> int {
+  loop {
+    return 1
+  }
+}
+
+fn g() -> int {
+  'a: loop {
+    loop {
+      break 'a
+    }
+  }
+}

@@ -1,0 +1,86 @@
+// @spec: from-into.traits from-into.into from-into.reflexive from-into.question
+struct IoError {
+    code: int,
+}
+
+enum AppError {
+    Io(int),
+    Parse(str),
+}
+
+impl From<IoError> for AppError {
+    fn from(e: IoError) -> AppError {
+        AppError::Io(e.code)
+    }
+}
+
+impl From<str> for AppError {
+    fn from(e: str) -> AppError {
+        AppError::Parse(e)
+    }
+}
+
+struct Meters {
+    v: int,
+}
+
+impl Into<int> for Meters {
+    fn into(self) -> int {
+        self.v
+    }
+}
+
+fn read() -> Result<int, IoError> {
+    Err(IoError { code: 3 })
+}
+
+fn conv<T: Into<int>>(x: T) -> int {
+    x.into()
+}
+
+fn run() -> Result<int, AppError> {
+    let a = AppError::from(IoError { code: 1 })
+    let b: AppError = IoError { code: 2 }.into()
+    let n: int = Meters { v: 5 }.into()
+    let m = conv(Meters { v: 6 })
+    let _ = (a, b, n, m)
+    let x = read()?
+    Ok(x)
+}
+
+struct Hp {
+    v: int,
+}
+
+impl From<int> for Hp {
+    fn from(v: int) -> Hp {
+        Hp { v: v }
+    }
+}
+
+fn make<T: From<int>>(n: int) -> T {
+    T::from(n)
+}
+
+fn show(x: dyn Into<int>) -> int {
+    x.into()
+}
+
+struct M {
+    v: int,
+}
+
+impl Into<int> for M {
+    fn into(self) -> int {
+        self.v
+    }
+}
+
+label start {
+    let r = run()
+    @ui::say("${r}")
+    let h: Hp = make(4)
+    let i: Hp = 7.into()
+    let same = Hp::from(Hp { v: 9 })
+    @ui::say("${h.v} ${i.v} ${show(M { v: 2 })} ${same.v}")
+}

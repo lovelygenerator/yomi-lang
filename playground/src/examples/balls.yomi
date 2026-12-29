@@ -1,0 +1,47 @@
+use sketch::gfx
+use sketch::frame
+use std::color
+
+struct Ball { x: float, y: float, vx: float, vy: float, hue: float }
+
+fn bounce(pos: float, v: float, max: float) -> (float, float) {
+    if pos < 0.0 {
+        (-pos, -v)
+    } else if pos > max {
+        (2.0 * max - pos, -v)
+    } else {
+        (pos, v)
+    }
+}
+
+fn step(b: Ball, dt: float) -> Ball {
+    let (x, vx) = bounce(b.x + b.vx * dt, b.vx, 320.0)
+    let (y, vy) = bounce(b.y + b.vy * dt, b.vy + 300.0 * dt, 240.0)
+    Ball { x, y, vx, vy, hue: b.hue }
+}
+
+fn new_ball(x: float, y: float) -> Ball {
+    Ball { x, y, vx: random_float() * 240.0 - 120.0, vy: -150.0, hue: random_float() * 6.28 }
+}
+
+fn draw(balls: list<Ball>) -> list<gfx::Shape> {
+    gfx::scene() {
+        clear(color::hex("#1e2430"))
+        for b in balls {
+            circle(b.x, b.y, 10.0, fill(color::hsv(b.hue, 0.6, 0.95)))
+        }
+        text("クリックで増やす（${balls.len()} 個）", 8.0, 8.0, 14.0)
+    }
+}
+
+label start {
+    @frame::size(320, 240)
+    let mut balls = [new_ball(160.0, 120.0)]
+    loop {
+        let { dt, input } = @frame::next(draw(balls))
+        balls = balls.map(|b| step(b, dt))
+        if let Some(m) = input.mouse && input.mouse_pressed.contains("left") {
+            balls.push(new_ball(m.x, m.y))
+        }
+    }
+}

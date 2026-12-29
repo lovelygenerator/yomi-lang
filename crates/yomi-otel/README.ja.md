@@ -2,7 +2,7 @@
 
 [English](https://github.com/lovelygenerator/yomi-lang/blob/main/crates/yomi-otel/README.md) | 日本語
 
-yomi の台本の記録（`yomi-std` の `log` パッケージ）を、OpenTelemetry の Logs Bridge API へ渡す。実行の 1 歩と、台本が書く区間も span にする。
+Yomi の台本の記録（`yomi-std` の `log` パッケージ）を、OpenTelemetry の Logs Bridge API へ渡す。実行の 1 歩と、台本が書く区間も span にする。
 
 ```rust
 use yomi_otel::LogBridge;

@@ -1,0 +1,5 @@
+// @spec: migrate.file.location migrate.deps.file-name migrate.deps.diag-module
+save var hp: int = 1
+label start {
+  hp = 2
+}

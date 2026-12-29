@@ -59,6 +59,7 @@ fn named<'a>(spans: &'a [SpanData], name: &str) -> &'a SpanData {
 
 const QUEST: &str = "use std::log\nlabel start {\n    @log::info(\"受注\")\n    @ui::show(\"薬草を集めて\")\n    @log::info(\"達成\")\n    @ui::show(\"ありがとう\")\n}\n";
 
+// @spec: otel-trace.context otel-span.records-in-context otel-trace.start otel-trace.step-tracer otel-trace.observe
 #[test]
 fn later_steps_are_children_of_the_first_and_logs_get_the_step_context() {
     let reg = registry();
@@ -109,12 +110,13 @@ fn later_steps_are_children_of_the_first_and_logs_get_the_step_context() {
     assert_eq!(ctx(1), b.span_context.span_id());
 }
 
+// @spec: otel-trace.attr.runtime-error otel-context.read
 #[test]
 fn errors_set_the_status_and_bad_contexts_start_a_new_trace() {
     let reg = registry();
     let prog = program(
         &reg,
-        "label start {\n    let t = [1]\n    let x = t[3]\n}\n",
+        "label start {\n    let mut t = [1]\n    let x = t[3]\n}\n",
     );
     let (tp, spans, ids) = tracer();
     let tracer = StepTracer::new(&tp, &ids);
@@ -131,6 +133,7 @@ fn errors_set_the_status_and_bad_contexts_start_a_new_trace() {
     assert_eq!(s.status, Status::error("index_out_of_range"));
 }
 
+// @spec: otel-trace.traceparent
 #[test]
 fn traceparent_has_the_w3c_form() {
     let (tp, _, ids) = tracer();
@@ -149,6 +152,7 @@ fn traceparent_has_the_w3c_form() {
 
 const DELIVERY: &str = "use std::log\nlabel start {\n    call log::span(\"配達\", map { \"item\": Str(\"薬草\") }) {\n        @log::info(\"出発\")\n        call log::span(\"森\") {\n            @log::warn(\"狼\")\n            @log::fail(\"道に迷った\")\n        }\n        @ui::show(\"着いた\")\n        @log::info(\"渡した\")\n    }\n}\n";
 
+// @spec: otel-span.open-closed otel-trace.id-generator
 #[test]
 fn a_script_span_across_a_save_is_one_span_and_holds_its_records_and_children() {
     let reg = registry();
@@ -221,6 +225,7 @@ fn ticking_clock() -> impl Fn() -> std::time::SystemTime + Send + Sync + 'static
     }
 }
 
+// @spec: otel-span.clock
 #[test]
 fn with_the_host_clock_spans_and_records_get_the_times_the_script_reached() {
     let reg = registry();
@@ -245,6 +250,7 @@ fn with_the_host_clock_spans_and_records_get_the_times_the_script_reached() {
     assert_eq!(logs[0].record.timestamp(), Some(t(1)));
 }
 
+// @spec: otel-span.close-on-end
 #[test]
 fn spans_left_open_close_at_the_end_or_with_the_error() {
     let reg = registry();
@@ -271,6 +277,7 @@ fn spans_left_open_close_at_the_end_or_with_the_error() {
     }
 }
 
+// @spec: otel-trace.attr.step-failure
 #[test]
 fn a_failure_outside_spans_marks_the_step() {
     let reg = registry();
@@ -288,6 +295,7 @@ fn a_failure_outside_spans_marks_the_step() {
     assert_eq!(spans[0].status, Status::error("報酬なし"));
 }
 
+// @spec: otel-span.ended otel-span.orphan-context otel-context.traceparent
 #[test]
 fn spans_the_state_no_longer_has_are_closed_as_abandoned() {
     let reg = registry();
@@ -318,11 +326,63 @@ fn spans_the_state_no_longer_has_are_closed_as_abandoned() {
     assert_eq!(attr(gone, "yomi.span.number"), Some(&OtelValue::I64(7)));
 }
 
+#[test]
+fn step_context_ambient_parent_non_string_attrs_and_no_log_vm() {
+    use opentelemetry::trace::{Span as _, TraceContextExt, Tracer as _, TracerProvider as _};
+
+    let (tp, spans, ids) = tracer();
+    let step_tracer = StepTracer::new(&tp, &ids);
+
+    // Inherit an active ambient parent span on first step, and parent a host child span under step.context().
+    let host_tracer = tp.tracer("host");
+    let parent_span = host_tracer.start("outer_request");
+    let parent_span_id = parent_span.span_context().span_id();
+    let parent_cx = opentelemetry::Context::current_with_span(parent_span);
+    let _guard = parent_cx.attach();
+
+    let reg = registry();
+    let prog = program(
+        &reg,
+        "use std::log\nlabel start {\n    call log::span(\"work\", map { \"n\": Int(7), \"r\": Float(1.5), \"ok\": Bool(true) }) {\n        end\n    }\n}\n",
+    );
+    let mut vm = Vm::new_shared(prog, reg, VmConfig::default()).unwrap();
+    let mut step = step_tracer.start("run", None);
+    {
+        let _step_guard = step.context().clone().attach();
+        let mut child = host_tracer.start("host_child");
+        child.end();
+    }
+    let r = vm.run();
+    step.observe(&vm, &r);
+    step.end();
+    drop(_guard);
+
+    let done = spans.get_finished_spans().unwrap();
+    let step_span = named(&done, "yomi.run");
+    assert_eq!(step_span.parent_span_id, parent_span_id);
+    let child_span = named(&done, "host_child");
+    assert_eq!(child_span.parent_span_id, step_span.span_context.span_id());
+    let work = named(&done, "work");
+    assert_eq!(attr(work, "n"), Some(&OtelValue::I64(7)));
+    assert_eq!(attr(work, "r"), Some(&OtelValue::F64(1.5)));
+    assert_eq!(attr(work, "ok"), Some(&OtelValue::Bool(true)));
+
+    // Observing a VM without `std::log` registered is a clean no-op for script spans.
+    let empty_reg = Arc::new(Registry::new());
+    let plain_prog = program(&empty_reg, "label start {\n    end\n}\n");
+    let mut plain_vm = Vm::new_shared(plain_prog, empty_reg, VmConfig::default()).unwrap();
+    let mut plain_step = step_tracer.start("plain", None);
+    let r = plain_vm.run();
+    plain_step.observe(&plain_vm, &r);
+    plain_step.end();
+}
+
 #[cfg(feature = "runs")]
 mod runs {
     use super::*;
-    use yomi_runs::{MemoryStore, Reply, RunId, RunState, Runs};
+    use yomi_runs::{MemoryStore, Reply, RunId, RunState, Runs, Stop};
 
+    // @spec: otel-runs.trace otel-runs.child-spans otel-runs.step-started otel-runs.step-finished otel-trace.attr.yield otel-runs.includes-trace otel-runs.on-yield
     #[test]
     fn runs_observer_makes_one_trace_per_run_with_the_scripts_spans() {
         let reg = registry();
@@ -336,7 +396,7 @@ mod runs {
             reg.clone(),
             VmConfig::default(),
             MemoryStore::new().unwrap(),
-            |_: &RunId, _: &str, _: &[Value], _: Option<&str>| Reply::Return(Value::Unit),
+            |_: &RunId, _: &Stop<'_>| Reply::Return(Value::Unit),
         )
         .unwrap()
         .with_observer(observer);
@@ -383,7 +443,7 @@ mod runs {
             reg.clone(),
             VmConfig::default(),
             MemoryStore::new().unwrap(),
-            |_: &RunId, _: &str, _: &[Value], _: Option<&str>| Reply::Fail("断られた".into()),
+            |_: &RunId, _: &Stop<'_>| Reply::Fail("断られた".into()),
         )
         .unwrap()
         .with_observer(yomi_otel::RunsObserver::new(
@@ -395,4 +455,134 @@ mod runs {
         assert_eq!(attr(&spans[0], "yomi.run.state"), Some(&"failed".into()));
         assert_eq!(spans[0].status, Status::error("断られた"));
     }
+
+    // @spec: otel-runs.step-aborted
+    #[test]
+    fn a_step_that_cannot_start_ends_its_span_with_the_error() {
+        let reg = registry();
+        let (tp, spans, ids) = tracer();
+        let (lp, _) = logger();
+        let mut runs = Runs::new(
+            program(&reg, "label start {\n    @ui::show(\"x\")\n}\n"),
+            reg.clone(),
+            VmConfig::default(),
+            MemoryStore::new().unwrap(),
+            |_: &RunId, _: &Stop<'_>| Reply::Fail("x".into()),
+        )
+        .unwrap()
+        .with_observer(yomi_otel::RunsObserver::new(
+            StepTracer::new(&tp, &ids),
+            LogBridge::new(&lp),
+        ));
+        assert!(
+            runs.start(RunId::new("r").unwrap(), Some("nowhere"))
+                .is_err()
+        );
+        let spans = spans.get_finished_spans().unwrap();
+        assert_eq!(spans.len(), 1);
+        assert!(
+            matches!(spans[0].status, Status::Error { .. }),
+            "{:?}",
+            spans[0].status
+        );
+    }
+}
+
+// @spec: otel-trace.attr.stop
+#[test]
+fn a_stop_of_a_fiber_has_its_number() {
+    let reg = registry();
+    let src = "label guard {\n    @ui::show(\"見張り\")\n    return\n}\nlabel start {\n    spawn guard()\n    @ui::show(\"話す\")\n    @ui::show(\"別れ\")\n}\n";
+    let prog = program(&reg, src);
+    let (tp, spans, ids) = tracer();
+    let tracer = StepTracer::new(&tp, &ids);
+    let mut vm = Vm::new_shared(prog, reg, VmConfig::default()).unwrap();
+    let mut step = tracer.start("run", None);
+    let r = vm.run();
+    step.observe(&vm, &r);
+    step.end();
+    let mut step = tracer.start("resume", None);
+    let r = vm
+        .resume(Input::Return(Value::Unit))
+        .and_then(|()| vm.run());
+    step.observe(&vm, &r);
+    step.end();
+    let spans = spans.get_finished_spans().unwrap();
+    assert_eq!(attr(&spans[0], "yomi.fiber"), None);
+    assert_eq!(attr(&spans[1], "yomi.fiber"), Some(&OtelValue::I64(1)));
+    assert_eq!(
+        attr(&spans[1], "code.function.name"),
+        Some(&"main::guard".into())
+    );
+}
+
+// @spec: otel-span.fiber-failures
+#[test]
+fn a_fiber_that_fails_is_an_exception_event_of_the_step() {
+    let reg = registry();
+    let src = "label guard(n: int) {\n    let x = 10 / n\n    @ui::show(\"${x}\")\n    return\n}\nlabel start {\n    let f = spawn guard(0)\n    let _ = f.join()\n    @ui::show(\"話す\")\n}\n";
+    let prog = program(&reg, src);
+    let (tp, spans, ids) = tracer();
+    let tracer = StepTracer::new(&tp, &ids);
+    let mut vm = Vm::new_shared(prog, reg, VmConfig::default()).unwrap();
+    let mut step = tracer.start("run", None);
+    let r = vm.run();
+    step.observe(&vm, &r);
+    step.end();
+    let spans = spans.get_finished_spans().unwrap();
+    assert_eq!(spans[0].status, Status::Unset);
+    let [event] = &spans[0].events.events[..] else {
+        panic!("{:?}", spans[0].events);
+    };
+    assert_eq!(event.name, "exception");
+    let value = |key: &str| {
+        let found = event.attributes.iter().find(|kv| kv.key.as_str() == key);
+        found.map(|kv| kv.value.clone())
+    };
+    assert_eq!(value("exception.type"), Some("division_by_zero".into()));
+    assert_eq!(value("yomi.fiber"), Some(OtelValue::I64(1)));
+    assert_eq!(value("code.function.name"), Some("main::guard".into()));
+    assert_eq!(value("code.line.number"), Some(OtelValue::I64(2)));
+}
+
+struct Lamp;
+
+impl yomi_core::Package for Lamp {
+    const NAME: &'static str = "lamp";
+    type State = ();
+    type Persistent = ();
+    type Cues = ();
+    fn register(reg: &mut yomi_core::PackageReg<'_, Self>) {
+        reg.effect("lamp::dim", |ctx: &mut yomi_core::Ctx<Lamp>| {
+            ctx.warn("lamp.none", []);
+        });
+    }
+}
+
+// @spec: otel-span.command-warnings
+#[test]
+fn a_warning_of_a_command_is_an_event_of_the_step() {
+    let mut reg = Registry::new();
+    reg.package::<Lamp>().unwrap();
+    let reg = Arc::new(reg);
+    let prog = program(&reg, "use lamp\nlabel start {\n    @lamp::dim()\n}\n");
+    let (tp, spans, ids) = tracer();
+    let mut vm = Vm::new_shared(prog, reg, VmConfig::default()).unwrap();
+    let mut step = StepTracer::new(&tp, &ids).start("run", None);
+    let r = vm.run();
+    step.observe(&vm, &r);
+    step.end();
+    let spans = spans.get_finished_spans().unwrap();
+    assert_eq!(spans[0].status, Status::Unset);
+    let [event] = &spans[0].events.events[..] else {
+        panic!("{:?}", spans[0].events);
+    };
+    assert_eq!(event.name, "yomi.command_warning");
+    let value = |key: &str| {
+        let found = event.attributes.iter().find(|kv| kv.key.as_str() == key);
+        found.map(|kv| kv.value.clone())
+    };
+    assert_eq!(value("yomi.warning.code"), Some("lamp.none".into()));
+    assert_eq!(value("code.function.name"), Some("main::start".into()));
+    assert_eq!(value("code.line.number"), Some(OtelValue::I64(3)));
 }

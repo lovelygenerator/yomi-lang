@@ -1,0 +1,17 @@
+// @spec: type-decl.field-default struct-literal.defaults
+const LEN: int = 30
+
+struct Timer {
+    left: int = 0,
+    length: int = LEN * 2,
+    looping: bool = false,
+    name: str,
+}
+
+save var t: Timer = Timer { name: "a", .. }
+save var u: Timer = Timer { name: "b", left: 5, .. }
+
+label start {
+    let v = Timer { name: "c", looping: true, .. }
+    ${t.left} ${t.length} ${t.looping} ${u.left} ${v.looping} ${v.length} ${v.name}
+}

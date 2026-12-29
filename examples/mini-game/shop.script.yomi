@@ -1,14 +1,14 @@
 // お金と持ち物、道具屋での買い物。
 use std::text
-use std::audio
+use present::audio
 use chara
 
 // 最初の所持金
 const START_MONEY = 1200
 
-save var money: int = START_MONEY
+pub save var money: int = START_MONEY
 // 持ち物（名前 → 個数）
-save var bag: map<str, int> = map {}
+pub save var bag: map<str, int> = map {}
 
 // 買えない理由（扱っていない・足りない（値段, 不足分））
 enum BuyError { NotSold, Short(int, int) }
@@ -33,8 +33,8 @@ fn check(item: str) -> Result<int, BuyError> {
 }
 
 // 持ち物の一覧を、桁をそろえた行にして返す
-fn bag_lines() -> list<str> {
-    let lines: list<str> = []
+pub fn bag_lines() -> list<str> {
+    let mut lines = []
     for item, n in bag {
         lines.push("${text::pad_right(item, 6, "　")}×${text::pad_left("${n}", 2, " ")}")
     }
@@ -43,7 +43,7 @@ fn bag_lines() -> list<str> {
 
 // 持ち物に 1 つ足す
 label give(item: str) {
-    if bag.has(item) {
+    if bag.contains_key(item) {
         bag[item] += 1
     } else {
         bag[item] = 1
@@ -52,7 +52,7 @@ label give(item: str) {
 
 // 1 品買う。買えたかどうかを返す
 label buy(item: str) -> bool {
-    let cost = 0
+    let mut cost = 0
     match check(item) {
         Ok(c) => cost = c
         Err(Short(c, _)) => {
@@ -65,7 +65,7 @@ label buy(item: str) -> bool {
         }
     }
     money -= cost
-    call give(item)
+    call give(item) #p8zii1
     @audio::se("coin")
     店主「毎度あり！　${item}、${cost}ゴールドね」 #kbacpk
     return true
@@ -73,28 +73,28 @@ label buy(item: str) -> bool {
 
 // 道具屋。品書きを見て、1 品だけ買う。相棒の信頼度の増え方を返す
 label store() -> int {
-    let menu = text::split("回復薬,携帯食,護符", ",")
+    let menu = "回復薬,携帯食,護符".split(",")
     店主「いらっしゃい！　今日の品ぞろえは、こうだよ」 #e6r6yg
     for item in menu {
         ${text::pad_right(item, 6, "　")}${text::pad_left("${price(item).unwrap_or(0)}", 4, " ")}ゴールド #r0a4wi
     }
     choice {
         「回復薬を買う」 #vit5vc                       => {
-            let ok = call buy("回復薬")
+            let ok = call buy("回復薬") #8uw11w
             if ok {
                 相棒「これで、少しの怪我なら大丈夫だね」 #jgelwf
                 return 1
             }
         }
-        「携帯食を買う」 if !bag.has("携帯食") #4gankn => {
-            let ok = call buy("携帯食")
+        「携帯食を買う」 if !bag.contains_key("携帯食") #4gankn => {
+            let ok = call buy("携帯食") #w8qguw
             if ok {
                 相棒「長い道のりでも、これなら安心だね」 #zwvrj0
                 return 2
             }
         }
         「護符を買う」 once #amulet                    => {
-            let ok = call buy("護符")
+            let ok = call buy("護符") #hnrr4i
             if ok {
                 相棒「魔除けの護符だ。祠の封印に使えるよ」 #8olq3g
                 return 1

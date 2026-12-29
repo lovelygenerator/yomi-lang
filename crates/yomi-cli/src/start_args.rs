@@ -43,14 +43,14 @@ pub(crate) fn values(
     for (i, (json, ty)) in args.iter().zip(params).enumerate() {
         match program.value_from_json(ty, json) {
             Ok(v) => values.push(v),
-            Err(_) => return Err(mismatch(start, i as i64, ty.name(), json.clone())),
+            Err(_) => return Err(mismatch(start, i as i64 + 1, ty.name(), json.clone())),
         }
     }
     Ok((entry, values))
 }
 
-fn mismatch(name: &str, index: i64, expected: String, found: String) -> VmErrorKind {
-    VmErrorKind::ArgMismatch(Box::new(ArgMismatch::new(name, index, expected, found)))
+fn mismatch(name: &str, position: i64, expected: String, found: String) -> VmErrorKind {
+    VmErrorKind::ArgMismatch(Box::new(ArgMismatch::new(name, position, expected, found)))
 }
 
 /// Reads a `--arg` value: any JSON value (its type is checked against the parameter when the label starts).

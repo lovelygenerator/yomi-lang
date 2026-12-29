@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::Path;
 
 use lingokit::{FluentArgs, Localizer};
-use yomi_core::{CompileOptions, Program, Severity, TextIssue, TextTable};
+use yomi_core::{Program, Severity, TextIssue, TextTable};
 
 use crate::diag::{diagnostic_line, error_line, text_error_line, text_issue_message};
 use crate::modules::{self, CollectError, SourceFile};
@@ -43,7 +43,7 @@ fn compile_script<E: Write>(
         }
     };
     let sources = modules::sources(&files);
-    match yomi_core::compile(&sources, &registry(), &CompileOptions::default()) {
+    match yomi_core::compile(&sources, &registry(), &crate::project::compile_options()) {
         Ok((program, _warnings)) => Some(program),
         Err(diags) => {
             for d in diags.iter().filter(|d| d.severity == Severity::Error) {
@@ -80,19 +80,43 @@ pub(crate) fn collect_error_line(
                 &loc.fmt("run-entry-outside-root", Some(&args)),
             )
         }
+        CollectError::Located {
+            path,
+            line,
+            col,
+            code,
+            args: values,
+        } => {
+            for (name, value) in values {
+                args.set(*name, value.clone());
+            }
+            format!(
+                "{path}:{line}:{col}: {}: {}",
+                crate::diag::severity_name(loc, yomi_core::Severity::Error),
+                loc.fmt(&code.replace('_', "-"), Some(&args))
+            )
+        }
         CollectError::UnknownDsl { path, name } => {
             args.set("name", name.clone());
-            error_line(loc, path, &loc.fmt("diag-unknown_dsl", Some(&args)))
+            error_line(
+                loc,
+                path,
+                &crate::diag::code_message(
+                    loc,
+                    yomi_core::DiagCode::UnknownDsl,
+                    &[
+                        ("name", yomi_core::DiagArg::Str(name.clone())),
+                        ("reason", yomi_core::DiagArg::Str("unknown".to_string())),
+                    ],
+                ),
+            )
         }
     }
 }
 
 /// The line for one check result (`<table>: <severity>: <text>`).
 pub fn issue_line(loc: &Localizer, table_path: &str, issue: &TextIssue) -> String {
-    let severity = match issue.severity {
-        Severity::Error => loc.fmt("severity-error", None),
-        _ => loc.fmt("severity-warning", None),
-    };
+    let severity = crate::diag::severity_name(loc, issue.severity);
     format!(
         "{table_path}: {severity}: {}",
         text_issue_message(loc, issue)

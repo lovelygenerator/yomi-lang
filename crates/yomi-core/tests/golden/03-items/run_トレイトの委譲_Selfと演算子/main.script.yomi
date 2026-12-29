@@ -1,0 +1,112 @@
+// @spec: trait.delegate.eq-ord trait.delegate.assoc-fn
+struct In {
+    v: int,
+}
+
+impl Eq for In {
+    fn eq(&self, other: Self) -> bool {
+        return self.v == other.v
+    }
+}
+
+impl Ord for In {
+    fn cmp(&self, other: Self) -> Ordering {
+        return self.v.cmp(other.v)
+    }
+}
+
+impl Default for In {
+    fn default() -> Self {
+        return In { v: 5 }
+    }
+}
+
+impl Add for In {
+    type Output = In
+    fn add(self, rhs: In) -> In {
+        return In { v: self.v + rhs.v }
+    }
+}
+
+trait Merge {
+    fn merge(&self, other: Self) -> Self
+    fn twice(&self) -> Self
+    fn make(n: int) -> Self
+}
+
+impl Merge for In {
+    fn merge(&self, other: Self) -> Self {
+        return In { v: self.v * 10 + other.v }
+    }
+    fn twice(&self) -> Self {
+        return In { v: self.v * 2 }
+    }
+    fn make(n: int) -> Self {
+        return In { v: n }
+    }
+}
+
+// An argument of type `Self` gives its field, and a result of type `Self` is made again around the field's result
+// (the other fields come from `self`)
+struct Tagged {
+    inner: In,
+    tag: str,
+}
+
+impl Eq for Tagged by self.inner {}
+impl Ord for Tagged by self.inner {}
+impl Add for Tagged by self.inner {}
+
+impl Merge for Tagged by self.inner {
+    fn make(n: int) -> Self {
+        return Tagged { inner: In { v: n }, tag: "made" }
+    }
+}
+
+// The only field: functions without `self` returning `Self` are passed on too
+struct Only {
+    inner: In,
+}
+
+impl Default for Only by self.inner {}
+impl Merge for Only by self.inner {}
+
+// A newtype of a number: the operators of `int`
+struct Meters {
+    v: int,
+}
+
+impl Add for Meters by self.v {}
+impl Sub for Meters by self.v {}
+impl Neg for Meters by self.v {}
+impl Mul<int> for Meters by self.v {}
+impl Eq for Meters by self.v {}
+impl Ord for Meters by self.v {}
+
+fn tagged() -> str {
+    let a = Tagged { inner: In { v: 1 }, tag: "a" }
+    let b = Tagged { inner: In { v: 2 }, tag: "b" }
+    let c = a + b
+    let m = a.merge(b)
+    let t = b.twice()
+    return "${c.inner.v}${c.tag} ${m.inner.v}${m.tag} ${t.inner.v}${t.tag} ${a < b} ${a == b} ${Tagged::make(4).tag}"
+}
+
+fn only() -> str {
+    let d = Only::default()
+    let k = Only::make(7)
+    return "${d.inner.v} ${k.twice().inner.v}"
+}
+
+fn meters() -> str {
+    let x = Meters { v: 3 } + Meters { v: 4 } - Meters { v: 1 }
+    let y = -x * 2
+    let s = [Meters { v: 3 }, Meters { v: 1 }, Meters { v: 2 }].sorted()
+    return "${x.v} ${y.v} ${s[0].v}${s[1].v}${s[2].v} ${x == Meters { v: 6 }}"
+}
+
+label start {
+    ${tagged()}
+    ${only()} ${meters()}
+    end
+}

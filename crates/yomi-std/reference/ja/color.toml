@@ -1,0 +1,171 @@
+[commands."color::analogous"]
+doc = "類似色の配色（色相を −`angle` 回した色、`c`、`angle` 回した色）。"
+
+[commands."color::apply"]
+doc = "色に行列をかける（結果は 0.0〜1.0 に収める）。"
+
+[commands."color::at"]
+doc = "`i` 番目（0 から）の色。なければ `None`。"
+
+[commands."color::brightness"]
+doc = "明るさを `k` 倍（0 以上）にする行列。"
+
+[commands."color::complementary"]
+doc = "補色の配色（`c` と、色相を π 回した色）。"
+
+[commands."color::contrast"]
+doc = "コントラストを `k` 倍（0 以上）にする行列。"
+
+[commands."color::get"]
+doc = "名前 `name` の色。なければ `None`。"
+
+[commands."color::gradient"]
+doc = "位置つきの色の並び（位置は小さい順）。`space` で混ぜる。"
+
+[commands."color::gray"]
+doc = "灰色（`rgb(v, v, v)`）。"
+
+[commands."color::grayscale"]
+doc = "輝度による白黒の行列（`amount` は 0.0〜1.0）。"
+
+[commands."color::hex"]
+doc = "`#RRGGBB` または `#RRGGBBAA` から色を作る。"
+
+[commands."color::hsv"]
+doc = "色相（ラジアン）・彩度・明度から、不透明度 1.0 の色を作る。"
+
+[commands."color::hue_rotate"]
+doc = "色相を `angle` ラジアン回す行列。"
+
+[commands."color::identity"]
+doc = "何も変えない色の行列。"
+
+[commands."color::invert"]
+doc = "色を反転する行列（`amount` は 0.0〜1.0）。"
+
+[commands."color::len"]
+doc = "パレットの色の数。"
+
+[commands."color::luminance"]
+doc = "相対輝度。"
+
+[commands."color::mix"]
+doc = "色空間 `space` での線形補間（結果は 0.0〜1.0 に収める）。"
+
+[commands."color::nearest"]
+doc = "`c` にいちばん近い色の番号（OKLab での距離）。空なら `None`。"
+
+[commands."color::opacity"]
+doc = "不透明度を `k` 倍（0.0〜1.0）にする行列。"
+
+[commands."color::palette"]
+doc = "名前つきの色の並び。"
+
+[commands."color::ramp"]
+doc = "最初の位置から最後の位置までの、等間隔の `n` 色。"
+
+[commands."color::rgb"]
+doc = "不透明度 1.0 の色（各成分は 0.0〜1.0）。"
+
+[commands."color::rgb255"]
+doc = "0〜255 の整数から、不透明度 1.0 の色を作る。"
+
+[commands."color::rgba"]
+doc = "色（各成分は 0.0〜1.0）。"
+
+[commands."color::rgba255"]
+doc = "0〜255 の整数から色を作る。"
+
+[commands."color::rotate_hue"]
+doc = "色相（HSV）を `angle` ラジアン回した色。"
+
+[commands."color::sample"]
+doc = "位置 `x` の色。"
+
+[commands."color::saturate"]
+doc = "彩度を `k` 倍（0 以上）にする行列。"
+
+[commands."color::sepia"]
+doc = "セピアの行列（`amount` は 0.0〜1.0）。"
+
+[commands."color::shades"]
+doc = "`c` から黒へ向かう `n` 色（OKLab で混ぜる。黒は含まない）。"
+
+[commands."color::split_complementary"]
+doc = "分裂補色の配色（`c` と、色相を π − `angle`・π + `angle` 回した色）。"
+
+[commands."color::tetradic"]
+doc = "四角配色（`c` と、色相を π/2・π・3π/2 回した色）。"
+
+[commands."color::tints"]
+doc = "`c` から白へ向かう `n` 色（OKLab で混ぜる。白は含まない）。"
+
+[commands."color::to_hex"]
+doc = "`#rrggbbaa`（小文字）。"
+
+[commands."color::to_hsv"]
+doc = "色相（ラジアン）・彩度・明度。"
+
+[commands."color::to_rgba255"]
+doc = "0〜255 の整数 4 つ（赤・緑・青・不透明度）。"
+
+[commands."color::triadic"]
+doc = "三角配色（`c` と、色相を 2π/3・4π/3 回した色）。"
+
+[commands."color::with_alpha"]
+doc = "不透明度だけを替えた色。"
+
+[commands."color::Palette::iter"]
+doc = "名前と色を順にたどる。"
+
+[commands."color::Gradient::iter"]
+doc = "位置と色を順にたどる。"
+
+[commands."color::Gradient::space"]
+doc = "グラデーションが混ぜる色空間。"
+
+[consts."color::WHITE"]
+doc = "不透明の白。"
+
+[consts."color::BLACK"]
+doc = "不透明の黒。"
+
+[consts."color::TRANSPARENT"]
+doc = "完全に透明（不透明度 0.0 の黒）。"
+
+[types."color::Color"]
+doc = "不透明度つきの sRGB の色（各成分は 0.0〜1.0）。"
+fields.r = "赤（0.0〜1.0）。"
+fields.g = "緑（0.0〜1.0）。"
+fields.b = "青（0.0〜1.0）。"
+fields.a = "不透明度（0.0〜1.0）。"
+
+[types."color::Palette"]
+doc = "名前つきの色の並び。`color::palette` で作る。"
+
+[types."color::Gradient"]
+doc = "位置つきの色の並び。`color::gradient` で作る。"
+
+[types."color::Matrix"]
+doc = "色の行列：行ごとに、入力から出力の 1 成分を作る。"
+fields.r = "赤の行。"
+fields.g = "緑の行。"
+fields.b = "青の行。"
+fields.a = "不透明度の行。"
+
+[types."color::Row"]
+doc = "色の行列の 1 行：`r·R + g·G + b·B + a·A + k`。"
+fields.r = "赤の重み。"
+fields.g = "緑の重み。"
+fields.b = "青の重み。"
+fields.a = "不透明度の重み。"
+fields.k = "足す定数。"
+
+[types."color::Space"]
+doc = "色を混ぜる色空間。"
+variants.Srgb = "sRGB のまま（ガンマ補正済み）。"
+variants.LinearSrgb = "線形の sRGB（光の強さ）。"
+variants.Oklab = "OKLab（見た目に均等）。"
+
+[operators."mul(color::Matrix, color::Matrix)"]
+doc = "色の行列の合成（右をかけてから左をかける）。"

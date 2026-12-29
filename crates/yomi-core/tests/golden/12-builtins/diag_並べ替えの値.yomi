@@ -1,0 +1,9 @@
+// @spec: list.sort.on-value list.sort.new-vs-in-place
+// その場で並べ替えるメソッドは値を返さない（値がほしいときは sorted・reversed）
+label start {
+  let xs = [3, 1, 2]
+  let ys = xs.sort()
+  let zs = xs.reverse()
+  let _s = "${ys}${zs}"
+  end
+}

@@ -1,0 +1,5 @@
+9:13 unknown_name name="Left"
+10:21 unknown_name name="Lfet"
+11:21 arg_count name="main::Button::Jump" expected=1 found=0
+12:26 type_mismatch expected="int" found="str"
+13:19 unknown_name name="Up"

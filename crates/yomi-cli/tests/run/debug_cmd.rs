@@ -23,6 +23,7 @@ fn debug(test: &str, stdin: &str) -> Output {
     yomi(&["--lang", "en", "debug", script.to_str().unwrap()], stdin)
 }
 
+// @spec: cli-debug.motion cli-debug.stop-display
 #[test]
 fn stops_at_the_first_line_and_steps_over_a_call() {
     let o = debug("debug_next", "next\nnext\nquit\n");
@@ -79,6 +80,7 @@ fn list_marks_the_current_line_and_breakpoints() {
     assert!(o.stdout.contains("*  9 |"), "{}", o.stdout);
 }
 
+// @spec: cli-debug.after-answer
 #[test]
 fn a_stop_point_takes_an_answer_and_colon_commands() {
     let o = debug("debug_stop", "b 9\nc\n:vars\n:continue\n\n");
@@ -89,6 +91,7 @@ fn a_stop_point_takes_an_answer_and_colon_commands() {
     assert!(o.stdout.trim_end().ends_with("(end)"), "{}", o.stdout);
 }
 
+// @spec: cli-debug.empty-line cli-debug.eof
 #[test]
 fn an_empty_line_repeats_the_last_motion_and_eof_quits() {
     let o = debug("debug_repeat", "s\n\n\n");
@@ -97,6 +100,7 @@ fn an_empty_line_repeats_the_last_motion_and_eof_quits() {
     assert!(o.stdout.contains("-> a:2 (twice)\n"));
 }
 
+// @spec: cli-debug.unknown-command
 #[test]
 fn unknown_commands_are_reported_and_ignored() {
     let o = debug("debug_unknown", "frobnicate\nframe 9\nup\nq\n");
@@ -110,6 +114,7 @@ fn unknown_commands_are_reported_and_ignored() {
     assert!(o.stderr.contains("outermost"), "{}", o.stderr);
 }
 
+// @spec: cli-debug.error.exit-code
 #[test]
 fn a_runtime_error_exits_with_one() {
     let path = fixture("divzero.script.yomi");
@@ -118,6 +123,7 @@ fn a_runtime_error_exits_with_one() {
     assert!(!o.stderr.is_empty());
 }
 
+// @spec: cli-debug.error.inspect-only cli-debug.error.shown
 #[test]
 fn a_runtime_error_stops_where_it_happened_for_inspection_only() {
     let dir = scratch("debug_error");
@@ -182,6 +188,7 @@ fn debug_thrice(test: &str, stdin: &str) -> Output {
     yomi(&["--lang", "en", "debug", script.to_str().unwrap()], stdin)
 }
 
+// @spec: cli-debug.conditions
 #[test]
 fn a_condition_makes_continue_skip_the_other_hits() {
     let o = debug_thrice(
@@ -273,6 +280,7 @@ fn debug_lists(test: &str, stdin: &str) -> Output {
     yomi(&["--lang", "en", "debug", script.to_str().unwrap()], stdin)
 }
 
+// @spec: debug-eval.set-uses
 #[test]
 fn set_takes_an_expression_for_any_type_and_checks_its_type() {
     let o = debug_lists(
@@ -365,4 +373,65 @@ fn the_commands_are_those_in_the_spec() {
         .collect();
     actual.sort();
     assert_eq!(actual, in_spec, "{}", o.stderr);
+}
+
+// @spec: cli-debug.return-line-event cli-debug.frame-selection
+#[test]
+fn a_line_with_a_call_is_shown_once_and_a_motion_goes_back_to_the_innermost_frame() {
+    let o = debug("debug_once", "next\nnext\nquit\n");
+    assert_eq!(
+        o.stdout,
+        "-> a:7 (start)\n7 |     let x = 1\n-> a:8 (start)\n8 |     let y = twice(x)\n-> a:9 (start)\n9 |     あいさつ\n"
+    );
+    let o = debug("debug_innermost", "n\ns\nup\nbt\nn\nbt\nq\n");
+    assert!(
+        o.stdout
+            .contains(" #0 a:2 (twice)\n*#1 a:8 (start)\n-> a:3 (twice)\n3 |     return m\n*#0 a:3 (twice)\n #1 a:8 (start)\n"),
+        "{}",
+        o.stdout
+    );
+}
+
+// @spec: cli-debug.frames-at-stop
+#[test]
+fn the_frames_can_be_chosen_at_a_stop_point_whose_line_is_the_first_of_bt() {
+    let dir = scratch("debug_frames_at_stop");
+    let script = dir.join("b.script.yomi");
+    std::fs::write(
+        &script,
+        "label start {\n    let x = 1\n    call greet(x)\n    おわり\n}\n\nlabel greet(n: int) {\n    let m = n + 1\n    あいさつ ${m}\n    return\n}\n",
+    )
+    .unwrap();
+    let o = yomi(
+        &["--lang", "en", "debug", script.to_str().unwrap()],
+        "c\n:bt\n:up\n:bt\n:p x\n:quit\n",
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(
+        o.stdout,
+        "-> b:2 (start)\n2 |     let x = 1\nあいさつ 2\n*#0 b:9 (greet)\n #1 b:3 (start)\n-> b:3 (start)\n3 |     call greet(x)\n #0 b:9 (greet)\n*#1 b:3 (start)\nx = 1\n"
+    );
+}
+
+// @spec: cli-debug.fiber-failure
+#[test]
+fn a_fiber_that_fails_is_told_and_makes_the_exit_code_one_as_in_run() {
+    let dir = scratch("debug_fiber_failure");
+    let script = dir.join("f.script.yomi");
+    std::fs::write(
+        &script,
+        "label start {\n    spawn boom()\n    あいさつ\n    つぎ\n}\n\nlabel boom() {\n    let xs: list<int> = []\n    let y = xs[2]\n    @ui::say(\"${y}\")\n}\n",
+    )
+    .unwrap();
+    let told = "warning: fiber 1 ended by a runtime error (the others go on): the list index 2 is out of range (the list has 0 items) (in f::boom, line 9)";
+    for (command, input) in [("run", "\n\n\n"), ("debug", "c\n\n\n\n")] {
+        let o = yomi(&["--lang", "en", command, script.to_str().unwrap()], input);
+        assert_eq!(o.code, 1, "{command}");
+        assert!(
+            o.stdout.ends_with("あいさつ\nつぎ\n(end)\n"),
+            "{command}: {}",
+            o.stdout
+        );
+        assert_eq!(o.stderr.matches(told).count(), 1, "{command}: {}", o.stderr);
+    }
 }

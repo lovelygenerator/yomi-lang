@@ -1,0 +1,19 @@
+struct Q { x: int }
+impl Default for Q {
+    fn default() -> Q {
+        return Q { x: 9 }
+    }
+}
+struct N { x: int }
+fn first<T: Default>(xs: list<T>) -> T {
+    return xs.first().unwrap_or_default()
+}
+label start {
+    let a: Option<int> = None
+    let r: Result<str, int> = Err(1)
+    let o: Option<(int, list<str>)> = None
+    let q: Option<Q> = None
+    let n: int = "x".parse().unwrap_or_default()
+    let e: list<int> = []
+    ${a.unwrap_or_default()} [${r.unwrap_or_default()}] ${o.unwrap_or_default()} ${q.unwrap_or_default().x} ${n} ${first([5])} ${first(e)}
+}

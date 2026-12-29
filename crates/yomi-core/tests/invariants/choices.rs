@@ -13,7 +13,7 @@ fn generated_scripts_contain_quote_lines_choices_once_seen_and_visited() {
         choices += usize::from(src.contains("choice {"));
         onces += usize::from(src.contains(" once "));
         seens += usize::from(src.contains("seen(\""));
-        visits += usize::from(src.contains("visited(\""));
+        visits += usize::from(src.contains("visited("));
     }
     assert!(quotes * 2 >= n, "引用行: {quotes}/{n}");
     assert!(multi * 2 >= n, "複数行の引用の候補: {multi}/{n}");

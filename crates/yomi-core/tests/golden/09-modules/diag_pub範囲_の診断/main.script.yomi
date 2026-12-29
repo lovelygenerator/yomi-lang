@@ -1,0 +1,9 @@
+// @spec: vis.pub-crate vis.pub-super vis.pub-in vis.invalid
+use story
+use story::ch1
+
+label start {
+    let p = story::make()
+    ${story::wide() + p.a + ch1::up() + ch1::uses()}
+    ${story::own() + story::mine() + story::here() + p.b + p.c}
+}

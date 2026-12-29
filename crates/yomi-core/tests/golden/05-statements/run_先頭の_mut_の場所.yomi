@@ -1,0 +1,85 @@
+// @spec: mut-bind.places mut-bind.name
+struct Enemy { name: str, hp: int, stun: Option<float>, items: list<int> }
+enum St { Idle { t: float }, Run(int), Two(int, int), Bag(list<int>) }
+
+save var es: list<Enemy> = []
+save var st: St = St::Idle { t: 0.5 }
+save var m: map<str, int> = map { "a": 1, "b": 2 }
+save var o: Option<int> = Some(3)
+
+fn hurt(e: &mut Enemy, n: int) { e.hp -= n }
+
+fn tick(enemies: &mut list<Enemy>, dt: float) {
+    for e in &mut enemies {
+        e.hp -= 1
+        if let Some(t) = &mut e.stun {
+            t -= dt
+        }
+        e.items.push(e.hp)
+        hurt(&mut e, 2)
+    }
+    enemies.retain(|e| e.hp > 0)
+}
+
+fn sum(xs: list<int>) -> int {
+    let mut ys = xs
+    for i, y in &mut ys {
+        if i == 1 { continue }
+        y *= 10
+        if y > 25 { break }
+    }
+    for (a, b) in [(1, 2)] { ys.push(a + b) }
+    return ys.sum()
+}
+
+label start {
+    es.push(Enemy { name: "a", hp: 5, stun: Some(1.0), items: [] })
+    es.push(Enemy { name: "b", hp: 3, stun: None, items: [9] })
+    let mut local = es
+    tick(&mut local, 0.25)
+    @ui::say("${local}")
+    @ui::say("${es}")
+    for e in &mut es { e.hp *= 2 }
+    @ui::say("${es}")
+    match &mut st {
+        St::Idle { t } => {
+            t += 1.0
+            if t > 1.0 { st = St::Run(7) }
+        }
+        St::Run(n) => { n += 1 }
+        _ => {}
+    }
+    match &mut st {
+        St::Run(n) if n > 5 => { n += 1 }
+        _ => {}
+    }
+    @ui::say("${st}")
+    st = St::Two(1, 2)
+    if let St::Two(a, b) = &mut st { a += 10; b = a * 2 }
+    @ui::say("${st}")
+    st = St::Bag([1, 2, 3, 4])
+    if let St::Bag([x, .., z]) = &mut st { x = 100; z = 400 }
+    if let St::Bag(xs) = &mut st { xs.push(5); for x in &mut xs { x += 1 } }
+    @ui::say("${st}")
+    for (k, v) in &mut m { if k == "a" { v += 100 } }
+    for k, v in &mut m { v += k.len() }
+    @ui::say("${m}")
+    while let Some(n) = &mut o {
+        n -= 1
+        if n == 0 { o = None }
+    }
+    @ui::say("${o} ${sum([1, 2, 3, 4])}")
+    let mut ps = [(1, "x"), (2, "y")]
+    for (n, s) in &mut ps { n += 1; s.push_str("!") }
+    let mut ls = [1, 2, 3, 4]
+    if let [a, .., b, c] = &mut ls { b += 10; c += b; a += c }
+    if let [1, .., z] | [.., z] = &mut ls { z += 1 }
+    @ui::say("${ls}")
+    let f = |q: int| {
+        let mut r = [q, q]
+        for x in &mut r { x += 1 }
+        r.sum()
+    }
+    @ui::say("${ps} ${f(3)}")
+    end
+}

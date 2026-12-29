@@ -1,0 +1,34 @@
+use std::heap
+use std::text
+use Kind::{Sword, Bow as Arrow}
+
+enum Kind { Sword, Bow(int), Potion }
+
+fn label_of(kind: Kind) -> str {
+    match kind {
+        Sword => "剣"
+        Arrow(n) => "弓（矢 ${n} 本）"
+        Kind::Potion => todo("薬の名前はまだ決めていない")
+    }
+}
+
+label start {
+    let mut q = []
+    for t in [(3, "宿へ戻る"), (1, "鍵を拾う"), (2, "扉を開ける")] {
+        heap::push(&mut q, t)
+    }
+    while let Some((_, task)) = heap::pop(&mut q) {
+        @ui::say(task)
+    }
+    for kind in [Sword, Arrow(12)] {
+        @ui::say("${variant_name(kind)}：${label_of(kind)}")
+    }
+    let note = text::fill("{who}は{item}を手に入れた。", map { "who": "勇者", "item": "古い地図" })
+    @ui::say(text::fill("残りの矢は{n}本。", map { "n": 12 }))
+    for line in text::wrap(note, 16) {
+        @ui::say("${line}（幅 ${text::width(line)}）")
+    }
+    // ::<型> で型引数を明示する（ターボフィッシュ）
+    let prices = ["120", "80", "x"].iter().filter_map(|s| s.parse::<int>().ok()).collect::<list<int>>()
+    @ui::say("読めた値段 ${prices.len()} 件、合計 ${prices.iter().sum::<int>()}")
+}

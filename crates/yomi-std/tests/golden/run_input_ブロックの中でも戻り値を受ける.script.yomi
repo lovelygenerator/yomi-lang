@@ -1,7 +1,7 @@
 use std::input
 
 label start {
-  let n = 0
+  let mut n = 0
   while n < 2 {
     let word = @input::text("言葉は？", "", 8)
     ${n}回目: ${word}

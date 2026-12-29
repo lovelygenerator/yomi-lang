@@ -1,0 +1,10 @@
+// The script DSL module MODULE_NAME. Other scripts enter it with `use MODULE_USE` and then `jump MODULE_LAST::start`.
+// The `#…` after a body line is its stable ID (yomi assign-ids adds them).
+
+label start {
+    Write the lines here. #MODULE_LAST_start
+    choice {
+        "Once more" #MODULE_LAST_again => jump start
+        "Finish" #MODULE_LAST_end      => end
+    }
+}

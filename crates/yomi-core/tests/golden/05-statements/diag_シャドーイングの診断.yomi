@@ -1,0 +1,42 @@
+// @spec: shadow.not-allowed let.scope let.no-deferred-init
+const LIMIT: int = 3
+save var gold: int = 10
+
+fn a(gold: int) -> int { gold }
+fn b() -> int {
+    let LIMIT = 1
+    LIMIT
+}
+fn c(n: int, n: int) -> int { n }
+fn d(p: (int, int)) -> int {
+    let (x, x) = p
+    x
+}
+fn e() -> int {
+    let unread = 1
+    let unread = 2
+    unread
+}
+fn f() -> int {
+    if true {
+        let inside = 1
+    }
+    inside
+}
+fn g() -> int {
+    let late;
+    late = 1
+    late
+}
+fn h(m: map<str, int>) -> int {
+    let mut s = 0
+    for k, k in m { s += 1 }
+    s
+}
+
+label start {
+    let gold = 3
+    let start = 1
+    @ui::say("${start}")
+    end
+}

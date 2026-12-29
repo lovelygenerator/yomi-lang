@@ -9,6 +9,7 @@ pub(super) fn codes_of(src: &str, reg: &Registry) -> Vec<&'static str> {
     }
 }
 
+// @spec: command-kind.query-pure
 #[test]
 fn fn_can_read_query_commands_and_host_variables() {
     let reg = full_registry();

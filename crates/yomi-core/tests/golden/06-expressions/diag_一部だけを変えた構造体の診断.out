@@ -1,0 +1,4 @@
+8:25 type_mismatch expected="main::A" found="main::B"
+9:28 unexpected_token found="y"
+10:17 unknown_field name="z" type="main::A" suggestions=["x", "y"]
+11:13 missing_field name="y" type="main::A"

@@ -1,0 +1,11 @@
+pub fn f() -> int {
+  return 1
+}
+
+pub fn g() -> int {
+  return 2
+}
+
+pub struct Item { pub n: int }
+
+pub const K: int = 5

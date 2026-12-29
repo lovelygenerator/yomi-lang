@@ -44,7 +44,7 @@ pub(super) fn fn_int_expr(rng: &mut Rng, depth: u32, vars: &[&str], fns: usize) 
 pub(super) fn gen_fn_def(rng: &mut Rng, i: usize) -> String {
     let vars = ["a", "b", "t"];
     let mut s = format!(
-        "fn f{i}(a: int, b: int) -> int {{\n  let t = {}\n",
+        "fn f{i}(a: int, b: int) -> int {{\n  let mut t = {}\n",
         fn_int_expr(rng, 2, &["a", "b"], i)
     );
     for u in 0..1 + rng.below(4) {
@@ -61,7 +61,7 @@ pub(super) fn gen_fn_def(rng: &mut Rng, i: usize) -> String {
                 ));
             }
             2 => s.push_str(&format!(
-                "  let w{u} = 0\n  while w{u} < 3 {{\n    w{u} += 1\n    t += w{u}\n  }}\n"
+                "  let mut w{u} = 0\n  while w{u} < 3 {{\n    w{u} += 1\n    t += w{u}\n  }}\n"
             )),
             3 => {
                 let e = fn_int_expr(rng, 2, &vars, i);
@@ -70,7 +70,7 @@ pub(super) fn gen_fn_def(rng: &mut Rng, i: usize) -> String {
                 ));
             }
             4 => s.push_str(&format!(
-                "  let ys{u} = lst(xs)\n  ys{u}.push(t)\n  t += ys{u}.len()\n"
+                "  let mut ys{u} = lst(xs)\n  ys{u}.push(t)\n  t += ys{u}.len()\n"
             )),
             _ => {
                 let e = fn_int_expr(rng, 2, &vars, i);
@@ -88,7 +88,7 @@ pub(super) fn gen_fn_def(rng: &mut Rng, i: usize) -> String {
 pub(super) fn gen_fn_script(rng: &mut Rng) -> String {
     let nfn = 2 + rng.below(4);
     let mut s = String::from(
-        "save var acc: int = 0\nsave var xs: list<int> = [1, 2]\n\nfn r(n: int, a: int) -> int {\n  if n <= 0 {\n    return a\n  }\n  return r(n - 1, a + n)\n}\n\nfn lst(ys: list<int>) -> list<int> {\n  let o: list<int> = []\n  for y in ys {\n    o.push(y + 1)\n  }\n  return o\n}\n\n",
+        "save var acc: int = 0\nsave var xs: list<int> = [1, 2]\n\nfn r(n: int, a: int) -> int {\n  if n <= 0 {\n    return a\n  }\n  return r(n - 1, a + n)\n}\n\nfn lst(ys: list<int>) -> list<int> {\n  let mut o: list<int> = []\n  for y in ys {\n    o.push(y + 1)\n  }\n  return o\n}\n\n",
     );
     for i in 0..nfn {
         s.push_str(&gen_fn_def(rng, i));
@@ -171,9 +171,9 @@ pub(super) fn gen_runaway_script(rng: &mut Rng) -> String {
     match rng.below(5) {
         0 => s.push_str("fn go(n: int) -> int {\n  return go(n + 1)\n}\n"),
         1 => s.push_str("fn go(n: int) -> int {\n  return back(n + 1) + 1\n}\nfn back(n: int) -> int {\n  return go(n * 2)\n}\n"),
-        2 => s.push_str("fn go(xs: list<int>) -> int {\n  xs.push(1)\n  return go(xs)\n}\n"),
-        3 => s.push_str("fn go(n: int) -> int {\n  let t = 0\n  for i in range(0, 3) {\n    t += go(n + i)\n  }\n  return t\n}\n"),
-        _ => s.push_str("fn go(n: int) -> int {\n  let t = 0\n  while true {\n    t += n\n  }\n  return t\n}\n"),
+        2 => s.push_str("fn go(mut xs: list<int>) -> int {\n  xs.push(1)\n  return go(xs)\n}\n"),
+        3 => s.push_str("fn go(n: int) -> int {\n  let mut t = 0\n  for i in range(0, 3) {\n    t += go(n + i)\n  }\n  return t\n}\n"),
+        _ => s.push_str("fn go(n: int) -> int {\n  let mut t = 0\n  while true {\n    t += n\n  }\n  return t\n}\n"),
     }
     let arg = if s.contains("xs: list<int>") {
         "[1]"

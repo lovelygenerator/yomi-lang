@@ -1,0 +1,8 @@
+save var kept: list<Fiber<int>> = []
+
+label start {
+    let _a = kept.join_next()
+    let mut hs = kept
+    let _b = hs.join_next().is_some()
+    let _c = hs.join_next()
+}

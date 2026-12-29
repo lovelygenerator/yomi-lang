@@ -1,0 +1,7 @@
+// @module: story::ch1
+pub fn f() -> int {
+  return 1
+}
+fn secret() -> int {
+  return 2
+}

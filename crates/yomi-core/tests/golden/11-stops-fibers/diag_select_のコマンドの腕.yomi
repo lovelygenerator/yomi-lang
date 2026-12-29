@@ -1,0 +1,23 @@
+// @spec: select.command-arm.kinds select.else-with-command
+// @packages: counter
+fn twice(n: int) -> int { n * 2 }
+
+label start {
+    let (tx, rx): (Sender<int>, Receiver<int>) = channel()
+    select {
+        @ui::say("やあ") => {}
+        else => {}
+    }
+    select {
+        @counter::inc() => {}
+        @counter::get() => {}
+        @twice(1) => {}
+        let _n = @twice(1) => {}
+        @tx.send(1) => {}
+        @nothing() => {}
+        let _v = rx.recv() => {}
+    }
+    select {
+        @ui::say("やあ") #hello => {}
+    }
+}

@@ -1,0 +1,39 @@
+pub trait Describe {
+    fn name(&self) -> str
+    fn size(&self, scale: int) -> int
+    fn hello(&self) -> str {
+        return "hello ${self.name()}"
+    }
+}
+
+pub trait Convert<T> {
+    fn convert(&self) -> T
+}
+
+pub struct Box {
+    pub w: int,
+}
+
+impl Describe for Box {
+    fn name(&self) -> str {
+        return "box"
+    }
+    fn size(&self, scale: int) -> int {
+        return self.w * scale
+    }
+    fn hello(&self) -> str {
+        return "box says hi"
+    }
+}
+
+impl Convert<str> for Box {
+    fn convert(&self) -> str {
+        return "#${self.w}"
+    }
+}
+
+impl Display for Box {
+    fn fmt(&self) -> str {
+        return "Box(${self.w})"
+    }
+}

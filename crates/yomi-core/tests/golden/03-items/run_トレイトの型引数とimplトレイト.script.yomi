@@ -1,0 +1,59 @@
+// @spec: trait.generic.args-written trait.generic.own-params generic.impl-trait-arg
+trait Convert<T> {
+    fn convert(self) -> T
+    fn kind(self) -> str {
+        "変換できる"
+    }
+}
+
+trait Describe {
+    fn describe(self) -> str
+}
+
+struct Item {
+    name: str,
+    price: int,
+}
+
+impl Convert<int> for Item {
+    fn convert(self) -> int {
+        self.price
+    }
+}
+
+impl Convert<str> for Item {
+    fn convert(self) -> str {
+        "${self.name}（${self.price}G）"
+    }
+}
+
+impl Describe for Item {
+    fn describe(self) -> str {
+        self.name
+    }
+}
+
+fn total<C: Convert<int>>(xs: list<C>) -> int {
+    let mut sum = 0
+    for x in xs {
+        sum += x.convert()
+    }
+    sum
+}
+
+fn show(x: impl Describe, y: impl Describe + Eq) -> str {
+    "${x.describe()} と ${y.describe()}"
+}
+
+label start {
+    let a = Item { name: "薬草", price: 8 }
+    let b = Item { name: "毒消し", price: 10 }
+    let n: int = a.convert()
+    let s: str = a.convert()
+    値段 ${n}、表示 ${s}
+    合計 ${total([a, b])}
+    ${show(a, b)}
+    let d: dyn Convert<str> = b
+    ${d.convert()} は ${d.kind()}
+    end
+}

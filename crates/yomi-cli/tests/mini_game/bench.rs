@@ -5,6 +5,8 @@ use super::*;
 /// Load scripts and their result lines. The results of the calculations are fixed regardless of time.
 pub(super) const BENCHES: &[(&str, &str)] = &[
     ("loop_int", "結果: 45580\n"),
+    ("loop_fn", "結果: 45580\n"),
+    ("fn_value", "結果: 33994084\n"),
     ("list_hof", "結果: 3003727310\n"),
     ("list_hof_loop", "結果: 3003727310\n"),
     ("list_update", "要素数: 10000、合計: 100000000\n"),
@@ -69,4 +71,33 @@ fn stop_heavy_load_script_runs_and_prints_bodies_and_total() {
         "出力が違う（{} 行）",
         o.stdout.lines().count()
     );
+}
+
+/// Every script directory under `examples/bench/` must pass `yomi check` cleanly so unlisted benchmarks cannot rot.
+#[test]
+fn every_bench_script_passes_check() {
+    let dir = scratch("bench_check");
+    let bench_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bench");
+    let mut entries: Vec<_> = std::fs::read_dir(&bench_root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_dir())
+        .collect();
+    entries.sort();
+    assert!(!entries.is_empty(), "expected at least one benchmark dir");
+
+    for entry in entries {
+        let name = entry.file_name().unwrap().to_string_lossy();
+        let script = if entry.join("main.script.yomi").is_file() {
+            entry.join("main.script.yomi")
+        } else {
+            entry.join("main.yomi")
+        };
+        assert!(
+            script.is_file(),
+            "{name}: missing main.script.yomi or main.yomi"
+        );
+        let o = yomi(&dir, &["check", script.to_str().unwrap()], "");
+        assert_eq!(o.code, 0, "{name}: {}", o.stderr);
+    }
 }

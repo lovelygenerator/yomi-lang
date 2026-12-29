@@ -2,13 +2,20 @@
 
 use crate::compile::*;
 use crate::syntax::ast::ConstDecl;
+use crate::vm::VmErrorKind;
 
 /// A `const` of a module: its declaration, and its value once computed.
+#[derive(Clone)]
 pub(in crate::compile) struct ConstEntry {
     pub(in crate::compile) decl: ConstDecl,
     pub(in crate::compile) state: ConstState,
+    /// For the default of a field of a generic struct, the struct's type parameters (the value must fit any of them).
+    pub(in crate::compile) type_params: Vec<crate::syntax::ast::TypeParamAst>,
+    /// The module that declares it (an entry brought in with `use` is a copy).
+    pub(in crate::compile) owner: usize,
 }
 
+#[derive(Clone)]
 pub(in crate::compile) enum ConstState {
     Pending,
     /// Being computed (meeting it again is a cycle).
@@ -26,13 +33,184 @@ impl Compiler<'_> {
                 continue;
             }
             self.warn_if_builtin(&d.name, d.pos);
+            let owner = self.cur_mod;
             self.md_mut().consts.insert(
                 d.name.clone(),
                 ConstEntry {
                     decl: d.clone(),
                     state: ConstState::Pending,
+                    type_params: Vec::new(),
+                    owner,
                 },
             );
+            self.note_attrs(
+                crate::syntax::ast::AttrTarget::Item(d.name.clone()),
+                crate::compile::attrs::DepKey::Const(owner, d.name.clone()),
+            );
+        }
+        // A constant of `std::f64::consts` passed on with `pub use` is a constant of the module (`facade::PI`)
+        for (local, vis, at) in self.md().std_reexports.clone() {
+            if self.md().consts.contains_key(&local) {
+                self.name_error(at, DiagCode::DuplicateName, &local);
+                continue;
+            }
+            let decl = ConstDecl {
+                name: local.clone(),
+                ty: Some(crate::syntax::ast::TyName {
+                    name: "float".to_string(),
+                    args: Vec::new(),
+                    pos: at,
+                }),
+                value: Expr::Name(local.clone(), at),
+                pos: at,
+            };
+            let owner = self.cur_mod;
+            let md = self.md_mut();
+            md.consts.insert(
+                local.clone(),
+                ConstEntry {
+                    decl,
+                    state: ConstState::Pending,
+                    type_params: Vec::new(),
+                    owner,
+                },
+            );
+            match vis {
+                None => drop(md.private.entry(local).or_insert(at)),
+                Some(None) => {}
+                Some(Some(area)) => {
+                    md.private.entry(local.clone()).or_insert(at);
+                    md.scopes.insert(local, area);
+                }
+            }
+        }
+        // Field defaults are hidden `const`s of the declaring module (names no script can write)
+        for t in &ast.types {
+            match &t.kind {
+                TypeDeclKind::Struct(fields) => {
+                    for (field, value) in &t.field_defaults {
+                        if let Some((_, _, ty)) = fields.iter().find(|(n, _, _)| n == field) {
+                            self.hidden_default(&t.name, field, ty, value, &t.type_params);
+                        }
+                    }
+                }
+                TypeDeclKind::Enum(variants) => {
+                    for v in variants {
+                        let Some(names) = &v.fields else {
+                            continue;
+                        };
+                        let owner = variant_owner(&t.name, &v.name);
+                        for (field, value) in &v.defaults {
+                            if let Some(i) = names.iter().position(|(n, _)| n == field) {
+                                self.hidden_default(
+                                    &owner,
+                                    field,
+                                    &v.args[i],
+                                    value,
+                                    &t.type_params,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn hidden_default(
+        &mut self,
+        owner: &str,
+        field: &str,
+        ty: &crate::syntax::ast::TyName,
+        value: &Expr,
+        type_params: &[crate::syntax::ast::TypeParamAst],
+    ) {
+        let module = self.cur_mod;
+        self.md_mut().consts.insert(
+            field_default_name(owner, field),
+            ConstEntry {
+                decl: ConstDecl {
+                    name: field_default_name(owner, field),
+                    ty: Some(ty.clone()),
+                    value: value.clone(),
+                    pos: value.pos(),
+                },
+                state: ConstState::Pending,
+                type_params: type_params.to_vec(),
+                owner: module,
+            },
+        );
+    }
+
+    /// The default value of `field` of the variant `variant` of the enum `ty` (its full name), as [`Self::field_default`].
+    pub(in crate::compile) fn variant_field_default(
+        &mut self,
+        ty: &str,
+        variant: &str,
+        field: &str,
+    ) -> Option<Option<Value>> {
+        let (module, name) = ty.rsplit_once(crate::base::ident::PATH_SEP)?;
+        let midx = self.modules.iter().position(|m| m.name == module)?;
+        self.const_get(
+            midx,
+            &field_default_name(&variant_owner(name, variant), field),
+        )
+        .map(|r| r.map(|(v, _)| v))
+    }
+
+    /// The default value of `field` of the struct `ty` (its full name), if the declaration gives one. `Some(None)` when
+    /// computing it failed (already reported). For a type of the registry, the default it was registered with
+    /// (`#[yomi(default)]`).
+    pub(in crate::compile) fn field_default(
+        &mut self,
+        ty: &str,
+        field: &str,
+    ) -> Option<Option<Value>> {
+        if let Some(d) = self.types[..self.registry_types]
+            .iter()
+            .find(|d| &*d.name == ty)
+        {
+            return d.field_default(field).cloned().map(Some);
+        }
+        let (module, name) = ty.rsplit_once(crate::base::ident::PATH_SEP)?;
+        let midx = self.modules.iter().position(|m| m.name == module)?;
+        self.const_get(midx, &field_default_name(name, field))
+            .map(|r| r.map(|(v, _)| v))
+    }
+
+    /// Puts the default values of the fields of the scripts' `struct`s and `enum`s into their declarations, where loading
+    /// reads them to fill fields that a save does not have.
+    pub(in crate::compile) fn keep_field_defaults(&mut self) {
+        self.keep_field_defaults_of(self.registry_types..self.types.len());
+    }
+
+    /// [`Self::keep_field_defaults`] for the declarations `range`.
+    pub(in crate::compile) fn keep_field_defaults_of(&mut self, range: core::ops::Range<usize>) {
+        use crate::value::evolution::Member;
+        for i in range {
+            let name = self.types[i].name.to_string();
+            let mut found: Vec<(Member, Value)> = Vec::new();
+            match self.types[i].kind.clone() {
+                TypeKind::Struct { fields } => {
+                    for (f, _) in &fields {
+                        if let Some(Some(v)) = self.field_default(&name, f) {
+                            found.push((Member::Field(f.clone()), v));
+                        }
+                    }
+                }
+                TypeKind::Enum { variants } => {
+                    for v in &variants {
+                        for f in v.fields.iter().flatten() {
+                            if let Some(Some(x)) = self.variant_field_default(&name, &v.name, f) {
+                                found.push((Member::VariantField(v.name.clone(), f.clone()), x));
+                            }
+                        }
+                    }
+                }
+            }
+            for (m, v) in found {
+                self.types[i].set_default(m, v);
+            }
         }
     }
 
@@ -68,12 +246,20 @@ impl Compiler<'_> {
             ConstState::Pending => {}
         }
         let decl = entry.decl.clone();
+        let tps = entry.type_params.clone();
         // A `const` computed on first use is not part of what a traced computation used
         let trace = self.const_trace.take();
         self.set_const(midx, name, ConstState::Evaluating);
         self.const_stack.push((midx, name.to_string()));
-        let saved = std::mem::replace(&mut self.cur_mod, midx);
-        let result = self.const_compute(&decl);
+        let saved = core::mem::replace(&mut self.cur_mod, midx);
+        let result = if tps.is_empty() {
+            self.const_compute(&decl)
+        } else {
+            let outer = self.enter_type_params(&tps, false);
+            let r = self.const_compute(&decl);
+            self.type_params = outer;
+            r
+        };
         self.cur_mod = saved;
         self.const_stack.pop();
         if matches!(
@@ -84,6 +270,17 @@ impl Compiler<'_> {
         }
         self.const_trace = trace;
         Some(result)
+    }
+
+    /// The warning for a use (at `pos`) of `const name` of module `midx` when it is `#[deprecated]`.
+    pub(in crate::compile) fn const_deprecated_use(&mut self, midx: usize, name: &str, pos: Pos) {
+        if self.deprecated.is_empty() {
+            return;
+        }
+        if let Some(e) = self.modules[midx].consts.get(name) {
+            let key = crate::compile::attrs::DepKey::Const(e.owner, e.decl.name.clone());
+            self.deprecated_use(&key, pos);
+        }
     }
 
     fn set_const(&mut self, midx: usize, name: &str, state: ConstState) {
@@ -113,7 +310,7 @@ impl Compiler<'_> {
             })
             .collect();
         let pos = self.modules[midx].consts[name].decl.pos;
-        let saved = std::mem::replace(&mut self.cur_mod, midx);
+        let saved = core::mem::replace(&mut self.cur_mod, midx);
         self.error(
             pos,
             DiagCode::ConstCycle,
@@ -131,7 +328,7 @@ impl Compiler<'_> {
             None => None,
         };
         if let Some(t) = &declared
-            && t.contains_fn()
+            && t.holds_iter(&self.types)
         {
             self.type_mismatch(d.value.pos(), "const", &t.name());
             return None;
@@ -142,7 +339,8 @@ impl Compiler<'_> {
             Some(t) => t,
             None => {
                 let t = v.ty();
-                if has_unknown(&t) {
+                // (a function value does not tell its type)
+                if has_unknown(&t) || t.contains_fn() {
                     if self.diags.len() == before {
                         self.error(d.value.pos(), DiagCode::CannotInferType, vec![]);
                     }
@@ -158,11 +356,41 @@ impl Compiler<'_> {
         Some((v, ty))
     }
 
+    /// An associated constant used in an expression (`None`: it was reported).
+    pub(in crate::compile) fn assoc_const_expr(
+        &mut self,
+        c: Option<(usize, String)>,
+        p: Pos,
+    ) -> Typed {
+        let Some((midx, name)) = c else {
+            return self.failed();
+        };
+        let r = self.const_get(midx, &name).flatten();
+        self.const_expr(r, p)
+    }
+
     /// A `const` referred to by name in a constant expression (`NAME`, or `module.NAME`). `None` if the name is not a `const`.
     pub(in crate::compile) fn const_ref(&mut self, e: &Expr) -> Option<Option<(Value, Ty)>> {
+        if let Some(c) = self.std_const(e) {
+            return Some(Some(c));
+        }
+        let assoc = match e {
+            Expr::Qualified(a, name, p) if !self.var_exists(a) => {
+                self.assoc_const_path(&Expr::Name(a.clone(), *p), name, *p)
+            }
+            Expr::Field(base, name, p, Sep::Path) => self.assoc_const_path(base, name, *p),
+            _ => None,
+        };
+        if let Some(c) = assoc {
+            let (midx, name) = c?;
+            self.const_deprecated_use(midx, &name, e.pos());
+            return self.const_get(midx, &name);
+        }
         match e {
             Expr::Name(name, _) => {
                 if self.modules[self.cur_mod].consts.contains_key(name) {
+                    self.const_deprecated_use(self.cur_mod, name, e.pos());
+                    self.note_const_fn_read(self.cur_mod, name);
                     let r = self.const_get(self.cur_mod, name);
                     self.trace_const(self.cur_mod, name);
                     return r;
@@ -177,6 +405,8 @@ impl Compiler<'_> {
                 if !self.modules[midx].consts.contains_key(name) {
                     return None;
                 }
+                self.const_deprecated_use(midx, name, *p);
+                self.note_const_fn_read(midx, name);
                 let r = self.const_get(midx, name);
                 self.trace_const(midx, name);
                 r
@@ -191,8 +421,8 @@ impl Compiler<'_> {
             return;
         };
         let decl = &self.modules[midx].consts[name].decl;
-        trace.add_origin(crate::tools::source_map::ValueOrigin {
-            kind: crate::tools::source_map::OriginKind::Const,
+        trace.add_origin(crate::tooling::source_map::ValueOrigin {
+            kind: crate::tooling::source_map::OriginKind::Const,
             module: self.modules[midx].name.clone(),
             name: name.to_string(),
             at: crate::compile::stmt::text::src_pos(decl.pos),
@@ -242,7 +472,16 @@ impl Compiler<'_> {
 
     /// The module that `module` names, if it is an imported module with `const`s (no diagnostics).
     fn const_module(&self, module: &str, _p: Pos) -> Option<usize> {
-        let midx = *self.md().imports.get(module)?;
+        let midx = match self.import_or_path(module) {
+            Some(m) => m,
+            // The source of a `use`d package (`color::WHITE`)
+            None if self.md().pkg_imports.contains(module) => {
+                let m = *self.pkg_modules.get(module)?;
+                self.mark_import(module);
+                m
+            }
+            None => return None,
+        };
         (!self.modules[midx].consts.is_empty()).then_some(midx)
     }
 
@@ -257,12 +496,12 @@ impl Compiler<'_> {
         match (op, v) {
             (UnOp::Neg, Value::Int(n)) => match n.checked_neg() {
                 Some(n) => Some(Value::Int(n)),
-                None => self.const_failed(inner.pos(), "integer_overflow"),
+                None => self.const_failed(inner.pos(), VmErrorKind::IntegerOverflow),
             },
             (UnOp::Neg, Value::Float(x)) => Some(Value::Float(if x == 0.0 { 0.0 } else { -x })),
             (UnOp::Neg, Value::Fixed(x)) => match x.checked_neg() {
                 Some(x) => Some(Value::Fixed(x)),
-                None => self.const_failed(inner.pos(), "fixed_overflow"),
+                None => self.const_failed(inner.pos(), VmErrorKind::FixedOverflow),
             },
             (UnOp::Not, Value::Bool(b)) => Some(Value::Bool(!b)),
             (UnOp::Pos, v @ (Value::Int(_) | Value::Float(_) | Value::Fixed(_))) => Some(v),
@@ -271,8 +510,14 @@ impl Compiler<'_> {
                     .find_op(crate::compile::expr::operators::OpTrait::Pos, &v.ty(), None)
                     .is_some() =>
             {
-                self.error(inner.pos(), DiagCode::NotConstant, vec![]);
-                None
+                let ty = v.ty();
+                match self.const_op_fn(crate::compile::expr::operators::OpTrait::Pos, &ty, None) {
+                    Some(flat) => self.const_op_call(flat, vec![v], inner.pos()),
+                    None => {
+                        self.error(inner.pos(), DiagCode::NotConstant, vec![]);
+                        None
+                    }
+                }
             }
             (UnOp::Not, Value::Int(n)) => Some(Value::Int(!n)),
             (UnOp::Neg, v)
@@ -280,8 +525,14 @@ impl Compiler<'_> {
                     .find_op(crate::compile::expr::operators::OpTrait::Neg, &v.ty(), None)
                     .is_some() =>
             {
-                self.error(inner.pos(), DiagCode::NotConstant, vec![]);
-                None
+                let ty = v.ty();
+                match self.const_op_fn(crate::compile::expr::operators::OpTrait::Neg, &ty, None) {
+                    Some(flat) => self.const_op_call(flat, vec![v], inner.pos()),
+                    None => {
+                        self.error(inner.pos(), DiagCode::NotConstant, vec![]);
+                        None
+                    }
+                }
             }
             (op, v) => {
                 let want = if op == UnOp::Not { "bool" } else { "int" };
@@ -293,6 +544,8 @@ impl Compiler<'_> {
 
     /// A binary operator in a constant expression (the same rules as at run time: `int` with `int`, `float` with `float`, an
     /// integer literal next to a `float` is a `float`).
+    ///
+    /// A chain that leans to the left (`a + b + c`) is not limited by the nesting limit, so it is followed in a loop.
     pub(in crate::compile) fn const_binary(
         &mut self,
         op: BinOp,
@@ -301,19 +554,31 @@ impl Compiler<'_> {
         p: Pos,
         hint: Option<&Ty>,
     ) -> Option<Value> {
-        let arith = matches!(
-            op,
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
-        );
-        let side_hint = if arith && hint == Some(&Ty::Float) && !(is_int_lit(a) && is_int_lit(b)) {
-            Some(Ty::Float)
-        } else if arith && hint == Some(&Ty::Fixed) {
-            Some(Ty::Fixed)
-        } else {
-            None
-        };
-        let mut l = self.const_rec(a, side_hint.as_ref())?;
-        let mut r = self.const_rec(b, side_hint.as_ref())?;
+        let mut first = a;
+        let mut side = const_side_hint(op, a, b, hint);
+        let mut chain = vec![(op, a, b, p, side)];
+        while let Expr::Binary(op, a, b, p) = first {
+            side = const_side_hint(*op, a, b, side);
+            chain.push((*op, a, b, *p, side));
+            first = a;
+        }
+        let mut l = self.const_rec(first, side)?;
+        for (op, a, b, p, side) in chain.into_iter().rev() {
+            let r = self.const_rec(b, side)?;
+            l = self.const_binary_values(op, (a, l), (b, r), p)?;
+        }
+        Some(l)
+    }
+
+    #[inline(never)]
+    fn const_binary_values(
+        &mut self,
+        op: BinOp,
+        (a, mut l): (&Expr, Value),
+        (b, mut r): (&Expr, Value),
+        p: Pos,
+    ) -> Option<Value> {
+        let arith = is_arith(op);
         let numeric = arith || matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge);
         if numeric || matches!(op, BinOp::Eq | BinOp::Ne) {
             if matches!(r, Value::Float(_)) && is_int_lit(a) {
@@ -340,7 +605,7 @@ impl Compiler<'_> {
                     _ => match crate::base::ops::shift_amount(y) {
                         Some(n) if op == BinOp::Shl => Some(Value::Int(x << n)),
                         Some(n) => Some(Value::Int(x >> n)),
-                        None => self.const_failed(p, "invalid_shift"),
+                        None => self.const_failed(p, VmErrorKind::InvalidShift { amount: y }),
                     },
                 },
                 (Value::Bool(x), Value::Bool(y)) if !shift => Some(Value::Bool(match op {
@@ -378,7 +643,7 @@ impl Compiler<'_> {
                     self.type_mismatch(b.pos(), &lt.name(), &r.ty().name());
                     return None;
                 }
-                if matches!(l, Value::Fn(_)) {
+                if matches!(l, Value::Fn(_) | Value::Label(_)) {
                     self.invalid_op(p, op, &lt);
                     return None;
                 }
@@ -407,6 +672,11 @@ impl Compiler<'_> {
                 (Value::Float(x), Value::Float(y)) => self.const_float_op(op, x, y, p),
                 (Value::Fixed(x), Value::Fixed(y)) => self.const_fixed_op(op, x, y, p),
                 (l, r) if self.uses_impl(op, &l.ty(), &r.ty()) => {
+                    let by = crate::compile::expr::operators::OpTrait::of_binary(op)
+                        .and_then(|ot| self.const_op_fn(ot, &l.ty(), Some(&r.ty())));
+                    if let Some(flat) = by {
+                        return self.const_op_call(flat, vec![l, r], p);
+                    }
                     self.error(p, DiagCode::NotConstant, vec![]);
                     None
                 }
@@ -448,7 +718,9 @@ impl Compiler<'_> {
             BinOp::Add => x.checked_add(y),
             BinOp::Sub => x.checked_sub(y),
             BinOp::Mul => x.checked_mul(y),
-            BinOp::Div | BinOp::Rem if y == 0 => return self.const_failed(p, "division_by_zero"),
+            BinOp::Div | BinOp::Rem if y == 0 => {
+                return self.const_failed(p, VmErrorKind::DivisionByZero);
+            }
             BinOp::Div => x.checked_div(y),
             BinOp::Rem => x.checked_rem(y),
             BinOp::Lt => return Some(Value::Bool(x < y)),
@@ -459,7 +731,7 @@ impl Compiler<'_> {
         };
         match r {
             Some(n) => Some(Value::Int(n)),
-            None => self.const_failed(p, "integer_overflow"),
+            None => self.const_failed(p, VmErrorKind::IntegerOverflow),
         }
     }
 
@@ -468,11 +740,12 @@ impl Compiler<'_> {
             BinOp::Add => x + y,
             BinOp::Sub => x - y,
             BinOp::Mul => x * y,
-            BinOp::Div if y == 0.0 => return self.const_failed(p, "division_by_zero"),
+            BinOp::Div | BinOp::Rem if y == 0.0 => {
+                return self.const_failed(p, VmErrorKind::DivisionByZero);
+            }
             BinOp::Div => x / y,
             BinOp::Rem => {
-                self.invalid_op(p, op, &Ty::Float);
-                return None;
+                return Some(Value::Float(crate::vm::float_rem(x, y)));
             }
             BinOp::Lt => return Some(Value::Bool(x < y)),
             BinOp::Le => return Some(Value::Bool(x <= y)),
@@ -482,7 +755,7 @@ impl Compiler<'_> {
         };
         match finite_float(r) {
             Some(x) => Some(Value::Float(x)),
-            None => self.const_failed(p, "non_finite_float"),
+            None => self.const_failed(p, VmErrorKind::NonFiniteFloat),
         }
     }
 
@@ -498,7 +771,7 @@ impl Compiler<'_> {
             BinOp::Sub => x.checked_sub(y),
             BinOp::Mul => x.checked_mul(y),
             BinOp::Div | BinOp::Rem if y == crate::value::Fixed::ZERO => {
-                return self.const_failed(p, "division_by_zero");
+                return self.const_failed(p, VmErrorKind::DivisionByZero);
             }
             BinOp::Div => x.checked_div(y),
             BinOp::Rem => x.checked_rem(y),
@@ -510,13 +783,50 @@ impl Compiler<'_> {
         };
         match r {
             Some(v) => Some(Value::Fixed(v)),
-            None => self.const_failed(p, "fixed_overflow"),
+            None => self.const_failed(p, VmErrorKind::FixedOverflow),
         }
     }
 
-    fn const_failed(&mut self, p: Pos, code: &str) -> Option<Value> {
-        self.error(p, DiagCode::ConstEvalFailed, vec![("error", s(code))]);
+    pub(super) fn const_failed(&mut self, p: Pos, kind: VmErrorKind) -> Option<Value> {
+        self.error(p, DiagCode::ConstEvalFailed, const_failure_args(&kind));
         None
+    }
+}
+
+/// The arguments of `const_eval_failed` for a runtime error: `error` is the error's code (`package.name` for a
+/// command failure), and the error's own arguments follow, so the text can show the error's own text.
+pub(in crate::compile) fn const_failure_args(kind: &VmErrorKind) -> Vec<(&'static str, DiagArg)> {
+    match kind.command_error() {
+        Some((code, args)) => {
+            let mut out = vec![("error", s(code))];
+            out.extend(args.iter().filter(|(n, _)| *n != "error").cloned());
+            out
+        }
+        None => {
+            let mut out = vec![("error", s(kind.code()))];
+            out.extend(
+                kind.message_args()
+                    .into_iter()
+                    .filter(|(n, _)| *n != "error"),
+            );
+            out
+        }
+    }
+}
+
+fn is_arith(op: BinOp) -> bool {
+    matches!(
+        op,
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+    )
+}
+
+/// The type expected of both sides of `a op b` where `hint` is expected of the whole.
+fn const_side_hint(op: BinOp, a: &Expr, b: &Expr, hint: Option<&Ty>) -> Option<&'static Ty> {
+    match hint {
+        Some(Ty::Float) if is_arith(op) && !(is_int_lit(a) && is_int_lit(b)) => Some(&Ty::Float),
+        Some(Ty::Fixed) if is_arith(op) => Some(&Ty::Fixed),
+        _ => None,
     }
 }
 
@@ -547,4 +857,14 @@ fn is_num_lit(e: &Expr) -> bool {
         Expr::Unary(UnOp::Neg, inner, _) => matches!(**inner, Expr::Int(..) | Expr::Float(..)),
         _ => false,
     }
+}
+
+/// What owns the fields of a variant, in the names of hidden `const`s.
+fn variant_owner(ty: &str, variant: &str) -> String {
+    format!("{ty}::{variant}")
+}
+
+/// The name of the hidden `const` that holds a field's default value.
+pub(in crate::compile) fn field_default_name(ty: &str, field: &str) -> String {
+    format!("{ty}.{field}")
 }

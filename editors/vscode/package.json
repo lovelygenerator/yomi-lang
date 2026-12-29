@@ -1,30 +1,61 @@
 {
   "name": "yomi",
-  "displayName": "yomi",
-  "description": "yomi スクリプト言語のシンタックスハイライト、Language Server（診断・補完・定義・参照・ホバー・名前の変更）、デバッガ（`yomi dap`）",
-  "version": "0.4.0",
+  "displayName": "Yomi",
+  "description": "%description%",
+  "version": "0.5.0",
   "publisher": "yomi-lang",
   "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lovelygenerator/yomi-lang",
+    "directory": "editors/vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/lovelygenerator/yomi-lang/issues"
+  },
+  "homepage": "https://github.com/lovelygenerator/yomi-lang/tree/main/editors/vscode",
+  "keywords": [
+    "yomi",
+    "scripting",
+    "language server",
+    "debugger"
+  ],
   "engines": {
-    "vscode": "^1.80.0"
+    "vscode": "^1.82.0"
   },
   "categories": [
     "Programming Languages"
   ],
   "activationEvents": [
     "onLanguage:yomi",
+    "onLanguage:yomi-contract",
     "onDebug"
   ],
   "main": "./extension.js",
+  "scripts": {
+    "test": "node --test test/extension.test.js"
+  },
   "contributes": {
     "languages": [
       {
         "id": "yomi",
         "aliases": [
+          "Yomi",
           "yomi"
         ],
         "extensions": [
           ".yomi"
+        ],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "yomi-contract",
+        "aliases": [
+          "Yomi Contract",
+          "yomi-contract"
+        ],
+        "filenamePatterns": [
+          "*.contract.yomi"
         ],
         "configuration": "./language-configuration.json"
       }
@@ -34,20 +65,25 @@
         "language": "yomi",
         "scopeName": "source.yomi",
         "path": "./syntaxes/yomi.tmLanguage.json"
+      },
+      {
+        "language": "yomi-contract",
+        "scopeName": "source.yomi-contract",
+        "path": "./syntaxes/yomi-contract.tmLanguage.json"
       }
     ],
     "configuration": {
-      "title": "yomi",
+      "title": "Yomi",
       "properties": {
         "yomi.server.path": {
           "type": "string",
           "default": "yomi",
-          "description": "`yomi` コマンドのパス（`yomi lsp`・`yomi dap` を起動する）。"
+          "description": "%config.server.path%"
         },
         "yomi.server.decls": {
           "type": "string",
           "default": "",
-          "description": "ホストの登録表の宣言ファイル（`yomi decls` が書く JSON）。空なら、組み込みの登録表。"
+          "description": "%config.server.decls%"
         }
       }
     },
@@ -59,7 +95,7 @@
     "debuggers": [
       {
         "type": "yomi",
-        "label": "yomi",
+        "label": "Yomi",
         "languages": [
           "yomi"
         ],
@@ -71,28 +107,32 @@
             "properties": {
               "program": {
                 "type": "string",
-                "description": "起動ファイルのパス。",
+                "description": "%debug.launch.program%",
                 "default": "${file}"
               },
               "root": {
                 "type": "string",
-                "description": "モジュールを探すディレクトリ。"
+                "description": "%debug.launch.root%"
               },
               "start": {
                 "type": "string",
-                "description": "開始するラベル。"
+                "description": "%debug.launch.start%"
               },
               "seed": {
                 "type": "number",
-                "description": "乱数の種。"
+                "description": "%debug.launch.seed%"
               },
               "texts": {
                 "type": "string",
-                "description": "本文の差し替え表のファイル。"
+                "description": "%debug.launch.texts%"
+              },
+              "store": {
+                "type": "string",
+                "description": "%debug.launch.store%"
               },
               "stopOnEntry": {
                 "type": "boolean",
-                "description": "最初の行で止まる。",
+                "description": "%debug.launch.stopOnEntry%",
                 "default": true
               }
             }
@@ -102,19 +142,19 @@
           {
             "type": "yomi",
             "request": "launch",
-            "name": "yomi: 現在のファイルを実行",
+            "name": "%debug.initial.name%",
             "program": "${file}",
             "stopOnEntry": true
           }
         ],
         "configurationSnippets": [
           {
-            "label": "yomi: 起動",
-            "description": "台本をデバッグする",
+            "label": "%debug.snippet.label%",
+            "description": "%debug.snippet.description%",
             "body": {
               "type": "yomi",
               "request": "launch",
-              "name": "yomi: 起動",
+              "name": "Yomi: Launch",
               "program": "^\"\\${file}\"",
               "stopOnEntry": true
             }

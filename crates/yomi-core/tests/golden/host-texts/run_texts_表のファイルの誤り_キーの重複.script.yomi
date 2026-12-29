@@ -1,0 +1,4 @@
+// @spec: texts-file.errors
+label start {
+  一 #a
+}

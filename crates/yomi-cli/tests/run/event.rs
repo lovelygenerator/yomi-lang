@@ -33,6 +33,7 @@ fn event_wait_empty_answer_times_out_when_timed() {
     assert!(o.stdout.contains("期限切れ"), "{}", o.stdout);
 }
 
+// @spec: cli-run.auto.event-wait
 #[test]
 fn event_wait_auto_rejects_unknown_event_name() {
     let p = script("event_unknown", TIMED);

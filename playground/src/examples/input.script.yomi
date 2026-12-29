@@ -1,0 +1,16 @@
+use std::input
+use std::time
+
+struct Item { name: str, price: int }
+
+fn total(items: list<Item>, count: int) -> int {
+    return items.iter().map(|i| i.price).sum() * count
+}
+
+label start {
+    let items = [Item { name: "回復薬", price: 30 }, Item { name: "毒消し", price: 20 }]
+    let n = @input::integer("何セット買いますか？", 1, 1, 9)
+    @assert(n >= 1 && n <= 9)
+    「合計は ${total(items, n)} ゴールドです。」 #total
+    「お届けは ${time::date(2026, 12, 31).add_days(3).format_date()} の予定です。」 #date
+}

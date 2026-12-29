@@ -1,0 +1,14 @@
+// @spec: module-var.constant-init
+save var a: int = 1 + 2
+save var b: int = c
+save var c: str = "x${1}"
+save var d: bool = !(true)
+
+label start {
+}
+struct W { x: int }
+impl Add for W {
+    type Output = W
+    fn add(self, o: W) -> W { W { x: self.x + o.x } }
+}
+const WW: W = W { x: 1 } + W { x: 2 }

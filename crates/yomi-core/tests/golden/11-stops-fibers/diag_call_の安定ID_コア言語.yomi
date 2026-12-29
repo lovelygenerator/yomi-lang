@@ -1,0 +1,7 @@
+// @spec: stable-id.call
+label start {
+  call shop(1) #buy
+}
+
+label shop(n: int) {
+}

@@ -1,6 +1,6 @@
 # 05 Waiting for events
 
-A procedure that waits for outside events that may come at any time, such as an approval or a notice, may sleep for hours or days. In yomi, this is written with the stop command `@event::wait` of the standard package `event`.
+A procedure that waits for outside events that may come at any time, such as an approval or a notice, may sleep for hours or days. In Yomi, this is written with the stop command `@event::wait` of the standard package `event`.
 
 ## From the script
 
@@ -58,7 +58,7 @@ When the script stops at `@event::wait`, `Yield::Stop` comes back. While it wait
 
 ## The host measures time limits
 
-The yomi core has no clock. The host measures the time limit and returns `Outcome::TimedOut` when it runs out, in real time or in virtual time for tests. When the wait began is not in the save; after loading, the host decides whether to count the time again or to measure from a time it kept itself.
+The Yomi core has no clock. The host measures the time limit and returns `Outcome::TimedOut` when it runs out, in real time or in virtual time for tests. When the wait began is not in the save; after loading, the host decides whether to count the time again or to measure from a time it kept itself.
 
 The values the host returns are checked: `Arrived` with a name not in `names`, or `TimedOut` for a wait without a time limit, is a runtime error at `resume` (`event.unknown_event`, `event.unexpected_timeout`).
 

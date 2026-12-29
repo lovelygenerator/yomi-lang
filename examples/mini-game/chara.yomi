@@ -1,33 +1,33 @@
 // 登場人物と、どのモジュールからも使う型・計算。
 
-identity 相棒 = "リオン"
-identity 店主 = "道具屋の主人"
-identity 長老 = "村の長老"
-identity 受付 = "ギルドの受付"
+pub identity 相棒 = "リオン"
+pub identity 店主 = "道具屋の主人"
+pub identity 長老 = "村の長老"
+pub identity 受付 = "ギルドの受付"
 
 // 相棒の信頼度（0 から。上がるほど心強い）
-save var trust: int = 0
+pub save var trust: int = 0
 // 話をした相手（依頼の判定に使う）
-save var talked: list<str> = []
+pub save var talked: list<str> = []
 
 // 相棒の調子。信頼度から決まる
 enum Mood { Confident, Normal, Uneasy }
 
 // 練習場の的。hp は、倒すまでに必要なダメージ
-struct Prize { name: str, hp: int }
+pub struct Prize { pub name: str, pub hp: int }
 
-fn mood_of(level: int) -> Mood {
+pub fn mood_of(level: int) -> Mood {
     return if level >= 6 { Mood::Confident } else if level >= 3 { Mood::Normal } else { Mood::Uneasy }
 }
 
 // 矢のダメージ。ねらいの精度（0〜3）と、出目（1〜6）から決める
-fn damage(aim: int, roll: int) -> int {
+pub fn damage(aim: int, roll: int) -> int {
     let base = roll * 2
     return if aim >= 3 { base + 3 } else { (base - 2 + aim).max(1) }
 }
 
 // 条件に合う最初の要素
-fn find_first<T>(xs: list<T>, ok: fn(T) -> bool) -> Option<T> {
+pub fn find_first<T>(xs: list<T>, ok: fn(T) -> bool) -> Option<T> {
     for x in xs {
         if ok(x) {
             return Some(x)
@@ -37,8 +37,8 @@ fn find_first<T>(xs: list<T>, ok: fn(T) -> bool) -> Option<T> {
 }
 
 // 条件に合う要素の数
-fn count_where<T>(xs: list<T>, ok: fn(T) -> bool) -> int {
-    let n = 0
+pub fn count_where<T>(xs: list<T>, ok: fn(T) -> bool) -> int {
+    let mut n = 0
     for x in xs {
         if ok(x) {
             n += 1

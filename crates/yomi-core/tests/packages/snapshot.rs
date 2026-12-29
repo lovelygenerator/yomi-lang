@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: state-snapshot.contents persistent-slice.not-in-snapshot state-snapshot.clone
 #[test]
 fn snapshot_restores_state_slices_and_variables_but_not_persistent_ones() {
     let reg = full_registry();

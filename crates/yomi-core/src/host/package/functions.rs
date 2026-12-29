@@ -10,7 +10,7 @@ pub trait IntoReturn {
     fn into_return(self) -> Result<Value, CommandError>;
 }
 
-impl<T: IntoValue> IntoReturn for T {
+impl<T: IntoValue + YomiType> IntoReturn for T {
     fn ret_ty() -> Ty {
         T::ty()
     }
@@ -19,7 +19,7 @@ impl<T: IntoValue> IntoReturn for T {
     }
 }
 
-impl<T: IntoValue> IntoReturn for Result<T, CommandError> {
+impl<T: IntoValue + YomiType> IntoReturn for Result<T, CommandError> {
     fn ret_ty() -> Ty {
         T::ty()
     }
@@ -44,7 +44,7 @@ pub(super) fn bad_args(name: &str) -> CommandError {
     CommandError::with_code("core.bad_args", [("name", name.into())])
 }
 
-/// The function of an effect command (`Fn(&mut Ctx<P>, args...) -> R`; 0 to 6 arguments).
+/// The function of an effect command (`Fn(&mut Ctx<P>, args...) -> R`; 0 to 10 arguments).
 pub trait EffectFn<P: Package, Args, R> {
     /// The argument types.
     fn arg_types() -> Vec<Ty>;
@@ -56,7 +56,7 @@ pub trait EffectFn<P: Package, Args, R> {
     fn call(&self, ctx: &mut Ctx<'_, P>, args: &[Value]) -> Result<Value, CommandError>;
 }
 
-/// The function of a query command (`Fn(&Ctx<P>, args...) -> R`; 0 to 6 arguments).
+/// The function of a query command (`Fn(&Ctx<P>, args...) -> R`; 0 to 10 arguments).
 pub trait QueryFn<P: Package, Args, R> {
     /// The argument types.
     fn arg_types() -> Vec<Ty>;
@@ -68,7 +68,7 @@ pub trait QueryFn<P: Package, Args, R> {
     fn call(&self, ctx: &Ctx<'_, P>, args: &[Value]) -> Result<Value, CommandError>;
 }
 
-/// The function of a random query (`Fn(&Ctx<P>, &mut Rngs, args...) -> R`; 0 to 6 arguments).
+/// The function of a random query (`Fn(&Ctx<P>, &mut Rngs, args...) -> R`; 0 to 10 arguments).
 pub trait RandomQueryFn<P: Package, Args, R> {
     /// The argument types.
     fn arg_types() -> Vec<Ty>;
@@ -85,7 +85,20 @@ pub trait RandomQueryFn<P: Package, Args, R> {
     ) -> Result<Value, CommandError>;
 }
 
-/// A macro that implements `EffectFn`, `QueryFn` and others for the types of command functions (0 to 6 arguments).
+/// The function of a constant query (`Fn(args...) -> R`; 0 to 10 arguments): its value depends only on its arguments, so
+/// constant expressions can call it while compiling ([`crate::PackageReg::query_const`]).
+pub trait ConstQueryFn<Args, R> {
+    /// The argument types.
+    fn arg_types() -> Vec<Ty>;
+    /// Which arguments rewrite the caller's place ([`crate::Mut`]; a constant query cannot have one).
+    fn muts() -> Vec<bool>;
+    /// The return type.
+    fn ret_ty() -> Ty;
+    /// Calls it.
+    fn call(&self, args: &[Value]) -> Result<Value, CommandError>;
+}
+
+/// A macro that implements `EffectFn`, `QueryFn` and others for the types of command functions (0 to 10 arguments).
 macro_rules! impl_fns {
     ($n:expr; $($A:ident $a:ident $i:tt),*) => {
         impl<P: Package, F, R, $($A),*> EffectFn<P, ($($A,)*), R> for F
@@ -107,6 +120,7 @@ macro_rules! impl_fns {
                 if args.len() != $n {
                     return Err(bad_args(P::NAME));
                 }
+                // Only the expansion without arguments leaves it unchanged, so `expect` would be unfulfilled in the others
                 #[allow(unused_mut)]
                 let mut back = Vec::new();
                 $(let $a = $A::from_arg(&args[$i], &mut back).ok_or_else(|| bad_args(P::NAME))?;)*
@@ -134,10 +148,39 @@ macro_rules! impl_fns {
                 if args.len() != $n {
                     return Err(bad_args(P::NAME));
                 }
+                // Only the expansion without arguments leaves it unchanged, so `expect` would be unfulfilled in the others
                 #[allow(unused_mut)]
                 let mut back = Vec::new();
                 $(let $a = $A::from_arg(&args[$i], &mut back).ok_or_else(|| bad_args(P::NAME))?;)*
                 let ret = self(ctx, $($a),*).into_return()?;
+                Ok(with_back(ret, back))
+            }
+        }
+
+        impl<F, R, $($A),*> ConstQueryFn<($($A,)*), R> for F
+        where
+            F: Fn($($A),*) -> R,
+            R: IntoReturn,
+            $($A: crate::host::registry::ArgOf,)*
+        {
+            fn arg_types() -> Vec<Ty> {
+                vec![$($A::arg_ty()),*]
+            }
+            fn muts() -> Vec<bool> {
+                vec![$($A::is_mut()),*]
+            }
+            fn ret_ty() -> Ty {
+                R::ret_ty()
+            }
+            fn call(&self, args: &[Value]) -> Result<Value, CommandError> {
+                if args.len() != $n {
+                    return Err(bad_args("const"));
+                }
+                // Only the expansion without arguments leaves it unchanged, so `expect` would be unfulfilled in the others
+                #[allow(unused_mut)]
+                let mut back = Vec::new();
+                $(let $a = $A::from_arg(&args[$i], &mut back).ok_or_else(|| bad_args("const"))?;)*
+                let ret = self($($a),*).into_return()?;
                 Ok(with_back(ret, back))
             }
         }
@@ -161,6 +204,7 @@ macro_rules! impl_fns {
                 if args.len() != $n {
                     return Err(bad_args(P::NAME));
                 }
+                // Only the expansion without arguments leaves it unchanged, so `expect` would be unfulfilled in the others
                 #[allow(unused_mut)]
                 let mut back = Vec::new();
                 $(let $a = $A::from_arg(&args[$i], &mut back).ok_or_else(|| bad_args(P::NAME))?;)*
@@ -178,3 +222,7 @@ impl_fns!(3; A1 a1 0, A2 a2 1, A3 a3 2);
 impl_fns!(4; A1 a1 0, A2 a2 1, A3 a3 2, A4 a4 3);
 impl_fns!(5; A1 a1 0, A2 a2 1, A3 a3 2, A4 a4 3, A5 a5 4);
 impl_fns!(6; A1 a1 0, A2 a2 1, A3 a3 2, A4 a4 3, A5 a5 4, A6 a6 5);
+impl_fns!(7; A1 a1 0, A2 a2 1, A3 a3 2, A4 a4 3, A5 a5 4, A6 a6 5, A7 a7 6);
+impl_fns!(8; A1 a1 0, A2 a2 1, A3 a3 2, A4 a4 3, A5 a5 4, A6 a6 5, A7 a7 6, A8 a8 7);
+impl_fns!(9; A1 a1 0, A2 a2 1, A3 a3 2, A4 a4 3, A5 a5 4, A6 a6 5, A7 a7 6, A8 a8 7, A9 a9 8);
+impl_fns!(10; A1 a1 0, A2 a2 1, A3 a3 2, A4 a4 3, A5 a5 4, A6 a6 5, A7 a7 6, A8 a8 7, A9 a9 8, A10 a10 9);

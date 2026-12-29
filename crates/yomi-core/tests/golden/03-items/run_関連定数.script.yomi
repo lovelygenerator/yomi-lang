@@ -1,0 +1,24 @@
+// @spec: impl.assoc-const
+struct Vec2 { x: float, y: float }
+
+impl Vec2 {
+    const ZERO: Vec2 = Vec2 { x: 0.0, y: 0.0 }
+    const UNIT = 1.0
+    const LIMIT: int = 3
+
+    fn limit() -> int {
+        return Self::LIMIT + Vec2::LIMIT
+    }
+}
+
+const TWO: float = Vec2::UNIT * 2.0
+
+enum Dir { Up, Down }
+
+impl Dir {
+    const ALL: list<Dir> = [Dir::Up, Dir::Down]
+}
+
+label start {
+    ${Vec2::ZERO.x} ${Vec2::UNIT} ${TWO} ${Vec2::limit()} ${Dir::ALL}
+}

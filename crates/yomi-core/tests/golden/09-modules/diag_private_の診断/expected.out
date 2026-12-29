@@ -1,0 +1,10 @@
+main:6:7 private_item name="道具::秘密" vis="private" decl_module="道具" decl_line=10 decl_col=1
+main:7:13 private_item name="道具::数" vis="private" decl_module="道具" decl_line=1 decl_col=1
+main:8:5 private_item name="道具::数" vis="private" decl_module="道具" decl_line=1 decl_col=1
+main:9:13 private_item name="道具::上限" vis="private" decl_module="道具" decl_line=2 decl_col=1
+main:10:17 private_item name="道具::Note" vis="private" decl_module="道具" decl_line=3 decl_col=1
+main:12:9 private_item name="道具::Note" vis="private" decl_module="道具" decl_line=3 decl_col=1
+main:13:21 private_item name="道具::秘密" vis="private" decl_module="道具" decl_line=10 decl_col=1
+main:14:9 private_item name="道具::影" vis="private" decl_module="道具" decl_line=4 decl_col=1
+main:15:5 private_item name="道具::影" vis="private" decl_module="道具" decl_line=4 decl_col=1
+main:16:5 private_item name="道具::裏" vis="private" decl_module="道具" decl_line=18 decl_col=1

@@ -1,0 +1,4 @@
+// @module: other::ch1
+pub label go {
+  end
+}

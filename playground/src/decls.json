@@ -1,0 +1,10 @@
+{
+  "format": "yomi-decls",
+  "version": 3,
+  "commands": [
+    { "name": "ui::say", "kind": "stop", "params": [{ "name": "text", "type": "str" }], "returns": null },
+    { "name": "ui::say_as", "kind": "stop", "params": [{ "name": "who", "type": "Option<Identity>" }, { "name": "text", "type": "str" }], "returns": null },
+    { "name": "ui::choose", "kind": "stop", "params": [{ "name": "options", "type": "list<str>" }, { "name": "ids", "type": "list<Option<str>>" }], "returns": "int" }
+  ],
+  "sugar": { "plain": "ui::say", "quote": "ui::say_as", "choice": "ui::choose" }
+}

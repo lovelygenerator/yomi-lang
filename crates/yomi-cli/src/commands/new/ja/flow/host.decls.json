@@ -1,0 +1,37 @@
+{
+  "format": "yomi-decls",
+  "version": 3,
+  "packages": [],
+  "commands": [
+    {
+      "name": "review::ask",
+      "kind": "stop",
+      "params": [
+        {
+          "name": "build",
+          "type": "str"
+        }
+      ],
+      "returns": "review::Verdict",
+      "doc": "build（成果物の名前）の確認を頼み、結果を待つ"
+    }
+  ],
+  "variables": [],
+  "types": [
+    {
+      "name": "review::Verdict",
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Pass",
+          "fields": []
+        },
+        {
+          "name": "Fail",
+          "fields": []
+        }
+      ]
+    }
+  ],
+  "operators": []
+}

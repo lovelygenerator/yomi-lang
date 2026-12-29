@@ -1,0 +1,38 @@
+// A menu with `ui::show` over a sketch, and a gauge with `ui::overlay`.
+
+use ui
+use sketch::{frame, gfx}
+
+fn hud(hp: float) -> ui::Node {
+    ui::row(gap: 8) {
+        text("HP")
+        gauge(hp, 100).size(120, 12)
+        button("rest", "Rest").action("rest")
+    }.anchor(ui::Anchor::BottomRight)
+}
+
+fn menu(picked: int) -> ui::Node {
+    ui::column(gap: 8) {
+        text("Picked: ${picked}")
+        button("herb", "Herb")
+        button("close", "Close")
+    }.anchor(ui::Anchor::TopLeft)
+}
+
+label start {
+    @frame::size(320, 240)
+    ui::overlay("hud", hud(40.0))
+    @frame::next([gfx::circle(160, 120, 20)])
+    let mut picked = 0
+    loop {
+        match @ui::show(menu(picked)) {
+            ui::Event::Pressed(id) => {
+                if id == "close" { break }
+                picked += 1
+            }
+            _ => {}
+        }
+    }
+    ui::clear()
+    @frame::next([])
+}

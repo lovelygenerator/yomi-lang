@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: repl-error.input-undone repl-api.submit-err repl-api.undo
 #[test]
 fn input_with_runtime_error_is_discarded_restoring_variables_and_declarations() {
     let reg = registry();
@@ -42,6 +43,7 @@ fn after_runtime_error_declared_fn_and_let_type_changes_are_reverted() {
     assert_eq!(eval(&mut repl, "v"), "1");
 }
 
+// @spec: repl-api.undo
 #[test]
 fn abort_discards_running_input_and_restores_state_except_shown_stop_points() {
     let reg = registry();
@@ -65,6 +67,7 @@ fn abort_discards_running_input_and_restores_state_except_shown_stop_points() {
     assert_eq!(eval(&mut repl, "favor"), "3");
 }
 
+// @spec: repl-expr.limits repl-api.cost
 #[test]
 fn instruction_limit_is_recounted_per_input_and_endless_loops_are_aborted() {
     let reg = registry();

@@ -106,6 +106,19 @@ fn passed_stop_points_do_not_go_back_after_back() {
 }
 
 #[test]
+fn back_goes_to_before_a_label_with_local_history_that_was_left() {
+    let path = scratch("back-local").join("main.script.yomi");
+    let src = "label start {\n  一\n  call game()\n  四\n}\n\n#[history(local)]\nlabel game() {\n  二\n  三\n}\n";
+    std::fs::write(&path, src).unwrap();
+    // Inside, back goes one stop point; after it, to the one before the label
+    let o = yomi(
+        &["--lang", "ja", "run", path.to_str().unwrap()],
+        "\n\n:back\n\n\n:back\n:quit\n",
+    );
+    assert_eq!(o.stdout, "一\n二\n三\n二\n三\n四\n一\n", "{}", o.stderr);
+}
+
+#[test]
 fn load_reads_only_save_and_uses_current_runs_persistent_data() {
     let dir = scratch("load-persistent");
     let save = dir.join("p.sav");
@@ -135,7 +148,10 @@ fn load_reads_only_save_and_uses_current_runs_persistent_data() {
 #[test]
 fn broken_persistent_data_file_ends_with_error() {
     let path = persistent_path("persist-broken");
-    std::fs::write(&path, b"YOMP\x09\x00\x00\x00xxxx").unwrap();
+    let mut broken = b"YOMP\x10\x00\x00\x00".to_vec();
+    broken.resize(32, 0);
+    broken.extend_from_slice(b"xxxx");
+    std::fs::write(&path, broken).unwrap();
     let p = path.to_str().unwrap();
     let o = run("ja", "persist.script.yomi", &["--persistent", p], "");
     assert_eq!(o.code, 1);
@@ -157,7 +173,7 @@ fn broken_persistent_data_file_ends_with_error() {
     let o = run("ja", "persist.script.yomi", &["--persistent", p], "");
     assert_eq!(o.code, 1);
     assert!(
-        o.stderr.contains("セーブファイルではありません") || o.stderr.contains("yomi のセーブ"),
+        o.stderr.contains("Yomi のファイル") || o.stderr.contains("壊れています"),
         "{}",
         o.stderr
     );
@@ -375,7 +391,7 @@ fn negative_seconds_to_flow_wait_end_with_runtime_error() {
 fn unimported_standard_package_stops_with_diagnostic() {
     let o = run("ja", "std_not_imported.script.yomi", &[], "");
     assert_eq!(o.code, 1);
-    assert!(o.stderr.contains("math"), "{}", o.stderr);
+    assert!(o.stderr.contains("text"), "{}", o.stderr);
 }
 
 #[test]
@@ -796,9 +812,8 @@ fn updating_missing_map_key_ends_with_runtime_error() {
     assert_eq!(o.code, 1);
     assert_eq!(o.stdout, "はじまり\n");
     assert!(
-        o.stderr.contains(
-            "エラー: map にキー 案内人 がありません（ラベル map_missing::start、5 行目）"
-        ),
+        o.stderr
+            .contains("エラー: map にキー 案内人 がありません（map_missing::start の 5 行目）"),
         "{}",
         o.stderr
     );
@@ -850,7 +865,7 @@ fn too_deep_fn_recursion_stops_at_call_depth_limit() {
     assert_eq!(o.stdout, "はじまり\n");
     assert!(
         o.stderr
-            .contains("エラー: 呼び出し（call・fn）の入れ子が、深さの上限を超えました（ラベル fn_depth::deep、2 行目）"),
+            .contains("エラー: 呼び出し（call・fn）の入れ子が、深さの上限を超えました（fn_depth::deep の 2 行目）"),
         "{}",
         o.stderr
     );
@@ -875,7 +890,7 @@ fn statements_and_writes_not_allowed_in_fn_are_compile_errors() {
     );
     assert!(o.stderr.contains("fn_bad.script.yomi:5:3"), "{}", o.stderr);
     assert!(
-        o.stderr.contains("fn の中では 'jump' を使えません"),
+        o.stderr.contains("fn の中には 'jump' を書けません"),
         "{}",
         o.stderr
     );

@@ -1,0 +1,8 @@
+// @spec: condition.bool type-check.no-implicit
+label start {
+  if 1 {
+  }
+  if "yes" {
+  } else if 0 {
+  }
+}

@@ -106,7 +106,17 @@ fn list_matches_model_after_random_operations_and_clones_are_independent() {
 
     fn check(l: &ListData, model: &[Value], what: &str) {
         assert!(l.is_consistent(), "{what}: 大きさの合計が食い違っている");
-        assert_eq!(l.as_slice(), model, "{what}: 中身が違う");
+        assert_eq!(l, &model.to_vec(), "{what}: 中身が違う");
+        assert_eq!((l.len(), l.is_empty()), (model.len(), model.is_empty()));
+        assert_eq!(l.iter().len(), model.len());
+        assert!(l.iter().eq(model.iter().cloned()), "{what}: 前から");
+        assert!(
+            l.iter().rev().eq(model.iter().rev().cloned()),
+            "{what}: 後ろから"
+        );
+        for i in 0..=model.len() {
+            assert_eq!(l.get(i), model.get(i).cloned(), "{what}: {i} 番目");
+        }
         assert_eq!(
             Value::List(l.clone()).approx_bytes(),
             24 + model.iter().map(Value::approx_bytes).sum::<usize>(),
@@ -183,7 +193,7 @@ fn long_map_operation_scripts_match_model_and_index_stays_consistent_after_save(
                     // Copy, then change only the copy
                     copies += 1;
                     src.push_str(&format!(
-                        "  let c{copies} = m\n  c{copies}[{k}] = {v}\n  c{copies}.remove({v})\n"
+                        "  let mut c{copies} = m\n  c{copies}[{k}] = {v}\n  c{copies}.remove({v})\n"
                     ));
                 }
                 _ => {

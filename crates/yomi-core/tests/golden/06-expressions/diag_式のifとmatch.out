@@ -1,0 +1,7 @@
+3:13 if_without_else
+4:21 value_block_without_value
+5:21 value_block_without_value
+10:23 type_mismatch expected="str" found="int"
+12:9 script_syntax_in_core what="jump"
+17:9 assign_in_lambda name="n"
+20:13 non_exhaustive_match missing=["..1", "2.."] arms=["..1", "2.."]

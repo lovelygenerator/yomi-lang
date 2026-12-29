@@ -41,7 +41,7 @@ impl<'a, O: Write> Server<'a, O> {
                     Ok(Answer::Pick(i)) => Ok(Value::Int(i as i64)),
                     Ok(Answer::Return(v)) => Ok(v),
                     Ok(Answer::EndOfInput) => Err("run-event-input-ended".to_string()),
-                    Ok(Answer::Other) => Err("run-unknown-input".to_string()),
+                    Ok(Answer::Other | Answer::Json(_)) => Err("run-unknown-input".to_string()),
                     Err(e) => Err(answer_error_message(self.loc, &expect, e)),
                 };
                 match resume {
@@ -50,7 +50,7 @@ impl<'a, O: Write> Server<'a, O> {
                         let Some(l) = &mut self.launched else {
                             return Ok(Flow::Stay);
                         };
-                        match l.vm.resume(Input::Return(value)) {
+                        match resume_stop(&mut l.vm, &expect, value) {
                             Ok(()) => self.go(),
                             Err(e) => self.fail(&e),
                         }

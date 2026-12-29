@@ -8,6 +8,8 @@
 //! The order of evaluation is determined by the order here (arguments, elements and operands in the order written).
 //! Backends do not reorder side-effecting expressions.
 
+use crate::prelude::*;
+
 use crate::base::ops::{Action, ArithOp, BinOp, PathStep, PlaceRef, StopInfo, UnOp};
 use crate::base::pool::{Idx, Pool};
 use crate::value::Value;
@@ -22,7 +24,9 @@ pub(crate) struct Ir {
     pub stmts: Pool<Stmt>,
     /// Reads of local variables whose type is not a number, boolean or `()`. Only these can be moved out on their last use
     /// (for the others, a copy costs nothing).
-    pub movable: std::collections::HashSet<ExprId>,
+    pub movable: crate::base::hash::HashSet<ExprId>,
+    /// For each `?` written where `defer`s are in effect: the statements of their bodies, run before it returns.
+    pub try_defers: crate::base::hash::HashMap<ExprId, Vec<StmtId>>,
 }
 
 impl Ir {
@@ -93,6 +97,17 @@ pub(crate) struct Expr {
     pub line: u32,
 }
 
+/// What `call` and `spawn` start.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum LabelCallee {
+    Label(u32),
+    /// A label value (evaluated before the arguments) of the type `ty`.
+    Value {
+        value: ExprId,
+        ty: Box<crate::value::Ty>,
+    },
+}
+
 /// The kind of expression.
 #[derive(Debug)]
 pub(crate) enum ExprKind {
@@ -105,6 +120,11 @@ pub(crate) enum ExprKind {
     Field {
         base: ExprId,
         field: u32,
+    },
+    /// The `index`-th content of a `Some`, `Ok`, `Err` or an `enum` that a pattern has matched.
+    Payload {
+        base: ExprId,
+        index: u32,
     },
     /// `list.map(|x| x.f.g)`: the value reached through the fields of `path` from each element.
     MapField {
@@ -128,7 +148,7 @@ pub(crate) enum ExprKind {
         rhs: ExprId,
     },
     List(Vec<ExprId>),
-    /// A tuple of the values (2 to 12).
+    /// A tuple of the values (1 to 12; `()` is the constant unit value).
     Tuple(Vec<ExprId>),
     /// Pairs of key and value (in the order written).
     Map(Vec<(ExprId, ExprId)>),
@@ -195,6 +215,12 @@ pub(crate) enum ExprKind {
         slot: u32,
         args: Vec<ExprId>,
     },
+    /// An operator on operands whose type is a type parameter, chosen at run time by their kinds (`op` is a
+    /// [`crate::program::DynOp`] index; `Program::op_dispatch`).
+    CallOp {
+        op: u8,
+        args: Vec<ExprId>,
+    },
     /// A call of a function value. The function value is evaluated first, then the arguments.
     CallValue {
         callee: ExprId,
@@ -208,11 +234,84 @@ pub(crate) enum ExprKind {
     },
     /// A call of a label (`call`). `hash` is the content hash of the call position (used to find the position on load).
     CallLabel {
-        label: u32,
+        label: LabelCallee,
         args: Vec<ExprId>,
         hash: u64,
+        /// The stable ID written on the call (`CallSite::id`).
+        id: Option<Box<str>>,
         /// The block of the call, for a label that takes one.
         block: Option<Box<LabelBlockIr>>,
+        /// The number given by the liveness check of function values (`CallSite::fn_seq`).
+        fn_seq: u32,
+    },
+    /// `spawn label(args)`: starts the label in a new fiber and gives its handle.
+    Spawn {
+        label: LabelCallee,
+        args: Vec<ExprId>,
+    },
+    /// `fiber.join()`: waits until the fiber ends (a position of saves, like a label call), or `receiver.recv()`: waits for
+    /// a value. `hash` is the content hash of the position.
+    Join {
+        fiber: ExprId,
+        hash: u64,
+        fn_seq: u32,
+    },
+    /// `xs.join_next()`: waits until one of the fibers of a `list` ends, and gives `Some((index, result))`, or `None` for an
+    /// empty `list`. `items` are the `list` and the unit value (what an arm of `select` has).
+    JoinNext {
+        items: [ExprId; 2],
+        hash: u64,
+        fn_seq: u32,
+    },
+    /// `fiber.cancel()` (`done` false) or `fiber.is_done()` (`done` true).
+    FiberOp {
+        fiber: ExprId,
+        done: bool,
+    },
+    /// `Fiber::current()` or `Fiber::parent()` (`parent`): the handle as an `Option`.
+    FiberSelf {
+        parent: bool,
+    },
+    /// The value of the `Result` with `()` in its `Ok`: `join` on a `Fiber<()>`, whose flow may return something else
+    /// (`Fiber::parent()`).
+    DropOk(ExprId),
+    /// `channel()` / `channel(cap)` / `broadcast()` / `broadcast(cap)`: a new channel, as `(Sender<T>, Receiver<T>)`.
+    ChannelNew {
+        cap: Option<ExprId>,
+        broadcast: bool,
+        ty: Box<crate::value::Ty>,
+    },
+    /// `tx.send(v)`: puts `v` into the channel, waiting when a bounded channel is full.
+    ChannelSend {
+        chan: ExprId,
+        value: ExprId,
+        hash: u64,
+        fn_seq: u32,
+    },
+    /// `todo()` / `todo(message)`: a runtime error, where the code is not written yet.
+    Todo {
+        message: Option<ExprId>,
+    },
+    /// The failure of `assert`, `assert_eq` or `assert_ne`: the runtime error, with the two values of `values` (a tuple)
+    /// for `assert_eq` and `assert_ne`.
+    AssertFail {
+        condition: Box<str>,
+        values: Option<ExprId>,
+        message: Option<ExprId>,
+    },
+    /// Whether contracts are checked (`VmConfig::contracts`).
+    ContractsOn,
+    /// A broken contract: the runtime error of `kind`, with the values of `values` (a tuple) shown after `info.names`.
+    ContractFail {
+        kind: crate::program::ContractKind,
+        info: Box<crate::program::ContractInfo>,
+        values: Option<ExprId>,
+    },
+    /// A method of `Sender<T>` or `Receiver<T>` other than `recv` and `send` (`arg` is the value of `try_send`).
+    ChannelOp {
+        chan: ExprId,
+        op: crate::program::ChanOp,
+        arg: Option<ExprId>,
     },
     /// A query command. `native` is an index into `Program::natives`.
     CallQuery {
@@ -230,7 +329,7 @@ pub(crate) enum ExprKind {
     /// The value removed by the `Mutate` statement just run (`pop`, `remove`).
     Taken,
     /// `&mut place`, as an argument of a call whose parameter rewrites the caller's place: the place, not its value. Only an
-    /// argument of `CallFn`, `CallTrait`, `CallQuery` or `CallEffect`. The indices are evaluated where the argument is.
+    /// argument of `CallFn`, `CallTrait`, `CallValue`, `CallQuery` or `CallEffect`. The indices are evaluated where the argument is.
     RefArg {
         place: PlaceRef,
         path: Vec<PathStep>,
@@ -279,6 +378,8 @@ pub(crate) struct Stop {
     pub args: Vec<StopArg>,
     /// Information about a stop point. The instruction positions (`args_pc`, `pc`) are decided by the backend.
     pub info: StopInfo,
+    /// Run before the stop point (the checks of the module's `#![invariant]`); they read no local variables.
+    pub pre: Vec<StmtId>,
 }
 
 /// The arguments of a stop point.
@@ -359,20 +460,51 @@ pub(crate) enum StmtKind {
         scrutinee: ExprId,
         arms: Vec<MatchArm>,
     },
+    /// `select`. Waits until one of `targets` is ready (top to bottom), or runs `else_body`.
+    Select(Box<Select>),
+    /// Pushes a new fiber scope onto the current flow.
+    ScopeEnter,
+    /// Pops the innermost fiber scope and cancels all unfinished fibers in it (in reverse spawn order).
+    ScopeExit,
     Choice(Box<Choice>),
-    Break,
-    Continue,
+    /// Leaves the loop that is this many loops out from the innermost one (0: the innermost).
+    Break(u32),
+    /// Goes to the next round of the loop that is this many loops out from the innermost one.
+    Continue(u32),
     /// Moves to the start of another label.
     JumpLabel(u32),
     End,
     /// Returns to the caller.
     Return(Option<ExprId>),
+    /// `defer`: emits no code where it is written. Its body is in effect until the end of the statement list it is in (the
+    /// front end puts the body again before each way out); a cancelled flow runs it from where it waits.
+    Defer(Vec<StmtId>),
     /// Runs the block of the call of this label with the values (`yield`). `hash` is the content hash of the line (used to
     /// find the position on load, like a label call).
     Yield {
         args: Vec<ExprId>,
         hash: u64,
     },
+}
+
+/// One waiting arm of `select` in IR.
+#[derive(Debug)]
+pub(crate) struct SelectArm {
+    pub pat: Option<Pat>,
+    /// `ExprKind::DropOk` on the value for `pat`.
+    pub drop_ok: bool,
+    pub body: Vec<StmtId>,
+    pub line: u32,
+}
+
+/// `select { ... }` in IR.
+#[derive(Debug)]
+pub(crate) struct Select {
+    pub targets: Vec<ExprId>,
+    pub arms: Vec<SelectArm>,
+    pub else_body: Option<Vec<StmtId>>,
+    pub hash: u64,
+    pub fn_seq: u32,
 }
 
 /// The block of a label call (`call f() {` … `}`): code of the caller that the called label runs with `yield`.
@@ -419,6 +551,8 @@ pub(crate) enum Pat {
     /// Puts the value in the local variable.
     Bind(u32, u32),
     Lit(Value, u32),
+    /// An integer in `lo..=hi`.
+    IntRange(i64, i64, u32),
     None(u32),
     Some(Box<Pat>, u32),
     /// `Ok(…)` (true) or `Err(…)` (false) of a `Result`.
@@ -427,6 +561,15 @@ pub(crate) enum Pat {
     Variant(String, Vec<Pat>, u32),
     /// Patterns of struct fields (by index).
     Struct(Vec<(u32, Pat)>, u32),
+    /// A `list`: the patterns of the first elements, of the rest (`None` for a fixed length) and of the last elements.
+    List {
+        pre: Vec<Pat>,
+        rest: Option<Box<Pat>>,
+        post: Vec<Pat>,
+        line: u32,
+    },
+    /// Binds the whole value to the local variable when the pattern matches.
+    At(u32, Box<Pat>, u32),
     /// Alternatives. They bind the same local variables.
     Or(Vec<Pat>, u32),
     /// A value of the kind (`crate::program::dispatch_key`), and the pattern for the whole value.
@@ -441,7 +584,18 @@ impl Pat {
             Pat::Some(p, _) | Pat::Result(_, p, _) | Pat::Kind(_, p, _) => p.binds(out),
             Pat::Variant(_, ps, _) | Pat::Or(ps, _) => ps.iter().for_each(|p| p.binds(out)),
             Pat::Struct(fs, _) => fs.iter().for_each(|(_, p)| p.binds(out)),
-            Pat::Wild | Pat::Lit(..) | Pat::None(_) => {}
+            Pat::List {
+                pre, rest, post, ..
+            } => pre
+                .iter()
+                .chain(rest.as_deref())
+                .chain(post)
+                .for_each(|p| p.binds(out)),
+            Pat::At(slot, p, _) => {
+                out.push(*slot);
+                p.binds(out);
+            }
+            Pat::Wild | Pat::Lit(..) | Pat::IntRange(..) | Pat::None(_) => {}
         }
     }
 }
@@ -524,7 +678,8 @@ pub(crate) enum Method {
     ListSortBy,
     /// The element of `base` with the least key in the `keys` list (the first argument), as an `Option`.
     ListMinBy,
-    /// The element of `base` with the greatest key in the `keys` list (the first argument), as an `Option`.
+    /// The element of `base` with the greatest key in the `keys` list (the first argument; the last of equal keys), as an
+    /// `Option`.
     ListMaxBy,
     /// Whether the key `base` is strictly less than the key in the first argument (ordered as `ListSortBy` orders keys).
     KeyLess,
@@ -543,6 +698,12 @@ pub(crate) enum Method {
     ListDedup,
     /// A method of a number type (`x.abs()`, `x.sqrt()`, …). The receiver is the first value.
     Num(crate::value::numeric::NumMethod),
+    /// A method of `str` (`s.len()`, `s.split(",")`, …). The receiver is the first value.
+    Str(crate::value::strops::StrMethod),
+    /// A method that makes or uses an iterator (up to two arguments).
+    Iter(crate::base::ops::IterOp),
+    /// `x.cmp(y)` or a method of `Ordering`.
+    Ord(crate::base::ops::OrdOp),
 }
 
 /// How a `for` iterates.
@@ -555,6 +716,11 @@ pub(crate) enum ForKind {
     /// Iterates `range(a, b)` without building a list. `iter` is `a` and `end` is `b`. `list` holds the value of `b`, `idx`
     /// the next value.
     Range { end: ExprId },
+    /// Iterates a `Range` value (`iter`). The value is put in `list`, then its `start` goes to `idx` and its `end` to
+    /// `list`, as for `Range`.
+    RangeValue,
+    /// Iterates an iterator (`Iter<T>`). `list` holds what is left of it, `idx` counts the elements.
+    Iter,
 }
 
 /// Built-in functions.

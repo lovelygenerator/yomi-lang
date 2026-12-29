@@ -3,17 +3,17 @@
 save var xs: list<int> = []
 
 label start {
-    for i in range(0, 40000) {
+    for i in 0..40000 {
         xs.push(i)
     }
-    let read = 0
-    for i in range(0, 40000) {
+    let mut read = 0
+    for i in 0..40000 {
         read += xs[i] + xs.len()
     }
-    for i in range(0, 40000) {
+    for i in 0..40000 {
         xs[i] = xs[i] * 2 + 1
     }
-    let total = 0
+    let mut total = 0
     for x in xs {
         total += x
     }

@@ -1,0 +1,4 @@
+停止 ui::say("10 false true false true")
+停止 ui::say("[がな, abc] がな,x ababab ABC abc")
+停止 ui::say("6 Some(7) None 8 x |  x|")
+終了

@@ -39,6 +39,20 @@ pub(crate) fn legacy_dot<T>(written: &str, pos: Pos) -> PResult<T> {
     )
 }
 
+/// A form only Rust has (`rust_only_syntax`). `what` is its kind and `name` what was written.
+#[cold]
+#[inline(never)]
+pub(crate) fn rust_only<T>(what: &str, name: &str, pos: Pos) -> PResult<T> {
+    err(
+        DiagCode::RustOnlySyntax,
+        vec![
+            ("what", DiagArg::Str(what.to_string())),
+            ("name", DiagArg::Str(name.to_string())),
+        ],
+        pos,
+    )
+}
+
 /// The line ended where more was expected.
 pub(crate) fn unexpected_eol<T>(pos: Pos) -> PResult<T> {
     err(DiagCode::UnexpectedEol, vec![], pos)

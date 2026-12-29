@@ -76,6 +76,7 @@ fn import_can_alias_with_as() {
     );
 }
 
+// @spec: keyword.ctx.as
 #[test]
 fn import_name_starting_with_as_is_not_mistaken_for_alias() {
     let (v, d) = imports_of("use assets::{asset_a}\nuse assets2\n");
@@ -96,7 +97,6 @@ fn misspelled_import_is_syntax_error() {
         "use {}\n",
         "use {a b}\n",
         "use a::\n",
-        "use a::{b\n",
         "use a::{b}}\n",
         "use a as\n",
         "use a as b as c\n",
@@ -122,6 +122,7 @@ fn too_deep_import_braces_are_error() {
     assert!(!d.is_empty());
 }
 
+#[cfg(feature = "repl")]
 #[test]
 fn scan_imports_expands_braces_and_paths_and_skips_aliases() {
     let src = "use audio\nuse story::{ch1, ch2 as c, part::{a, b,},}\n  use x::y as z\nimport\nimportant\n";

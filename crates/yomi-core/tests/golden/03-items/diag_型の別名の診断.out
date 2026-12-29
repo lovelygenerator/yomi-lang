@@ -1,0 +1,7 @@
+2:6 cyclic_type_alias name="A"
+5:6 duplicate_name name="C"
+6:11 unexpected_token found=":"
+7:10 arg_count name="list" expected=1 found=2
+8:10 unknown_type name="Nope"
+11:9 arg_count name="G" expected=1 found=0
+16:9 unexpected_token found="type"

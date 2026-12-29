@@ -1,0 +1,19 @@
+// Script DSL: body lines, choices and labels. The `#…` after a line is its stable ID (yomi assign-ids adds them).
+/// The one who speaks to the player
+identity guide = "Guide"
+
+label start {
+    guide "Welcome. Where will you go?" #welcome
+    choice {
+        "To the town" #to_town     => jump town
+        "To the forest" #to_forest => jump forest
+    }
+}
+
+label town {
+    The town is busy. #town
+}
+
+label forest {
+    The forest is quiet. #forest
+}

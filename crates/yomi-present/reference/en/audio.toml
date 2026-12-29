@@ -1,0 +1,31 @@
+[commands."audio::play"]
+doc = "Keeps playing a sound on a channel (replacing the one playing). It fades over `fade` seconds."
+examples = ['@audio::play("bgm", "town_theme", fade: 1.0)']
+
+[commands."audio::playing"]
+doc = "The name of the sound playing on a channel, or `None`."
+examples = ['let now = audio::playing("bgm")']
+
+[commands."audio::se"]
+doc = "Plays a sound effect once."
+examples = ['@audio::se("coin")']
+
+[commands."audio::se_stop"]
+doc = "Stops every sound effect playing (a cue only)."
+examples = ['@audio::se_stop()']
+
+[commands."audio::stop"]
+doc = "Stops the sound on a channel (nothing happens when none is playing)."
+examples = ['@audio::stop("bgm", fade: 2.0)']
+
+[commands."audio::voice"]
+doc = "Plays a voice once."
+examples = ['@audio::voice("guide_001")']
+
+[commands."audio::voice_stop"]
+doc = "Stops the voice playing (a cue only)."
+examples = ['@audio::voice_stop()']
+
+[commands."audio::volume"]
+doc = "Changes the volume (0.0 to 1.0) of a channel over `fade` seconds. A runtime error when nothing is playing."
+examples = ['@audio::volume("bgm", 0.3, fade: 0.5)']

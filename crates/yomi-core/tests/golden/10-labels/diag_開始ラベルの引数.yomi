@@ -1,0 +1,4 @@
+// @spec: entry.args-defaults
+label start(n: int, m: int = 2) {
+  end
+}

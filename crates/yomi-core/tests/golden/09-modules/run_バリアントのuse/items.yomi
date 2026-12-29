@@ -1,0 +1,5 @@
+pub enum Kind {
+    Sword,
+    Bow(int),
+    Shield { hp: int },
+}

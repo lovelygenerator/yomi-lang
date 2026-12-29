@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: package.register command-kind.by-registration ctx.own-slice host-var.kind
 #[test]
 fn registering_package_exposes_command_kinds_variables_and_dependencies() {
     let reg = full_registry();
@@ -46,6 +47,7 @@ impl Package for Stray {
     }
 }
 
+// @spec: command-name.package-register package.registration-checks
 #[test]
 fn commands_whose_prefix_differs_from_package_name_are_rejected_and_registry_kept() {
     let mut reg = host_registry();
@@ -86,16 +88,16 @@ impl Package for QueryNothing {
     }
 }
 
-pub(super) struct BadVar;
+pub(super) struct UnitVar;
 
-impl Package for BadVar {
-    const NAME: &'static str = "badvar";
+impl Package for UnitVar {
+    const NAME: &'static str = "unitvar";
     type State = ();
     type Persistent = ();
     type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.var::<Vec<()>>("badvar::items", Kind::Save, vec![]);
+        reg.var::<Vec<()>>("unitvar::items", Kind::Save, vec![]);
     }
 }
 
@@ -112,6 +114,7 @@ impl Package for BadVarName {
     }
 }
 
+// @spec: command-name.duplicate
 #[test]
 fn duplicate_names_valueless_queries_and_unusable_variables_are_rejected() {
     let mut reg = Registry::new();
@@ -123,12 +126,7 @@ fn duplicate_names_valueless_queries_and_unusable_variables_are_rejected() {
         reg.package::<QueryNothing>(),
         Err(RegistryError::QueryWithoutValue("qn::nothing".to_string()))
     );
-    assert_eq!(
-        reg.package::<BadVar>(),
-        Err(RegistryError::UnsupportedVarType(
-            "badvar::items".to_string()
-        ))
-    );
+    assert_eq!(reg.package::<UnitVar>(), Ok(()));
     assert_eq!(
         reg.package::<BadVarName>(),
         Err(RegistryError::InvalidName("other::x".to_string()))
@@ -186,6 +184,7 @@ impl Package for DepB {
     fn register(_reg: &mut PackageReg<'_, Self>) {}
 }
 
+// @spec: package.depends
 #[test]
 fn unregistered_and_cyclic_dependencies_are_rejected_at_registration() {
     let mut reg = Registry::new();
@@ -218,6 +217,7 @@ fn unregistered_and_cyclic_dependencies_are_rejected_at_registration() {
     reg.package::<Mirror>().unwrap();
 }
 
+// @spec: host-var.use host-var.read-only host-var.not-state-slice
 #[test]
 fn host_declared_variables_are_used_by_importing_namespace() {
     let mut reg = host_registry();
@@ -235,10 +235,7 @@ fn host_declared_variables_are_used_by_importing_namespace() {
         reg.var::<i64>("ui::text_speed", Kind::Save, 0),
         Err(RegistryError::DuplicateCommand(_))
     ));
-    assert!(matches!(
-        reg.var::<Vec<()>>("ui::names", Kind::Save, vec![]),
-        Err(RegistryError::UnsupportedVarType(_))
-    ));
+    assert!(reg.var::<Vec<()>>("ui::names", Kind::Save, vec![]).is_ok());
     assert!(matches!(
         reg.var::<f64>("ui::ratio", Kind::Save, f64::NAN),
         Err(RegistryError::InvalidVarValue(_))
@@ -304,6 +301,7 @@ impl Package for DocFirst {
     }
 }
 
+// @spec: command-reg.registry-error
 #[test]
 fn command_only_attachments_are_rejected_unless_previous_is_command() {
     for action in 0..4 {

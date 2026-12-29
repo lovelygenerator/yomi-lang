@@ -1,0 +1,41 @@
+enum Msg {
+    Start,
+    Quit,
+}
+
+struct Node<M> {
+    caption: str,
+    on: Option<M>,
+    gap: int,
+}
+
+impl<M> Node<M> {
+    fn gap(self, n: int) -> Node<M> {
+        return Node { gap: n, ..self }
+    }
+
+    fn on(self, m: M) -> Node<M> {
+        return Node { on: Some(m), ..self }
+    }
+}
+
+fn text<M>(caption: str) -> Node<M> {
+    return Node { caption, on: None, gap: 0 }
+}
+
+fn column<M>(items: list<Node<M>>) -> list<Node<M>> {
+    return items
+}
+
+fn title() -> Node<Msg> {
+    return text("始める").gap(2)
+}
+
+label start {
+    let a: Node<Msg> = text("続ける").gap(1).gap(3)
+    let items: list<Node<Msg>> = column {
+        text("やめる").gap(4)
+        title().on(Quit)
+    }
+    @ui::say("${a.gap} ${title().gap} ${items[0].gap} ${items[1].on}")
+}

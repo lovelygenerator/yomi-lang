@@ -1,0 +1,6 @@
+min_save_version 2
+migrate 3 {
+    drop v2::main::Item.count
+    convert type v2::main::Box -> main::Box<int> = |x| main::Box { v: 0 }
+    convert type v2::main::Tree -> main::Tree = |x| main::Tree::Leaf
+}

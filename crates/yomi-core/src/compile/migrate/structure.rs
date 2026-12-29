@@ -58,35 +58,42 @@ fn path_diag(module: &str, severity: Severity, code: DiagCode, path: &str) -> Di
 /// The source of the save migration file among the options, after checking the paths of the files given with them.
 fn migrations_source<'o>(
     options: &'o CompileOptions,
+    package: &str,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<&'o str> {
     let mut found: Option<&str> = None;
-    for (path, src) in &options.migration_files {
+    let module = migrations_module(package);
+    let module = module.as_str();
+    for (full, src) in &options.migration_files {
+        let (owner, path) = split_package(full, &options.migration_packages());
+        if owner != package {
+            continue;
+        }
         let file = path.rsplit('/').next().unwrap_or(path);
         if path.contains('/') {
             diags.push(path_diag(
-                MIGRATIONS_MODULE,
+                module,
                 Severity::Error,
                 DiagCode::MisplacedMigrations,
-                path,
+                full,
             ));
             continue;
         }
         if found.is_some() {
             diags.push(path_diag(
-                MIGRATIONS_MODULE,
+                module,
                 Severity::Error,
                 DiagCode::DuplicateMigrations,
-                path,
+                full,
             ));
             continue;
         }
         if file == "migrations.yomi" {
             diags.push(path_diag(
-                MIGRATIONS_MODULE,
+                module,
                 Severity::Error,
                 DiagCode::LegacyMigrationFile,
-                path,
+                full,
             ));
         }
         found = Some(src);
@@ -94,18 +101,29 @@ fn migrations_source<'o>(
     found
 }
 
-/// Checks `migrations` and the frozen schema files, and decides the schema version and the lowest supported version.
+/// Checks the `migrations` and frozen schema files of each package, and decides its schema version and its lowest
+/// supported version. The root package comes first, then the packages in the order they were given.
 pub(in crate::compile) fn check_structure(
     options: &CompileOptions,
     out: &mut Vec<Diagnostic>,
-) -> MigrateInfo {
+) -> Vec<MigrateInfo> {
     let mut diags: Vec<Diagnostic> = Vec::new();
-    let info = check_into(options, &mut diags);
+    let mut infos = vec![check_into(options, "", &mut diags)];
+    for info in &mut infos {
+        info.packages = options.migration_packages();
+        info.library.clone_from(&options.root_package);
+    }
+    let packages = options.migration_packages();
+    for p in &packages {
+        let mut info = check_into(options, p, &mut diags);
+        info.packages.clone_from(&packages);
+        infos.push(info);
+    }
     // Frozen schema files in path order, then `migrations`; by position within each
     diags.sort_by(|a, b| {
         let key = |d: &Diagnostic| {
             (
-                d.module == MIGRATIONS_MODULE,
+                is_migrations_module(&d.module),
                 d.module.clone(),
                 d.line,
                 d.col,
@@ -114,26 +132,29 @@ pub(in crate::compile) fn check_structure(
         key(a).cmp(&key(b))
     });
     out.append(&mut diags);
-    info
+    infos
 }
 
-fn check_into(options: &CompileOptions, diags: &mut Vec<Diagnostic>) -> MigrateInfo {
+fn check_into(options: &CompileOptions, package: &str, diags: &mut Vec<Diagnostic>) -> MigrateInfo {
+    let mig_module = migrations_module(package);
+    let mig_module = mig_module.as_str();
     let mut info = MigrateInfo {
+        package: package.to_string(),
         schema_version: 1,
         min_save_version: 1,
         ..MigrateInfo::default()
     };
-    let (migrations, mut parse_diags) = match migrations_source(options, diags) {
-        Some(src) => MigrationsDsl.read(src, MIGRATIONS_MODULE, ""),
+    let (migrations, mut parse_diags) = match migrations_source(options, package, diags) {
+        Some(src) => MigrationsDsl.read(src, mig_module, ""),
         None => Default::default(),
     };
     diags.append(&mut parse_diags);
 
-    let mut seen: HashSet<i64> = HashSet::new();
+    let mut seen: HashSet<i64> = HashSet::default();
     for b in &migrations.blocks {
         if b.version < 2 {
             diags.push(error(
-                MIGRATIONS_MODULE,
+                mig_module,
                 b.pos.line,
                 b.pos.col,
                 DiagCode::InvalidMigrateVersion,
@@ -141,7 +162,7 @@ fn check_into(options: &CompileOptions, diags: &mut Vec<Diagnostic>) -> MigrateI
             ));
         } else if !seen.insert(b.version) {
             diags.push(error(
-                MIGRATIONS_MODULE,
+                mig_module,
                 b.pos.line,
                 b.pos.col,
                 DiagCode::DuplicateMigrate,
@@ -160,7 +181,7 @@ fn check_into(options: &CompileOptions, diags: &mut Vec<Diagnostic>) -> MigrateI
             min = *v;
         } else {
             diags.push(error(
-                MIGRATIONS_MODULE,
+                mig_module,
                 pos.line,
                 pos.col,
                 DiagCode::InvalidMinSaveVersion,
@@ -171,9 +192,18 @@ fn check_into(options: &CompileOptions, diags: &mut Vec<Diagnostic>) -> MigrateI
     info.min_save_version = u32::try_from(min).unwrap_or(1);
 
     let mut frozen: BTreeMap<u32, SchemaFileAst> = BTreeMap::new();
-    let mut versions: HashSet<u32> = HashSet::new();
-    for (path, src) in &options.frozen_schemas {
-        let module = schema_module(path);
+    let mut versions: HashSet<u32> = HashSet::default();
+    for (full, src) in &options.frozen_schemas {
+        let (owner, path) = split_package(full, &options.migration_packages());
+        if owner != package {
+            continue;
+        }
+        let module = if package.is_empty() {
+            schema_module(path).to_string()
+        } else {
+            format!("{package}::{}", schema_module(path))
+        };
+        let module = module.as_str();
         let path_ver = path_version(path);
         let invalid = |line: u32| {
             error(
@@ -181,7 +211,7 @@ fn check_into(options: &CompileOptions, diags: &mut Vec<Diagnostic>) -> MigrateI
                 line,
                 1,
                 DiagCode::InvalidSchemaFile,
-                vec![("path", DiagArg::Str(path.clone()))],
+                vec![("path", DiagArg::Str(full.clone()))],
             )
         };
         let Some((path_ver, legacy)) = path_ver else {
@@ -227,7 +257,7 @@ fn check_into(options: &CompileOptions, diags: &mut Vec<Diagnostic>) -> MigrateI
     for k in min..current {
         if !frozen.contains_key(&(k as u32)) {
             diags.push(error(
-                MIGRATIONS_MODULE,
+                mig_module,
                 1,
                 1,
                 DiagCode::MissingFrozenSchema,
@@ -238,7 +268,7 @@ fn check_into(options: &CompileOptions, diags: &mut Vec<Diagnostic>) -> MigrateI
     for k in (min + 1)..=current {
         if !seen.contains(&k) {
             diags.push(error(
-                MIGRATIONS_MODULE,
+                mig_module,
                 1,
                 1,
                 DiagCode::MissingMigrate,
@@ -253,7 +283,7 @@ fn check_into(options: &CompileOptions, diags: &mut Vec<Diagnostic>) -> MigrateI
         .collect();
     for k in newer {
         diags.push(error(
-            MIGRATIONS_MODULE,
+            mig_module,
             1,
             1,
             DiagCode::MissingMigrate,

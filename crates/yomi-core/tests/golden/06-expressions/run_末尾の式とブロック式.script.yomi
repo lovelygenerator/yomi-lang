@@ -1,0 +1,43 @@
+// @spec: fn.tail.value block-expr.body labeled-block.body-lines fn.tail.semicolon
+// fn の末尾の式・ブロック式・ラベルつきのブロック・行末の ;
+enum Item {
+  Potion(int),
+  Key,
+}
+
+fn heal(item: Item) -> int {
+  match item {
+    Potion(n) => n * 10,
+    Key => 0,
+  }
+}
+
+fn find(xs: list<int>, want: int) -> Option<int> {
+  'search: {
+    for (i, x) in xs.iter().enumerate() {
+      if x == want {
+        break 'search Some(i)
+      }
+    }
+    None
+  }
+}
+
+fn bonus(level: int) -> int {
+  let base = {
+    let b = level * 2;
+    b + 1
+  };
+  if base > 5 {
+    base
+  } else {
+    5
+  }
+}
+
+label start {
+  let h = heal(Potion(3));
+  let f = find([4, 5, 6], 6)
+  ${h} ${f} ${bonus(1)} ${bonus(4)}
+  end
+}

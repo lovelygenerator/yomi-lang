@@ -45,6 +45,7 @@ impl Registry {
         }
     }
 
+    #[cfg(feature = "json")]
     /// Removes the binding (or ignoring) of sugar `sugar`.
     pub(crate) fn unbind(&mut self, sugar: Sugar) {
         self.touch();
@@ -65,12 +66,9 @@ impl Registry {
 fn sugar_shape(sugar: Sugar) -> (Vec<Ty>, Ty) {
     match sugar {
         Sugar::Plain => (vec![Ty::Str], Ty::Unit),
-        Sugar::Quote => (vec![Ty::Option(Box::new(Ty::Identity)), Ty::Str], Ty::Unit),
+        Sugar::Quote => (vec![Ty::option(Ty::Identity), Ty::Str], Ty::Unit),
         Sugar::Choice => (
-            vec![
-                Ty::List(Box::new(Ty::Str)),
-                Ty::List(Box::new(Ty::Option(Box::new(Ty::Str)))),
-            ],
+            vec![Ty::list(Ty::Str), Ty::list(Ty::option(Ty::Str))],
             Ty::Int,
         ),
     }

@@ -1,0 +1,3 @@
+警告 16:17 call_without_value name="hit"
+停止 ui::say("[1, 4]")
+終了

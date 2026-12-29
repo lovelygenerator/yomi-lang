@@ -13,7 +13,7 @@ impl Registry {
         self.stops.iter().any(|d| d.name == name)
             || self.natives.iter().any(|d| d.name == name)
             || self.vars.iter().any(|d| d.name == name)
-            || self.types.iter().any(|d| d.name == name)
+            || self.types.iter().any(|d| *d.name == *name)
             || self.aliases.iter().any(|(old, _)| old == name)
     }
 
@@ -32,23 +32,72 @@ impl Registry {
 
     /// Whether the parameter and return types can be used (the `struct`s and `enum`s used are registered, `map` keys are
     /// valid, and they are not too deep).
-    pub(crate) fn check_ty(&self, owner: &str, ty: &Ty) -> Result<(), RegistryError> {
+    pub(crate) fn check_ty(&mut self, owner: &str, ty: &Ty) -> Result<(), RegistryError> {
         let mut used = Vec::new();
-        ty.collect_user(&mut used);
-        for n in used {
-            if find_type(&self.types, n).is_none() {
-                return Err(RegistryError::UnknownType {
-                    name: n.to_string(),
-                    used_by: owner.to_string(),
-                });
+        ty.collect_uses(&mut used);
+        #[cfg(feature = "compiler")]
+        let mut sources = None;
+        for u in &used {
+            let (Ty::Struct(n, args) | Ty::Enum(n, args)) = u else {
+                continue;
+            };
+            if matches!(u, Ty::Struct(..))
+                && matches!(
+                    &n[..],
+                    crate::value::SENDER_TYPE
+                        | crate::value::RECEIVER_TYPE
+                        | crate::value::FIBER_TYPE
+                )
+                && args.len() == 1
+            {
+                continue;
             }
+            if find_type(&self.types, n).is_some() {
+                continue;
+            }
+            // Without the compiler, the types declared by packages' sources cannot be read. They are not checked here: a
+            // program read from bytes was compiled with a registry of the same declarations, which was checked then
+            #[cfg(feature = "compiler")]
+            {
+                let sources = sources.get_or_insert_with(|| {
+                    // A source type is named `package::Type`: only the packages named by the used types are read
+                    self.source_types_of(|pkg| {
+                        used.iter().any(|u| match u {
+                            Ty::Struct(n, _) | Ty::Enum(n, _) => {
+                                crate::base::ident::split_first(n).is_some_and(|(p, _)| p == pkg)
+                            }
+                            _ => false,
+                        })
+                    })
+                });
+                let found = sources
+                    .iter()
+                    .find(|s| s.name == n[..] && s.is_struct == matches!(u, Ty::Struct(..)));
+                match found {
+                    None => {
+                        return Err(RegistryError::UnknownType {
+                            name: n.to_string(),
+                            used_by: owner.to_string(),
+                        });
+                    }
+                    Some(s) if s.params != args.len() => {
+                        return Err(RegistryError::TypeArgCount {
+                            name: n.to_string(),
+                            used_by: owner.to_string(),
+                        });
+                    }
+                    Some(_) => {}
+                }
+            }
+            #[cfg(not(feature = "compiler"))]
+            let _ = (owner, args);
         }
         let mut keys = Vec::new();
         collect_map_keys(ty, &mut keys);
         if keys.iter().any(|k| !k.is_key_in(&self.types)) {
             return Err(RegistryError::InvalidMapKey(owner.to_string()));
         }
-        if ty.depth_in(&self.types) > MAX_TYPE_DEPTH {
+        if ty.depth_in_with(&self.types, &mut self.depth_memo) > MAX_TYPE_DEPTH {
             return Err(RegistryError::TypeTooDeep(owner.to_string()));
         }
         Ok(())
@@ -79,7 +128,7 @@ impl Registry {
         if self.name_taken(name) {
             return Err(RegistryError::DuplicateCommand(name.to_string()));
         }
-        for t in args.iter().chain(std::iter::once(&ret)) {
+        for t in args.iter().chain(core::iter::once(&ret)) {
             self.check_ty(name, t)?;
         }
         let id = CommandId(self.stops.len() as u32);
@@ -93,6 +142,9 @@ impl Registry {
             doc: None,
             text_param: None,
             no_history: false,
+            type_param: None,
+            ranges: Vec::new(),
+            returns_range: None,
         });
         self.stop_checks.push(check);
         self.stop_ret_checks.push(ret_check);
@@ -125,10 +177,10 @@ impl Registry {
         if kind == NativeKind::Query && ret == Ty::Unit && muts.is_empty() {
             return Err(RegistryError::QueryWithoutValue(name.to_string()));
         }
-        for t in args.iter().chain(std::iter::once(&ret)) {
+        for t in args.iter().chain(core::iter::once(&ret)) {
             self.check_ty(name, t)?;
         }
-        self.natives.push(NativeDecl {
+        self.natives.push(alloc::sync::Arc::new(NativeDecl {
             name: name.to_string(),
             kind,
             params: vec![None; args.len()],
@@ -141,8 +193,13 @@ impl Registry {
             sized: false,
             infix: false,
             internal: false,
+            skip_on_replay: false,
             muts,
-        });
+            type_param: None,
+            pure: None,
+            ranges: Vec::new(),
+            returns_range: None,
+        }));
         Ok(())
     }
 
@@ -173,7 +230,7 @@ impl Registry {
         {
             return Err(RegistryError::InvalidOperator(shown));
         }
-        for t in args.iter().chain(std::iter::once(&ret)) {
+        for t in args.iter().chain(core::iter::once(&ret)) {
             self.check_ty(&shown, t)?;
         }
         let rhs = args.get(1).cloned();
@@ -185,7 +242,7 @@ impl Registry {
             return Err(RegistryError::DuplicateOperator(shown));
         }
         let native = format!("{pkg}::#{shown}");
-        self.natives.push(NativeDecl {
+        self.natives.push(alloc::sync::Arc::new(NativeDecl {
             name: native.clone(),
             kind: NativeKind::Query,
             params: vec![None; args.len()],
@@ -198,8 +255,13 @@ impl Registry {
             sized: false,
             infix: false,
             internal: false,
+            skip_on_replay: false,
             muts: Vec::new(),
-        });
+            type_param: None,
+            pure: None,
+            ranges: Vec::new(),
+            returns_range: None,
+        }));
         self.operators.push(OperatorEntry {
             op,
             lhs: args[0].clone(),
@@ -219,7 +281,20 @@ impl Registry {
     /// On failure, the registry is unchanged.
     pub fn ty<T: YomiDecl>(&mut self) -> Result<(), RegistryError> {
         self.touch();
-        self.add_type(None, T::decl())
+        self.add_type(None, T::decl())?;
+        self.set_private_fields::<T>();
+        Ok(())
+    }
+
+    /// Records the private fields of a type just registered.
+    pub(crate) fn set_private_fields<T: YomiDecl>(&mut self) {
+        let fields = T::private_fields();
+        if !fields.is_empty() {
+            self.private_fields.insert(
+                T::decl().name.to_string(),
+                fields.iter().map(|f| f.to_string()).collect(),
+            );
+        }
     }
 
     /// Registers the declaration of a `struct` or `enum` type. `package` is the package it belongs to (`None` if none). A bad
@@ -236,20 +311,22 @@ impl Registry {
             None => is_qualified_name(&name),
         };
         if !valid {
-            return Err(RegistryError::InvalidName(name));
+            return Err(RegistryError::InvalidName(name.to_string()));
         }
         if self.types.iter().any(|t| t.name == name) {
-            return Err(RegistryError::DuplicateType(name));
+            return Err(RegistryError::DuplicateType(name.to_string()));
         }
         if self.name_taken(&name) {
-            return Err(RegistryError::DuplicateCommand(name));
+            return Err(RegistryError::DuplicateCommand(name.to_string()));
         }
         // Check the contents
         let mut tys: Vec<&Ty> = Vec::new();
         let mut seen: Vec<&str> = Vec::new();
         let bad = |what: &str| RegistryError::InvalidTypeDecl(format!("{name}: {what}"));
-        if !decl.params.is_empty() {
-            return Err(bad("type parameters"));
+        for (i, p) in decl.params.iter().enumerate() {
+            if !is_plain_ident(&p.name) || decl.params[..i].iter().any(|q| q.name == p.name) {
+                return Err(bad(&p.name));
+            }
         }
         match &decl.kind {
             TypeKind::Struct { fields } => {
@@ -257,7 +334,7 @@ impl Registry {
                     if !is_member_ident(f) {
                         return Err(bad(f));
                     }
-                    if seen.contains(&f.as_str()) {
+                    if seen.contains(&f.as_ref()) {
                         return Err(bad(f));
                     }
                     seen.push(f);
@@ -269,7 +346,7 @@ impl Registry {
                     return Err(bad("no variants"));
                 }
                 for v in variants {
-                    if !is_plain_ident(&v.name) || seen.contains(&v.name.as_str()) {
+                    if !is_plain_ident(&v.name) || seen.contains(&v.name.as_ref()) {
                         return Err(bad(&v.name));
                     }
                     seen.push(&v.name);
@@ -277,36 +354,60 @@ impl Registry {
                 }
             }
         }
-        if tys.iter().any(|t| contains_unit(t)) {
-            return Err(bad("()"));
-        }
         if tys.iter().any(|t| t.contains_param()) {
             return Err(bad("type parameters"));
+        }
+        if !decl.evolution_valid() {
+            return Err(bad("alias or default"));
+        }
+        for a in decl.aliases() {
+            if !is_qualified_name(a)
+                || self
+                    .types
+                    .iter()
+                    .any(|t| *t.name == *a || t.aliases().contains(&a))
+            {
+                return Err(bad(a));
+            }
         }
         // A type may contain itself, if its default value does not need itself
         if decl
             .default_deps(&[])
             .iter()
-            .any(|t| matches!(t, Ty::Struct(n, _) | Ty::Enum(n, _) if *n == name))
+            .any(|t| matches!(t, Ty::Struct(n, _) | Ty::Enum(n, _) if **n == *name))
         {
-            return Err(RegistryError::RecursiveType(name));
+            return Err(RegistryError::RecursiveType(name.to_string()));
         }
         let tys: Vec<Ty> = tys.into_iter().cloned().collect();
         self.types.push(decl);
         self.type_docs.push(None);
+        self.depth_memo.clear();
         if let Some(e) = tys.iter().find_map(|t| self.check_ty(&name, t).err()) {
             self.types.pop();
             self.type_docs.pop();
+            self.depth_memo.clear();
             return Err(e);
         }
-        let me = match &self.types[self.types.len() - 1].kind {
-            TypeKind::Struct { .. } => Ty::Struct(name.clone(), Vec::new()),
-            TypeKind::Enum { .. } => Ty::Enum(name.clone(), Vec::new()),
+        let defaults_fit = match &self.types[self.types.len() - 1].kind {
+            TypeKind::Struct { fields } => fields.iter().all(|(f, t)| {
+                self.types[self.types.len() - 1]
+                    .field_default(f)
+                    .is_none_or(|v| v.matches_in(t, &self.types))
+            }),
+            TypeKind::Enum { .. } => true,
         };
-        if me.depth_in(&self.types) > MAX_TYPE_DEPTH {
+        if !defaults_fit {
             self.types.pop();
             self.type_docs.pop();
-            return Err(RegistryError::TypeTooDeep(name));
+            self.depth_memo.clear();
+            return Err(bad("default"));
+        }
+        let me = self.types[self.types.len() - 1].ty_with(Shared::default());
+        if me.depth_in_with(&self.types, &mut self.depth_memo) > MAX_TYPE_DEPTH {
+            self.types.pop();
+            self.type_docs.pop();
+            self.depth_memo.clear();
+            return Err(RegistryError::TypeTooDeep(name.to_string()));
         }
         Ok(())
     }
@@ -346,9 +447,6 @@ impl Registry {
         }
         if self.name_taken(name) {
             return Err(RegistryError::DuplicateCommand(name.to_string()));
-        }
-        if contains_unit(&ty) {
-            return Err(RegistryError::UnsupportedVarType(name.to_string()));
         }
         self.check_ty(name, &ty)?;
         if !init.depth_within(crate::value::MAX_VALUE_DEPTH) {

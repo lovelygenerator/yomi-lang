@@ -11,6 +11,7 @@ pub(super) fn kind(input: &str) -> &'static str {
     }
 }
 
+// @spec: repl-multiline.complete repl-api.completeness
 #[test]
 fn completeness_marks_finished_input_complete() {
     for input in [
@@ -57,6 +58,7 @@ fn completeness_marks_finished_input_complete() {
     }
 }
 
+// @spec: repl-multiline.incomplete repl-multiline.open.string
 #[test]
 fn completeness_marks_unclosed_blocks_and_quotes_incomplete() {
     for input in [
@@ -99,6 +101,7 @@ fn completeness_marks_unclosed_blocks_and_quotes_incomplete() {
     }
 }
 
+// @spec: repl-multiline.error.unexpected-close
 #[test]
 fn completeness_marks_unfixable_input_invalid() {
     for (input, code) in [
@@ -136,6 +139,7 @@ fn completeness_invalid_diagnostics_are_in_input_position_order() {
     );
 }
 
+// @spec: repl-multiline.error.quote-too-long
 #[test]
 fn bracket_line_without_identity_completes_as_plain_and_quote_over_256_lines_is_invalid() {
     assert_eq!(kind("「閉じない"), "complete");
@@ -173,6 +177,7 @@ fn completeness_is_environment_independent_and_deterministic() {
     assert_eq!(before, after);
 }
 
+// @spec: repl-api.whole-input
 #[test]
 fn submit_returns_unterminated_diagnostics_for_incomplete_input() {
     let reg = registry();

@@ -1,12 +1,15 @@
 //! Types exchanged with the host (stop points, input, variables, records of stop points).
 
+use crate::prelude::*;
+
 use crate::vm::*;
 
 /// The stop notification returned by `run`.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Yield {
-    /// Stopped at a stop command.
+    /// Stopped at a stop command. More fields may be added (match with `..`).
+    #[non_exhaustive]
     Stop {
         /// The command called.
         command: CommandId,
@@ -14,6 +17,11 @@ pub enum Yield {
         args: Vec<Value>,
         /// The stable ID at the end of the line.
         id: Option<String>,
+        /// For a generic stop command ([`PackageReg::stop_generic`](crate::PackageReg::stop_generic)), the type decided
+        /// for `T` at this call (`None` for other commands).
+        type_arg: Option<Box<crate::TypeArg>>,
+        /// The fiber that stopped ([`FiberId::MAIN`](crate::FiberId::MAIN) for a script that does not use `spawn`).
+        fiber: crate::FiberId,
     },
     /// Reached `end` (or, outside a label the host started, the end of the label or a `return` without a caller).
     End,
@@ -52,26 +60,31 @@ pub struct Variable {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StopRecord {
     /// The label of the stop point (`module.label`).
-    pub label: String,
+    pub label: Shared<str>,
     /// The kind of stop point (a sugar, or an `@` command). Used to re-render the body in the current language
     /// ([`Vm::render`]).
     pub kind: StopKind,
     /// `module.label#id` (`None` for stop points without a stable ID and for choices).
-    pub key: Option<String>,
+    pub key: Option<Shared<str>>,
     /// The content hash of the stop point (host/04-save/, 4.4). Together with `ordinal`, it finds the stop point in the
     /// scripts again, so that bodies without a stable ID can be rendered in the current language.
     pub hash: u64,
     /// The ordinal of the stop point in its label when it was recorded.
     pub ordinal: u32,
     /// The name of the command it stopped at (the name in the registry).
-    pub command: String,
+    pub command: Shared<str>,
     /// The arguments of the stop notification (the evaluated original, before replacement).
-    pub args: Vec<Value>,
+    pub args: Arc<[Value]>,
     /// The evaluated values of `${expr}` (strings) for each body. Bodies are in the order evaluated. A plain or quote line has
     /// one body, a choice has one per option included in the list, and a stop command has one per string literal argument
     /// (empty if there is no `${expr}`).
-    pub values: Vec<Vec<String>>,
+    pub values: Arc<[Vec<String>]>,
     /// The return value passed on resume ([`Vm::resume`]). `None` for stop points not yet resumed and for those whose return
     /// value is `()`. For a choice, the number in the given list (`Int`). Included in saves and undone by rollback.
     pub ret: Option<Value>,
+    /// The fiber that stopped ([`FiberId::MAIN`](crate::FiberId::MAIN) for a script that does not use `spawn`).
+    pub fiber: crate::FiberId,
+    /// The `#[history(local)]` label it was passed in, as the flow and the depth of its call stack: the record leaves the
+    /// history with the label.
+    pub(crate) within: Option<(crate::FiberId, u32)>,
 }

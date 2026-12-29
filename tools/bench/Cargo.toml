@@ -1,0 +1,36 @@
+[package]
+name = "yomi-bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+# 計測だけのクレート。ワークスペースに入れず、Yomi の依存にもしない。
+[workspace]
+
+[dependencies]
+yomi-core = { path = "../../crates/yomi-core", features = ["unstable-dialect"] }
+yomi-std = { path = "../../crates/yomi-std" }
+yomi-contract = { path = "../../crates/yomi-contract" }
+
+[dev-dependencies]
+criterion = { version = "0.8", features = ["html_reports"] }
+gungraun = "0.20"
+
+[[bench]]
+name = "time"
+harness = false
+
+[[bench]]
+name = "count"
+harness = false
+
+[profile.bench]
+debug = true
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

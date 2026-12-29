@@ -1,0 +1,6 @@
+9:14 missing_field name="a" type="main::P"
+9:18 unknown_field name="b" type="main::P" suggestions=["a"]
+12:13 missing_field name="a" type="main::P"
+12:17 unknown_field name="b" type="main::P" suggestions=["a"]
+12:17 unknown_name name="b"
+13:23 unexpected_token found="end"

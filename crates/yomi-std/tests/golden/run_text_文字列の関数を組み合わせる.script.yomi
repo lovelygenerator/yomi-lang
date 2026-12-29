@@ -2,7 +2,7 @@ use std::text
 
 label start {
   let names = ["ゆみ", "ひろ", "さく"]
-  let i = 0
+  let mut i = 0
   for n in names {
     i += 1
     ${text::pad_left("${i}", 3, "0")}. ${n}

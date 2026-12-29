@@ -1,0 +1,6 @@
+// @spec: builtin.to-int
+label start {
+  前
+  let _x = to_int(9223372036854775808.0)
+  後
+}

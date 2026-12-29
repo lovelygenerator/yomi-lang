@@ -1,0 +1,5 @@
+// @spec: diag.multi-source-order
+use zeta
+label start {
+  jump nowhere_main
+}

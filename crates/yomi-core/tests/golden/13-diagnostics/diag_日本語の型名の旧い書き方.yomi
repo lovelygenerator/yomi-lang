@@ -1,0 +1,10 @@
+struct 人 { 名前: str }
+enum 向き { 北, 南(int) }
+
+label start {
+  let p = main.人 { 名前: "x" }
+  let q: main.人 = 人 { 名前: "y" }
+  let d = 向き.北
+  let e = 向き.南(2)
+  end
+}

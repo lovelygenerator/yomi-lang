@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: repl-input.script-lines repl-stop.no-stable-id repl-api.cycle
 #[test]
 fn plain_line_is_stop_point_and_resume_ends_input() {
     let reg = registry();
@@ -10,7 +11,9 @@ fn plain_line_is_stop_point_and_resume_ends_input() {
     repl.set_source_kind(SourceKind::Script);
     repl.submit("信頼度は${favor}").unwrap();
     match repl.run().unwrap() {
-        ReplYield::Stop { command, args, id } => {
+        ReplYield::Stop {
+            command, args, id, ..
+        } => {
             assert_eq!(reg.command(command).name, "ui::say");
             assert_eq!(text_of(&args), "信頼度は3");
             assert_eq!(id, None);
@@ -92,7 +95,7 @@ fn stop_commands_with_return_values_can_be_received_by_let() {
     match repl.run().unwrap() {
         ReplYield::Done { declared, .. } => {
             assert!(
-                matches!(&declared[0], yomi_core::Declared::Let { name, value: Value::Int(4), .. } if name == "n")
+                matches!(&declared[0], yomi_core::tools::repl::Declared::Let { name, value: Value::Int(4), .. } if name == "n")
             );
         }
         other => panic!("{other:?}"),
@@ -100,6 +103,7 @@ fn stop_commands_with_return_values_can_be_received_by_let() {
     assert_eq!(eval(&mut repl, "n + 1"), "5");
 }
 
+// @spec: repl-stop.call
 #[test]
 fn call_calls_script_label_whose_stop_points_have_ids() {
     let reg = registry();
@@ -163,6 +167,7 @@ fn call_changes_script_variables_visible_in_repl() {
     assert_eq!(eval(&mut repl, "favor"), "4");
 }
 
+// @spec: repl-copy.effect-commands repl-api.package-state
 #[test]
 fn effect_and_query_commands_change_package_state_in_copy() {
     let reg = registry();

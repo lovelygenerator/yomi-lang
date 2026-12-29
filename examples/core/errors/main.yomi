@@ -1,0 +1,38 @@
+// Result と ?・Option と let … else
+enum Problem { Empty, NotNumber(str), TooBig(int) }
+
+fn parse(text: str) -> Result<int, Problem> {
+    if text.is_empty() { return Err(Problem::Empty) }
+    let Ok(n) = text.parse::<int>() else { return Err(Problem::NotNumber(text)) }
+    if n > 99 { return Err(Problem::TooBig(n)) }
+    Ok(n)
+}
+
+// ? は Err をそのまま返す
+fn sum(a: str, b: str) -> Result<int, Problem> {
+    Ok(parse(a)? + parse(b)?)
+}
+
+fn explain(p: Problem) -> str {
+    match p {
+        Problem::Empty => "空です"
+        Problem::NotNumber(t) => "「${t}」は数ではありません"
+        Problem::TooBig(n) => "${n} は大きすぎます"
+    }
+}
+
+fn show(r: Result<int, Problem>) -> str {
+    match r {
+        Ok(n) => "合計 ${n}"
+        Err(p) => explain(p)
+    }
+}
+
+label start {
+    @ui::say(show(sum("12", "30")))
+    @ui::say(show(sum("12", "abc")))
+    @ui::say(show(sum("", "1")))
+    @ui::say(show(sum("7", "120")))
+    let first = ["", "5", "8"].iter().find(|t| !t.is_empty())
+    @ui::say("最初の空でない値：${first.unwrap_or("なし")}")
+}

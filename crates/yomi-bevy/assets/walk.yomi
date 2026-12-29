@@ -1,0 +1,23 @@
+use ui
+use sketch::{frame, gfx}
+
+label start {
+    @frame::size(320, 240)
+    let mut x = 0
+    let mut steps = 0
+    loop {
+        let t = @ui::frame(ui::column(gap: 8) {
+            canvas("room", [gfx::circle(20, 20, 8)], keys: ["ArrowRight"]).size(200, 40)
+            text("At: ${x}, steps: ${steps}")
+            button("quit", "Quit")
+        })
+        if t.input.keys_down.contains("ArrowRight") { x += 1 }
+        for e in t.events {
+            match e {
+                ui::Event::Key(_, _) => { steps += 1 }
+                ui::Event::Pressed(_) => { return }
+                _ => {}
+            }
+        }
+    }
+}

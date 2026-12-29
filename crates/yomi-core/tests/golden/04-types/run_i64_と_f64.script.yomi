@@ -1,0 +1,17 @@
+// @spec: type.i64-f64-names
+struct P { x: f64, n: i64 = 0 }
+
+fn half(v: i64) -> f64 {
+    return to_float(v) / 2
+}
+
+save var xs: list<i64> = [1, 2]
+
+label start {
+    let a: int = 3
+    let b: i64 = a
+    let p = P { x: half(b), .. }
+    let f: float = p.x
+    let i64 = 7
+    ${b} ${f} ${xs} ${i64}
+}

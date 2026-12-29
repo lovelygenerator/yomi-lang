@@ -1,0 +1,6 @@
+2:1 invalid_embed_head
+5:5 declaration_not_allowed what="script"
+11:1 pub_not_allowed what="script"
+13:9 declaration_not_allowed what="script"
+20:5 embed_not_allowed
+24:1 unclosed_embed

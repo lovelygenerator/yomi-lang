@@ -5,16 +5,25 @@
 //! identities declared in the REPL, plus the input as an `<input>` label. REPL variables (`let` and the local variables of
 //! the stop point) become variables of the `<repl>` module (`Variable::module` is `<repl>`).
 
-use std::collections::{HashMap, HashSet};
+// The compiler keeps the `<repl>` module path (it is threaded through the whole compiler); only `compile_repl`, which
+// fills it in, needs the feature
+#![cfg_attr(not(feature = "repl"), allow(dead_code))]
+
+use crate::prelude::*;
+
+use crate::base::hash::{HashMap, HashSet};
 
 use super::Compiler;
-use crate::diag::{DiagCode, Diagnostic};
+use crate::diag::DiagCode;
+#[cfg(feature = "repl")]
+use crate::diag::Diagnostic;
+#[cfg(feature = "repl")]
 use crate::host::registry::Registry;
 use crate::ir::ExprId;
 use crate::program::Program;
 use crate::syntax::ast::{
-    Expr, IdentityDecl, ImplDecl, Import, LabelDecl, MethodAst, Module, Pos, Stmt, TraitDecl,
-    TypeDeclAst,
+    Expr, IdentityDecl, ImplDecl, Import, InherentImplDecl, LabelDecl, MethodAst, Module, Pos,
+    Stmt, TraitDecl, TypeDeclAst,
 };
 use crate::value::Ty;
 
@@ -35,6 +44,8 @@ pub(crate) enum DeclEntry {
     Trait(TraitDecl, Vec<LabelDecl>),
     /// An `impl`, with the bodies of its methods (in the order of the methods).
     Impl(ImplDecl, Vec<LabelDecl>),
+    /// An inherent `impl`, with the bodies of its `fn`s (in the order of the `fn`s).
+    Inherent(InherentImplDecl, Vec<LabelDecl>),
 }
 
 impl DeclEntry {
@@ -47,6 +58,7 @@ impl DeclEntry {
             DeclEntry::Fn(f) => f.pos,
             DeclEntry::Trait(t, _) => t.pos,
             DeclEntry::Impl(i, _) => i.pos,
+            DeclEntry::Inherent(i, _) => i.pos,
         }
     }
 }
@@ -103,9 +115,10 @@ pub(crate) struct Incremental<'r> {
     /// The syntax trees of the base program's modules.
     pub asts: &'r [Module],
     /// Set by the compiler when it cannot use the base program (the caller compiles everything instead).
-    pub declined: std::cell::Cell<bool>,
+    pub declined: core::cell::Cell<bool>,
 }
 
+#[cfg(feature = "repl")]
 /// Parses the modules of a program again (the syntax trees `Incremental` needs).
 pub(crate) fn parse_program(base: &Program) -> Vec<Module> {
     let modules: Vec<(&str, &str)> = base
@@ -114,7 +127,7 @@ pub(crate) fn parse_program(base: &Program) -> Vec<Module> {
         .zip(base.sources.iter())
         .map(|(m, src)| (m.as_str(), src.as_str()))
         .collect();
-    super::parse_program_modules(&modules)
+    super::parse_program_modules(&modules, &base.source_kinds)
 }
 
 /// The parts of the compilation result that are given outside the program.
@@ -170,7 +183,7 @@ impl ReplState {
         Self {
             idx,
             cur,
-            vars: HashMap::new(),
+            vars: HashMap::default(),
             list: rc.vars.to_vec(),
             base_globals: 0,
             lets: Vec::new(),
@@ -231,6 +244,14 @@ pub(super) fn build_ast(rc: &ReplCompile<'_>, base: &[&Module], cur: Option<usiz
                 attach_bodies(&mut d.methods, bodies, &mut m);
                 m.impls.push(d);
             }
+            DeclEntry::Inherent(d, bodies) => {
+                let mut d = d.clone();
+                for (f, b) in d.fns.iter_mut().zip(bodies) {
+                    f.body = m.fns.len();
+                    m.fns.push(b.clone());
+                }
+                m.inherent_impls.push(d);
+            }
         }
     }
     let body = match rc.input {
@@ -247,6 +268,7 @@ pub(super) fn build_ast(rc: &ReplCompile<'_>, base: &[&Module], cur: Option<usiz
         body,
         pos: Pos { line: 1, col: 1 },
         infix: None,
+        const_fn: None,
     });
     if let Some(i) = cur {
         m.poisoned = base[i].poisoned.clone();
@@ -265,6 +287,7 @@ fn attach_bodies(methods: &mut [MethodAst], bodies: &[LabelDecl], m: &mut Module
     }
 }
 
+#[cfg(feature = "repl")]
 /// Compiles the script's program with the REPL declarations and input added. On success, returns the extended program,
 /// what to return to the REPL, and the warnings (including warnings of modules other than `<repl>`).
 pub(crate) fn compile_repl(
@@ -291,7 +314,7 @@ pub(crate) fn compile_repl(
             registry,
             &options,
             &mut sites,
-            &mut super::Inference::default(),
+            &mut super::Facts::default(),
             Some(rc),
             &mut outcome,
         );
@@ -314,7 +337,7 @@ pub(crate) fn compile_repl(
             registry,
             &options,
             &mut sites,
-            &mut super::Inference::default(),
+            &mut super::Facts::default(),
             Some(&full),
             &mut outcome,
         )
@@ -325,7 +348,7 @@ pub(crate) fn compile_repl(
         registry,
         &options,
         &mut sites,
-        &mut super::Inference::default(),
+        &mut super::Facts::default(),
         Some(rc),
         &mut outcome,
     );
@@ -334,6 +357,11 @@ pub(crate) fn compile_repl(
 
 impl Compiler<'_> {
     /// Whether the module being read is the REPL module.
+    /// Whether the code being compiled is REPL input (where fibers cannot be started or waited for).
+    pub(in crate::compile) fn in_repl_module(&self) -> bool {
+        self.repl_here().is_some()
+    }
+
     fn repl_here(&self) -> Option<&ReplState> {
         self.repl.as_ref().filter(|r| r.idx == self.cur_mod)
     }
@@ -357,7 +385,11 @@ impl Compiler<'_> {
                 }
                 Seed::Types => dst.type_map = src.type_map.clone(),
                 Seed::Traits => dst.trait_map = src.trait_map.clone(),
-                Seed::EarlyIdentities => dst.early_identities = src.early_identities.clone(),
+                Seed::EarlyIdentities => {
+                    dst.early_identities = src.early_identities.clone();
+                    dst.early_fns = src.early_fns.clone();
+                    dst.early_labels = src.early_labels.clone();
+                }
                 Seed::Decls => {
                     dst.global_map = src.global_map.clone();
                     dst.label_map = src.label_map.clone();
@@ -382,7 +414,7 @@ impl Compiler<'_> {
             .map(|r| r.list.clone())
             .unwrap_or_default();
         let module = self.cur_mod as u32;
-        let mut map = HashMap::new();
+        let mut map = HashMap::default();
         for (i, v) in list.iter().enumerate() {
             let slot = base + i as u32;
             map.insert(v.name.clone(), (slot, v.ty.clone()));

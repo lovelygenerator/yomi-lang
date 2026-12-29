@@ -2,3 +2,4 @@
 
 pub(super) mod chain;
 pub(super) mod inline;
+pub(super) mod stop_effects;

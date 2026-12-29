@@ -1,8 +1,10 @@
 //! VM settings.
 
-use std::time::SystemTime;
+use crate::prelude::*;
 
-use crate::base::clock::Clock;
+use crate::base::clock::{Clock, Timestamp};
+use crate::base::host_data::HostData;
+use crate::base::step_rate::StepRate;
 use crate::vm::InterruptHandle;
 
 /// The default of `VmConfig::seed` (fixed; the same seed gives the same random sequence).
@@ -11,16 +13,32 @@ pub const DEFAULT_SEED: u64 = 0x5EED_0000_0000_0001;
 pub const DEFAULT_MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 /// The default of `VmConfig::history_limit`.
 pub const DEFAULT_HISTORY_LIMIT: usize = 200;
+/// The default of `VmConfig::replay_limit`.
+pub const DEFAULT_REPLAY_LIMIT: usize = 10_000;
 
-/// How a load treats variables whose saved type no longer matches the scripts (`spec/host/04-save/`, 4.6).
+/// How a load treats variables whose saved type no longer matches the scripts, and flows whose saved position is not
+/// found for sure (`spec/host/04-save/`, 4.6).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LoadPolicy {
-    /// Fails with a `LoadError` (the default).
+    /// Fails with a `LoadError` (the default). A position is taken only when found by its ID or its hash.
     #[default]
     Strict,
-    /// Resets such variables to their declared initial values and goes back to the start of the label.
+    /// Resets such variables to their declared initial values, takes guessed positions, and starts a flow that lost its
+    /// position again from the start of a label.
     Lenient,
+}
+
+/// Whether the conditions of the contract attributes (`#[requires]`, `#[ensures]`, `#![invariant]`) are checked
+/// (`spec/language/03-items/10-contracts.md`).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ContractCheck {
+    /// Checks them; a false one is a runtime error (the default).
+    #[default]
+    Check,
+    /// Neither checks them nor evaluates `old(…)`. The run is the same as with `Check` while no condition is false.
+    Skip,
 }
 
 /// VM settings.
@@ -28,11 +46,16 @@ pub enum LoadPolicy {
 #[derive(Debug, Clone)]
 pub struct VmConfig {
     /// The cost (amount of work) one `run` can do: 1 per instruction, plus amounts that grow with the size of the values
-    /// an operation goes through (`spec/host/01-execution.md`, 1.9). `None` means no limit.
+    /// an operation goes through (`spec/host/01-execution/`, 1.9). `None` means no limit.
     pub max_cost_per_run: Option<u64>,
     /// The maximum depth of calls in scripts. Label `call`s (call stack frames) and `fn` calls (including recursion) are
     /// counted together. Trying to go beyond this is a runtime error (`CallDepthExceeded`).
     pub max_call_depth: u32,
+    /// The maximum number of fibers alive at the same time, the main flow included (`spawn` beyond it is the runtime error
+    /// `TooManyFibers`). The default is 256.
+    pub max_fibers: u32,
+    /// Whether the start and the end of fibers are recorded for [`crate::vm::Vm::fiber_events`]. The default is `false`.
+    pub record_fibers: bool,
     /// The label to start from. `module.label` (for a program with one module, just the label name also works).
     pub start: String,
     /// The maximum size of one value (bytes). For strings, the length; for `list`, `struct`, `enum` and `Option`, an estimate
@@ -49,6 +72,12 @@ pub struct VmConfig {
     /// The maximum number of entries kept in the history of stop points ([`crate::vm::Vm::history`]). The oldest are dropped.
     /// 0 means nothing is recorded. The default is 200.
     pub history_limit: usize,
+    /// The maximum number of inputs kept after the checkpoint, for saves taken while local variables hold iterators
+    /// (`spec/host/04-save/`, 4.3). Beyond it the inputs are dropped, and loading such a save goes back to the checkpoint.
+    /// The default is 10000.
+    pub replay_limit: usize,
+    /// Whether the conditions of the contract attributes are checked. The default is [`ContractCheck::Check`].
+    pub contracts: ContractCheck,
     /// The seed of the random generator (`random`). The same seed, script and input give the same sequence. On load, the state
     /// of the random generator in the save is used (the seed is not).
     pub seed: u64,
@@ -61,12 +90,19 @@ pub struct VmConfig {
     /// How loads treat variables whose type no longer matches the scripts. Applies to `Vm::load`, `Vm::new` with
     /// `persistent` and `Vm::load_persistent`. The default is [`LoadPolicy::Strict`].
     pub load_policy: LoadPolicy,
-    /// The token that interrupts a `run` from another thread (`spec/host/01-execution.md`, 1.9a). If `None`, the VM makes its
+    /// The token that interrupts a `run` from another thread (`spec/host/01-execution/`, 1.9a). If `None`, the VM makes its
     /// own (get it with [`crate::vm::Vm::interrupt_handle`]). Pass one to share it between VMs.
     pub interrupt: Option<InterruptHandle>,
     /// The host's clock. Commands read it with [`crate::Ctx::now`] to put times on records (`log`); it changes neither
     /// what scripts do nor the saves. `None` (the default): commands cannot read the time.
     pub clock: Option<Clock>,
+    /// The steps in one second, when `flow::wait` is counted in fixed steps. The core does not count waits: those that do
+    /// (the host, [`crate::tools::clock`]) read it with [`crate::Vm::step_rate`]. Not saved. `None` (the default): waits are
+    /// counted by the time that passes.
+    pub step_rate: Option<StepRate>,
+    /// Read-only data that the host lends to commands ([`crate::Ctx::host`]), such as a large map that should not go into
+    /// saves. Not saved and not part of any fingerprint. To replace it later, use [`crate::vm::Vm::set_host_data`].
+    pub host_data: HostData,
 }
 
 impl Default for VmConfig {
@@ -74,24 +110,46 @@ impl Default for VmConfig {
         Self {
             max_cost_per_run: Some(50_000_000),
             max_call_depth: 256,
+            max_fibers: 256,
+            record_fibers: false,
             start: "start".to_string(),
             max_value_bytes: 16 * 1024 * 1024,
             max_total_bytes: Some(DEFAULT_MAX_TOTAL_BYTES),
             seen_points: Vec::new(),
             history_limit: DEFAULT_HISTORY_LIMIT,
+            replay_limit: DEFAULT_REPLAY_LIMIT,
             seed: DEFAULT_SEED,
+            contracts: ContractCheck::Check,
             persistent: None,
             load_policy: LoadPolicy::Strict,
             interrupt: None,
             clock: None,
+            step_rate: None,
+            host_data: HostData::default(),
         }
     }
 }
 
 impl VmConfig {
-    /// Sets the host's clock (usually `SystemTime::now`).
-    pub fn clock(mut self, now: impl Fn() -> SystemTime + Send + Sync + 'static) -> Self {
+    /// Sets the host's clock (usually `SystemTime::now`, with the feature `std`).
+    pub fn clock<T: Into<Timestamp>>(
+        mut self,
+        now: impl Fn() -> T + Send + Sync + 'static,
+    ) -> Self {
         self.clock = Some(Clock::new(now));
+        self
+    }
+
+    /// Counts `flow::wait` in fixed steps ([`VmConfig::step_rate`]), such as `StepRate::new(60)`. `None` counts by the time that
+    /// passes.
+    pub fn step_rate(mut self, rate: Option<StepRate>) -> Self {
+        self.step_rate = rate;
+        self
+    }
+
+    /// Lends `data` to commands ([`crate::Ctx::host`]), replacing a value of the same type.
+    pub fn host_data<T: core::any::Any + Send + Sync>(mut self, data: alloc::sync::Arc<T>) -> Self {
+        self.host_data.insert(data);
         self
     }
 
@@ -129,6 +187,12 @@ impl VmConfig {
         self
     }
 
+    /// Sets the maximum number of inputs kept for replaying on load ([`VmConfig::replay_limit`]).
+    pub fn replay_limit(mut self, limit: usize) -> Self {
+        self.replay_limit = limit;
+        self
+    }
+
     /// Sets the maximum number of entries in the history of stop points (0 means nothing is recorded).
     pub fn history_limit(mut self, limit: usize) -> Self {
         self.history_limit = limit;
@@ -150,6 +214,18 @@ impl VmConfig {
     /// Sets the maximum depth of calls.
     pub fn max_call_depth(mut self, depth: u32) -> Self {
         self.max_call_depth = depth;
+        self
+    }
+
+    /// Sets the maximum number of fibers alive at the same time (the main flow included).
+    pub fn max_fibers(mut self, n: u32) -> Self {
+        self.max_fibers = n;
+        self
+    }
+
+    /// Sets whether the start and the end of fibers are recorded ([`VmConfig::record_fibers`]).
+    pub fn record_fibers(mut self, on: bool) -> Self {
+        self.record_fibers = on;
         self
     }
 

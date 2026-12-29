@@ -1,0 +1,34 @@
+// @spec: from-into.constraint from-into.no-builtin-impls
+struct A {
+    x: int,
+}
+
+struct B {
+    y: int,
+}
+
+impl From<A> for B {
+    fn from(a: A) -> B {
+        B { y: a.x }
+    }
+}
+
+impl Into<B> for A {
+    fn into(self) -> B {
+        B { y: self.x }
+    }
+}
+
+impl From<B> for B {
+    fn from(b: B) -> B {
+        b
+    }
+}
+
+fn f() -> Result<int, B> {
+    let r: Result<int, str> = Err("x")
+    let v = r?
+    let same = B::from(B { y: 1 })
+    let _ = same
+    Ok(v)
+}

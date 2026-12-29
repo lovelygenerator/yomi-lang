@@ -4,7 +4,6 @@
 // 実行: yomi run examples/ticket/ticket.yomi
 use std::event
 use std::json
-use std::text
 
 // 返信を待つ時間（秒）。72 時間
 save var wait_seconds: float = 259200.0
@@ -18,7 +17,7 @@ save var reminders: int = 0
 // 緊急と見なす語。件名に含まれていれば、緊急にする
 fn is_urgent(title: str) -> bool {
     let words = ["障害", "停止", "繰り返し", "請求"]
-    return words.any(|w| text::contains(title, w))
+    return words.any(|w| title.contains(w))
 }
 
 label start {

@@ -1,0 +1,43 @@
+// @spec: use.glob.consts use.glob.variants generic.where-clause
+use Level::*
+use std::f64::consts::*
+
+enum Level {
+  Low = 1,
+  Mid,
+  High = 10,
+}
+
+struct Pair<T> {
+  a: T,
+  b: T,
+}
+
+impl<T> Pair<T> where T: Ord {
+  fn larger(self) -> T {
+    if self.a > self.b { self.a } else { self.b }
+  }
+}
+
+fn biggest<T>(xs: list<T>) -> T
+where
+  T: Ord,
+{
+  let mut b = xs[0]
+  for x in xs {
+    if x > b {
+      b = x
+    }
+  }
+  b
+}
+
+label start {
+  let sq = |x: int| -> int { x * x }
+  let mut s = "宿"
+  s += "屋"
+  let t = s + "の主人"
+  "${t} ${sq(5)} ${biggest([3, 9, 2])} ${Pair { a: 4, b: 7 }.larger()}"
+  "${7.5 % 2.0} ${-7.5 % 2.0} ${to_int(Mid)} ${to_int(High)} ${PI > 3.14}"
+  end
+}

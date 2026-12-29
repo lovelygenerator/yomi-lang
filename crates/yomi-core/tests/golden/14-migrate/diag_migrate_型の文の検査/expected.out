@@ -1,0 +1,4 @@
+警告 migrations:2:1 unhandled_type_change name="main::bag" version=3
+migrations:3:25 missing_field_default name="v2::main::Item.count"
+migrations:4:5 convert_type_needs_args name="v2::main::Box"
+migrations:5:5 convert_type_recursive name="v2::main::Tree"

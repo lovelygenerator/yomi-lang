@@ -1,0 +1,8 @@
+9:15 invalid_tuple len=13
+9:83 invalid_tuple len=13
+10:17 tuple_index_out_of_range index=2 len=2
+11:9 type_mismatch expected="(int, str)" found="(_, _, _)"
+12:27 invalid_operation op="<" type="(list<int>, str)"
+警告 13:13 repeated_tuple_index name="p"
+14:18 unexpected_token found="01"
+15:16 unexpected_token found="."

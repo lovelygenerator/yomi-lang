@@ -1,15 +1,18 @@
+//! Unit tests of the limits of the register backend: the size of an instruction and the number of registers of a label.
+
 use super::*;
 use crate::{DiagArg, DiagCode, Registry, compile_modules};
 
 #[test]
 fn instructions_fit_in_16_bytes() {
     assert!(
-        std::mem::size_of::<RegOp>() <= 16,
+        core::mem::size_of::<RegOp>() <= 16,
         "{}",
-        std::mem::size_of::<RegOp>()
+        core::mem::size_of::<RegOp>()
     );
 }
 
+// @spec: vm-code.register-limit
 #[test]
 fn label_exceeding_register_limit_is_error() {
     // The local variables alone reach the limit, and the temporaries of an expression that builds a `list` exceed it

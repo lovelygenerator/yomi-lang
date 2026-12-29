@@ -1,0 +1,10 @@
+label start {
+    let mut x = 5
+    x =+ 1
+    x =- 1
+    x = -1
+    x =-1
+    x += 1
+    x -= 1
+    let _y = x
+}

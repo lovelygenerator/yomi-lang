@@ -1,0 +1,9 @@
+main:5:15 private_field type="隊::Party" field="members" vis="private" decl_module="隊" decl_line=2 decl_col=5
+main:6:7 private_field type="隊::Party" field="members" vis="private" decl_module="隊" decl_line=2 decl_col=5
+main:7:7 private_field type="隊::Party" field="members" vis="private" decl_module="隊" decl_line=2 decl_col=5
+main:8:13 missing_field name="private" type="隊::Party"
+main:8:24 private_field type="隊::Party" field="members" vis="private" decl_module="隊" decl_line=2 decl_col=5
+main:9:13 private_field type="隊::Party" field="members" vis="private" decl_module="隊" decl_line=2 decl_col=5
+main:10:20 private_field type="隊::Party" field="members" vis="private" decl_module="隊" decl_line=2 decl_col=5
+main:12:20 private_field type="隊::Party" field="members" vis="private" decl_module="隊" decl_line=2 decl_col=5
+警告 main:13:9 unreachable_pattern

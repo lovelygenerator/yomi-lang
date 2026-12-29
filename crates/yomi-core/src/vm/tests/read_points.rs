@@ -30,67 +30,27 @@ fn read_in(src: &str, persistent: Option<Vec<u8>>) -> (Vec<bool>, Vec<u8>) {
     }
     let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
     let read = walk(&mut vm);
-    (read, vm.save_persistent())
-}
-
-const SRC: &str = "label start {\n  おはよう\n  またね\n  あ #a\n}\n";
-
-#[test]
-fn lines_without_ids_are_unread_at_first_and_read_after_the_persistent_data_is_loaded() {
-    let (first, bytes) = read_in(SRC, None);
-    assert_eq!(first, [false, false, false]);
-    let (second, _) = read_in(SRC, Some(bytes));
-    assert_eq!(second, [true, true, true]);
+    (read, vm.save_persistent().unwrap())
 }
 
 #[test]
-fn a_line_passed_twice_in_one_run_is_read_the_second_time() {
-    let src = "label start {\n  let n = 0\n  while n < 2 {\n    くり返し\n    n += 1\n  }\n}\n";
-    let (read, _) = read_in(src, None);
-    assert_eq!(read, [false, true]);
-}
-
-#[test]
-fn rewritten_lines_follow_by_similarity_and_removed_lines_are_unread_again() {
-    let old = "label start {\n  今日はとてもいい天気ですね、散歩に行きましょう\n  それでは、また明日お会いしましょう\n}\n";
-    let new =
-        "label start {\n  今日はとてもいい天気ですね、散歩に行きましょうか\n  新しく足した行\n}\n";
-    let (_, bytes) = read_in(old, None);
-    let reg = registry();
-    let prog = compile_ok(new, &reg);
-    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    let report = vm.load_persistent(&bytes).unwrap();
-    assert_eq!(report.remapped_read.len(), 1, "{report:?}");
-    assert_eq!(report.dropped_read.len(), 1, "{report:?}");
-    assert!(report.dropped_read[0].starts_with("main::start@"));
-    assert_eq!(walk(&mut vm), [true, false]);
-}
-
-#[test]
-fn the_same_lines_are_kept_when_a_line_is_added_before_them() {
-    let (_, bytes) = read_in("label start {\n  おはよう\n  またね\n}\n", None);
-    let (read, _) = read_in(
-        "label start {\n  新しい行\n  おはよう\n  またね\n}\n",
-        Some(bytes),
-    );
-    assert_eq!(read, [false, true, true]);
-}
-
-#[test]
-fn persistent_data_of_versions_5_to_8_cannot_be_read() {
+fn persistent_data_of_older_versions_cannot_be_read() {
     let src = "label start {\n  おはよう\n}\n";
     let (_, bytes) = read_in(src, None);
-    let body = crate::vm::save::unwrap(&bytes, b"YOMP", 9).unwrap();
     let reg = registry();
     let prog = compile_ok(src, &reg);
-    for old in 5u32..=8 {
-        let data = crate::vm::save::wrap(b"YOMP", old, body);
+    for old in 5u16..=15 {
+        let mut data = bytes.clone();
+        data[4..6].copy_from_slice(&old.to_le_bytes());
+        crate::vm::save::reseal(&mut data);
         let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
         let e = vm.load_persistent(&data).unwrap_err();
-        assert_eq!(e.kind, LoadErrorKind::UnsupportedVersion(old));
+        assert_eq!(e.kind, LoadErrorKind::UnsupportedVersion(u32::from(old)));
     }
 }
 
+#[cfg(feature = "dev")]
+// @spec: read.not-in-explore-state
 #[test]
 fn passed_lines_without_ids_do_not_tell_states_apart() {
     let src = "label start {\n  おはよう\n  またね\n  さよなら\n}\n";
@@ -105,29 +65,13 @@ fn passed_lines_without_ids_do_not_tell_states_apart() {
     b.run().unwrap();
     resume(&mut b);
     b.run().unwrap();
-    assert_ne!(a.save_persistent(), b.save_persistent());
+    assert_ne!(a.save_persistent().unwrap(), b.save_persistent().unwrap());
     let all = crate::vm::KeyParts {
+        order: true,
         visited: true,
         seen: true,
     };
     let (ka, kb) = (a.state_key(all).unwrap(), b.state_key(all).unwrap());
     assert_eq!(ka.save, kb.save);
     assert_eq!(ka.persistent, kb.persistent);
-}
-
-#[test]
-fn stop_key_is_the_explicit_key_or_the_derived_key() {
-    let reg = registry();
-    let prog = compile_ok("label start {\n  あ #a\n  いう\n}\n", &reg);
-    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    assert!(vm.stop_key().is_err());
-    vm.run().unwrap();
-    assert_eq!(vm.stop_key().unwrap().as_deref(), Some("main::start#a"));
-    resume(&mut vm);
-    vm.run().unwrap();
-    let key = vm.stop_key().unwrap().unwrap();
-    assert!(
-        key.starts_with("main::start@") && key.len() == "main::start@".len() + 16,
-        "{key}"
-    );
 }

@@ -1,0 +1,6 @@
+5:9 text_after_quote
+7:10 text_after_quote
+9:7 duplicate_stable_id id="dup"
+10:9 unknown_name name="nope"
+11:11 type_mismatch expected="int" found="str"
+13:6 unterminated_quote

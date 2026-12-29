@@ -1,0 +1,13 @@
+// @spec: use.braces
+use Rank::{
+    Low,
+    High,
+}
+
+enum Rank { Low, High }
+
+label start {
+    let a = 2
+    @ui::say("合計 ${a +
+        3} 個、${[Low, High].len()} 種")
+}

@@ -1,0 +1,20 @@
+// @spec: labeled-block.break labeled-block.no-stop
+// ラベルつきのブロックは break 'ラベル で抜ける（ラベルなしの break・continue では抜けられない）
+fn f(xs: list<int>) -> int {
+  let mut total = 0
+  for x in xs {
+    let v = 'a: {
+      if x > 1 {
+        break
+      }
+      continue
+    }
+    total += v
+  }
+  total
+}
+
+label start {
+  let _n = f([1, 2])
+  end
+}

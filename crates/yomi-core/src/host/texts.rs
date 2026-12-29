@@ -1,13 +1,16 @@
 //! Text tables that replace bodies (localization; `spec/host/05-texts.md`).
 //!
 //! A text table maps, per language, keys (`module.label#id`; for identity display names, `identity:module.name`) to
-//! translations. A translation is a body in the same form as the original, and can use body escapes (section 1.10 of
-//! `spec/language/01-lexical.md`) and `${n}`, which refers to the `n`-th `${expr}` of the original. Translations are
+//! translations. A translation is a body in the same form as the original, and can use body escapes (section 1.5 of
+//! `spec/dsl/script/01-lines.md`) and `${n}`, which refers to the `n`-th `${expr}` of the original. Translations are
 //! parsed when put into the table (so that the positions of `${n}` can be looked up right away).
 //!
 //! Errors are held only as codes and arguments (no message text).
 
-use std::collections::BTreeMap;
+use crate::prelude::*;
+use crate::value::OptionValue;
+
+use alloc::collections::BTreeMap;
 
 use crate::diag::Severity;
 use crate::program::{Program, StopKind, TextArg, TextPart, source_hash, source_text};
@@ -67,8 +70,8 @@ pub struct TextError {
     pub line: Option<u32>,
 }
 
-impl std::fmt::Display for TextError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for TextError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}", self.kind.code())?;
         if let Some(k) = &self.key {
             write!(f, " (key {k})")?;
@@ -80,7 +83,7 @@ impl std::fmt::Display for TextError {
     }
 }
 
-impl std::error::Error for TextError {}
+impl core::error::Error for TextError {}
 
 /// The kind of result of checking a text table against the scripts ([`TextTable::check`]).
 #[non_exhaustive]
@@ -225,7 +228,7 @@ impl TextTable {
 
     /// Puts a translation. If the same key exists, replaces it.
     ///
-    /// A translation is a body in the same form as the original. Body escapes (`\「` `\」` `\$` `\\` `\=` `\#`) can be used.
+    /// A translation is a body in the same form as the original. Body escapes (`\「` `\」` `\"` `\$` `\\` `\=` `\#`) can be used.
     /// `${n}` (`n` is an integer of 1 or more) becomes the value of the `n`-th `${expr}` of the original. Any other `\`
     /// combinations and `${…}` are errors (the table is unchanged). Whether `n` exceeds the count in the original is not
     /// checked here, because the scripts are unknown ([`Vm::set_texts`](crate::Vm::set_texts) and [`TextTable::check`] check
@@ -355,7 +358,7 @@ impl TextTable {
                 }
             }
         }
-        let known: std::collections::HashSet<&str> = script
+        let known: crate::base::hash::HashSet<&str> = script
             .iter()
             .flat_map(|i| i.keys.iter().map(String::as_str))
             .collect();
@@ -392,7 +395,7 @@ impl TextTable {
     /// its original, so it is reported as stale. Items for bodies that no longer exist stay at the end of the table.
     pub fn update(&self, program: &Program) -> (TextTable, TextUpdate) {
         let items = program.text_items();
-        let known: std::collections::HashSet<&str> = items
+        let known: crate::base::hash::HashSet<&str> = items
             .iter()
             .flat_map(|i| i.keys.iter().map(String::as_str))
             .collect();
@@ -419,9 +422,9 @@ impl TextTable {
                 orphans.entry(l).or_default().push(i);
             }
         }
-        let mut moved_to: std::collections::HashMap<usize, usize> =
-            std::collections::HashMap::new();
-        let mut taken = std::collections::HashSet::new();
+        let mut moved_to: crate::base::hash::HashMap<usize, usize> =
+            crate::base::hash::HashMap::default();
+        let mut taken = crate::base::hash::HashSet::default();
         for (label, b) in &bodies {
             if let Some(o) = orphans.get(label)
                 && o.len() == b.len()
@@ -656,7 +659,7 @@ fn parse_value(value: &str) -> Result<Vec<Part>, TextErrorKind> {
             '\\' => {
                 let after = &rest[1..];
                 match after.chars().next() {
-                    Some(n @ ('「' | '」' | '$' | '\\' | '=' | '#')) => {
+                    Some(n @ ('「' | '」' | '"' | '$' | '\\' | '=' | '#')) => {
                         text.push(n);
                         rest = &after[n.len_utf8()..];
                     }
@@ -690,7 +693,7 @@ fn parse_value(value: &str) -> Result<Vec<Part>, TextErrorKind> {
                     });
                 };
                 if !text.is_empty() {
-                    parts.push(Part::Lit(std::mem::take(&mut text)));
+                    parts.push(Part::Lit(core::mem::take(&mut text)));
                 }
                 parts.push(Part::Arg(n));
                 rest = &inner_all[close + 1..];
@@ -776,7 +779,7 @@ pub(crate) fn localize_args(
                 out[at] = Value::Str(t.into());
             }
             if ctx.kind == StopKind::Quote
-                && let Some(Value::Option(Some(who))) = args.first()
+                && let Some(Value::Option(OptionValue(Some(who)))) = args.first()
                 && let Value::Identity(who) = &**who
                 && let module = crate::base::ident::split_last(label).map_or("", |(m, _)| m)
                 && let Some(key) = ctx.program.identity_key_of(module, &who.id, &who.name)
@@ -786,7 +789,7 @@ pub(crate) fn localize_args(
                     id: who.id.clone(),
                     name: t,
                 };
-                out[0] = Value::Option(Some(Box::new(Value::Identity(new.into()))));
+                out[0] = Value::some(Value::Identity(new.into()));
             }
         }
         StopKind::Choice => {
@@ -801,13 +804,19 @@ pub(crate) fn localize_args(
                 // The options shown are some of the written options, in order (the others were hidden by their `if`)
                 let mut next = 0;
                 let mut new = texts.clone().into_vec();
-                #[allow(clippy::needless_range_loop)]
+                #[expect(clippy::needless_range_loop)]
                 for i in 0..new.len() {
                     let vals = values.get(i).map_or(&[][..], Vec::as_slice);
                     let mut keys = Vec::new();
-                    if let Some(Value::Option(Some(id))) = ids.get(i)
+                    // An option written as an expression keeps its text, whatever the table has under its ID
+                    let mut as_written = false;
+                    if let Some(Value::Option(OptionValue(Some(id)))) = ids.as_slice().get(i)
                         && let Value::Str(id) = &**id
                     {
+                        as_written = options.is_some_and(|(_, _, opts)| {
+                            opts.iter()
+                                .any(|o| o.id.as_deref() == Some(&**id) && !o.translatable)
+                        });
                         keys.push(format!("{label}#{id}"));
                     }
                     if let (Some((l, s, opts)), Value::Str(shown)) = (options, &new[i])
@@ -815,9 +824,10 @@ pub(crate) fn localize_args(
                             (next..opts.len()).find(|&j| evaluated(&opts[j].text, vals) == **shown)
                     {
                         next = j + 1;
+                        as_written |= !opts[j].translatable;
                         keys.extend(ctx.program.derived_key(l, s, j));
                     }
-                    if let Some(t) = table.render(&keys, vals) {
+                    if !as_written && let Some(t) = table.render(&keys, vals) {
                         new[i] = Value::Str(t.into());
                     }
                 }

@@ -1,0 +1,14 @@
+label worker() -> int {
+    return 1
+}
+
+label each() yields (int) {
+    yield(1)
+}
+
+label start {
+    let a = 1 + spawn worker()
+    let f = spawn worker()
+    let b = f.join().unwrap_or(0)
+    spawn each()
+}

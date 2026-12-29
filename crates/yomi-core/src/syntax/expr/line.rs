@@ -121,6 +121,35 @@ impl<'a> Line<'a> {
         }
     }
 
+    /// The parts per physical line once each of `changes` is made in the text: the bytes `start..end` replaced by `len`
+    /// bytes. What follows one keeps its position.
+    #[cfg(feature = "fmt")]
+    pub fn segments_after(&self, changes: &[(usize, usize, usize)]) -> Vec<Seg> {
+        let mut segs = self.segments().into_iter().peekable();
+        let mut out = Vec::new();
+        let mut moved = 0;
+        let at = |byte: usize, moved: isize| (byte as isize + moved) as usize;
+        for &(start, end, len) in changes {
+            while let Some(s) = segs.next_if(|s| s.start <= start) {
+                let start = at(s.start, moved);
+                out.push(Seg { start, ..s });
+            }
+            while segs.next_if(|s| s.start <= end).is_some() {}
+            moved += len as isize - (end - start) as isize;
+            let pos = self.pos(end);
+            out.push(Seg {
+                start: at(end, moved),
+                line: pos.line,
+                col_base: pos.col - 1,
+            });
+        }
+        out.extend(segs.map(|s| Seg {
+            start: at(s.start, moved),
+            ..s
+        }));
+        out
+    }
+
     /// Turns a byte position into a position in characters (column).
     fn char_index(&self, byte: usize) -> u32 {
         match &self.cols {

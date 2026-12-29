@@ -1,0 +1,4 @@
+// @module: b::util
+pub label go {
+  end
+}

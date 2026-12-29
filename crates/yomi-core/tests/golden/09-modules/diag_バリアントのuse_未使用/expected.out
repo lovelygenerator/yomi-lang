@@ -1,0 +1,3 @@
+警告 main:2:20 unused_import name="Rank::Rare"
+警告 main:2:26 unused_import name="Rank::Epic"
+終了

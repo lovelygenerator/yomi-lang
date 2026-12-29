@@ -126,7 +126,7 @@ fn missing_persistent_file_starts_new_and_broken_one_exits_1() {
 
 #[test]
 fn audio_and_image_cues_come_before_stop_points_and_end_of_input() {
-    let o = repl_empty(":dsl script\nuse std::audio\n@audio::se(\"door\")\n\\あ\n\n");
+    let o = repl_empty(":dsl script\nuse present::audio\n@audio::se(\"door\")\n\\あ\n\n");
     assert_eq!(o.code, 0);
     assert_eq!(o.stdout, "[audio] se door\nあ\n");
 }

@@ -1,0 +1,6 @@
+4:27 type_mismatch expected="int" found="str"
+5:23 arg_count name="nth" expected=1 found=0
+7:15 unknown_method name="next" type="Range"
+8:28 type_mismatch expected="int" found="Option<int>"
+10:16 arg_count name="next" expected=0 found=1
+11:25 assign_in_lambda name="it"

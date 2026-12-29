@@ -1,0 +1,61 @@
+// From と Into：エラーの型をまとめ、? で変換する
+
+enum QuestError {
+    NotFound(str),
+    Locked(int),
+}
+
+impl From<str> for QuestError {
+    fn from(name: str) -> QuestError {
+        QuestError::NotFound(name)
+    }
+}
+
+struct Door {
+    level: int,
+}
+
+impl From<Door> for QuestError {
+    fn from(d: Door) -> QuestError {
+        QuestError::Locked(d.level)
+    }
+}
+
+fn find_key(name: str) -> Result<int, str> {
+    if name == "銀の鍵" {
+        Ok(3)
+    } else {
+        Err(name)
+    }
+}
+
+fn open(level: int, key: int) -> Result<str, Door> {
+    if key >= level {
+        Ok("扉が開いた")
+    } else {
+        Err(Door { level: level })
+    }
+}
+
+// ? は Err の中身を QuestError::from で変えて返す
+fn enter(name: str, level: int) -> Result<str, QuestError> {
+    let key = find_key(name)?
+    let text = open(level, key)?
+    Ok(text)
+}
+
+fn describe(r: Result<str, QuestError>) -> str {
+    match r {
+        Ok(t) => t
+        Err(QuestError::NotFound(n)) => "${n}は持っていない"
+        Err(QuestError::Locked(l)) => "鍵の強さが足りない（必要 ${l}）"
+    }
+}
+
+label start {
+    @ui::say(describe(enter("銀の鍵", 2)))
+    @ui::say(describe(enter("銀の鍵", 5)))
+    @ui::say(describe(enter("金の鍵", 1)))
+    let e: QuestError = "古い地図".into()
+    @ui::say(describe(Err(e)))
+}

@@ -1,0 +1,9 @@
+fn half(n: int) -> int {
+    n / 2
+}
+
+label start {
+    assert(half(4) == 2, "4 の半分")
+    assert_eq(half(5), 2)
+    assert_ne(half(6), 3, "6 の半分は 3 ではないはず")
+}

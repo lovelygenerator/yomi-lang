@@ -5,7 +5,7 @@ label start {
   ${text::to_int("9223372036854775807")} ${text::to_int("9223372036854775808")}
   ${text::to_float("1.5")} ${text::to_float("2.5E-2")} ${text::to_float(".5")} ${text::to_float("-0.0")} ${text::to_float("inf")} ${text::to_float("1e400")}
   let parts = text::split("10,20,x", ",")
-  let total = 0
+  let mut total = 0
   for p in parts {
     match text::to_int(p) {
       Some(n) => { total += n }

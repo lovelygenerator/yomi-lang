@@ -1,0 +1,23 @@
+// @spec: generic.unused-in-signature generic.position-typed-args
+fn empty<T>() -> list<T> {
+    return []
+}
+
+fn same<T>(x: T) -> T {
+    return x
+}
+
+fn or_else<T>(x: Option<T>, d: T) -> T {
+    if let Some(v) = x {
+        return v
+    }
+    return d
+}
+
+label start {
+    let names: list<str> = empty()
+    let speed: float = same(2)
+    let slots = [None, Some(1), None]
+    let hp = or_else(None, 10)
+    @ui::say("${names.len()} ${speed} ${slots} ${hp}")
+}

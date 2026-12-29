@@ -1,0 +1,15 @@
+[commands."metrics::counter"]
+doc = "ホストが宣言したカウンタに `value`（0 以上）を足す。"
+
+[commands."metrics::gauge"]
+doc = "ホストが宣言したゲージの今の値を置く。"
+
+[commands."metrics::histogram"]
+doc = "ホストが宣言したヒストグラムに値を 1 つ記録する。"
+
+[types."metrics::Attr"]
+doc = "記録する値の属性の値。"
+variants.Str = "文字列。"
+variants.Int = "整数。"
+variants.Float = "小数。"
+variants.Bool = "真偽。"

@@ -1,0 +1,23 @@
+// @spec: script-plain.rust-like
+mod items;
+pub static LIMIT: int = 3
+extern crate rand;
+
+#[derive(Clone)]
+struct Point {
+    x: int,
+}
+
+fn longest<'a>(a: &'a str) -> int {
+    a.len()
+}
+
+fn main() {
+    println!("hi")
+    let v = vec![1, 2]
+    assert_eq!(v.len(), 2)
+    unsafe {
+        let n = 1
+    }
+    let b = Box::new(1)
+}

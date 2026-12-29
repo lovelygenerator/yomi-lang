@@ -1,3 +1,6 @@
+警告 4:5 deprecated_command_name
+警告 5:5 deprecated_command_name
+警告 6:5 deprecated_command_name
 停止 ui::say("HELLO, WORLD! あいう ａｂｃ ß é")
 停止 ui::say("hello, world! ＡＢＣ É İ")
 停止 ui::say("|")

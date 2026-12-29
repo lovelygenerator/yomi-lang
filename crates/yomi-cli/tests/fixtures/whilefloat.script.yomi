@@ -1,6 +1,6 @@
 label start {
-  let x = 0.0
-  let n = 0
+  let mut x = 0.0
+  let mut n = 0
   while x < 1.0 {
     x += 0.25
     n += 1

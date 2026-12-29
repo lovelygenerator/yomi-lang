@@ -1,7 +1,9 @@
-//! The list of codes (used by `yomi codes` and to check against the list in `spec/language/06-diagnostics/`).
+//! The list of codes (used by `yomi codes` and to check against the list in `spec/language/13-diagnostics/`).
 //!
 //! Lists the stable English names and argument names of compile diagnostics ([`DiagCode`]), as well as runtime errors,
 //! load errors, text table errors and check results, and declaration file errors.
+
+use crate::prelude::*;
 
 use crate::diag::{DiagCode, Severity};
 
@@ -108,7 +110,7 @@ pub(crate) const VM_CODES: &[(&str, &[&str])] = &[
     ("not_idle", &[]),
     ("entry_not_found", &["name"]),
     ("entry_not_callable", &["name", "reason"]),
-    ("arg_mismatch", &["name", "index", "expected", "found"]),
+    ("arg_mismatch", &["name", "position", "expected", "found"]),
     ("arg_count", &["name", "expected", "found"]),
     ("invalid_random_stream", &["name"]),
     ("too_many_random_streams", &["limit"]),
@@ -118,6 +120,38 @@ pub(crate) const VM_CODES: &[(&str, &[&str])] = &[
     ("empty_remap_range", &["from"]),
     ("invalid_count", &["method", "value"]),
     ("invalid_shift", &["amount"]),
+    ("no_sources", &[]),
+    ("empty_pattern", &["method"]),
+    ("too_many_fibers", &["limit"]),
+    ("deadlock", &["receiving", "reason"]),
+    ("fiber_not_stopped", &["fiber"]),
+    ("channel_closed", &[]),
+    ("not_implemented", &["message"]),
+    ("invalid_radix", &["radix"]),
+    ("str_index", &["index", "len"]),
+    ("unknown_frame", &["frame"]),
+    ("channel_full", &[]),
+    ("not_broadcast_channel", &[]),
+    ("save_too_large", &[]),
+    ("corrupt_program", &[]),
+    (
+        "requires_failed",
+        &["name", "condition", "decl_line", "decl_col", "values"],
+    ),
+    (
+        "ensures_failed",
+        &["name", "condition", "decl_line", "decl_col", "values"],
+    ),
+    (
+        "invariant_failed",
+        &["name", "condition", "decl_line", "decl_col", "values"],
+    ),
+    (
+        "assertion_failed",
+        &["condition", "left", "right", "message"],
+    ),
+    ("answer_out_of_range", &["place", "value", "range"]),
+    ("lambda_not_saveable", &["name"]),
 ];
 
 /// One error code of a command (decided by the package; [`crate::CommandError::with_code`]).
@@ -147,6 +181,11 @@ const CORE_COMMAND_ERRORS: &[ErrorCodeInfo] = &[
     ErrorCodeInfo::new("core.bad_args", &["name"]),
     ErrorCodeInfo::new("core.package_slice_missing", &[]),
     ErrorCodeInfo::new("core.decl_only_function", &[]),
+    ErrorCodeInfo::new(
+        "core.arg_out_of_range",
+        &["command", "param", "value", "range"],
+    ),
+    ErrorCodeInfo::new("core.return_out_of_range", &["command", "value", "range"]),
 ];
 
 /// The list of codes the core returns as command failures (`VmErrorKind::CommandFailed`; codes start with `core.`).
@@ -170,6 +209,13 @@ pub(crate) const LOAD_CODES: &[(&str, &[&str])] = &[
     ("save_version_unsupported", &["saved", "min"]),
     ("schema_mismatch", &["vars"]),
     ("migrate_failed", &["vars"]),
+    ("version_mismatch", &["version"]),
+    ("registry_mismatch", &[]),
+    ("header_checksum_mismatch", &[]),
+    ("unsupported_flags", &["flags"]),
+    ("length_mismatch", &[]),
+    ("position_lost", &["label"]),
+    ("unsupported_revision", &["revision"]),
 ];
 
 /// The code and arguments of a text table error ([`crate::TextErrorKind`]).
@@ -190,7 +236,7 @@ pub(crate) const TEXT_ISSUE_CODES: &[(&str, &[&str], Severity)] = &[
     ("bad_number", &["key", "number", "count"], Severity::Error),
 ];
 
-/// The code and arguments of a declaration file error ([`crate::DeclErrorKind`]).
+/// The code and arguments of a declaration file error (`DeclErrorKind`).
 pub(crate) const DECL_ERROR_CODES: &[(&str, &[&str])] = &[
     ("syntax", &["line", "col"]),
     ("too_large", &[]),
@@ -202,6 +248,7 @@ pub(crate) const DECL_ERROR_CODES: &[(&str, &[&str])] = &[
     ("invalid_type", &["found"]),
     ("invalid_value", &[]),
     ("registry", &["reason"]),
+    ("out_of_range", &["value", "range"]),
 ];
 
 /// The list of all codes (in group order; within a group, in definition order).
@@ -245,7 +292,9 @@ pub fn all_codes() -> Vec<CodeInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "json")]
     use crate::host::decls::DeclErrorKind;
+    #[cfg(feature = "json")]
     use crate::host::registry::RegistryError;
     use crate::host::texts::{TextErrorKind, TextIssueKind};
     use crate::value::Ty;
@@ -301,6 +350,26 @@ mod tests {
             VmErrorKind::EmptyRemapRange { .. } => 40,
             VmErrorKind::InvalidCount { .. } => 41,
             VmErrorKind::InvalidShift { .. } => 42,
+            VmErrorKind::NoSources => 43,
+            VmErrorKind::EmptyPattern { .. } => 44,
+            VmErrorKind::TooManyFibers { .. } => 45,
+            VmErrorKind::Deadlock { .. } => 46,
+            VmErrorKind::FiberNotStopped { .. } => 47,
+            VmErrorKind::ChannelClosed => 48,
+            VmErrorKind::NotImplemented { .. } => 49,
+            VmErrorKind::InvalidRadix { .. } => 50,
+            VmErrorKind::StrIndex { .. } => 51,
+            VmErrorKind::UnknownFrame { .. } => 52,
+            VmErrorKind::ChannelFull => 53,
+            VmErrorKind::NotBroadcastChannel => 54,
+            VmErrorKind::SaveTooLarge => 55,
+            VmErrorKind::CorruptProgram => 56,
+            VmErrorKind::RequiresFailed(_) => 57,
+            VmErrorKind::EnsuresFailed(_) => 58,
+            VmErrorKind::InvariantFailed(_) => 59,
+            VmErrorKind::AssertionFailed(_) => 60,
+            VmErrorKind::AnswerOutOfRange { .. } => 61,
+            VmErrorKind::LambdaNotSaveable { .. } => 62,
         }
     }
 
@@ -362,6 +431,33 @@ mod tests {
                 value: -1,
             },
             VmErrorKind::InvalidShift { amount: 64 },
+            VmErrorKind::NoSources,
+            VmErrorKind::EmptyPattern { method: "split" },
+            VmErrorKind::TooManyFibers { limit: 256 },
+            VmErrorKind::Deadlock {
+                receiving: Vec::new(),
+                reason: "waiting",
+            },
+            VmErrorKind::FiberNotStopped { fiber: 1 },
+            VmErrorKind::ChannelClosed,
+            VmErrorKind::NotImplemented { message: Some(s()) },
+            VmErrorKind::InvalidRadix { radix: 37 },
+            VmErrorKind::StrIndex { index: 1, len: 3 },
+            VmErrorKind::UnknownFrame { frame: 3 },
+            VmErrorKind::ChannelFull,
+            VmErrorKind::NotBroadcastChannel,
+            VmErrorKind::SaveTooLarge,
+            VmErrorKind::CorruptProgram,
+            VmErrorKind::RequiresFailed(Box::default()),
+            VmErrorKind::EnsuresFailed(Box::default()),
+            VmErrorKind::InvariantFailed(Box::default()),
+            VmErrorKind::AssertionFailed(Box::default()),
+            VmErrorKind::AnswerOutOfRange {
+                place: s(),
+                value: 0,
+                range: s(),
+            },
+            VmErrorKind::LambdaNotSaveable { name: s() },
         ];
         assert_eq!(samples.len(), VM_CODES.len());
         for (i, k) in samples.iter().enumerate() {
@@ -386,6 +482,13 @@ mod tests {
             LoadErrorKind::SaveVersionUnsupported { .. } => 11,
             LoadErrorKind::SchemaMismatch(_) => 12,
             LoadErrorKind::MigrateFailed(_) => 13,
+            LoadErrorKind::VersionMismatch(_) => 14,
+            LoadErrorKind::RegistryMismatch => 15,
+            LoadErrorKind::HeaderChecksumMismatch => 16,
+            LoadErrorKind::UnsupportedFlags(_) => 17,
+            LoadErrorKind::LengthMismatch => 18,
+            LoadErrorKind::PositionLost(_) => 19,
+            LoadErrorKind::UnsupportedRevision(_) => 20,
         }
     }
 
@@ -405,10 +508,22 @@ mod tests {
             LoadErrorKind::SaveFromNewerVersion {
                 saved: 0,
                 current: 0,
+                package: None,
             },
-            LoadErrorKind::SaveVersionUnsupported { saved: 0, min: 0 },
+            LoadErrorKind::SaveVersionUnsupported {
+                saved: 0,
+                min: 0,
+                package: None,
+            },
             LoadErrorKind::SchemaMismatch(Vec::new()),
             LoadErrorKind::MigrateFailed(Vec::new()),
+            LoadErrorKind::VersionMismatch(s()),
+            LoadErrorKind::RegistryMismatch,
+            LoadErrorKind::HeaderChecksumMismatch,
+            LoadErrorKind::UnsupportedFlags(1),
+            LoadErrorKind::LengthMismatch,
+            LoadErrorKind::PositionLost(s()),
+            LoadErrorKind::UnsupportedRevision(1),
         ];
         assert_eq!(samples.len(), LOAD_CODES.len());
         for (i, k) in samples.iter().enumerate() {
@@ -473,6 +588,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "json")]
     fn decl_index(k: &DeclErrorKind) -> usize {
         match k {
             DeclErrorKind::Syntax { .. } => 0,
@@ -485,9 +601,11 @@ mod tests {
             DeclErrorKind::InvalidType(_) => 7,
             DeclErrorKind::InvalidValue => 8,
             DeclErrorKind::Registry(_) => 9,
+            DeclErrorKind::OutOfRange { .. } => 10,
         }
     }
 
+    #[cfg(feature = "json")]
     #[test]
     fn declaration_file_error_list_matches_all_codes_in_order() {
         let samples = [
@@ -501,6 +619,10 @@ mod tests {
             DeclErrorKind::InvalidType(s()),
             DeclErrorKind::InvalidValue,
             DeclErrorKind::Registry(RegistryError::NoCommand),
+            DeclErrorKind::OutOfRange {
+                value: 0,
+                range: s(),
+            },
         ];
         assert_eq!(samples.len(), DECL_ERROR_CODES.len());
         for (i, k) in samples.iter().enumerate() {
@@ -513,7 +635,7 @@ mod tests {
     fn diagnostic_codes_are_unique_and_names_are_lowercase_and_underscores() {
         let all = all_codes();
         for g in CodeGroup::ALL {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = crate::base::hash::HashSet::default();
             for c in all.iter().filter(|c| c.group == *g) {
                 assert!(seen.insert(c.code), "{}: {} が重複", g.name(), c.code);
                 assert!(

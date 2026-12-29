@@ -1,0 +1,25 @@
+pub struct Party {
+    members: list<str>,
+    pub limit: int,
+    pub private: int,
+}
+
+pub fn party(limit: int) -> Party {
+    return Party { members: [], limit: limit, private: 0 }
+}
+
+impl Party {
+    pub fn join(&mut self, name: str) -> bool {
+        if self.members.len() >= self.limit {
+            return false
+        }
+        self.members.push(name)
+        return true
+    }
+}
+
+impl Eq for Party {
+    fn eq(self, other: Party) -> bool {
+        return self.members == other.members
+    }
+}

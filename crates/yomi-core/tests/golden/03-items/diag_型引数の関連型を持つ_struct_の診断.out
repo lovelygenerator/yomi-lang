@@ -1,0 +1,4 @@
+14:25 unknown_type name="B::Nope"
+17:42 type_mismatch expected="Option<int>" found="Option<str>"
+19:20 constraint_not_met name="B" type="main::Plain" constraint="Bag" form="param"
+20:19 constraint_not_met name="B" type="main::Ints" constraint="Bag<Item = str>" form="param"

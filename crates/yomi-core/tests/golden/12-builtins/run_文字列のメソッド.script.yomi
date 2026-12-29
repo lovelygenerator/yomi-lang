@@ -1,0 +1,6 @@
+label start {
+    let t = "  がな,abc  ".trim()
+    ${t.len()} ${t.is_empty()} ${t.contains("ab")} ${t.starts_with("か")} ${t.ends_with("c")}
+    ${t.split(",")} ${t.replace("abc", "x")} ${"ab".repeat(3)} ${"aBc".to_ascii_uppercase()} ${"aBc".to_ascii_lowercase()}
+    ${t.chars().count()} ${t.find("abc")} ${t.find("z")} ${"👍🏽".len()} ${"  x ".trim_start()}| ${" x  ".trim_end()}|
+}

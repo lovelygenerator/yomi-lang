@@ -4,3 +4,12 @@ cachegrind.out.*
 callgrind.out.*
 /crates/yomi-bevy/target
 /crates/yomi-bevy/Cargo.lock
+/crates/yomi-diagram/target
+/libs/diagram/target
+/libs/diagram/web/pkg
+/examples/embedded/target
+/crates/yomi-text-metrics/target
+/games/0xff/target
+/games/0xff/web/node_modules
+/games/0xff/web/pkg
+/games/0xff/web/dist

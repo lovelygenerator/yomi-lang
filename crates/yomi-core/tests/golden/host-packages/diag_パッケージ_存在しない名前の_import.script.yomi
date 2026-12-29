@@ -1,0 +1,11 @@
+// @spec: use.unknown-module
+// @packages: counter
+use counte
+use nothing
+use counter
+
+label start {
+  jump counter::start
+  let a = counte::get()
+  let b = nowhere.get()
+}

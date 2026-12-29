@@ -48,7 +48,9 @@ pub(super) fn random_table(prog: &Program, rng: &mut Rng) -> yomi_core::TextTabl
 /// are without bodies (not replaced) or may change by replacement.
 pub(super) fn skeleton(y: &Yield) -> String {
     match y {
-        Yield::Stop { command, args, id } => {
+        Yield::Stop {
+            command, args, id, ..
+        } => {
             let lens: Vec<String> = args
                 .iter()
                 .map(|a| match a {
@@ -165,7 +167,7 @@ pub(super) fn check_texts_invariants(prog: &Program, reg: &Registry, rng: &mut R
             for r in vm.history() {
                 assert_eq!(vm.render(r).len(), r.args.len(), "{ctx}");
                 if table.is_none() || mode == 0 {
-                    assert_eq!(vm.render(r), r.args, "{ctx}: 履歴の描画");
+                    assert_eq!(vm.render(r), r.args.to_vec(), "{ctx}: 履歴の描画");
                 }
             }
             // Now and then, save, load it into a VM without a table, and go back to the same stop point
@@ -173,7 +175,7 @@ pub(super) fn check_texts_invariants(prog: &Program, reg: &Registry, rng: &mut R
                 let (mut loaded, _) = Vm::load(
                     prog,
                     reg,
-                    config().persistent_data(vm.save_persistent()),
+                    config().persistent_data(vm.save_persistent().unwrap()),
                     &vm.save().unwrap(),
                 )
                 .expect("読める");

@@ -1,0 +1,4 @@
+5:17 type_mismatch expected="fixed" found="float"
+6:20 fixed_literal_out_of_range value="200000000000000"
+10:17 type_mismatch expected="fixed" found="int"
+12:22 arg_type_mismatch name="to_fixed" arg="1" expected="int" found="str"

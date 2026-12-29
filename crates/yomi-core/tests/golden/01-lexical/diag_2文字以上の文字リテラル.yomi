@@ -1,0 +1,9 @@
+// @spec: char.invalid char.or-loop-label
+label start {
+    let c = 'ab'
+    'outer: loop {
+        break 'outer
+    }
+    let d = 'x'
+    @ui::say("${d}")
+}

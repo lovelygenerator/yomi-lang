@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: cue.host-reads-state host-var.get-set
 #[test]
 fn host_reads_state_slices_and_variables_and_writes_variables_at_stop_points() {
     let reg = full_registry();
@@ -58,6 +59,7 @@ fn host_reads_state_slices_and_variables_and_writes_variables_at_stop_points() {
     );
 }
 
+// @spec: command-reg.result runtime-error.poisoned
 #[test]
 fn command_err_becomes_positioned_runtime_error_and_cannot_continue() {
     let reg = full_registry();

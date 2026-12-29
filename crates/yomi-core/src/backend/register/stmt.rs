@@ -2,12 +2,21 @@
 
 use super::binary::{int_k, int_op};
 use super::*;
+use crate::ir::LabelCallee;
 
 impl RegGen<'_> {
     pub(super) fn stmt(&mut self, id: StmtId) {
         let mark = self.next;
+        self.free_here(self.here(), mark);
         self.stmt_inner(id);
         self.next = mark;
+    }
+
+    /// Notes that the temporaries from `free` on are not in use at the instruction `pc`.
+    fn free_here(&mut self, pc: u32, free: u32) {
+        if let Ok(free) = free.try_into() {
+            self.out.code.frees.push(FreeAt { pc, free });
+        }
     }
 
     pub(super) fn stmt_inner(&mut self, id: StmtId) {
@@ -130,6 +139,24 @@ impl RegGen<'_> {
                 if let ForKind::Range { end } = kind {
                     self.expr(*iter, Some(u32::from(idx)));
                     self.expr(*end, Some(u32::from(list)));
+                } else if *kind == ForKind::RangeValue {
+                    self.expr(*iter, Some(u32::from(list)));
+                    self.emit(
+                        RegOp::GetField {
+                            dst: idx,
+                            src: list,
+                            field: 0,
+                        },
+                        line,
+                    );
+                    self.emit(
+                        RegOp::GetField {
+                            dst: list,
+                            src: list,
+                            field: 1,
+                        },
+                        line,
+                    );
                 } else {
                     let v = self.expr(*iter, None);
                     let src = r(v);
@@ -148,10 +175,17 @@ impl RegGen<'_> {
                 }
                 let top = self.here();
                 let op = match (kind, key) {
-                    (ForKind::Range { .. }, _) => RegOp::ForRange {
+                    (ForKind::Range { .. } | ForKind::RangeValue, _) => RegOp::ForRange {
                         idx,
                         limit: list,
                         var,
+                        end: 0,
+                    },
+                    (ForKind::Iter, key) => RegOp::ForIter {
+                        it: list,
+                        idx,
+                        var,
+                        key: key.map_or(var, r),
                         end: 0,
                     },
                     (ForKind::Map, Some(key)) => RegOp::ForMapNext {
@@ -214,15 +248,95 @@ impl RegGen<'_> {
                     self.patch(j, end);
                 }
             }
+            StmtKind::Select(sel) => {
+                let dst_idx = r(self.dst(None));
+                let dst_val = r(self.dst(None));
+                let start = r(self.block_of(&sel.targets));
+                let n = sel.arms.len() as u16;
+                let site = self.out.calls.len() as u32;
+                let pc = self.emit(
+                    RegOp::Select {
+                        dst_idx,
+                        dst_val,
+                        start,
+                        n,
+                        has_else: sel.else_body.is_some(),
+                        site,
+                    },
+                    line,
+                );
+                self.out.calls.push(crate::program::CallSite {
+                    pc: pc as u32,
+                    hash: sel.hash,
+                    id: None,
+                    target: crate::program::JOIN_SITE,
+                    line,
+                    fn_live: false,
+                    fn_seq: sel.fn_seq,
+                    value: None,
+                });
+                let mut ends = Vec::new();
+                for (i, arm) in sel.arms.iter().enumerate() {
+                    let k = self.konst(Value::Int(i as i64));
+                    let skip = self.emit(
+                        RegOp::MatchLit {
+                            src: dst_idx,
+                            k,
+                            next: 0,
+                        },
+                        arm.line,
+                    );
+                    if let Some(pat) = &arm.pat {
+                        if arm.drop_ok {
+                            self.emit(RegOp::DropOk { r: dst_val }, arm.line);
+                        }
+                        let mut fail = Vec::new();
+                        self.pattern(dst_val, pat, &mut fail);
+                        for j in fail {
+                            self.patch(j, self.here());
+                        }
+                    }
+                    self.emit(RegOp::Clear { r: dst_idx }, arm.line);
+                    self.emit(RegOp::Clear { r: dst_val }, arm.line);
+                    self.block(&arm.body);
+                    ends.push(self.emit(RegOp::Jump { to: 0 }, arm.line));
+                    let after = self.here();
+                    self.patch(skip, after);
+                }
+                self.emit(RegOp::Clear { r: dst_idx }, line);
+                self.emit(RegOp::Clear { r: dst_val }, line);
+                if let Some(eb) = &sel.else_body {
+                    self.block(eb);
+                }
+                let end = self.here();
+                for j in ends {
+                    self.patch(j, end);
+                }
+            }
+            StmtKind::ScopeEnter => {
+                self.emit(RegOp::ScopeEnter, line);
+            }
+            StmtKind::ScopeExit => {
+                self.emit(RegOp::ScopeExit, line);
+            }
             StmtKind::Choice(c) => self.choice(c, line),
-            StmtKind::Break => {
+            StmtKind::Defer(body) => self.defer_mark(body, line),
+            StmtKind::Break(outer) => {
                 let j = self.emit(RegOp::Jump { to: 0 }, line);
-                if let Some(l) = self.loops.last_mut() {
+                let n = self.loops.len();
+                if let Some(l) = n
+                    .checked_sub(1 + *outer as usize)
+                    .and_then(|i| self.loops.get_mut(i))
+                {
                     l.breaks.push(j);
                 }
             }
-            StmtKind::Continue => {
-                let top = self.loops.last().map_or(0, |l| l.top);
+            StmtKind::Continue(outer) => {
+                let n = self.loops.len();
+                let top = n
+                    .checked_sub(1 + *outer as usize)
+                    .and_then(|i| self.loops.get(i))
+                    .map_or(0, |l| l.top);
                 self.emit(RegOp::Jump { to: top }, line);
             }
             StmtKind::JumpLabel(label) => {
@@ -245,8 +359,12 @@ impl RegGen<'_> {
                 self.out.calls.push(CallSite {
                     pc: pc as u32,
                     hash: *hash,
+                    id: None,
                     target: crate::program::YIELD_SITE,
                     line,
+                    fn_live: false,
+                    fn_seq: 0,
+                    value: None,
                 });
             }
             StmtKind::Return(value) => {
@@ -268,6 +386,7 @@ impl RegGen<'_> {
             top,
             breaks: Vec::new(),
         });
+        let free = self.next;
         self.block(body);
         // A `for` over a range or a list steps again at the end of the body instead of jumping back to the step at `top`
         let back = match self.out.code.ops.get(top as usize) {
@@ -287,6 +406,12 @@ impl RegGen<'_> {
             },
             _ => RegOp::Jump { to: top },
         };
+        let head = match back {
+            RegOp::Jump { .. } => top,
+            _ => top + 1,
+        };
+        self.free_here(head, free);
+        self.looped = true;
         self.emit(back, line);
     }
 
@@ -372,9 +497,25 @@ impl RegGen<'_> {
             ExprKind::If {
                 then, otherwise, ..
             } => self.writes_scalar_local_last(*then) && self.writes_scalar_local_last(*otherwise),
-            ExprKind::Block { value, .. } => self.writes_scalar_local_last(*value),
+            ExprKind::Block { stmts, value } => {
+                self.ends_leaving(stmts) || self.writes_scalar_local_last(*value)
+            }
             _ => self.writes_scalar_last(id) || self.reads_then_writes(id),
         }
+    }
+
+    /// Whether control never goes on past the statements (the value of the block that holds them is never computed).
+    pub(super) fn ends_leaving(&self, stmts: &[StmtId]) -> bool {
+        stmts.last().is_some_and(|&s| {
+            matches!(
+                self.ir.stmts[s].kind,
+                StmtKind::Return(_)
+                    | StmtKind::Break(_)
+                    | StmtKind::Continue(_)
+                    | StmtKind::JumpLabel(_)
+                    | StmtKind::End
+            )
+        })
     }
 
     pub(super) fn writes_scalar_last(&self, id: ExprId) -> bool {
@@ -540,30 +681,54 @@ impl RegGen<'_> {
     /// A `call` in an expression. Records the position of the call for resolving positions on load.
     pub(super) fn call_label(
         &mut self,
-        label: u32,
+        label: &LabelCallee,
         args: &[ExprId],
-        hash: u64,
+        (hash, id, fn_seq): (u64, Option<&str>, u32),
         want: Option<u32>,
         line: u32,
     ) -> u32 {
         let d = self.dst(want);
-        let start = self.block_of(args);
-        let site = self.out.calls.len() as u32;
-        let pc = self.emit(
-            RegOp::Call {
-                dst: r(d),
-                start: r(start),
-                n: args.len() as u16,
-                label,
-                site,
-            },
-            line,
-        );
+        let callee = match label {
+            LabelCallee::Label(_) => None,
+            LabelCallee::Value { value, .. } => {
+                let c = self.temp();
+                self.expr(*value, Some(c));
+                Some(c)
+            }
+        };
+        let (dst, start, n) = (r(d), r(self.block_of(args)), args.len() as u16);
+        let (op, target, value) = match (label, callee) {
+            (LabelCallee::Value { ty, .. }, Some(c)) => {
+                let op = RegOp::CallLabelValue {
+                    dst,
+                    callee: r(c),
+                    start,
+                    n,
+                };
+                (op, crate::program::VALUE_SITE, Some(ty.clone()))
+            }
+            (LabelCallee::Label(label), _) => {
+                let op = RegOp::Call {
+                    dst,
+                    start,
+                    n,
+                    label: *label,
+                    site: self.out.calls.len() as u32,
+                };
+                (op, *label, None)
+            }
+            (LabelCallee::Value { .. }, None) => unreachable!("値の式は上で計算した"),
+        };
+        let pc = self.emit(op, line);
         self.out.calls.push(CallSite {
             pc: pc as u32,
             hash,
-            target: label,
+            id: id.map(str::to_string),
+            target,
             line,
+            fn_live: false,
+            fn_seq,
+            value,
         });
         d
     }

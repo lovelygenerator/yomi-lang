@@ -1,0 +1,43 @@
+// @spec: named-variant.decl named-variant.value named-variant.fields
+enum Msg {
+    Move { x: int, y: int = 0 },
+    Say(str),
+    Quit,
+}
+
+enum Ev<T> {
+    Got { item: T, count: int = 1 },
+    Lost,
+}
+
+const HOME: Msg = Msg::Move { x: 0, y: 0 }
+
+fn describe(m: Msg) -> str {
+    return match m {
+        Msg::Move { x, y: 0 } => "横に ${x}",
+        Move { x, y } => "移動 ${x}, ${y}",
+        Say(s) => s,
+        Quit => "終了",
+    }
+}
+
+fn next(n: int) -> int {
+    return n + 1
+}
+
+label start {
+    let a = Msg::Move { x: 1, y: 2 }
+    let b = Msg::Move { y: next(2), x: 5 }
+    let x = 7
+    let c = Msg::Move { x, .. }
+    let d: Msg = Move { x: 9, y: 9 }
+    let e = Ev::Got { item: "鍵", .. }
+    ${a} ${b} ${c} ${d} ${HOME} ${e}
+    ${describe(a)} ${describe(c)} ${describe(Msg::Say("やあ"))} ${describe(Msg::Quit)}
+    ${a == Msg::Move { x: 1, y: 2 }} ${a == b}
+    match e {
+        Ev::Got { item, count: 1 } => 一つ ${item}
+        Got { count } => ${count}
+        Lost => なし
+    }
+}

@@ -1,5 +1,7 @@
-//! The answers the exploration (`yomi_core::explore`) tries at the stop commands of the standard packages
+//! The answers the exploration (`yomi_core::tools::explore::explore`) tries at the stop commands of the standard packages
 //! (`spec/host/08-test.md`, 8.4).
+
+use crate::prelude::*;
 
 use yomi_core::{IntoValue, Registry, Value, Yield};
 
@@ -10,8 +12,10 @@ const MAX_TEXT: i64 = 100_000;
 
 /// The candidate answers for a stop at a command of the standard packages (`None` for any other command).
 ///
-/// Pass it, with the commands of the host added, as the `answers` of [`yomi_core::explore`]. It does not decide the commands
+/// Pass it, with the commands of the host added, as the `answers` of `yomi_core::tools::explore::explore` (feature `dev` of `yomi-core`). It does not decide the commands
 /// that return `()`; the exploration answers those.
+///
+/// Unstable: it can change in any version, like `yomi_core::tools`.
 pub fn test_answers(registry: &Registry, stop: &Yield) -> Option<Vec<Value>> {
     test_answers_with_events(registry, stop, &[])
 }
@@ -21,6 +25,8 @@ pub fn test_answers(registry: &Registry, stop: &Yield) -> Option<Vec<Value>> {
 /// `events` are pairs of an event name and data. A name that has data is tried with each of them (in the order given)
 /// instead of with empty data; a name without data is tried with empty data. Names that the stop does not wait for are
 /// not used.
+///
+/// Unstable: it can change in any version, like `yomi_core::tools`.
 pub fn test_answers_with_events(
     registry: &Registry,
     stop: &Yield,
@@ -54,7 +60,7 @@ pub fn test_answers_with_events(
                     out.push(Outcome::Arrived(name.clone(), d.to_string()).into_value());
                 }
             }
-            if matches!(timeout, Value::Option(Some(_))) {
+            if timeout.as_option().is_some_and(|o| o.is_some()) {
                 out.push(Outcome::TimedOut.into_value());
             }
         }

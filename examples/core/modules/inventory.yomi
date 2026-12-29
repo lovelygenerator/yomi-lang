@@ -1,0 +1,28 @@
+// pub を付けた宣言とフィールドだけが、ほかのモジュールから見える
+pub struct Item { pub name: str, weight: int }
+
+impl Item {
+    pub fn new(name: str, weight: int) -> Item { Item { name, weight } }
+    pub fn weight(&self) -> int { self.weight }
+}
+
+pub trait Holds {
+    fn len(&self) -> int
+    fn weight(&self) -> int
+    fn describe(&self) -> str { "${self.len()} 品（重さ ${self.weight()}）" }
+}
+
+pub struct Bag { items: list<Item>, capacity: int }
+
+impl Bag {
+    pub fn new(capacity: int) -> Bag { Bag { items: [], capacity } }
+    pub fn capacity(&self) -> int { self.capacity }
+    pub fn add(&mut self, item: Item) {
+        if self.items.len() < self.capacity { self.items.push(item) }
+    }
+}
+
+impl Holds for Bag {
+    fn len(&self) -> int { self.items.len() }
+    fn weight(&self) -> int { self.items.iter().map(|i| i.weight()).sum() }
+}

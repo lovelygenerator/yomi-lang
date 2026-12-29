@@ -1,0 +1,26 @@
+// @spec: embed.unclosed embed.no-nested
+script quiz { x
+
+fn f() -> int {
+    script {
+        "a {"
+    }
+    1
+}
+
+pub script {
+    label a {
+        script {
+        }
+        end
+    }
+}
+
+script {
+    script {
+    }
+}
+
+script {
+    label b {
+        end

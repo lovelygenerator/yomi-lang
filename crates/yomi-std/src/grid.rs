@@ -4,8 +4,10 @@
 //! Every search fixes the order it looks at cells (the order of candidates and of neighbours), so the result depends only
 //! on the input, even when several paths cost the same.
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use crate::prelude::*;
+
+use alloc::collections::BinaryHeap;
+use core::cmp::Reverse;
 
 use yomi_core::{CommandError, Ctx, Mut, Package, PackageReg, Value, YomiType};
 
@@ -13,6 +15,7 @@ use yomi_core::{CommandError, Ctx, Mut, Package, PackageReg, Value, YomiType};
 /// entering the cell.
 #[derive(Debug, Clone, PartialEq, Eq, YomiType)]
 #[yomi(namespace = "grid")]
+#[non_exhaustive]
 pub struct Grid {
     /// The number of columns.
     pub width: i64,
@@ -20,6 +23,17 @@ pub struct Grid {
     pub height: i64,
     /// The values of the cells, row by row from the top.
     pub cells: Vec<i64>,
+}
+
+impl Grid {
+    /// A board of `width` × `height` cells, with their values row by row from the top.
+    pub fn new(width: i64, height: i64, cells: Vec<i64>) -> Grid {
+        Grid {
+            width,
+            height,
+            cells,
+        }
+    }
 }
 
 /// A cell (`grid::Point`).
@@ -55,7 +69,6 @@ impl Package for GridPkg {
             |_: &Ctx<GridPkg>, width: i64, height: i64, fill: i64| new(width, height, fill),
         )
         .charge_by_size()
-        .doc("すべてのマスが fill の盤面")
         .param_names(&["width", "height", "fill"])
         .defaults(&[("fill", Value::Int(1))]);
         reg.query("grid::get", |_: &Ctx<GridPkg>, g: Grid, p: Point| {
@@ -63,7 +76,6 @@ impl Package for GridPkg {
             Ok::<_, CommandError>(g.cells[b.index("grid::get", p)?])
         })
         .charge_by_size()
-        .doc("マス p の値")
         .param_names(&["g", "p"]);
         reg.query(
             "grid::set",
@@ -79,7 +91,6 @@ impl Package for GridPkg {
             },
         )
         .charge_by_size()
-        .doc("盤面 g のマス p を value にする")
         .param_names(&["g", "p", "value"]);
         reg.query(
             "grid::path",
@@ -91,7 +102,6 @@ impl Package for GridPkg {
             },
         )
         .charge_by_size()
-        .doc("from から to までの費用が最小の経路（行けなければ None）")
         .param_names(&["g", "from", "to", "diagonal"])
         .defaults(&diagonal());
         reg.query(
@@ -107,7 +117,6 @@ impl Package for GridPkg {
             },
         )
         .charge_by_size()
-        .doc("各マスへの、froms のどれかからの費用の最小（行けなければ -1）")
         .param_names(&["g", "froms", "diagonal"])
         .defaults(&diagonal());
         reg.query(
@@ -120,14 +129,12 @@ impl Package for GridPkg {
             },
         )
         .charge_by_size()
-        .doc("start と同じ値でつながったマス（添字の昇順）")
         .param_names(&["g", "start", "diagonal"])
         .defaults(&diagonal());
         reg.query("grid::line", |_: &Ctx<GridPkg>, a: Point, b: Point| {
             line("grid::line", a, b)
         })
         .charge_by_size()
-        .doc("a から b までの直線上のマス（両端を含む）")
         .param_names(&["a", "b"]);
         reg.query(
             "grid::visible",
@@ -146,7 +153,6 @@ impl Package for GridPkg {
             },
         )
         .charge_by_size()
-        .doc("a と b の間のマスがすべて通れるか")
         .param_names(&["g", "a", "b"]);
     }
 }
@@ -490,6 +496,7 @@ mod tests {
         v.iter().map(|&(x, y)| Point { x, y }).collect()
     }
 
+    // @spec: pkg-grid.line.length pkg-grid.line.setup pkg-grid.line.step
     #[test]
     fn line_follows_bresenham_in_every_direction() {
         let p = |x, y| Point { x, y };
@@ -510,6 +517,7 @@ mod tests {
         );
     }
 
+    // @spec: pkg-grid.board-checked
     #[test]
     fn new_checks_shape_size_and_fill() {
         assert_eq!(new(2, 3, 1).unwrap().cells, vec![1; 6]);

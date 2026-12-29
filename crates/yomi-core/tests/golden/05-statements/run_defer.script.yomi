@@ -1,0 +1,82 @@
+// @spec: defer.form defer.when defer.after-value defer.values
+save var trail: list<str> = []
+
+label cook(dishes: Sender<str>) {
+    defer dishes.close()
+    defer {
+        trail.push("料理人が片付けた")
+    }
+    dishes.send("スープ")
+    dishes.send("パン")
+}
+
+fn half(n: int) -> Option<int> {
+    let mut count = 0
+    defer count += 1
+    if n % 2 == 1 {
+        return None
+    }
+    let m = Some(n / 2)?
+    return Some(m + count)
+}
+
+fn level(text: str) -> Result<int, ()> {
+    let mut bonus = 0
+    defer bonus += 100
+    let n: int = text.parse()?
+    return Ok(n + bonus)
+}
+
+label guard(alarms: Receiver<str>) {
+    defer trail.push("見張りを外れた")
+    call patrol(alarms)
+}
+
+label patrol(alarms: Receiver<str>) {
+    defer trail.push("巡回を止めた")
+    let _alarm = alarms.recv()
+    trail.push("届かない")
+}
+
+label start {
+    let (dishes, plates): (Sender<str>, Receiver<str>) = channel()
+    spawn cook(dishes)
+    loop {
+        let plate = plates.recv()
+        match plate {
+            Some(p) => {
+                受け取った ${p}
+            }
+            None => break,
+        }
+    }
+    for i in 0..3 {
+        defer trail.push("${i} 回目の終わり")
+        if i == 1 {
+            continue
+        }
+        trail.push("${i} 回目")
+    }
+    'outer: for i in 0..2 {
+        defer trail.push("外 ${i}")
+        loop {
+            defer trail.push("内")
+            break 'outer
+        }
+    }
+    並び ${trail.join(" / ")}
+    trail.clear()
+    let (alarms, heard): (Sender<str>, Receiver<str>) = channel()
+    let g = spawn guard(heard)
+    見張りを置いた
+    g.cancel()
+    取り消した ${trail.join(" / ")} ${g.is_done()}
+    trail.clear()
+    半分 ${half(4)} ${half(3)} ${level("7")} ${level("x")}
+    defer trail.push("start を抜けた")
+    jump finish
+}
+
+label finish {
+    最後 ${trail.join(" / ")}
+}

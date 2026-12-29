@@ -1,0 +1,6 @@
+警告 33:5 stop_call_without_at name="counter::wait"
+停止 counter::wait(1)
+停止 ui::choose(["終わる"], [None])
+選択 0
+停止 counter::wait(30)
+終了

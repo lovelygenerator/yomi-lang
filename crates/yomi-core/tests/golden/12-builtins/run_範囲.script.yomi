@@ -1,0 +1,21 @@
+label start {
+  let mut s = 0
+  for i in 0..4 { s += i }
+  for i in 1..=3 { s += i * 10 }
+  let r = 2..5
+  for i in r { s += i * 100 }
+  合計 ${s} ${r} ${r.start} ${r.end} ${r.len()} ${r.contains(5)} ${(3..3).is_empty()}
+  let xs = [10, 20, 30, 40, 50]
+  部分 ${xs[1..3]} ${xs[r]} ${xs[0..=1 + 1]}
+  for n in [-3, 0, 4, 7, 12] {
+    let t = match n {
+      -9..=-1 => "負"
+      0 => "零"
+      1..5 => "小"
+      5..=9 => "中"
+      _ => "大"
+    }
+    ${n}${t}
+  }
+  外 ${xs[3..9]}
+}

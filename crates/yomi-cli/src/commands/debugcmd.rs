@@ -7,10 +7,13 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use lingokit::{FluentArgs, Localizer};
-use yomi_core::{
-    DebugYield, Debugger, EvalCache, FrameInfo, Input, Program, Registry, StepMode, Value,
-    Variable, Vm, VmConfig, VmError, Yield,
-};
+use yomi_core::tools::clock;
+use yomi_core::tools::debug::DebugYield;
+use yomi_core::tools::debug::Debugger;
+use yomi_core::tools::debug::FrameInfo;
+use yomi_core::tools::debug::StepMode;
+use yomi_core::tools::repl::EvalCache;
+use yomi_core::{Input, Program, Registry, Value, Variable, Vm, VmError, Yield};
 
 use crate::commands::texts;
 use crate::diag::{error_line, vm_error_message};
@@ -22,7 +25,7 @@ use crate::servers::dap::logmsg::LogMessage;
 use crate::servers::dap::setvalue::{ValueError, evaluate_value};
 use crate::session::{
     self, Answer, AnswerError, Expect, answer_complaint, eof_answer, expectation, one_arg,
-    parse_answer, write_vars, write_vm_cues,
+    parse_answer, to_front, write_vars, write_vm_cues,
 };
 
 /// The prompt shown when standard input is a terminal.
@@ -154,6 +157,13 @@ pub fn run_script<R: BufRead, O: Write, E: Write>(
     let Some(program) = session::compile_files(loc, &reg, files, start, true, err) else {
         return 1;
     };
+    let store = match crate::store::open(loc, None, Some(program.types())) {
+        Ok(s) => s,
+        Err(message) => {
+            let _ = writeln!(err, "{}", error_line(loc, "yomi", &message));
+            return 1;
+        }
+    };
     let mut session = Session {
         loc,
         files,
@@ -167,13 +177,16 @@ pub fn run_script<R: BufRead, O: Write, E: Write>(
         last_motion: Motion::Step,
         last_pause: None,
         failed: false,
+        failures: Default::default(),
+        told: Default::default(),
+        store,
         input,
         out,
         err,
     };
     let start_module = start.rsplit_once("::").map_or("", |(m, _)| m);
     match session.drive(start, options) {
-        Ok(()) => 0,
+        Ok(()) => i32::from(session.failures.any),
         Err(fatal) => {
             let line = match fatal {
                 Fatal::Lines(lines) => {
@@ -203,7 +216,7 @@ pub fn run_script<R: BufRead, O: Write, E: Write>(
                 Fatal::Start(kind) => error_line(
                     loc,
                     &modules::path_of(files, start_module),
-                    &crate::diag::vm_kind_message(loc, &kind, (None, None), None),
+                    &crate::diag::vm_kind_message(loc, &kind),
                 ),
             };
             let _ = writeln!(err, "{line}");
@@ -230,6 +243,12 @@ struct Session<'a, R, O, E> {
     last_pause: Option<(String, u32, String, usize)>,
     /// Stopped at a runtime error: the script cannot go on, only be inspected.
     failed: bool,
+    /// The fibers that runtime errors ended (with one, the exit code is 1).
+    failures: crate::diag::ToldFailures,
+    /// The warnings of commands shown already.
+    told: crate::diag::ToldWarnings,
+    /// Answers the stop points of `store`.
+    store: crate::store::Host,
     input: &'a mut R,
     out: &'a mut O,
     err: &'a mut E,
@@ -247,7 +266,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     }
 
     fn drive(&mut self, start: &str, options: &Options) -> Result<(), Fatal> {
-        let cfg = crate::start_args::config(VmConfig::default(), start, &options.args)
+        let cfg = crate::start_args::config(crate::project::vm_config(), start, &options.args)
             .seed(options.seed.unwrap_or_else(session::time_seed));
         let mut vm = Vm::new(self.program, self.reg, cfg)?;
         crate::start_args::begin(&mut vm, self.program, start, &options.args)
@@ -259,7 +278,18 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         dbg.set_mode(StepMode::In);
         loop {
             self.frame = 0;
-            let outcome = match vm.run_debug(&mut dbg) {
+            let ran = to_front(&mut vm, |vm| vm.run_debug(&mut dbg));
+            let paused = matches!(ran, Ok(DebugYield::Paused));
+            let new = self.failures.new_of(vm.failed_fibers(), paused);
+            let mut lines = crate::diag::fiber_failure_lines(self.loc, new, |module| {
+                modules::path_of(self.files, module.unwrap_or_default())
+            });
+            let warned = vm.command_warnings();
+            lines.extend((self.told).lines(self.loc, warned, |m| modules::path_of(self.files, m)));
+            for line in lines {
+                writeln!(self.err, "{line}")?;
+            }
+            let outcome = match ran {
                 Ok(o) => o,
                 Err(e) if vm.call_stack().is_ok() => {
                     return self.inspect_failure(&mut vm, &mut dbg, &e);
@@ -281,12 +311,31 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                         return Ok(());
                     }
                 }
+                DebugYield::Stop(y) if self.store.handles(self.reg, &y) => {
+                    self.show_cues(&vm)?;
+                    let Some(answer) = self.store.answer(self.reg, &y) else {
+                        continue;
+                    };
+                    let input = answer.map_err(|e| {
+                        Fatal::Lines(vec![error_line(
+                            self.loc,
+                            &modules::path_of(self.files, vm.module_name()),
+                            &crate::store::failure(self.loc, &e),
+                        )])
+                    })?;
+                    vm.resume(input)?;
+                }
                 DebugYield::Stop(Yield::Stop { command, args, .. }) => {
                     self.show_cues(&vm)?;
+                    if clock::is_over(&vm) {
+                        session::write_wait_over(self.loc, self.out, &args)?;
+                        clock::resume(&mut vm, Input::Return(Value::Unit))?;
+                        continue;
+                    }
                     session::write_stop(self.loc, self.reg, self.out, false, command, &args)?;
                     let expect = expectation(self.reg, command, &args);
                     match self.answer_loop(&mut vm, &mut dbg, &expect)? {
-                        Reply::Resume(v) => vm.resume(Input::Return(v))?,
+                        Reply::Resume(v) => session::resume_stop(&mut vm, &expect, v)?,
                         Reply::Quit => return Ok(()),
                     }
                 }
@@ -296,7 +345,6 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                     return Ok(());
                 }
                 // `DebugYield` is non-exhaustive; nothing else is produced today.
-                #[allow(unreachable_patterns)]
                 _ => return Ok(()),
             }
         }
@@ -423,7 +471,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                 Ok(Answer::Pick(i)) => return Ok(Reply::Resume(Value::Int(i as i64))),
                 Ok(Answer::Return(v)) => return Ok(Reply::Resume(v)),
                 Ok(Answer::EndOfInput) => return Err(Fatal::EventInputEnded),
-                Ok(Answer::Other) => self.complain("run-unknown-input", None)?,
+                Ok(Answer::Other | Answer::Json(_)) => self.complain("run-unknown-input", None)?,
                 Err(e) => self.answer_error(expect, e)?,
             }
         }
@@ -589,10 +637,10 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         let result = vm.evaluate_cached(&mut self.eval_cache.borrow_mut(), self.frame, text);
         match result {
             Ok(e) => writeln!(self.out, "{text} = {}", e.value.to_repl_text())?,
-            Err(yomi_core::EvalError::Runtime(e)) => {
+            Err(yomi_core::tools::repl::EvalError::Runtime(e)) => {
                 writeln!(self.err, "{}", vm_error_message(self.loc, &e))?;
             }
-            Err(yomi_core::EvalError::Misuse(e)) => return Err(e.into()),
+            Err(yomi_core::tools::repl::EvalError::Misuse(e)) => return Err(e.into()),
             Err(_) => return self.complain_text("debug-set-bad-value", text),
         }
         Ok(())

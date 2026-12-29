@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: repl-api.type-of
 #[test]
 fn type_of_returns_type_as_written_in_scripts_without_evaluating() {
     let reg = registry();

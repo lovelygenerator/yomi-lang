@@ -1,0 +1,20 @@
+// 負荷用: loop_int と同じ計算を、fn の中のループでする。
+save var result: int = 0
+
+fn total(n: int) -> int {
+    let mut i = 0
+    let mut acc = 0
+    while i < n {
+        acc = (acc * 31 + i) % 1000003
+        if i % 7 == 0 {
+            acc += 5
+        }
+        i += 1
+    }
+    return acc
+}
+
+label start {
+    result = total(100000)
+    結果: ${result}
+}

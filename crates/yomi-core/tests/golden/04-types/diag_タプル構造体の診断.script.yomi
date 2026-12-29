@@ -1,0 +1,17 @@
+// @spec: tuple-struct.value tuple-struct.not-fn-value
+struct Id(int)
+struct Pair(int, bool)
+enum E { A(int), B }
+
+fn f(p: Pair) -> int {
+    return match p {
+        Pair(n, true) => n,
+    }
+}
+
+label start {
+    let a = Id(1, 2)
+    let Id(x, y) = Id(1)
+    let e = E::A(1)
+    let A(n) = e
+}

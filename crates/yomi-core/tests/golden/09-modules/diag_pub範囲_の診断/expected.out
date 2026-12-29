@@ -1,0 +1,11 @@
+main:7:29 private_item name="story::ch1::up" vis="restricted" decl_module="story::ch1" decl_line=4 decl_col=1
+main:8:7 private_item name="story::own" vis="private" decl_module="story" decl_line=2 decl_col=1
+main:8:22 private_item name="story::mine" vis="restricted" decl_module="story" decl_line=8 decl_col=1
+main:8:38 private_item name="story::here" vis="restricted" decl_module="story" decl_line=11 decl_col=1
+main:8:62 private_field type="story::Box" field="c" vis="private" decl_module="story" decl_line=23 decl_col=5
+警告 story:8:1 deprecated_syntax what="pub_self"
+警告 story:11:1 deprecated_syntax what="pub_in"
+story:14:1 visibility_not_ancestor path="crate::other"
+story:17:1 invalid_visibility
+警告 story:22:5 deprecated_syntax what="pub_super"
+警告 story::ch1:4:1 deprecated_syntax what="pub_super"

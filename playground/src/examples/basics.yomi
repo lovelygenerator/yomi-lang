@@ -1,0 +1,78 @@
+struct Item { name: str, price: int }
+
+enum Rank { Common, Rare(int) }
+
+const BUDGET: int = 25
+
+// 値段の合計
+fn total(items: list<Item>) -> int {
+    items.iter().map(|i| i.price).sum()
+}
+
+fn cheapest(items: list<Item>) -> Item {
+    let Some(item) = items.min_by_key(|i| i.price) else {
+        todo("品物がない")
+    }
+    item
+}
+
+// Rust と同じく、1 行の let … else と match も書ける
+fn affordable(item: Option<Item>) -> str {
+    let Some(i) = item else { return "なし" }
+    match i.price <= BUDGET { true => i.name, false => "予算オーバー" }
+}
+
+// 式の match と if の分岐からは、値の代わりに return などで抜けられる
+fn price_of(items: list<Item>, name: str) -> str {
+    let item = match items.iter().find(|i| i.name == name) {
+        Some(i) => i,
+        None => return "${name}は置いていない",
+    }
+    "${name}は ${item.price} ゴールド"
+}
+
+// ブロックで終わる文の後ろは、1 行の本体でも ; なしで続けられる
+fn stars(rank: Rank) -> int { if let Rank::Rare(n) = rank { return n } 0 }
+
+// impl の中では、パターンにも Self と書ける
+impl Rank {
+    fn describe(self) -> str {
+        match self {
+            Self::Common => "ふつう"
+            Self::Rare(stars @ (4 | 5)) => "とてもレア（★${stars}）"
+            Self::Rare(stars) => "レア（★${stars}）"
+        }
+    }
+}
+
+// 文字列：関数で探し、範囲の get は外れても止まらない（Rust と同じ）
+fn code_of(tag: str) -> str {
+    let Some(at) = tag.find(|c| c.is_ascii_digit()) else { return "なし" }
+    let (_, code) = tag.split_at(at)
+    code.get(..3).unwrap_or(code)
+}
+
+// 生の文字列（r"…"）の中では、\ も ${ } も、書いたままの字になる
+fn save_dir() -> str { r"C:\saves\${name}" }
+
+label start {
+    let items = [
+        Item { name: "回復薬", price: 30 },  // いちばん高い
+        Item { name: "毒消し", price: 20 },
+    ]
+    @ui::say("${items.len()} 品で、合計は ${total(items)} ゴールド")
+    @ui::say("いちばん安いのは ${cheapest(items).name}")
+    @ui::say("${BUDGET} ゴールドで買えるのは ${affordable(items.last())}")
+    @ui::say("${price_of(items, "毒消し")}・${price_of(items, "地図")}")
+    @ui::say(
+        "品番：${code_of("薬-2048")}・${code_of("毒消し")}・${code_of("x7")}",
+    )
+    for rank in [Rank::Common, Rank::Rare(3), Rank::Rare(5)] {
+        @ui::say("${rank.describe()}・★${stars(rank)}")
+    }
+    @ui::say("セーブの場所の書き方：${save_dir()}")
+    call farewell()
+}
+
+// label の本体も、fn と同じく 1 行に書ける
+label farewell { @ui::say("またどうぞ"); end }

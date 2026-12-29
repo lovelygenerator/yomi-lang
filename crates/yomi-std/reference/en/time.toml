@@ -1,0 +1,189 @@
+[commands."time::add_days"]
+doc = "The date `n` days later (earlier when negative)."
+examples = ['let due = time::add_days(time::date(2026, 12, 9), 7)']
+
+[commands."time::add_months"]
+doc = "The date `n` months later (the last day of the month when the same day does not exist)."
+examples = ['let renew = time::add_months(time::date(2026, 1, 31), 1) // 2026-02-28']
+
+[commands."time::add_years"]
+doc = "The date `n` years later (February 28 when February 29 falls in a common year)."
+examples = ['let anniversary = time::add_years(time::date(2026, 12, 9), 1)']
+
+[commands."time::as_secs_float"]
+doc = "The length in seconds as a `float`."
+examples = ['let s = time::as_secs_float(time::millis(1500)) // 1.5']
+
+[commands."time::date"]
+doc = "A date. A date that does not exist is a runtime error."
+examples = ['let d = time::date(2026, 12, 9)']
+
+[commands."time::datetime"]
+doc = "A date and time at the offset `offset` (minutes from UTC); `nanos` is 0."
+examples = ['let open = time::datetime(time::date(2026, 12, 9), 9, 30, 0, 540)']
+
+[commands."time::day_of_year"]
+doc = "The day of the year (January 1 is 1)."
+examples = ['let n = time::day_of_year(time::date(2026, 12, 9))']
+
+[commands."time::days"]
+doc = "`n` days (`n` × 86400 seconds)."
+examples = ['let week = time::days(7)']
+
+[commands."time::days_between"]
+doc = "The number of days from `a` to `b` (negative when `b` is earlier)."
+examples = ['let left = time::days_between(time::date(2026, 12, 9), time::date(2026, 12, 24)) // 15']
+
+[commands."time::days_in_month"]
+doc = "The number of days in the month."
+examples = ['let n = time::days_in_month(2028, 2) // 29']
+
+[commands."time::first_of_month"]
+doc = "The first day of the month."
+examples = ['let start = time::first_of_month(time::date(2026, 12, 9))']
+
+[commands."time::format_date"]
+doc = "Writes a date like `2026-12-09`."
+examples = ['let s = time::format_date(time::date(2026, 12, 9))']
+
+[commands."time::format_datetime"]
+doc = "Writes a date and time in RFC 3339 form."
+examples = ['let s = time::format_datetime(time::datetime(time::date(2026, 12, 9), 9, 30, 0, 540)) // "2026-12-09T09:30:00+09:00"']
+
+[commands."time::from_number"]
+doc = "The weekday with the ISO 8601 number (`None` unless 1 to 7)."
+examples = ['let w = time::from_number(1) // Some(Monday)']
+
+[commands."time::from_secs_float"]
+doc = "`x` seconds (rounded to nanoseconds)."
+examples = ['let d = time::from_secs_float(0.25)']
+
+[commands."time::from_unix"]
+doc = "The instant `secs` seconds after 1970-01-01T00:00:00Z, at the offset `offset`."
+examples = ['let t = time::from_unix(1765238400, 540)']
+
+[commands."time::hours"]
+doc = "`n` hours."
+examples = ['let cooldown = time::hours(8)']
+
+[commands."time::is_leap_year"]
+doc = "Whether the year is a leap year."
+examples = ['let leap = time::is_leap_year(2028)']
+
+[commands."time::is_valid_date"]
+doc = "Whether the date exists."
+examples = ['let ok = time::is_valid_date(2026, 2, 30) // false']
+
+[commands."time::last_of_month"]
+doc = "The last day of the month."
+examples = ['let last = time::last_of_month(time::date(2026, 12, 9))']
+
+[commands."time::millis"]
+doc = "`n` milliseconds."
+examples = ['let frame = time::millis(16)']
+
+[commands."time::minutes"]
+doc = "`n` minutes."
+examples = ['let timer = time::minutes(5)']
+
+[commands."time::next_weekday"]
+doc = "The first day after `d` (not `d` itself) that falls on `w`."
+examples = ['let market = time::next_weekday(time::date(2026, 12, 9), time::Weekday::Saturday)']
+
+[commands."time::number"]
+doc = "The ISO 8601 number of a weekday (Monday is 1, Sunday is 7)."
+examples = ['let n = time::number(time::Weekday::Sunday) // 7']
+
+[commands."time::parse_date"]
+doc = "Reads a date like `2026-12-09`."
+examples = ['let d = time::parse_date("2026-12-09")']
+
+[commands."time::parse_datetime"]
+doc = "Reads a date and time in RFC 3339 form (the offset must be written)."
+examples = ['let t = time::parse_datetime("2026-12-09T09:30:00+09:00")']
+
+[commands."time::same_instant"]
+doc = "Whether `a` and `b` are the same instant (their offsets may differ)."
+examples = ['let same = time::same_instant(time::datetime(time::date(2026, 12, 9), 9, 30, 0, 540), time::to_offset(time::datetime(time::date(2026, 12, 9), 9, 30, 0, 540), 0)) // true']
+
+[commands."time::seconds"]
+doc = "`n` seconds."
+examples = ['let d = time::seconds(30)']
+
+[commands."time::start_of_day"]
+doc = "Midnight at the start of the date, at the offset `offset`."
+examples = ['let midnight = time::start_of_day(time::date(2026, 12, 9), 540)']
+
+[commands."time::to_offset"]
+doc = "The same instant at the offset `offset`."
+examples = ['let utc = time::to_offset(time::datetime(time::date(2026, 12, 9), 9, 30, 0, 540), 0)']
+
+[commands."time::total_millis"]
+doc = "The length in milliseconds (the fraction is truncated toward 0)."
+examples = ['let ms = time::total_millis(time::seconds(2)) // 2000']
+
+[commands."time::total_seconds"]
+doc = "The length in seconds (the fraction is truncated toward 0)."
+examples = ['let s = time::total_seconds(time::minutes(3)) // 180']
+
+[commands."time::unix"]
+doc = "The UNIX time in seconds (the fraction is truncated toward negative)."
+examples = ['let secs = time::unix(time::datetime(time::date(2026, 12, 9), 9, 30, 0, 540))']
+
+[commands."time::weekday"]
+doc = "The weekday of a date."
+examples = ['let w = time::weekday(time::date(2026, 12, 9))']
+
+[types."time::Date"]
+doc = "A date in the proleptic Gregorian calendar. Make it with `time::date`."
+fields.year = "The year."
+fields.month = "The month (1 to 12)."
+fields.day = "The day of the month (from 1)."
+
+[types."time::DateTime"]
+doc = "A date and time with an offset from UTC. Make it with `time::datetime`."
+fields.date = "The date."
+fields.hour = "The hour (0 to 23)."
+fields.minute = "The minute (0 to 59)."
+fields.second = "The second (0 to 59)."
+fields.nanos = "The nanoseconds (0 to 999999999)."
+fields.offset = "The offset from UTC in minutes (−1080 to 1080)."
+
+[types."time::Duration"]
+doc = "A length of time: `secs + nanos / 10⁹` seconds. Make it with `time::seconds` and the like."
+fields.secs = "The whole seconds."
+fields.nanos = "The nanoseconds (the same sign as `secs`)."
+
+[types."time::Weekday"]
+doc = "A day of the week."
+variants.Monday = "Monday."
+variants.Tuesday = "Tuesday."
+variants.Wednesday = "Wednesday."
+variants.Thursday = "Thursday."
+variants.Friday = "Friday."
+variants.Saturday = "Saturday."
+variants.Sunday = "Sunday."
+
+[operators."add(time::DateTime, time::Duration)"]
+doc = "The time `d` later (the offset stays)."
+
+[operators."sub(time::DateTime, time::Duration)"]
+doc = "The time `d` earlier."
+
+[operators."sub(time::DateTime, time::DateTime)"]
+doc = "The length from the right one to the left one."
+
+[operators."add(time::Duration, time::Duration)"]
+doc = "Addition."
+
+[operators."sub(time::Duration, time::Duration)"]
+doc = "Subtraction."
+
+[operators."mul(time::Duration, int)"]
+doc = "Multiplies by `n`."
+
+[operators."mul(int, time::Duration)"]
+doc = "Multiplies by `n`."
+
+[operators."neg(time::Duration)"]
+doc = "The opposite sign."

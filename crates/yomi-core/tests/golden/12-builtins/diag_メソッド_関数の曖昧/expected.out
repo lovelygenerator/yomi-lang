@@ -1,0 +1,1 @@
+main:7:7 ambiguous_method name="shout" candidates=["a::shout", "b::shout"]

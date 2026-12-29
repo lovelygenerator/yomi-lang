@@ -1,0 +1,5 @@
+4:14 question_return_type name="a" reason="fn"
+9:13 question_no_from from="str" to="int"
+13:13 cannot_infer_type
+15:13 non_exhaustive_match missing=["Err(_)"] arms=["Err(_)"]
+18:15 unknown_method name="bogus" type="Result<int, str>"

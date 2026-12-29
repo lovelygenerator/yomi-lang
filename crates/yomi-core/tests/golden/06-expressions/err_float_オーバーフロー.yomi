@@ -1,0 +1,7 @@
+// @spec: op.float-non-finite
+label start {
+  let mut x = 1000000.0
+  while true {
+    x = x * x
+  }
+}

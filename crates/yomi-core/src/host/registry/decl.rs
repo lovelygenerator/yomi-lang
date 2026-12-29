@@ -1,6 +1,9 @@
 //! Types of registry declarations (commands, variables, package entries, sugar).
 
+use crate::prelude::*;
+
 use super::*;
+use crate::value::TypeParam;
 
 /// The string type (`str` in scripts).
 pub type Str = String;
@@ -43,7 +46,7 @@ pub(crate) enum Binding {
 
 /// The kind of a command (section 2.3 of `spec/host/02-registry.md`).
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CommandKind {
     /// Effect. The VM calls the function. Changes its own package's state. Does not stop.
     Effect,
@@ -89,6 +92,14 @@ pub struct StopDecl {
     /// The stop point is not kept in the history once resumed (section 2.4 of `spec/host/02-registry.md`). While stopped,
     /// its record is the last entry of the history, like any other stop point.
     pub no_history: bool,
+    /// The type parameter `T` of a generic stop command ([`crate::PackageReg::stop_generic`]). Each stop point of a call has
+    /// the decided type ([`crate::Yield`]'s `type_arg`).
+    pub type_param: Option<crate::value::TypeParam>,
+    /// The range of each `int` parameter ([`Registry::param_range`]; `None` for unmarked parameters). Empty when no
+    /// parameter is marked.
+    pub ranges: Vec<Option<IntRange>>,
+    /// The range of the `int` return value ([`Registry::returns_range`]).
+    pub returns_range: Option<IntRange>,
 }
 
 /// The kind of a variable (section 2.7 of `spec/host/02-registry.md`).
@@ -153,6 +164,9 @@ pub(crate) enum NativeKind {
 pub(crate) type NativeFn =
     Arc<dyn Fn(Env<'_>, &[Value]) -> Result<Value, CommandError> + Send + Sync>;
 
+/// The function of a constant query, which takes only the arguments ([`crate::PackageReg::query_const`]).
+pub(crate) type PureFn = Arc<dyn Fn(&[Value]) -> Result<Value, CommandError> + Send + Sync>;
+
 /// An effect or query command.
 #[derive(Clone)]
 pub(crate) struct NativeDecl {
@@ -172,12 +186,23 @@ pub(crate) struct NativeDecl {
     pub infix: bool,
     /// Only the source of its package can call it (`Registry::internal`).
     pub internal: bool,
+    /// The replay of a load does not call it ([`Registry::skip_on_replay`]).
+    pub skip_on_replay: bool,
     /// Which parameters rewrite the caller's place (taken as `Mut<T>`; empty when none does).
     pub muts: Vec<bool>,
+    /// The type parameter `T` of a generic query ([`crate::PackageReg::query_generic`]). The call passes one more argument
+    /// than `args`: the decided type, made by [`crate::host::package::TypeArg::encode`].
+    pub type_param: Option<TypeParam>,
+    /// Set for a constant query: constant expressions call it while compiling.
+    pub pure: Option<PureFn>,
+    /// The ranges of `int` parameters (empty when none is marked; checked before the function is called).
+    pub ranges: Vec<Option<IntRange>>,
+    /// The range of the `int` return value (checked after the function returns).
+    pub returns_range: Option<IntRange>,
 }
 
-impl std::fmt::Debug for NativeDecl {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for NativeDecl {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("NativeDecl")
             .field("name", &self.name)
             .field("kind", &self.kind)
@@ -206,8 +231,8 @@ impl StopCheck {
     }
 }
 
-impl std::fmt::Debug for StopCheck {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for StopCheck {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "StopCheck(..)")
     }
 }
@@ -234,8 +259,8 @@ impl RetCheck {
     }
 }
 
-impl std::fmt::Debug for RetCheck {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for RetCheck {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "RetCheck(..)")
     }
 }
@@ -247,6 +272,8 @@ pub(crate) struct CommandInfo {
     pub name: String,
     /// Whether it was found by an alias (use of an old name; subject to a warning).
     pub via_alias: bool,
+    /// What to write instead, when the command is deprecated ([`Registry::deprecate`]).
+    pub deprecated: Option<String>,
     pub kind: CommandKind,
     pub args: Vec<Ty>,
     pub ret: Ty,
@@ -259,6 +286,11 @@ pub(crate) struct CommandInfo {
     pub defaults: Vec<Option<Value>>,
     /// Which parameters rewrite the caller's place (`&mut`; empty when none does).
     pub muts: Vec<bool>,
+    /// The type parameter of a generic query.
+    pub type_param: Option<TypeParam>,
+    /// Whether it is a constant query (`Registry::pure_fn`).
+    pub constant: bool,
+    pub ranges: Vec<Option<IntRange>>,
 }
 
 /// The declaration of a command (of any kind; for tools and declaration files; [`Registry::commands`]).
@@ -289,12 +321,25 @@ pub struct CommandDecl {
     pub muts: Vec<bool>,
     /// Whether only the source of its package can call it ([`PackageReg::internal`](crate::PackageReg::internal)).
     pub internal: bool,
+    /// Whether constant expressions can call it while compiling
+    /// ([`PackageReg::query_const`](crate::PackageReg::query_const)).
+    pub constant: bool,
+    /// The type parameters of a generic query ([`PackageReg::query_generic`](crate::PackageReg::query_generic); at most
+    /// one, named `T`). Empty for other commands.
+    pub type_params: Vec<TypeParam>,
     /// The values allowed for each parameter marked with [`Registry::allowed_values`], with their descriptions (`None` for
     /// unmarked parameters). Empty when no parameter is marked.
     pub allowed: Vec<Option<AllowedValues>>,
     /// The keys allowed for each `map` parameter marked with [`Registry::allowed_keys`] (`None` for unmarked parameters).
     /// Empty when no parameter is marked.
     pub allowed_keys: Vec<Option<AllowedKeys>>,
+    /// What to write instead, when the command is deprecated ([`Registry::deprecate`]).
+    pub deprecated: Option<String>,
+    /// The range of each `int` parameter marked with [`Registry::param_range`] (`None` for unmarked parameters). Empty
+    /// when no parameter is marked.
+    pub ranges: Vec<Option<IntRange>>,
+    /// The range of the `int` return value ([`Registry::returns_range`]).
+    pub returns_range: Option<IntRange>,
 }
 
 /// The keys a `map<str, T>` parameter allows, by the value of another parameter ([`Registry::allowed_keys`]).
@@ -303,12 +348,85 @@ pub struct AllowedKeys {
     /// The index of the parameter whose value decides the keys (a parameter with allowed values).
     pub by: usize,
     /// The keys allowed for each value, with their descriptions (values with no keys are left out).
-    pub keys: std::collections::BTreeMap<String, AllowedValues>,
+    pub keys: alloc::collections::BTreeMap<String, AllowedValues>,
+}
+
+/// The range of integers an `int` field, parameter or return value allows ([`Registry::field_range`],
+/// [`Registry::param_range`], [`Registry::returns_range`]). Both ends are included; a missing end is open.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct IntRange {
+    /// The smallest allowed value.
+    pub min: Option<i64>,
+    /// The largest allowed value.
+    pub max: Option<i64>,
+}
+
+impl IntRange {
+    /// A range from `min` to `max` (both included).
+    pub fn new(min: Option<i64>, max: Option<i64>) -> Self {
+        Self { min, max }
+    }
+
+    /// Whether `value` is in the range.
+    pub fn contains(&self, value: i64) -> bool {
+        self.min.is_none_or(|m| m <= value) && self.max.is_none_or(|m| value <= m)
+    }
+
+    /// The value of the range nearest to `value`.
+    pub fn clamp(&self, value: i64) -> i64 {
+        let v = self.min.map_or(value, |m| value.max(m));
+        self.max.map_or(v, |m| v.min(m))
+    }
+
+    /// Whether the ends are in order (an empty range is not allowed).
+    pub(crate) fn is_valid(&self) -> bool {
+        match (self.min, self.max) {
+            (Some(a), Some(b)) => a <= b,
+            _ => true,
+        }
+    }
+}
+
+impl<R: core::ops::RangeBounds<i64>> From<R> for IntRange {
+    fn from(r: R) -> Self {
+        use core::ops::Bound;
+        let min = match r.start_bound() {
+            Bound::Included(v) => Some(*v),
+            Bound::Excluded(v) => Some(v.saturating_add(1)),
+            Bound::Unbounded => None,
+        };
+        let max = match r.end_bound() {
+            Bound::Included(v) => Some(*v),
+            Bound::Excluded(v) => Some(v.saturating_sub(1)),
+            Bound::Unbounded => None,
+        };
+        Self { min, max }
+    }
+}
+
+impl core::fmt::Display for IntRange {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match (self.min, self.max) {
+            (Some(a), Some(b)) => write!(f, "{a}..={b}"),
+            (Some(a), None) => write!(f, "{a}.."),
+            (None, Some(b)) => write!(f, "..={b}"),
+            (None, None) => f.write_str(".."),
+        }
+    }
+}
+
+/// An `int` out of its range ([`Registry::range_break`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RangeBreak {
+    /// The command name (a return value or parameter) or `Type.field`.
+    pub place: String,
+    pub value: i64,
+    pub range: IntRange,
 }
 
 /// Allowed values (or keys) in ascending order, with their descriptions (Markdown; [`Registry::value_doc`] and
 /// [`Registry::key_doc`]).
-pub type AllowedValues = std::collections::BTreeMap<String, Option<String>>;
+pub type AllowedValues = alloc::collections::BTreeMap<String, Option<String>>;
 
 /// Information about a registered package (for declaration files and tools).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,6 +443,9 @@ pub struct PackageDecl {
     pub namespace: Option<String>,
     /// The script source of the package (labels and `fn`s; [`PackageReg::source`](crate::PackageReg::source)).
     pub source: Option<String>,
+    /// The sources of the modules under the package ([`PackageReg::module`](crate::PackageReg::module)): the path from
+    /// the package's module (`widgets::list`) and the source, in registration order.
+    pub modules: Vec<(String, String)>,
 }
 
 /// A type-erased package entry passed to bulk registration ([`Registry::package_set`]). Made with
@@ -364,8 +485,8 @@ impl PackageItem {
     }
 }
 
-impl std::fmt::Debug for PackageItem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Debug for PackageItem {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "PackageItem({})", self.name)
     }
 }

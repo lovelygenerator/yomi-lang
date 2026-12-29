@@ -1,0 +1,6 @@
+9:13 const_fn_violation what="builtin" name="random"
+10:13 const_fn_violation what="fn_value" name="|…|"
+11:16 const_fn_violation what="variable" name="hp"
+11:21 const_fn_violation what="fn" name="plain"
+14:1 invalid_const_fn name="generic" reason="type_params"
+19:5 invalid_const_fn name="name" reason="trait"

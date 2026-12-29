@@ -1,6 +1,8 @@
 //! Compilation: a chain of `list` methods written with lambda literals (`xs.map(f).filter(g).fold(0, h)`) becomes one hidden
 //! `fn` with one loop. The lambdas of the stages are called per element through all stages, so no intermediate `list` is made.
 
+use crate::value::OptionValue;
+
 use crate::base::ops::ListOp;
 use crate::compile::expr::lambda::inline_lambda;
 use crate::compile::stmt::body::Lowered;
@@ -96,9 +98,9 @@ fn term_of<'a>(name: &str, args: &'a [Expr]) -> Option<Term<'a>> {
         "any" => Term::Any(one(args)?),
         "all" => Term::All(one(args)?),
         "find" => Term::Find(one(args)?),
-        "sort_by" => Term::Keyed(Method::ListSortBy, one(args)?),
-        "min_by" => Term::Keyed(Method::ListMinBy, one(args)?),
-        "max_by" => Term::Keyed(Method::ListMaxBy, one(args)?),
+        "sorted_by" | "sorted_by_key" => Term::Keyed(Method::ListSortBy, one(args)?),
+        "min_by" | "min_by_key" => Term::Keyed(Method::ListMinBy, one(args)?),
+        "max_by" | "max_by_key" => Term::Keyed(Method::ListMaxBy, one(args)?),
         "partition" => Term::Keyed(Method::List(ListOp::Partition), one(args)?),
         "group_by" => Term::Keyed(Method::List(ListOp::GroupBy), one(args)?),
         "fold" => match args {
@@ -192,11 +194,14 @@ impl Compiler<'_> {
         // `take_while` after `flat_map` stops the outer loop, which the inner loop's `break` cannot: checked one by one
         let flat = stages.iter().position(|(k, _)| *k == StageKind::FlatMap);
         if flat.is_some_and(|f| stages[f..].iter().any(|(k, _)| *k == StageKind::TakeWhile)) {
-            let mut cur = (Some(Ty::List(Box::new(elem))), r);
+            let mut cur = (Some(Ty::list(elem)), r);
             for c in &chain.calls {
                 cur = self.method_on(cur, c.name, c.args, c.pos, (None, true));
             }
             return cur;
+        }
+        if matches!(last.name, "sorted_by" | "min_by" | "max_by") {
+            self.warn_old_by(last.name, last.pos);
         }
         self.fused_loop(r, elem, &stages, &term, last)
     }
@@ -242,15 +247,18 @@ impl Compiler<'_> {
         }
         let slots = FusedSlots::new(term, caps.len() as u32);
         let (locals, base_scope) = fused_locals(&slots, &elem, acc_ty.as_ref(), &caps, stages);
-        let outer = self.cur.replace(LabelCtx::lambda(locals, HashMap::new()));
+        let outer = self
+            .cur
+            .replace(LabelCtx::lambda(locals, HashMap::default()));
         let f = self.fn_total + self.lambdas.len() as u32;
         self.lambdas.push(None);
         let typed = self.type_fused(stages, term, last, &slots, &base_scope, (elem, acc_ty));
-        let mut ctx = std::mem::replace(&mut self.cur, outer).expect("連鎖の途中");
-        let Some(typed) = typed else {
+        let mut ctx = core::mem::replace(&mut self.cur, outer).expect("連鎖の途中");
+        let Some(mut typed) = typed else {
             // A diagnostic was already emitted. The reserved function is never called.
             let empty = Lowered::default();
             self.lambdas[(f - self.fn_total) as usize] = Some(FnCode {
+                site: None,
                 module: self.cur_mod as u32,
                 name: ctx.name,
                 reg: empty.reg,
@@ -259,15 +267,23 @@ impl Compiler<'_> {
                 params: slots.params,
                 captures: 0,
                 refs: Vec::new(),
+                fixed: 0,
                 ret: None,
             });
             return self.failed();
         };
         let result_ty = typed.result.clone();
+        let mut types = core::mem::take(&mut typed.types);
+        let xs = ctx.locals[slots.x as usize].ty.clone();
+        types.extend([
+            (0, Ty::list(xs.clone())),
+            (slots.list, Ty::list(xs)),
+            (slots.idx, Ty::Int),
+        ]);
         let stmts = fused_stmts(&mut ctx.ir, term, &slots, typed, line);
         let nlocals = ctx.locals.len() as u32;
         let code = Body {
-            ir: std::mem::take(&mut ctx.ir),
+            ir: core::mem::take(&mut ctx.ir),
             stmts,
             tail: Tail::Return,
             in_fn: true,
@@ -276,7 +292,11 @@ impl Compiler<'_> {
             line,
         };
         let lowered = self.lower_body(&code, pos);
+        for (slot, t) in types {
+            ctx.locals[slot as usize].ty = t;
+        }
         self.lambdas[(f - self.fn_total) as usize] = Some(FnCode {
+            site: None,
             module: self.cur_mod as u32,
             name: ctx.name,
             reg: lowered.reg,
@@ -285,7 +305,8 @@ impl Compiler<'_> {
             params: slots.params,
             captures: 0,
             refs: Vec::new(),
-            ret: None,
+            fixed: slots.fixed(),
+            ret: Some(result_ty.clone()),
         });
         let mut ids = vec![root];
         ids.extend(init);
@@ -312,6 +333,7 @@ impl Compiler<'_> {
         let mut cur_ty = elem;
         let mut next = slots.x + 1;
         let mut ir_stages = Vec::new();
+        let mut types = Vec::new();
         for (kind, l) in stages {
             let first = next;
             next += kind.locals().len() as u32;
@@ -322,7 +344,9 @@ impl Compiler<'_> {
                     let item = match (kind, r) {
                         (StageKind::Map, r) => r,
                         (StageKind::FilterMap, Some(Ty::Option(u)))
-                        | (StageKind::FlatMap, Some(Ty::List(u))) => Some(*u),
+                        | (StageKind::FlatMap, Some(Ty::List(u))) => {
+                            Some(Shared::unwrap_or_clone(u))
+                        }
                         (_, Some(r)) => {
                             let want = if *kind == StageKind::FlatMap {
                                 "list<_>"
@@ -335,6 +359,13 @@ impl Compiler<'_> {
                         (_, None) => None,
                     };
                     self.ctx().locals[value as usize].ty = item.clone().unwrap_or(Ty::Unit);
+                    if let (StageKind::FlatMap, Some(t)) = (kind, &item) {
+                        types.extend([
+                            (first, Ty::list(t.clone())),
+                            (first + 1, Ty::list(t.clone())),
+                            (first + 2, Ty::Int),
+                        ]);
+                    }
                     ir_stages.push(match kind {
                         StageKind::Map => StageIr::Map { value, body },
                         StageKind::FilterMap => StageIr::FilterMap { value, body },
@@ -350,7 +381,10 @@ impl Compiler<'_> {
                     ir_stages.push(match kind {
                         StageKind::Filter => StageIr::Filter { cond },
                         StageKind::TakeWhile => StageIr::TakeWhile { cond },
-                        _ => StageIr::SkipWhile { flag: first, cond },
+                        _ => {
+                            types.push((first, Ty::Bool));
+                            StageIr::SkipWhile { flag: first, cond }
+                        }
                     });
                 }
             }
@@ -362,13 +396,13 @@ impl Compiler<'_> {
                 base_scope,
                 l,
                 &[cur_slot],
-                std::slice::from_ref(&t),
+                core::slice::from_ref(&t),
                 Some(&Ty::Bool),
             );
             term_body = Some(r.1);
         };
         let result = match term {
-            Term::Collect => Ty::List(Box::new(t.clone())),
+            Term::Collect => Ty::list(t.clone()),
             Term::Sum => match t {
                 Ty::Int | Ty::Float | Ty::Fixed => t.clone(),
                 _ => {
@@ -386,35 +420,48 @@ impl Compiler<'_> {
             }
             Term::Find(l) => {
                 pred(self, l);
-                Ty::Option(Box::new(t.clone()))
+                Ty::option(t.clone())
             }
             Term::Position(l) => {
                 pred(self, l);
-                Ty::Option(Box::new(Ty::Int))
+                Ty::option(Ty::Int)
             }
             Term::Keyed(method, l) => {
                 let partition = *method == Method::List(ListOp::Partition);
                 let ret = partition.then_some(&Ty::Bool);
                 let (k, body) =
-                    self.fused_lambda(base_scope, l, &[cur_slot], std::slice::from_ref(&t), ret);
+                    self.fused_lambda(base_scope, l, &[cur_slot], core::slice::from_ref(&t), ret);
                 term_body = Some(body);
                 let k = k?;
-                let list = Ty::List(Box::new(t.clone()));
+                if slots.extreme {
+                    types.extend([
+                        (slots.best, t.clone()),
+                        (slots.best_key, k.clone()),
+                        (slots.have, Ty::Bool),
+                        (slots.key, k.clone()),
+                    ]);
+                } else {
+                    types.extend([
+                        (slots.out, Ty::list(t.clone())),
+                        (slots.keys, Ty::list(k.clone())),
+                    ]);
+                }
+                let list = Ty::list(t.clone());
                 match method {
-                    _ if partition => Ty::Tuple(vec![list.clone(), list]),
+                    _ if partition => Ty::Tuple(vec![list.clone(), list].into()),
                     Method::List(ListOp::GroupBy) => {
                         if !self.meets(&k, &Constraint::Key) {
                             self.error(pos, DiagCode::InvalidMapKey, vec![("type", s(&k.name()))]);
                             return None;
                         }
-                        Ty::Map(Box::new(k), Box::new(list))
+                        Ty::map(k, list)
                     }
                     _ if !self.meets(&k, &Constraint::Ord) => {
                         self.unsupported_element(last.name, &k, pos);
                         return None;
                     }
                     Method::ListSortBy => list,
-                    _ => Ty::Option(Box::new(t.clone())),
+                    _ => Ty::option(t.clone()),
                 }
             }
             Term::Fold(_, l) => {
@@ -430,7 +477,13 @@ impl Compiler<'_> {
                 acc
             }
         };
+        match term {
+            Term::Collect | Term::Sum => types.push((slots.out, result.clone())),
+            Term::Count(_) | Term::Position(_) => types.push((slots.out, Ty::Int)),
+            _ => {}
+        }
         Some(FusedTyped {
+            types,
             stages: ir_stages,
             term_body,
             result,
@@ -491,6 +544,13 @@ struct FusedSlots {
 }
 
 impl FusedSlots {
+    /// [`FnCode::fixed`]: the list and the captured values are only read (lambda bodies cannot assign them); the
+    /// accumulator of `fold` is rewritten, so it is counted.
+    fn fixed(&self) -> u64 {
+        let all = crate::compile::stmt::body::all_params(self.params);
+        if self.cap0 == 2 { all & !0b10 } else { all }
+    }
+
     fn new(term: &Term, captures: u32) -> Self {
         let cap0 = 1 + u32::from(matches!(term, Term::Fold(..)));
         let params = cap0 + captures;
@@ -530,6 +590,8 @@ impl FusedSlots {
 /// What type-checking a fused chain gives: the stages, the body of the terminal's lambda, the result type and the slot of
 /// the value reaching the terminal.
 struct FusedTyped {
+    /// The types of the hidden locals. They are given to the locals after the body is made, which does not depend on them.
+    types: Vec<(u32, Ty)>,
     stages: Vec<StageIr>,
     term_body: Option<ExprId>,
     result: Ty,
@@ -553,7 +615,7 @@ fn fused_locals(
     if let Some(t) = acc_ty {
         locals.push(local("acc", t.clone()));
     }
-    let mut base_scope = HashMap::new();
+    let mut base_scope = HashMap::default();
     for (i, (name, _, ty)) in caps.iter().enumerate() {
         base_scope.insert(name.clone(), (slots.cap0 + i as u32, ty.clone()));
         locals.push(local(name, ty.clone().unwrap_or(Ty::Int)));
@@ -749,7 +811,7 @@ fn fused_stmts(
                     },
                     b.line,
                 );
-                let stop = b.ir.stmt(StmtKind::Break, b.line);
+                let stop = b.ir.stmt(StmtKind::Break(0), b.line);
                 let mut v = vec![b.when(not, vec![stop])];
                 v.extend(body);
                 v
@@ -795,7 +857,7 @@ fn fused_stmts(
     let result = match term {
         Term::Collect | Term::Count(_) | Term::Sum => b.var(s.out),
         Term::Fold(..) => b.var(1),
-        Term::Find(_) | Term::Position(_) => b.konst(Value::Option(None)),
+        Term::Find(_) | Term::Position(_) => b.konst(Value::Option(OptionValue(None))),
         Term::Any(_) | Term::All(_) => b.konst(Value::Bool(matches!(term, Term::All(_)))),
         Term::Keyed(..) if s.extreme => {
             let c = b.var(s.have);
@@ -803,7 +865,7 @@ fn fused_stmts(
             let some = b.ir.expr(ExprKind::Some(best), line);
             let r = b.ret(some);
             stmts.push(b.when(c, vec![r]));
-            b.konst(Value::Option(None))
+            b.konst(Value::Option(OptionValue(None)))
         }
         Term::Keyed(method, _) => {
             let base = b.var(s.out);
@@ -871,14 +933,21 @@ fn term_step(
         Term::Fold(..) => vec![b.store(1, tb())],
         Term::Keyed(method, _) if s.extreme => {
             let k = b.store(s.key, tb());
+            // The least key keeps the first of equal keys (`key < best`), the greatest the last (`!(key < best)`)
             let better = {
                 let (base, other) = (b.var(s.key), b.var(s.best_key));
-                let m = if *method == Method::ListMaxBy {
-                    Method::KeyGreater
+                let less = b.method(Method::KeyLess, base, other);
+                if *method == Method::ListMaxBy {
+                    b.ir.expr(
+                        ExprKind::Unary {
+                            op: UnOp::Not,
+                            operand: less,
+                        },
+                        b.line,
+                    )
                 } else {
-                    Method::KeyLess
-                };
-                b.method(m, base, other)
+                    less
+                }
             };
             let (v, kv) = (b.var(cur), b.var(s.key));
             let (u1, u2) = (b.store(s.best, v), b.store(s.best_key, kv));

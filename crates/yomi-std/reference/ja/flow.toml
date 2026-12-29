@@ -1,0 +1,5 @@
+[commands."flow::wait"]
+doc = "`seconds` 秒、止まる。負の秒数は実行時エラー。"
+
+[commands."flow::wait_input"]
+doc = "何かの入力があるまで止まる。"

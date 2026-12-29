@@ -1,0 +1,27 @@
+// @spec: named-variant.value named-variant.brace-kind
+enum Msg {
+    Move { x: int, y: int = 0 },
+    Pair { a: int, a: int },
+    Say(str),
+}
+
+label start {
+    let a = Msg::Move(1, 2)
+    let b = Msg::Move { x: 1 }
+    let c = Msg::Move { x: 1, z: 2 }
+    let d = Msg::Say { s: "a" }
+    let e = Msg::Move { x: 1, ..a }
+    let f = Msg::Move { x: "a", y: 1 }
+    let g = Msg::Jump { x: 1 }
+    let h = Msg::Move { x: 1, x: 2, y: 0 }
+    match Msg::Say("a") {
+        Move(p, q) => 1
+        Msg::Move { z } => 2
+        Say { s } => 3
+    }
+    let m = Msg::Move { x: 1, y: 0 }
+    match m {
+        Msg::Move { x: 0 } => 0
+        Say(_) => 1
+    }
+}

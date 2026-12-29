@@ -1,0 +1,3 @@
+警告 8:13 deprecated_item name="main::old_power" note="power を使う" since="0.2.0"
+停止 ui::say("4")
+終了

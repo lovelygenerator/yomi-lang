@@ -1,0 +1,258 @@
+use std::geom
+
+impl Lerp for geom::Vec2 {
+    fn lerp(self, other: geom::Vec2, x: float) -> geom::Vec2 {
+        return geom::Vec2 { x: self.x.lerp(other.x, x), y: self.y.lerp(other.y, x) }
+    }
+}
+
+impl Lerp for geom::Rect {
+    fn lerp(self, other: geom::Rect, x: float) -> geom::Rect {
+        return geom::Rect { x: self.x.lerp(other.x, x), y: self.y.lerp(other.y, x), w: self.w.lerp(other.w, x), h: self.h.lerp(other.h, x) }
+    }
+}
+
+impl geom::FxVec2 {
+    pub const ZERO: geom::FxVec2 = geom::FxVec2 { x: 0.0, y: 0.0 }
+
+    pub fn from_float(v: geom::Vec2) -> geom::FxVec2 {
+        return geom::fx_from_float(v)
+    }
+
+    pub fn from_angle(a: geom::Angle) -> geom::FxVec2 {
+        return geom::FxVec2 { x: a.cos(), y: a.sin() }
+    }
+
+    pub fn to_float(self) -> geom::Vec2 {
+        return geom::fx_to_float(self)
+    }
+
+    pub fn dot(self, other: geom::FxVec2) -> fixed {
+        return geom::fx_dot(self, other)
+    }
+
+    pub fn cross(self, other: geom::FxVec2) -> fixed {
+        return geom::fx_cross(self, other)
+    }
+
+    pub fn len(self) -> fixed {
+        return geom::fx_len(self)
+    }
+
+    pub fn len_sq(self) -> fixed {
+        return geom::fx_dot(self, self)
+    }
+
+    pub fn dist(self, other: geom::FxVec2) -> fixed {
+        return geom::fx_dist(self, other)
+    }
+
+    pub fn dist_sq(self, other: geom::FxVec2) -> fixed {
+        return geom::fx_dist_sq(self, other)
+    }
+
+    pub fn normalize(self) -> geom::FxVec2 {
+        return geom::fx_normalize(self)
+    }
+
+    pub fn rotate(self, angle: geom::Angle) -> geom::FxVec2 {
+        return geom::fx_rotate(self, angle)
+    }
+
+    pub fn angle(self) -> geom::Angle {
+        return geom::fx_angle(self)
+    }
+
+    pub fn move_towards(self, target: geom::FxVec2, max_dist: fixed) -> geom::FxVec2 {
+        return geom::fx_move_towards(self, target, max_dist)
+    }
+}
+
+impl Lerp<fixed> for geom::FxVec2 {
+    fn lerp(self, other: geom::FxVec2, t: fixed) -> geom::FxVec2 {
+        return geom::FxVec2 { x: self.x.lerp(other.x, t), y: self.y.lerp(other.y, t) }
+    }
+}
+
+impl Lerp for geom::FxVec2 {
+    fn lerp(self, other: geom::FxVec2, x: float) -> geom::FxVec2 {
+        return geom::FxVec2 { x: self.x.lerp(other.x, x), y: self.y.lerp(other.y, x) }
+    }
+}
+
+impl geom::FxRect {
+    pub fn from_float(r: geom::Rect) -> geom::FxRect {
+        return geom::fx_rect_from_float(r)
+    }
+
+    pub fn to_float(self) -> geom::Rect {
+        return geom::fx_rect_to_float(self)
+    }
+
+    pub fn contains(self, p: geom::FxVec2) -> bool {
+        return geom::fx_contains(self, p)
+    }
+
+    pub fn intersects(self, other: geom::FxRect) -> bool {
+        return geom::fx_intersects(self, other)
+    }
+
+    pub fn intersection(self, other: geom::FxRect) -> Option<geom::FxRect> {
+        return geom::fx_intersection(self, other)
+    }
+
+    pub fn union(self, other: geom::FxRect) -> geom::FxRect {
+        return geom::fx_union(self, other)
+    }
+
+    pub fn center(self) -> geom::FxVec2 {
+        return geom::fx_center(self)
+    }
+}
+
+impl Lerp<fixed> for geom::FxRect {
+    fn lerp(self, other: geom::FxRect, t: fixed) -> geom::FxRect {
+        return geom::FxRect { x: self.x.lerp(other.x, t), y: self.y.lerp(other.y, t), w: self.w.lerp(other.w, t), h: self.h.lerp(other.h, t) }
+    }
+}
+
+impl Lerp for geom::FxRect {
+    fn lerp(self, other: geom::FxRect, x: float) -> geom::FxRect {
+        return geom::FxRect { x: self.x.lerp(other.x, x), y: self.y.lerp(other.y, x), w: self.w.lerp(other.w, x), h: self.h.lerp(other.h, x) }
+    }
+}
+
+impl geom::Angle {
+    pub fn from_steps(steps: int) -> geom::Angle {
+        return geom::angle_from_steps(steps)
+    }
+
+    pub fn from_deg(deg: fixed) -> geom::Angle {
+        return geom::angle_from_deg(deg)
+    }
+
+    pub fn from_rad(rad: fixed) -> geom::Angle {
+        return geom::angle_from_rad(rad)
+    }
+
+    pub fn random(stream: str = "") -> geom::Angle {
+        return geom::angle_random(stream)
+    }
+
+    pub fn of(v: geom::FxVec2) -> geom::Angle {
+        return geom::fx_angle(v)
+    }
+
+    pub fn steps(self) -> int {
+        return self.steps
+    }
+
+    pub fn to_deg(self) -> fixed {
+        return fixed::from_bits(self.steps * 360)
+    }
+
+    pub fn to_rad(self) -> fixed {
+        return geom::angle_to_rad(self)
+    }
+
+    pub fn sin(self) -> fixed {
+        return geom::angle_sin(self)
+    }
+
+    pub fn cos(self) -> fixed {
+        return geom::angle_cos(self)
+    }
+
+    pub fn diff(self, other: geom::Angle) -> fixed {
+        let mut d = (other.steps - self.steps).rem_euclid(65536)
+        if d > 32768 {
+            d -= 65536
+        }
+        return fixed::from_bits(d * 360)
+    }
+}
+
+impl Lerp<fixed> for geom::Angle {
+    fn lerp(self, other: geom::Angle, t: fixed) -> geom::Angle {
+        let mut d = (other.steps - self.steps).rem_euclid(65536)
+        if d > 32768 {
+            d -= 65536
+        }
+        return geom::Angle::from_steps(self.steps.lerp(self.steps + d, t))
+    }
+}
+
+impl Lerp for geom::Angle {
+    fn lerp(self, other: geom::Angle, x: float) -> geom::Angle {
+        let mut d = (other.steps - self.steps).rem_euclid(65536)
+        if d > 32768 {
+            d -= 65536
+        }
+        return geom::Angle::from_steps(self.steps.lerp(self.steps + d, x))
+    }
+}
+
+impl geom::FxAffine {
+    pub const IDENTITY: geom::FxAffine = geom::FxAffine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0 }
+
+    pub fn from_float(m: geom::Affine) -> geom::FxAffine {
+        return geom::fx_affine_from_float(m)
+    }
+
+    pub fn translation(v: geom::FxVec2) -> geom::FxAffine {
+        return geom::fx_translation(v)
+    }
+
+    pub fn rotation(angle: geom::Angle) -> geom::FxAffine {
+        return geom::fx_rotation(angle)
+    }
+
+    pub fn scaling(s: geom::FxVec2) -> geom::FxAffine {
+        return geom::fx_scaling(s)
+    }
+
+    pub fn to_float(self) -> geom::Affine {
+        return geom::fx_affine_to_float(self)
+    }
+
+    pub fn around(self, pivot: geom::FxVec2) -> geom::FxAffine {
+        return geom::fx_around(self, pivot)
+    }
+
+    pub fn apply(self, p: geom::FxVec2) -> geom::FxVec2 {
+        return geom::fx_apply(self, p)
+    }
+
+    pub fn apply_vector(self, v: geom::FxVec2) -> geom::FxVec2 {
+        return geom::fx_apply_vector(self, v)
+    }
+
+    pub fn apply_rect(self, r: geom::FxRect) -> geom::FxRect {
+        return geom::fx_apply_rect(self, r)
+    }
+
+    pub fn determinant(self) -> fixed {
+        return geom::fx_determinant(self)
+    }
+
+    pub fn invert(self) -> Option<geom::FxAffine> {
+        return geom::fx_invert(self)
+    }
+}
+
+pub struct FxSpring {
+    pub stiffness: fixed,
+    pub damping: fixed,
+}
+
+impl FxSpring {
+    pub fn step(self, pos: fixed, vel: fixed, target: fixed) -> (fixed, fixed) {
+        let v = (vel + (target - pos) * self.stiffness) * (1fx - self.damping)
+        return (pos + v, v)
+    }
+
+    pub fn step_vec(self, pos: geom::FxVec2, vel: geom::FxVec2, target: geom::FxVec2) -> (geom::FxVec2, geom::FxVec2) {
+        let v = (vel + (target - pos) * self.stiffness) * (1fx - self.damping)
+        return (pos + v, v)
+    }
+}

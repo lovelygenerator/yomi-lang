@@ -1,0 +1,5 @@
+停止 ui::say("2人、上限 2")
+停止 ui::say("Party { members: [戦士, 魔法使い], limit: 2 }")
+停止 ui::say("Secret { code: 7 }")
+停止 ui::say("false")
+終了

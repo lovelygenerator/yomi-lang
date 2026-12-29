@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: repl-stmt.silent-updates repl-stmt.statements
 #[test]
 fn assignments_and_updates_print_nothing_and_only_change_variables() {
     let reg = registry();
@@ -22,6 +23,7 @@ fn assignments_and_updates_print_nothing_and_only_change_variables() {
     assert_eq!(eval(&mut repl, "items"), "[\"お面\", \"札0\"]");
 }
 
+// @spec: repl-stmt.let repl-api.done
 #[test]
 fn let_declares_variable_and_returns_value() {
     let reg = registry();
@@ -35,7 +37,7 @@ fn let_declares_variable_and_returns_value() {
             assert_eq!(value, None);
             assert_eq!(declared.len(), 1);
             match &declared[0] {
-                yomi_core::Declared::Let { name, value, ty } => {
+                yomi_core::tools::repl::Declared::Let { name, value, ty } => {
                     assert_eq!(
                         (name.as_str(), value, ty),
                         ("bonus", &Value::Int(25), &Ty::Int)
@@ -58,6 +60,7 @@ fn let_declares_variable_and_returns_value() {
     ));
 }
 
+// @spec: repl-lifetime.block-locals
 #[test]
 fn lets_in_blocks_disappear_and_only_top_level_lets_remain() {
     let reg = registry();
@@ -74,6 +77,7 @@ fn lets_in_blocks_disappear_and_only_top_level_lets_remain() {
     );
 }
 
+// @spec: repl-stmt.nested-exprs
 #[test]
 fn expressions_inside_if_while_for_match_are_not_printed_only_whole_expression_returns_value() {
     let reg = registry();
@@ -90,6 +94,7 @@ fn expressions_inside_if_while_for_match_are_not_printed_only_whole_expression_r
     assert!(matches!(r, ReplYield::Done { value: None, .. }));
 }
 
+// @spec: repl-stmt.declarations
 #[test]
 fn declarations_add_fn_struct_enum_identity_import_and_print_nothing() {
     let reg = registry();
@@ -100,7 +105,7 @@ fn declarations_add_fn_struct_enum_identity_import_and_print_nothing() {
         exec(&mut repl, "fn bonus(n: int) -> int {\n  return n * 2\n}"),
         ReplYield::Done {
             value: None,
-            declared: vec![yomi_core::Declared::Fn {
+            declared: vec![yomi_core::tools::repl::Declared::Fn {
                 name: "bonus".into()
             }],
             ended: false
@@ -126,6 +131,7 @@ fn declarations_add_fn_struct_enum_identity_import_and_print_nothing() {
     );
 }
 
+// @spec: repl-names.use repl-names.use-again
 #[test]
 fn import_can_be_written_any_time_and_repeating_does_nothing() {
     let reg = registry();
@@ -150,6 +156,7 @@ fn import_can_be_written_any_time_and_repeating_does_nothing() {
     );
 }
 
+// @spec: repl-multiline.blank-in-block
 #[test]
 fn multiline_declarations_and_empty_lines_in_blocks_can_be_entered() {
     let reg = registry();

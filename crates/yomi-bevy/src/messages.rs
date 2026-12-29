@@ -3,10 +3,10 @@
 use bevy_asset::Handle;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::Message;
-use yomi_core::{Diagnostic, Input, Value};
-use yomi_std::audio::AudioCue;
-use yomi_std::image::ImageCue;
-use yomi_std::screen::ScreenCue;
+use yomi_core::{CommandWarning, Diagnostic, FiberId, Input, Value, VmError};
+use yomi_present::audio::AudioCue;
+use yomi_present::image::ImageCue;
+use yomi_present::screen::ScreenCue;
 
 /// A stop command the script called (script → game). The script waits until the game writes a [`YomiResume`].
 #[derive(Message, Debug, Clone, PartialEq)]
@@ -19,6 +19,8 @@ pub struct YomiCommand {
     pub args: Vec<Value>,
     /// The stable ID at the end of the line.
     pub id: Option<String>,
+    /// The flow that stopped ([`FiberId::MAIN`] for the main flow). Answer with [`YomiResume::reply`] to resume it.
+    pub fiber: FiberId,
 }
 
 /// Resumes a runner that waits for a command (game → script).
@@ -28,22 +30,31 @@ pub struct YomiResume {
     pub runner: Entity,
     /// The return value of the command.
     pub input: Input,
+    /// The flow to resume ([`YomiCommand::fiber`]).
+    pub fiber: FiberId,
 }
 
 impl YomiResume {
-    /// Resumes with the unit value, for commands that return nothing.
+    /// Resumes the main flow with the unit value, for commands that return nothing.
     pub fn unit(runner: Entity) -> Self {
-        Self {
-            runner,
-            input: Input::Return(Value::Unit),
-        }
+        Self::with(runner, Value::Unit)
     }
 
-    /// Resumes with a return value.
+    /// Resumes the main flow with a return value.
     pub fn with(runner: Entity, value: Value) -> Self {
         Self {
             runner,
             input: Input::Return(value),
+            fiber: FiberId::MAIN,
+        }
+    }
+
+    /// Answers `command` with a return value: resumes the runner and the flow that sent it.
+    pub fn reply(command: &YomiCommand, value: Value) -> Self {
+        Self {
+            runner: command.runner,
+            input: Input::Return(value),
+            fiber: command.fiber,
         }
     }
 }
@@ -82,6 +93,28 @@ pub struct YomiFailed {
     pub runner: Entity,
     /// The message of the error.
     pub error: String,
+}
+
+/// A flow other than the main one ended by a runtime error. The others go on, so the runner does too (and `join` gives
+/// `Err(JoinError::Failed(code))`).
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
+pub struct YomiFiberFailed {
+    /// The runner of the flow.
+    pub runner: Entity,
+    /// The flow.
+    pub fiber: FiberId,
+    /// The error, with the position where it happened.
+    pub error: VmError,
+}
+
+/// A command left a warning without stopping the script ([`yomi_core::Vm::command_warnings`]), such as `image::move` of an
+/// empty slot. The runner goes on. Show it to the writer of the script or write it to a log.
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
+pub struct YomiCommandWarning {
+    /// The runner of the script.
+    pub runner: Entity,
+    /// The warning, with the position of the call.
+    pub warning: CommandWarning,
 }
 
 /// Diagnostics of a failed compilation of the scripts.
@@ -175,4 +208,16 @@ pub struct YomiScreenCue {
     pub runner: Entity,
     /// The cue.
     pub cue: ScreenCue,
+}
+
+/// An event the script handed over with `event::emit`, in the order written in the script among the cues. It does not
+/// reach the `event::wait` of other runners; send a [`YomiEvent`] for that.
+#[derive(Message, Debug, Clone, PartialEq)]
+pub struct YomiEmitted {
+    /// The runner.
+    pub runner: Entity,
+    /// The name of the event.
+    pub name: String,
+    /// The data of the event (empty when the script left it out).
+    pub data: String,
 }

@@ -10,7 +10,8 @@ pub trait Clock: Send {
     fn now(&self) -> Timestamp;
 }
 
-/// The wall clock (the default).
+/// The wall clock (the default). It reads `SystemTime::now`, which panics on `wasm32-unknown-unknown` (browsers): pass
+/// another [`Clock`] there.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemClock;
 

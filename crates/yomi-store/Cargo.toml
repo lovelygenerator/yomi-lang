@@ -1,0 +1,40 @@
+[package]
+name = "yomi-store"
+description = "A store for the Yomi scripting language: scripts get, find and save rows of a table as their structs, and the host chooses where they are kept (SQLite, memory or its own)"
+version = "0.5.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["scripting", "sqlite", "repository", "orm", "embedded"]
+categories = ["database", "game-development"]
+
+[lints]
+workspace = true
+
+[dependencies]
+yomi-core = { workspace = true, features = ["std"] }
+yomi-std.workspace = true
+rusqlite = { version = "0.44", features = ["bundled", "serialize"], optional = true }
+
+# ブラウザ（wasm32-unknown-unknown）では、時刻と乱数を JavaScript から得る
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+rusqlite = { version = "0.44", features = ["bundled", "serialize", "wasm-bindgen"], optional = true }
+
+[features]
+default = ["sqlite"]
+# SQLite に保存する `SqliteStore`（rusqlite。SQLite を同梱してビルドする）
+sqlite = ["dep:rusqlite"]
+# 診断・エラーの文面（`package_texts`。`yomi_core::messages` に渡す）
+messages = ["yomi-core/messages"]
+# 命令・型の説明と記載例（`reference_texts`。`yomi_core::reference` に渡す）
+reference = ["messages", "yomi-core/reference"]
+
+[[example]]
+name = "shop"
+required-features = ["sqlite"]
+
+[dev-dependencies]
+yomi-core = { workspace = true, features = ["compiler"] }

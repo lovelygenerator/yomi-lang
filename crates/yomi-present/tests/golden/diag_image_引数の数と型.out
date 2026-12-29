@@ -1,0 +1,5 @@
+5:3 missing_argument name="image::show" arg="name"
+6:3 missing_argument name="image::move" arg="y"
+7:16 arg_type_mismatch name="image::hide" arg="slot" expected="str" found="int"
+8:3 invalid_command_use name="image::shown" kind="query" reason="query_with_at"
+9:11 invalid_command_use name="image::clear" kind="effect" reason="needs_at"

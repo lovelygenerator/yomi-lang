@@ -1,0 +1,12 @@
+use inventory::{Bag, Holds}
+
+pub struct Shop { name: str, stock: Bag }
+
+impl Shop {
+    pub fn new(name: str, stock: Bag) -> Shop { Shop { name, stock } }
+}
+
+// 書かなかったメソッド（len・weight）は self.stock のものを呼ぶ
+impl Holds for Shop by self.stock {
+    fn describe(&self) -> str { "${self.name}：${self.stock.describe()}" }
+}

@@ -1,0 +1,12 @@
+// @spec: let.infer.excluded
+struct Pair<T> { a: T, b: T }
+fn inside() -> int {
+    let s = Some([])
+    let t = ([], 0)
+    0
+}
+fn destructured(p: Pair<list<int>>) -> int {
+    let (xs, n) = ([], 0)
+    n
+}
+const EMPTY = []

@@ -1,0 +1,15 @@
+pub fn f() -> int {
+  return 1
+}
+
+pub fn g() -> int {
+  return 2
+}
+
+pub fn h() -> int {
+  return 3
+}
+
+fn secret() -> int {
+  return 4
+}

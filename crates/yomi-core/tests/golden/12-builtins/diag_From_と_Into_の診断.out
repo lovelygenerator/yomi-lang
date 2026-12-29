@@ -1,0 +1,3 @@
+16:1 conflicting_impl trait="Into<main::B>" type="A"
+22:1 conflicting_impl trait="From<main::B>" type="B"
+30:13 question_no_from from="str" to="main::B"

@@ -1,39 +1,64 @@
-# yomi
+# Yomi
 
 [![CI](https://github.com/lovelygenerator/yomi-lang/actions/workflows/ci.yml/badge.svg)](https://github.com/lovelygenerator/yomi-lang/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/yomi-core.svg)](https://crates.io/crates/yomi-core)
 [![docs.rs](https://img.shields.io/docsrs/yomi-core)](https://docs.rs/yomi-core)
-[![MSRV](https://img.shields.io/badge/rust-1.91%2B-orange.svg)](#使い方)
+[![MSRV](https://img.shields.io/badge/rust-1.95%2B-orange.svg)](#rust-に組み込む)
 [![License](https://img.shields.io/crates/l/yomi-core.svg)](#ライセンス)
 
 [English](README.md) | 日本語
 
 > 詠めば、動く。
 
-yomi（詠み）は、Rust のアプリケーションに組み込む、静的型付きの小さなスクリプト言語です。実行を途中で止めて、その状態をバイト列に保存し、あとで再開できます。台本を書き換えたあとのセーブからでも再開できます。
+**Yomi（詠み）は、Rust のアプリとゲームのための、静的型付きの小さなスクリプト言語です。動かしたまま書き換えられ、待っている所で止めてバイト列に保存し、あとで続きから再開できます。**
 
-## 特徴
+**[ブラウザで試す](https://lovelygenerator.github.io/yomi-lang/)** ・ [はじめに](guide/01-getting-started.md) ・ [1 ページの早見表](guide/00-one-page.md) ・ [ガイド](guide/README.md)
 
-- **止めて、保存して、再開できる**：台本は、ホストが登録した停止型のコマンドで止まり、ホストが値を返すと続きを実行します。止まった点では、コールスタック・変数・乱数の状態をまとめて 1 つのバイト列にセーブでき、メモリ上の複製（ロールバック）も作れます。台本を書き換えても、セーブに残した停止点の指紋で、セーブの位置を合わせ直します。行末の安定 ID（任意）で、行を固定することもできます。
-- **静的型**：局所的な型推論つきの静的型です。型の誤りや未定義の名前は、実行する前に見つかります。エディタにも同じ診断が出ます。
-- **決定的**：乱数の状態はセーブに含まれ、コアは時刻を読みません。同じ台本と同じ入力からは、いつも同じ結果になります（リプレイ、テストの再現）。
-- **サンドボックス**：台本ができることは、ホストが登録したコマンドだけです。1 回の実行のステップ数・値の大きさ・メモリの合計・呼び出しの深さに上限があります。
-- **Rust から使いやすい**：Rust の関数やクロージャを、そのままコマンドとして登録できます。引数と戻り値の型は、シグネチャから決まります。独自の `struct`・`enum` は `#[derive(YomiType)]` で渡せ、失敗は `Result` で返します。
-- **ブロックで値を組み立てられる**：`f(引数) { … }` と書くと、ブロックが最後の引数になります。`list` を受けるブロックは、中の行（`for`・`if` の中も）の値を集めます。中では要素の型のモジュールの名前を、モジュール名なしで書けるので、絵やタイムラインを小さな専用の言語のように書けます（`gfx::place(160, 100) { rect(-4, 0, 8, 120); circle(0, 0, 6) }`）。`yields` を宣言したラベルは、呼び出し元の行のブロックを受け取って `yield` で実行するので、場面の前後の処理で呼び出し元の会話を包めます（中で止まり、セーブもできます）。
-- **safe Rust だけで書かれている**：すべてのクレートが `#![forbid(unsafe_code)]` です。GC はなく（値は参照カウント）、C のツールチェーンも要りません。
-- **スレッドをまたげる**：`Program`・`Registry`・`Vm` は `Send + Sync` です。コンパイルした台本と登録表を複数のスレッドで共有し、VM をワーカースレッドやゲームエンジンの中で動かせます。
-- **国際化**：識別子に日本語などを使えます（UAX #31）。文字列は書記素の単位で数えます。表示する本文は、言語ごとに差し替えられます（キーは安定 ID か、行から導いたキー）。
+![Yomi の Playground。動いているゲームの色・大きさ・速さを書き換えると、ゲームが新しい値で続く](.github/assets/playground.gif)
 
-## 使い道の例
+*Playground で動かしているゲームです。書き換えると半秒後に差し替わり、ゲームはその場から続きます。*
 
-- 会話・台本：ビジュアルノベル、ゲームの会話・クエスト・チュートリアル
-- ユーザーが書くスクリプト：MOD、ルールの設定、自動化
-- AI エージェントが書くスクリプト：検査してから、上限つきで動かす
-- 途中で人の入力を待つ、長く続く手続き
+## Yomi を選ぶ理由
 
-## 例
+- **すぐに試し直せる**：台本は、読み込むときに 1 ミリ秒ほどでコンパイルされます。動かしたまま書き換えても、変数を保ったまま同じ所から続きます。
+- **止めて、保存して、再開できる**：台本がホストを待っている所で `vm.save()` を呼ぶと、コールスタック・変数・乱数の状態が 1 つのバイト列になります。`Vm::load()` で、別のプロセスでも、台本を書き換えたあとでも再開できます。
+- **同じ入力なら、同じ実行になる**：リプレイ・巻き戻し・不具合の再現に、特別な仕組みが要りません。`yomi test` は、台本の選択肢をすべてたどれます。
+- **人に渡しても安全**：台本ができるのは、ホストが登録したことだけです。ステップ数・メモリ・呼び出しの深さにも上限があります。MOD、利用者の設定、AI エージェントが書く台本に向きます。
 
-台本（`main.yomi`）:
+Yomi は 0.x です。文法・API は、版によって変わることがあります。0.5.0 以降のセーブは、後の版でも読めます。
+
+## 試す
+
+ブラウザで：[Playground](https://lovelygenerator.github.io/yomi-lang/) を開き、例の一覧からゲームを選んで「実行」を押します。動いている間に、コードの数を書き換えてみてください。
+
+ターミナルで（Rust 1.95 以上）：
+
+```bash
+cargo install yomi-cli
+yomi new my-story --template script
+cd my-story
+yomi run     # Enter で進み、番号で選択肢を選ぶ
+yomi test    # 選択肢をすべてたどる
+```
+
+続きは、[はじめに](guide/01-getting-started.md)で 1 つずつ進みます。
+
+## Rust に組み込む
+
+```toml
+[dependencies]
+yomi-core = "0.5"
+yomi-std = "0.5"   # 標準パッケージを使うとき
+yomi-present = "0.5"   # 場面を見せるとき（audio・image・screen）
+yomi-store = "0.5"   # store の行を SQLite に保存するとき
+yomi-sketch = "0.5"   # 毎フレーム描くとき（gfx・frame・play）
+yomi-ui = "0.5"   # 画面を部品で組むとき（ui）
+yomi-runs = "0.5"   # 多くの実行を、イベントや期限まで休眠させるとき
+yomi-otel = "0.5"   # `log` の記録と実行の 1 歩を OpenTelemetry へ渡すとき
+yomi-bevy = "0.5"   # Bevy 0.20 のゲームで使うとき（Rust 1.97.1 以上）
+```
+
+台本（`main.yomi`）は、ホストが登録したコマンド `@ask` で止まります。
 
 ```
 save var total: int = 0
@@ -45,7 +70,7 @@ label start {
 }
 ```
 
-ホスト（Rust）:
+ホストは、台本を動かし、待っている間に保存し、答えを渡して再開します。
 
 ```rust
 use yomi_core::{CompileOptions, Input, Registry, Source, Value, Vm, VmConfig, Yield, compile};
@@ -65,9 +90,11 @@ vm.resume(Input::Return(Value::Int(42)))?;
 assert_eq!(vm.run()?, Yield::End);
 ```
 
-## 会話・台本のための糖衣
+続きは、ガイドの[Rust に組み込む](guide/03-embedding.md)と[保存して再開する](guide/04-save-and-resume.md)にあります。Bevy のゲームで使うときは、プラグイン [`yomi-bevy`](crates/yomi-bevy/README.ja.md) から始めてください。
 
-会話を書くための糖衣（台本の DSL）を持っています。台本は `名前.script.yomi` のファイルに書きます（`名前.yomi` はコア言語）。使うときは、ホストが停止型のコマンドに束縛します。
+## 会話を、読むとおりに書く
+
+`名前.script.yomi` のファイルでは、会話やクエストのための台本DSLを使えます。
 
 ```
 identity 店主 = "道具屋の主人"
@@ -83,59 +110,86 @@ label start {
 }
 ```
 
-- 素の行（地の文）・引用行（`名前「本文」`）・選択肢（`choice { … }`）は、それぞれホストの停止型コマンドの呼び出しになります。
-- 行末の `#id` は、任意の安定 ID です。なくても、セーブの位置と、多言語化の本文の差し替えは見つかります。本文を大きく直す行を固定するときに付けます（`yomi assign-ids` で書き足せます）。
-- コア言語のファイル（`名前.yomi`）に台本の構文を書くと、警告になります（コンパイルはでき、将来の版でエラーになります）。ホストは、ファイルの種類を `CompileOptions::source_kind` で渡すか、パスから `module_from_path` で求めます。
+- 素の行（地の文）・引用行（`名前「本文」`。英語なら `name "text"`）・選択肢は、それぞれ台本を止めて、本文をホストに渡します。
+- 行末の `#id` は、任意の安定 ID です。本文を大きく直しても、セーブの位置と翻訳が、その行から外れません。`yomi assign-ids` で書き足せます。
+- コア言語（`名前.yomi`）は特定のジャンルに寄せておらず、台本DSLはその上に重ねた言語の 1 つです。`gfx::place(160, 100) { rect(-4, 0, 8, 120); circle(0, 0, 6) }` のように、ブロックで自分用の小さな言語も作れます。
 
-## 状態
+## 使い道の例
 
-開発中で、0.x の間は、言語の文法・API・セーブの形式が変わることがあります。
+- ゲームのロジック・会話・クエスト・チュートリアル
+- ユーザーが書くスクリプト：MOD、ルールの設定、自動化
+- AI エージェントが書くスクリプト：検査してから、上限つきで動かす
+- 承認のように、途中で人の入力を待つ、長く続く手続き
 
-- `crates/yomi-core`：言語のコア（解析・型検査・VM・セーブ）
-- `crates/yomi-std`：標準パッケージ（`flow` `math` `text` `json` `audio` `image` `screen` `input` `event` `tween` `spatial` `rand` `grid` `log` `metrics` `regex` `geom`）
-- `crates/yomi-sketch`：毎フレーム描く使い方（Processing のようなスケッチ）のパッケージ（図形と色の `gfx`、フレームごとの停止点の `frame`）。図形を描くのはホスト
-- `crates/yomi-runs`：休眠する多くの実行（業務フロー・ボット）を保存先に置き、イベントが届いたときや期限が来たときに再開する（ホストのコマンドのハンドラ、ロードできないセーブの隔離、メモリ・ディレクトリの保存先）
-- `crates/yomi-otel`：`log` パッケージの記録を、OpenTelemetry の Logs Bridge API へ渡す（重大度・型を保った属性・code 属性・捨てた記録の警告。feature `runs` で `yomi-runs` の実行の名前）。feature `trace` で、実行の 1 歩と、台本が `call log::span(…) { … }` で書く区間を span にする（セーブして後で再開する実行も 1 つのトレース。区間はセーブをまたいでよい）。feature `metrics` で、1 歩と待ちの長さ・実行の数と、台本が `metrics` パッケージで記録した値をメトリクスにする
-- `crates/yomi-cli`：`yomi` コマンド（`check`・`run`・`repl`・`test`・`fmt`・`texts`・`release`・`assign-ids` など）。デバッガ（`yomi debug`、エディタ向けの `yomi dap`）、エディタ向けの Language Server（`yomi lsp`）、AI エージェント向けの MCP サーバー（`yomi mcp`）も持つ
-- `crates/yomi-derive`：コマンドの引数・戻り値の型の derive
-- `crates/yomi-bevy`：Bevy 0.20 のプラグイン（台本の実行・メッセージでのやりとり・`.yomi` のアセットとホットリロード・実行時に足すプログラム）。アプリを起動し直したあとの永続データの受け渡しと、実行の上限の設定もできます。Bevy の依存が重いので別のワークスペースです（crates.io には、ほかのクレートと一緒に出します）。`cd crates/yomi-bevy && cargo test`。窓つきの例は `cargo run --example dialogue_ui --features window`（小さな会話）と `cargo run --example mini_game_ui --features window`（`examples/mini-game` を遊べる。台本の状態と依頼の欄、3 つのセーブのスロットつき）。モジュール `sketch` で、`yomi-sketch` のスケッチを描く（キャンバスごとのメッシュ 1 つを毎フレーム作り直す。マウスとキーは、フレームごとの入力として台本に渡る）。窓つきの例は `cargo run --example bouncing --features window`（動かしたまま `assets/bouncing.yomi` を書き換えられる）
-- `editors/vscode`：VS Code 拡張（シンタックスハイライト、`yomi lsp` への接続、`yomi dap` のデバッガ）
-- `guide/`：ガイド（Rust に組み込む開発者向けの入門。購入申請の承認フローを例に、台本・ホスト・セーブ・イベント待ち・テストを順にたどる。英語版は `guide/en/`）
-- `spec/`：仕様書（言語・ホスト連携・パッケージ）
-- `examples/`：サンプルの台本
+## 特徴
 
-## 使い方
+- **静的型で、長いビルドが要らない**：局所的な型推論つきの静的型です。型の誤りや未定義の名前は、実行する前に見つかります。エディタにも同じ診断が出ます。台本は読み込むときに 1 ミリ秒ほどでコンパイルされるので、別のビルドの手順は要りません。書き方は Rust の部分集合に寄せています。
+- **サンドボックス**：台本ができることは、ホストが登録したコマンドだけです。1 回の実行のステップ数・値の大きさ・メモリの合計・呼び出しの深さに上限があります。
+- **Rust から使いやすい**：Rust の関数やクロージャを、そのままコマンドとして登録できます。引数と戻り値の型は、シグネチャから決まります。独自の `struct`・`enum` は `#[derive(YomiType)]` で渡せ、失敗は `Result` で返します。
+- **safe Rust だけで書かれている**：すべてのクレートが `unsafe` のコードを禁じています。GC はありません（値は参照カウント）。コアと標準パッケージに C のツールチェーンは要りません。要るのは、SQLite を C からビルドする `yomi-store`（feature `sqlite`）と、それを使う `yomi` コマンドだけです。
+- **スレッドをまたげる**：`Program`・`Registry`・`Vm` は `Send + Sync` です。コンパイルした台本と登録表を複数のスレッドで共有し、VM をワーカースレッドやゲームエンジンの中で動かせます。
+- **国際化**：識別子に日本語などを使えます（UAX #31）。文字列は、画面に見える文字（書記素）の単位でも数えたり切り出したりできます（`s.graphemes()`・`std::text`）。表示する本文は、言語ごとに差し替えられます（キーは安定 ID か、行から導いたキー）。
+- **小さな環境でも動く**：コアと標準パッケージは、`no_std` + `alloc` でもビルドできます（比較交換のアトミック命令を持つ 32 ビット以上の環境。Cortex-M4 など）。
 
-Rust 1.91 以上（edition 2024）が要ります。`crates/yomi-bevy` は、Bevy 0.20 と同じく Rust 1.97.1 以上が要ります。
+## 道具
+
+- **VS Code**：[editors/vscode](editors/vscode) の拡張で、色付け・診断・補完・名前の変更・整形・デバッガが使えます。ほかのエディタは、`yomi lsp`（Language Server）と `yomi dap`（Debug Adapter Protocol）につなげます。
+- **AI エージェント**：`yomi mcp` は MCP サーバーです。サンドボックスで台本を検査・修正・実行・テストし、止まる所ごとに動かし、仕様書とガイドを読めます。クライアントの設定に `{ "command": "yomi", "args": ["mcp"] }` を書きます。
+- **コマンド**：`yomi check`・`fmt`・`test`・`verify`（契約）・`diagram`（図）・`report`（プロジェクトの品質を一目で）・`debug` などがあります。[`yomi-cli`](crates/yomi-cli/README.ja.md) の README を見てください。
+
+<details>
+<summary><b>設定ファイル <code>yomi.toml</code> とライブラリ</b></summary>
+
+`yomi new` が作る `yomi.toml` に、`yomi` コマンド（と Language Server）の引数の既定を書けます。台本のあるディレクトリから親へたどって探し、引数が優先します。読むのは道具だけで、ランタイムは読みません。
 
 ```toml
-[dependencies]
-yomi-core = "0.4"
-yomi-std = "0.4"   # 標準パッケージを使うとき
-yomi-sketch = "0.4"   # 毎フレーム描くとき（gfx・frame）
-yomi-runs = "0.4"   # 多くの実行を、イベントや期限まで休眠させるとき
-yomi-otel = "0.4"   # `log` の記録と実行の 1 歩を OpenTelemetry へ渡すとき
-yomi-bevy = "0.4"   # Bevy 0.20 のゲームで使うとき（Rust 1.97.1 以上）
+[project]
+name = "quest"        # 必須。パッケージの名前（小文字・数字・`_`）
+version = "0.1.0"     # 必須。semver
+
+[modules]
+root = "src"          # モジュールを探すディレクトリ
+entry = "main.yomi"   # 起動ファイル（`yomi check`・`yomi run` でファイルを省ける）
+
+[host]
+decls = "target/yomi/decls.json"   # ホストが書いた宣言ファイル
+
+[lints]
+unused_variable = "allow"   # "warn"（既定）・"deny" も書ける
+
+[dependencies]   # yomi で書いたライブラリ。モジュールは `use ui_kit::button` で使う
+ui_kit = { path = "../ui_kit" }
+easing = { git = "https://github.com/someone/easing", tag = "v1.2.0" }
 ```
 
-```bash
-cargo install yomi-cli   # `yomi` コマンド
-```
+ライブラリは `yomi.toml` に `[lib]` を書きます。解決したコミットは `yomi.lock` に記録します（コミットしてください）。`yomi update` でタグがいま指すコミットを取り直し、`yomi fetch` は取得だけ、`yomi vendor <ディレクトリ>` は台本のファイルを読むホスト向けに依存のモジュールを書き出します。git の依存は `git` コマンドで取得し、リポジトリの中からパッケージを名前で探します。ワークスペース（`[workspace]` の `members`）では、パッケージが 1 つの `yomi.lock` を共有します。`-p <名前>` でメンバーを選び、`--workspace` ですべてのメンバーに `check`・`test`・`fmt`・`assign-ids`・`texts`・`allowed` を行います。Rust で書いたコマンドも持つライブラリは、ホストのパッケージにします。そのクレートがコマンドと台本のモジュール（`reg.source`・`reg.module`）を登録し、Cargo で配ります。
 
-## ビルド
+</details>
 
-```bash
-cargo build --release
-cargo test
-./target/release/yomi --help
-```
+## このリポジトリの中身
 
-## エディタ・AI エージェントから使う
+| 場所 | 内容 |
+| --- | --- |
+| [`yomi-core`](crates/yomi-core/README.ja.md) | 言語のコア：解析・型検査・VM・セーブ・コンパイル済みのプログラム |
+| [`yomi-std`](crates/yomi-std/README.ja.md) | 標準パッケージ（`flow`・`math`・`json`・`event`・`rand`・`tween`・`color` など） |
+| [`yomi-present`](crates/yomi-present/README.ja.md) | 場面の演出：`audio`・`image`・`screen` |
+| [`yomi-sketch`](crates/yomi-sketch/README.ja.md) | Processing のように毎フレーム描く：`gfx`・`frame` と、ゲームを動かすテストの `play` |
+| [`yomi-ui`](crates/yomi-ui/README.ja.md) | 部品の木で組む HUD と画面 |
+| [`yomi-store`](crates/yomi-store/README.ja.md) | 表の行を struct で扱う。保存先はメモリ・SQLite・ホストが選んだ場所 |
+| [`yomi-runs`](crates/yomi-runs/README.ja.md) | 休眠する多くの実行を、答え・イベント・期限で再開する |
+| [`yomi-otel`](crates/yomi-otel/README.ja.md) | ログ・トレース・メトリクスを OpenTelemetry へ渡す |
+| [`yomi-contract`](crates/yomi-contract/README.ja.md) | 台本の契約。`yomi verify` で確かめる（不安定） |
+| [`yomi-resolver`](crates/yomi-resolver/README.ja.md) | 道具のための `yomi.toml`・依存・モジュールの読み込み（不安定） |
+| [`yomi-diagram`](crates/yomi-diagram/README.ja.md) | 台本の図（SVG とテキスト。文字の幅は `yomi-text-metrics` で測る） |
+| [`yomi-bevy`](crates/yomi-bevy/README.ja.md) | Bevy 0.20 のプラグイン（別のワークスペース。Rust 1.97.1 以上） |
+| [`yomi-cli`](crates/yomi-cli/README.ja.md) | `yomi` コマンド |
+| [`yomi-wasm`](crates/yomi-wasm/README.ja.md) | ブラウザと Node.js 向けの JavaScript API（リポジトリからビルドする） |
+| [`playground`](playground/README.ja.md) | ブラウザで Yomi を書いて動かすページ |
+| [`guide`](guide/README.md) | ガイド（日本語と[英語](guide/en/README.md)）。[0.4.0 から 0.5.0 への移し方](guide/11-migrate-0-5.md) |
+| [`spec`](spec/README.md) | 仕様書（日本語。英語の要約は [`spec/en`](spec/en/README.md)） |
+| [`examples`](examples/README.md) | サンプルの台本 |
 
-- `yomi lsp`：診断・補完・定義へ移動・参照・ホバー・名前の変更・同じ名前の強調・宣言の一覧と検索・整形・コードアクション（書き間違いを候補に置き換える・旧い書き方の書き換え・安定 ID の追加）・引数のヒント・インレイヒントを、LSP で提供します。VS Code は [editors/vscode](editors/vscode) の拡張から使えます。
-- `yomi mcp`：台本の検査・予約語と診断コードとホストが許す値（メトリクスの名前など）の一覧・仕様書とガイドの閲覧・サンドボックスでの実行とテスト・止まる所ごとの対話の実行（答える・変数を調べる・式を評価する・変数を書き換える・前の状態に戻って別の分岐を試す）・差し替え表の確認とひな形と書き直しを、MCP で提供します。クライアントの設定に `{ "command": "yomi", "args": ["mcp"] }` を書きます。
-- `yomi dap`：Debug Adapter Protocol のデバッガです（条件・回数・ログつきのブレークポイント、ステップの巻き戻し、変数の書き換え、式の評価）。VS Code 拡張が使います。
-- `yomi lsp` と `yomi mcp` は、ビルドの feature（`lsp`・`mcp`。既定で有効）で切り離せます。
+リポジトリからビルドするときは、`cargo build --release` のあと `./target/release/yomi --help` を実行します。テストは `cargo test` です。
 
 ## ライセンス
 

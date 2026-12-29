@@ -2,25 +2,38 @@
 //! packages' state slices, host-declared variables; `persistent var`s, passed stop points and persistent slices are
 //! persistent data in a separate byte string).
 
+use crate::prelude::*;
+use crate::value::saved::Code;
+
 mod errors;
 pub use errors::*;
+mod fibers;
+pub use fibers::FiberLoad;
 mod load;
 
 pub(crate) mod persistent;
 pub(super) mod slices;
 pub(super) mod snapshot;
 
-mod container;
-mod migrate;
+pub(crate) mod adapt;
+pub(in crate::vm) mod container;
+pub(in crate::vm) mod convert;
+pub(super) mod migrate;
 pub(in crate::vm) mod prints;
+mod rename;
+pub(super) mod replay;
 mod resolve;
 mod schema;
-mod value;
 
+use crate::value::schema as table;
+pub(crate) use crate::value::schema::{Schema, Schemas};
 #[cfg(test)]
-pub(crate) use container::crc32;
-pub(super) use container::{unwrap, wrap};
-pub(super) use migrate::{apply as apply_migrations, migrated_types};
+pub(crate) use container::reseal;
+pub use container::{DataKind, SaveHeader};
+pub(crate) use container::{read as read_container, write as write_container};
+pub(super) use migrate::{
+    SavedVersions, apply_packages as apply_migrations, check_package_versions, migrated_types,
+};
 use prints::{LabelPrint, label_stops};
 pub(super) use resolve::find_label;
 use resolve::*;
@@ -30,10 +43,10 @@ pub(super) use schema::{
 };
 
 #[cfg(test)]
-pub(super) use value::SavedNode;
-pub(super) use value::SavedValue;
+pub(super) use crate::value::saved::SavedNode;
+pub(crate) use crate::value::saved::SavedValue;
 
-use std::sync::Arc;
+use alloc::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -45,239 +58,379 @@ use super::{
 use crate::base::rng::RngSet;
 use crate::host::registry::{Kind, RegRef, Registry};
 use crate::program::{LabelCode, ProgRef, Program, StopInfo, StopKind};
-use crate::value::{Identity, MAX_VALUE_DEPTH, Value, finite_float};
+use crate::value::Value;
+use crate::vm::fiber::End;
 
-/// The marker of save bytes (the first 4 bytes).
-const MAGIC: &[u8; 4] = b"YOMS";
+mod body;
+#[cfg(feature = "dev")]
+mod numbers;
+#[cfg(feature = "dev")]
+pub(crate) use numbers::FiberNumbers;
+mod write;
+pub(in crate::vm) use body::*;
 
-/// The format version. Before release, it is increased without keeping compatibility. Version 2 added the call stack,
-/// version 3 labels entered and `once` already chosen, version 4 the random generator and history, version 5 host-declared
-/// variables and packages' state slices, version 6 return values of stop points in the history, version 7 changed the
-/// value format so it can hold `list`, `Option`, `struct` and `enum` and added `struct` and `enum` declarations (type names
-/// and shapes), version 8 added `map` values (nodes in insertion order), version 9 added the label and kind of stop points
-/// to the history, version 10 added packages' rule versions (`rules`), and version 11 changed the random generator to
-/// xoshiro256++ (the state is 4 `u64`s), and version 12 added the schema (`schema_version`, `var_types`) and changed the
-/// position hash to the canonical form, and version 13 added the fingerprints of the stop points of the current label
-/// (`prints`; versions 1 to 12 cannot be read), version 14 the hashes of the `call` lines of each frame (`calls`), and
-/// version 15 `Result` values (`Ok` and `Err` nodes), version 16 the parts of the call stack running the block of a label
-/// call (`blocks`), and version 17 separates the levels of names with `::` (variables, types, labels, the keys of stop
-/// points and the input of the position hash), and version 18 adds the named random streams (`rng_seed`, `rng_streams`; only
-/// version 18 is read). `persistent var`s, passed stop points and persistent slices are not
-/// included (they are persistent data; `YOMP`).
-pub(super) const FORMAT_VERSION: u32 = 19;
+/// The format of saves. They can be read from version 41.
+const FORMAT: convert::Format =
+    convert::Format::new(b"YOMS", FORMAT_VERSION, REVISION, 41, convert::SAVE_STEPS);
 
-/// One history entry.
-#[derive(Serialize, Deserialize)]
-struct SavedRecord {
-    /// The label of the stop point (`module.label`; added in version 9).
-    label: String,
-    /// The kind of stop point (`StopKind`; `0` is an `@` command, `1` a plain line, `2` a quote line, `3` a choice; added in
-    /// version 9).
-    kind: u8,
-    /// The content hash and the ordinal of the stop point (added in version 13; they find the stop point again to render
-    /// bodies without a stable ID).
-    hash: u64,
-    ordinal: u32,
-    key: Option<String>,
-    command: String,
-    args: Vec<SavedValue>,
-    values: Vec<Vec<String>>,
-    /// The return value passed on resume (added in version 6).
-    ret: Option<SavedValue>,
-}
+/// The format version: raised only when the layout or the meaning changes in a way that the rules of the records
+/// (`record.rs`) and the enums (new variants at the end) cannot express, together with a step in `convert.rs`.
+///
+/// `persistent var`s, passed stop points and persistent slices are not included (they are persistent data; `YOMP`).
+pub(super) const FORMAT_VERSION: u16 = 41;
 
-impl SavedRecord {
-    /// Makes a record for saving from a record of the stop point history.
-    fn from_record(r: &StopRecord) -> Self {
-        Self {
-            label: r.label.clone(),
-            kind: match r.kind {
-                StopKind::Plain => 1,
-                StopKind::Quote => 2,
-                StopKind::Choice => 3,
-                _ => 0,
-            },
-            hash: r.hash,
-            ordinal: r.ordinal,
-            key: r.key.clone(),
-            command: r.command.clone(),
-            args: r.args.iter().map(SavedValue::from_value).collect(),
-            values: r.values.clone(),
-            ret: r.ret.as_ref().map(SavedValue::from_value),
+/// The revision of the format version: raised by one in the first change after a release that adds a field to a record or
+/// a variant to an enum. Bytes of an older revision are read with the values the added fields have when missing, and those
+/// of a newer one are refused. 0 again when the format version is raised.
+pub(super) const REVISION: u8 = 0;
+
+/// The list of shapes of type declarations (`name`, `signature`) reachable from the types of the saved variables
+/// (`roots`). Put into saves and persistent data. Types no saved variable can hold are left out, so the size does not
+/// grow with every type the host registers.
+pub(super) fn type_signatures<'t>(
+    program: &Program,
+    roots: impl IntoIterator<Item = &'t crate::value::Ty>,
+) -> Vec<(String, String)> {
+    let mut pending: Vec<&str> = Vec::new();
+    for ty in roots {
+        ty.collect_user(&mut pending);
+    }
+    let mut reached: alloc::collections::BTreeSet<&str> = alloc::collections::BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        if !reached.insert(name) {
+            continue;
+        }
+        if let Some(t) = crate::value::find_type(&program.types, name) {
+            pending.extend(t.used_types());
         }
     }
-
-    /// Turns a record for saving back into a history record. `None` if the kind value is invalid.
-    fn into_record(self) -> Option<StopRecord> {
-        Some(StopRecord {
-            label: self.label,
-            kind: match self.kind {
-                0 => StopKind::Command,
-                1 => StopKind::Plain,
-                2 => StopKind::Quote,
-                3 => StopKind::Choice,
-                _ => return None,
-            },
-            hash: self.hash,
-            ordinal: self.ordinal,
-            key: self.key,
-            command: self.command,
-            args: self
-                .args
-                .iter()
-                .map(SavedValue::decode)
-                .collect::<Option<Vec<_>>>()?,
-            values: self.values,
-            ret: match self.ret {
-                Some(r) => Some(r.decode()?),
-                None => None,
-            },
-        })
-    }
-}
-
-/// The list of shapes of type declarations (`name`, `signature`). Put into saves and persistent data.
-pub(super) fn type_signatures(program: &Program) -> Vec<(String, String)> {
     program
         .types
         .iter()
         // The built-in types (`Ordering`; without a module) are the same in every program
-        .filter(|t| t.name.contains(crate::base::ident::PATH_SEP))
-        .map(|t| (t.name.clone(), t.signature()))
+        .filter(|t| {
+            t.name.contains(crate::base::ident::PATH_SEP) && reached.contains(t.name.as_ref())
+        })
+        .map(|t| (t.name.to_string(), t.signature()))
         .collect()
+}
+
+/// Puts the current names and shapes of the fitted types into the saved declarations `types` and the variable types
+/// `var_types`, so that they compare equal to the scripts'.
+pub(super) fn retype(
+    program: &Program,
+    f: &adapt::Fitting,
+    types: &mut [(String, String)],
+    var_types: &mut [(String, String)],
+) {
+    for (name, sig) in types.iter_mut() {
+        if let Some((_, to)) = f.renamed.iter().find(|(from, _)| from == name) {
+            *name = to.clone();
+        }
+        if f.adapted.contains(name)
+            && let Some(t) = crate::value::find_type(&program.types, name)
+        {
+            *sig = t.signature();
+        }
+    }
+    for (_, ty) in var_types.iter_mut() {
+        *ty = f.rename_in(ty);
+    }
 }
 
 /// A tool that checks whether saved values can be accepted for the types of the current scripts. Types whose saved
 /// declaration differs from the current one (and types containing them) are not accepted, even if the values fit
 /// structurally.
 pub(super) struct Compat<'p> {
-    program: &'p Program,
     /// The names of types whose declarations changed (including types that contain changed types).
-    pub changed: std::collections::BTreeSet<String>,
+    pub changed: alloc::collections::BTreeSet<String>,
+    handles: Handles<'p>,
+}
+
+/// What the handles of a save can be: the types their flows return and their channels carry, as far as the save and the
+/// current scripts tell.
+#[derive(Clone, Copy)]
+pub(super) struct Handles<'p> {
+    program: &'p Program,
+    fibers: Option<&'p FibersBody>,
+}
+
+impl<'p> Handles<'p> {
+    /// How deep the results of ended flows are followed (a result can hold the handle of another ended flow).
+    const DEPTH: u32 = 8;
+
+    fn new(program: &'p Program, fibers: Option<&'p FibersBody>) -> Self {
+        Self { program, fibers }
+    }
+
+    /// Whether `v` can be of type `ty`, with the handles in it.
+    pub(super) fn fits(&self, v: &Value, ty: &crate::value::Ty) -> bool {
+        self.fits_at(v, ty, 0)
+    }
+
+    fn fits_at(&self, v: &Value, ty: &crate::value::Ty, depth: u32) -> bool {
+        self.program.fits_with(v, ty, &|h, t| {
+            depth > Self::DEPTH || self.handle_ok(h, t, depth)
+        })
+    }
+
+    fn handle_ok(&self, handle: &Value, ty: &crate::value::Ty, depth: u32) -> bool {
+        let Some(b) = self.fibers else {
+            return true;
+        };
+        match handle {
+            Value::Sender(c) | Value::Receiver(c) => {
+                let Some(ch) = b.channels.iter().find(|ch| ch.id == c.get()) else {
+                    return true;
+                };
+                // A channel with a function value whose `fn` is gone cannot be restored. The values tell the type when the
+                // save does not
+                let known = ch.elem.as_ref();
+                known.is_none_or(|t| t == ty)
+                    && ch.queue.iter().all(|v| {
+                        named_value(self.program, v)
+                            .is_some_and(|v| known.is_some() || self.fits_at(&v, ty, depth + 1))
+                    })
+            }
+            // `Fiber::parent()` and `Fiber::current()` give `Fiber<()>` whatever the flow returns
+            Value::Fiber(_) if *ty == crate::value::Ty::Unit => true,
+            Value::Fiber(id) => {
+                let id = id.get();
+                if let Some(ended) = b.ends.iter().find(|e| e.fiber == id) {
+                    return match &ended.end {
+                        // (without its value, it counts as cancelled)
+                        SavedEnd::Returned(v) => named_value(self.program, v)
+                            .is_none_or(|v| self.fits_at(&v, ty, depth + 1)),
+                        SavedEnd::Cancelled | SavedEnd::Failed(_) => true,
+                    };
+                }
+                let root = if id == b.cur {
+                    b.cur_root.as_ref()
+                } else {
+                    b.flows
+                        .iter()
+                        .find(|f| f.id == id)
+                        .and_then(|f| f.root.as_ref())
+                };
+                root.and_then(|r| find_label(self.program, &r.module, &r.label))
+                    .is_none_or(|l| {
+                        let ret = self.program.labels[l].ret.as_ref();
+                        ret.unwrap_or(&crate::value::Ty::Unit) == ty
+                    })
+            }
+            _ => true,
+        }
+    }
 }
 
 impl<'p> Compat<'p> {
     /// `saved` are the saved type declarations ([`type_signatures`]).
-    pub(super) fn new(program: &'p Program, saved: &[(String, String)]) -> Self {
-        let mut changed: std::collections::BTreeSet<String> = program
+    pub(super) fn new(
+        program: &'p Program,
+        saved: &[(String, String)],
+        handles: Handles<'p>,
+    ) -> Self {
+        let mut changed: alloc::collections::BTreeSet<String> = program
             .types
             .iter()
             .filter(|t| {
                 saved
                     .iter()
-                    .any(|(n, sig)| *n == t.name && *sig != t.signature())
+                    .any(|(n, sig)| t.is_or_was(n) && *sig != t.signature())
             })
-            .map(|t| t.name.clone())
+            .map(|t| t.name.to_string())
             .collect();
         // Types that contain changed types are also treated as changed
         loop {
             let before = changed.len();
             for t in &program.types {
-                if !changed.contains(&t.name) && t.used_types().iter().any(|u| changed.contains(*u))
+                if !changed.contains(&*t.name)
+                    && t.used_types().iter().any(|u| changed.contains(*u))
                 {
-                    changed.insert(t.name.clone());
+                    changed.insert(t.name.to_string());
                 }
             }
             if changed.len() == before {
                 break;
             }
         }
-        Self { program, changed }
+        Self { changed, handles }
     }
 
     /// Whether the value can be accepted as type `ty`.
     pub(super) fn ok(&self, v: &Value, ty: &crate::value::Ty) -> bool {
+        !self.is_changed(ty) && self.handles.fits(v, ty)
+    }
+
+    /// [`Compat::ok`] for a local variable, which has no value of its type before its declaration runs when the type has no
+    /// default value (`dyn`, and handles of fibers and channels, saved as `()`).
+    pub(super) fn local_ok(&self, v: &Value, ty: &crate::value::Ty) -> bool {
+        self.ok(v, ty)
+            || (*v == Value::Unit && ty.holds_handle(&self.handles.program.types))
+            || (!self.is_changed(ty) && *v == self.handles.program.default_value(ty))
+    }
+
+    fn is_changed(&self, ty: &crate::value::Ty) -> bool {
         let mut used = Vec::new();
         ty.collect_user(&mut used);
-        !used.iter().any(|n| self.changed.contains(*n)) && self.program.fits(v, ty)
+        used.iter().any(|n| self.changed.contains(*n))
     }
 }
 
-/// The position of a saved stop point (module, label, stable ID, position hash, ordinal within the label).
-#[derive(Serialize, Deserialize)]
-struct Position {
-    module: String,
-    label: String,
-    id: Option<String>,
-    hash: u64,
-    ordinal: u32,
+/// Variables (name and value), written as their values only: the names and types are in the schema table, in the same order.
+#[derive(Default)]
+pub(super) struct NamedValues(pub Vec<(String, SavedValue)>);
+
+impl core::ops::Deref for NamedValues {
+    type Target = Vec<(String, SavedValue)>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
-/// One frame of the call stack. The position is the call line (the line with the `call`).
-#[derive(Serialize, Deserialize)]
-struct FrameBody {
-    /// The position of the call line. Call lines have no stable ID, so `id` is always `None` (searched by hash and ordinal).
-    position: Position,
-    /// The hashes of all the `call` lines of the caller's label, in script order (matched against the current ones when the
-    /// call line itself has changed).
-    calls: Vec<u64>,
-    locals: Vec<(u32, String, SavedValue)>,
+impl core::ops::DerefMut for NamedValues {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
-/// One state slice of a package (the core does not interpret its contents).
-#[derive(Serialize, Deserialize, Clone)]
-pub(super) struct SavedSlice {
-    /// The name of the package.
-    pub name: String,
-    /// The version when saved (`Package::VERSION`, `PERSISTENT_VERSION`).
-    pub version: u32,
-    /// The bytes serialized with `postcard`.
-    pub bytes: Vec<u8>,
+impl Serialize for NamedValues {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.0.iter().map(|(_, v)| v))
+    }
 }
 
-/// The body of a save (position, type declarations, module variables, local variables, call stack, random generator,
-/// history, packages' state, and so on).
-#[derive(Serialize, Deserialize)]
-struct SaveBody {
-    position: Position,
-    /// The schema version of the scripts when saved.
-    schema_version: u32,
-    /// The `struct` and `enum` declarations when saved (type names and the shapes of declarations). Compared with the
-    /// scripts' declarations on load.
-    types: Vec<(String, String)>,
-    /// The types of `vars` then `host_vars` (same names, same order), as type strings.
-    var_types: Vec<(String, String)>,
-    /// Module variables. Names are `module.variable`.
-    vars: Vec<(String, SavedValue)>,
-    /// Host-declared variables (`Kind::Save`). Names are `package.variable`.
-    host_vars: Vec<(String, SavedValue)>,
-    /// Packages' state slices (in registration order; those whose `State` is `()` are not included).
-    slices: Vec<SavedSlice>,
-    locals: Vec<(u32, String, SavedValue)>,
-    /// The call stack (the bottom is the first caller).
-    frames: Vec<FrameBody>,
-    /// Labels entered (`module`, `label`).
-    visited: Vec<(String, String)>,
-    /// `once` options already chosen (`module`, `label`, stable ID).
-    once_done: Vec<(String, String, String)>,
-    /// The state of the random generator, as of when computing the arguments of the current stop point began (rebuilding the
-    /// arguments on load brings it back to the current state).
-    rng: [u64; 4],
-    /// The history of stop points (oldest first; up to the newest `history_limit` entries).
-    history: Vec<SavedRecord>,
-    /// The fingerprints of the stop points of the label of the saved position (empty in `state_key`). They find the stop
-    /// point again when its stable ID is missing from the script.
-    prints: Vec<LabelPrint>,
-    /// The rule versions of the registered packages (`Package::RULES_VERSION`; in registration order; all of them, with or
-    /// without state).
-    rules: Vec<(String, u32)>,
-    /// The parts of the call stack running the block of a label call (format version 16): `(entry, owner)`, where `entry`
-    /// is an index of `frames` (or `frames.len()` for the current position) and `owner` the index of the frame of the
-    /// label that wrote the block (its `locals` are used; the entry has none).
-    blocks: Vec<(u32, u32)>,
-    /// Saved while idle (format version 16): no position, no locals and no call stack.
-    idle: bool,
-    /// The stop point is inside a label the host started with `start_label` (format version 16).
-    host_entry: bool,
-    /// The seed that named random streams are made from when first used (format version 18).
-    rng_seed: u64,
-    /// The named random streams, in name order, as of the same moment as `rng` (format version 18).
-    rng_streams: Vec<(String, [u64; 4])>,
+impl<'de> Deserialize<'de> for NamedValues {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let values: Vec<SavedValue> = Deserialize::deserialize(d)?;
+        Ok(Self(
+            values.into_iter().map(|v| (String::new(), v)).collect(),
+        ))
+    }
 }
 
-/// The body of a save of the current format version.
-fn body_bytes(bytes: &[u8]) -> Result<&[u8], LoadError> {
-    unwrap(bytes, MAGIC, FORMAT_VERSION)
+/// The schema of the saves (or, with `persistent`, the persistent data) of `program` with the host-declared variables of
+/// `registry`.
+pub(crate) fn make_schema(program: &Program, registry: &Registry, persistent: bool) -> Schema {
+    let kind = if persistent {
+        Kind::Persistent
+    } else {
+        Kind::Save
+    };
+    let globals: Vec<_> = program
+        .globals
+        .iter()
+        .filter(|g| g.persistent == persistent)
+        .collect();
+    let names: Vec<String> = globals
+        .iter()
+        .map(|g| global_name(program, g.module, &g.name))
+        .collect();
+    let mut vars: Vec<table::VarEntry<'_>> = globals
+        .iter()
+        .zip(&names)
+        .map(|(g, name)| table::VarEntry {
+            name,
+            ty: &g.ty,
+            host: false,
+        })
+        .collect();
+    vars.extend(
+        registry
+            .vars()
+            .iter()
+            .filter(|d| d.kind == kind)
+            .map(|d| table::VarEntry {
+                name: &d.name,
+                ty: &d.ty,
+                host: true,
+            }),
+    );
+    let locals: Vec<&crate::value::Ty> = if persistent {
+        Vec::new()
+    } else {
+        program
+            .labels
+            .iter()
+            .flat_map(|l| l.locals.iter().map(|x| &x.ty))
+            .collect()
+    };
+    Schema::new(
+        &program.types,
+        registry.types().len(),
+        &vars,
+        &locals,
+        &program.package_schema_versions(),
+    )
+}
+
+/// The schemas of the saves and persistent data of `program` with the host-declared variables of `registry`.
+pub(crate) fn make_schemas(program: &Program, registry: &Registry) -> Schemas {
+    Schemas {
+        save: Some(make_schema(program, registry, false)),
+        persistent: Some(make_schema(program, registry, true)),
+    }
+}
+
+/// The schema of a byte string: the current program's when the table is the same, otherwise the table read.
+fn read_schema<'s>(
+    current: Option<&'s Schema>,
+    body: &convert::Stored<'_>,
+) -> Result<alloc::borrow::Cow<'s, Schema>, LoadError> {
+    if let Some(s) = current.filter(|s| s.hash == body.schema_hash && s.bytes == *body.schema) {
+        return Ok(alloc::borrow::Cow::Borrowed(s));
+    }
+    match table::SchemaTable::read(&body.schema) {
+        Some(t) => Ok(alloc::borrow::Cow::Owned(Schema::read(t, body.schema_hash))),
+        None => fail(LoadErrorKind::Corrupt),
+    }
+}
+
+/// A saved [`Origin`](crate::vm::fiber::Origin).
+fn origin(o: Option<crate::vm::fiber::Origin>) -> Option<SavedOrigin> {
+    o.map(|o| SavedOrigin {
+        parent: o.parent.get(),
+        via: o.via.get(),
+        spawner: o.spawner.get(),
+    })
+}
+
+/// The position of the call (or `join`) just before `ret_pc`.
+fn call_position(program: &Program, lc: &LabelCode, ret_pc: usize) -> Position {
+    let site = lc
+        .calls
+        .iter()
+        .position(|c| c.pc as usize + 1 == ret_pc)
+        .unwrap_or(0);
+    Position {
+        module: program.modules[lc.module as usize].clone(),
+        label: lc.name.clone(),
+        id: lc.calls.get(site).and_then(|c| c.id.clone()),
+        hash: lc.calls.get(site).map_or(0, |c| c.hash),
+        ordinal: site as u32,
+    }
+}
+
+/// The value of a saved variable, with the function values it holds (`()` if one of them names no `fn` of the scripts).
+pub(super) fn global_value(program: &Program, v: &SavedValue) -> Value {
+    named_value(program, v).unwrap_or(Value::Unit)
+}
+
+/// The value of a saved variable, with the function values it holds. `None` if one of them names no `fn` of the scripts.
+pub(super) fn named_value(program: &Program, v: &SavedValue) -> Option<Value> {
+    let find = |key: Code<&str>, captures: &[Value]| resolve::find_fn(program, key, captures);
+    v.decode_named(&find)
+}
+
+/// A value saved with its function values named by their `fn`s (unit when one cannot be named).
+pub(super) fn saved_named(program: &Program, v: &Value) -> SavedValue {
+    let name = |f: Code<u32>| fn_name(program, f);
+    if crate::value::saved::nameable(v, &name) {
+        SavedValue::from_value_named(v, &name)
+    } else {
+        SavedValue::from_value(&Value::Unit)
+    }
 }
 
 /// The frame whose locals the entry `i` of the call stack (`frames.len()` for the current position) uses: an entry
@@ -290,6 +443,7 @@ pub(super) fn block_owner(in_block: impl Fn(usize) -> bool, mut i: usize) -> usi
     i
 }
 
+#[cfg(feature = "dev")]
 /// The bytes that identify a state ([`Vm::state_key`]).
 pub(crate) struct StateKey {
     /// The save without the history (and without the labels entered, when the script does not read them).
@@ -299,8 +453,11 @@ pub(crate) struct StateKey {
     /// The persistent data to compare, when it differs from `persistent` (without the passed stop points, when the script
     /// does not read them).
     pub persistent_cmp: Option<Vec<u8>>,
+    /// The numbers of the fibers, which `save` does not tell.
+    pub fibers: FiberNumbers,
 }
 
+#[cfg(feature = "dev")]
 /// What of the state the script can read (the rest does not tell states apart).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct KeyParts {
@@ -308,6 +465,8 @@ pub(crate) struct KeyParts {
     pub visited: bool,
     /// The passed stop points (`seen`).
     pub seen: bool,
+    /// The order in which the flows stopped.
+    pub order: bool,
 }
 
 impl<'a> Vm<'a> {
@@ -315,10 +474,51 @@ impl<'a> Vm<'a> {
     ///
     /// Includes the position, `save var`s, local variables, the call stack, labels entered, `once` already chosen, the random
     /// generator and the history. `persistent var`s and passed stop points are not included ([`Vm::save_persistent`]).
+    ///
+    /// # Errors
+    ///
+    /// `NotStopped` when neither stopped nor idle, `SliceSerialize` when a state slice cannot be serialized, and
+    /// `SaveTooLarge` when the schema table or the payload is 4 GiB or more.
     pub fn save(&self) -> Result<Vec<u8>, VmError> {
-        let body = self.save_body(true)?;
-        let body = postcard::to_stdvec(&body).expect("メモリへの直列化は失敗しない");
-        Ok(wrap(MAGIC, FORMAT_VERSION, &body))
+        let mut body = self.save_body(true)?;
+        let schema = self.schema(false);
+        body.write_ids(&schema);
+        let payload = postcard::to_allocvec(&body).expect("メモリへの直列化は失敗しない");
+        write_container(
+            &FORMAT,
+            body.schema_version,
+            schema.hash,
+            &schema.bytes,
+            &payload,
+        )
+        .ok_or_else(|| self.misuse(VmErrorKind::SaveTooLarge))
+    }
+
+    /// The schema of this VM's saves (or persistent data): the program's, unless the registry has other host-declared
+    /// variables than the one the program was compiled with.
+    pub(in crate::vm) fn schema(&self, persistent: bool) -> alloc::borrow::Cow<'_, Schema> {
+        let kind = if persistent {
+            Kind::Persistent
+        } else {
+            Kind::Save
+        };
+        let own = if persistent {
+            self.program.schemas.persistent.as_ref()
+        } else {
+            self.program.schemas.save.as_ref()
+        };
+        if let Some(s) = own {
+            let mut host = self.registry.vars().iter().filter(|d| d.kind == kind);
+            let same = s
+                .host_vars
+                .iter()
+                .all(|(n, t)| host.next().is_some_and(|d| d.name == *n && d.ty == *t))
+                && host.next().is_none();
+            if same {
+                return alloc::borrow::Cow::Borrowed(s);
+            }
+        }
+        alloc::borrow::Cow::Owned(make_schema(&self.program, &self.registry, persistent))
     }
 
     /// Hands the state at the current stop point over to a new program (`spec/host/04-save/`, 4.10).
@@ -340,15 +540,51 @@ impl<'a> Vm<'a> {
     fn reload_inner(&self, program: ProgRef<'a>) -> Result<(Vm<'a>, LoadReport), ReloadError> {
         let bytes = self.save().map_err(|_| ReloadError::NotStopped)?;
         let mut cfg = self.cfg.clone();
-        cfg.persistent = Some(self.save_persistent());
-        let (vm, report) = Vm::load_inner(program, self.registry.clone(), cfg, &bytes)
-            .map_err(ReloadError::Load)?;
-        if report.resolved_by == ResolvedBy::LabelStart || !(vm.is_stopped() || vm.is_idle()) {
+        cfg.persistent = Some(
+            self.save_persistent()
+                .map_err(|_| ReloadError::NotStopped)?,
+        );
+        let (mut vm, report) = Vm::load_inner(program, self.registry.clone(), cfg, &bytes)
+            .map_err(|e| match e.kind {
+                LoadErrorKind::PositionLost(_) => ReloadError::PositionLost(ResolvedBy::LabelStart),
+                _ => ReloadError::Load(e),
+            })?;
+        let fell_back = matches!(report.replay, Some(ReplayResult::Checkpoint { .. }));
+        let flow_lost = report
+            .fibers
+            .iter()
+            .any(|(_, load)| !matches!(load, FiberLoad::Resolved(_)));
+        if report.resolved_by == ResolvedBy::LabelStart
+            || fell_back
+            || flow_lost
+            || !(vm.is_stopped() || vm.is_idle())
+        {
             return Err(ReloadError::PositionLost(report.resolved_by));
         }
+        // The snapshots of the host stay usable when the program keeps its shape
+        vm.leaves = self.leaves.clone();
+        vm.keep_read(self);
         Ok((vm, report))
     }
 
+    /// Answers [`Vm::is_read`] of each flow as `before`, the VM this one was reloaded from, does: the persistent data
+    /// has the stop points where the flows wait, as they were entered.
+    fn keep_read(&mut self, before: &Vm<'_>) {
+        for fiber in self.fibers() {
+            if let (Ok(read), Ok((label, stop))) =
+                (before.is_read_of(fiber), self.fiber_stop_at(fiber))
+            {
+                let entry = Some((label, stop, read));
+                if fiber == self.fibers.cur {
+                    self.entry = entry;
+                } else if let Some(f) = self.fibers.parked.iter_mut().find(|f| f.id == fiber) {
+                    f.entry = entry;
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "dev")]
     /// What identifies the state at a stop point: a save without the history, and the persistent data (`persistent var`s,
     /// host persistent variables, persistent slices, passed stop points). Two stop points with the same bytes behave the
     /// same from here on. Used by the exploration (`spec/host/08-test.md`).
@@ -357,243 +593,35 @@ impl<'a> Vm<'a> {
         if !parts.visited {
             body.visited.clear();
         }
+        // Only the order in which the flows stopped tells states apart, not when
+        let f = &mut body.fibers;
+        let mut seqs: Vec<u64> = f.flows.iter().map(|x| x.seq).chain([f.cur_seq]).collect();
+        seqs.sort_unstable();
+        if !parts.order {
+            seqs.clear();
+        }
+        let rank = |s: u64| seqs.partition_point(|&x| x < s) as u64;
+        f.waited.retain(|w| !w.time.is_zero());
+        f.waited.sort_unstable_by_key(|w| w.fiber);
+        for w in &mut f.waited {
+            w.seq = rank(w.seq);
+        }
+        f.cur_seq = rank(f.cur_seq);
+        for x in &mut f.flows {
+            x.seq = rank(x.seq);
+        }
+        f.seq = 0;
+        let fibers = body.compact_numbers();
+        body.prepare_vars();
         Ok(StateKey {
-            save: postcard::to_stdvec(&body).expect("メモリへの直列化は失敗しない"),
-            persistent: self.persistent_bytes(false, true),
-            persistent_cmp: (!parts.seen).then(|| self.persistent_bytes(false, false)),
+            save: postcard::to_allocvec(&body).expect("メモリへの直列化は失敗しない"),
+            persistent: self.persistent_bytes(false, true)?,
+            persistent_cmp: match parts.seen {
+                true => None,
+                false => Some(self.persistent_bytes(false, false)?),
+            },
+            fibers,
         })
-    }
-
-    fn save_body(&self, with_history: bool) -> Result<SaveBody, VmError> {
-        let idle = self.is_idle();
-        let ordinal = match self.state {
-            State::Stopped { ordinal } => ordinal,
-            _ if idle => return self.idle_body(with_history),
-            _ => return Err(self.misuse(VmErrorKind::NotStopped)),
-        };
-        let program = &self.program;
-        let code = &program.labels[self.label];
-        let stop = &code.stops[ordinal as usize];
-        // The locals of a block's entries are kept by the topmost entry of the group; they are saved with the owner
-        let n = self.frames.len();
-        let in_block = |i: usize| {
-            if i == n {
-                self.in_block
-            } else {
-                self.frames[i].in_block
-            }
-        };
-        let owner_of: Vec<usize> = (0..=n).map(|i| block_owner(in_block, i)).collect();
-        let held = |owner: usize| -> &[Value] {
-            let top = (0..=n)
-                .rev()
-                .find(|&i| owner_of[i] == owner)
-                .unwrap_or(owner);
-            if top == n {
-                &self.locals
-            } else {
-                &self.frames[top].locals
-            }
-        };
-        let blocks: Vec<(u32, u32)> = (0..=n)
-            .filter(|&i| owner_of[i] != i)
-            .map(|i| (i as u32, owner_of[i] as u32))
-            .collect();
-        let frames = self
-            .frames
-            .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let lc = &program.labels[f.label];
-                // The instruction just before the return point is the `Call` instruction
-                let site = lc
-                    .calls
-                    .iter()
-                    .position(|c| c.pc as usize + 1 == f.ret_pc)
-                    .unwrap_or(0);
-                FrameBody {
-                    position: Position {
-                        module: program.modules[lc.module as usize].clone(),
-                        label: lc.name.clone(),
-                        id: None,
-                        hash: lc.calls.get(site).map_or(0, |c| c.hash),
-                        ordinal: site as u32,
-                    },
-                    calls: lc.calls.iter().map(|c| c.hash).collect(),
-                    locals: if owner_of[i] == i {
-                        save_locals(lc, held(i))
-                    } else {
-                        Vec::new()
-                    },
-                }
-            })
-            .collect();
-        let mut body = SaveBody {
-            schema_version: program.schema_version(),
-            types: type_signatures(program),
-            var_types: Vec::new(),
-            position: Position {
-                module: program.modules[code.module as usize].clone(),
-                label: code.name.clone(),
-                id: stop.id.clone(),
-                hash: stop.hash,
-                ordinal,
-            },
-            vars: Vec::new(),
-            host_vars: Vec::new(),
-            slices: match self.save_slices(false) {
-                Ok(s) => s,
-                Err(name) => return Err(self.misuse(VmErrorKind::SliceSerialize(name))),
-            },
-            locals: if self.in_block {
-                Vec::new()
-            } else {
-                save_locals(code, held(n))
-            },
-            frames,
-            visited: Vec::new(),
-            once_done: Vec::new(),
-            rng: self.args_rng.main.state(),
-            history: if with_history {
-                self.history()
-                    .iter()
-                    .map(|r| SavedRecord::from_record(r))
-                    .collect()
-            } else {
-                Vec::new()
-            },
-            prints: if with_history {
-                vec![LabelPrint {
-                    module: program.modules[code.module as usize].clone(),
-                    label: code.name.clone(),
-                    stops: label_stops(code),
-                }]
-            } else {
-                Vec::new()
-            },
-            rules: Vec::new(),
-            blocks,
-            idle: false,
-            host_entry: self.host_entry,
-            rng_seed: self.args_rng.seed(),
-            rng_streams: self.args_rng.stream_states(),
-        };
-        self.fill_common(&mut body);
-        Ok(body)
-    }
-
-    /// Fills in the parts of a save body that do not depend on the position: variables and their types, labels entered,
-    /// `once` already chosen, and the rule versions of packages.
-    fn fill_common(&self, body: &mut SaveBody) {
-        let program = &self.program;
-        let vars: Vec<(String, SavedValue)> = program
-            .globals
-            .iter()
-            .zip(&self.globals)
-            .filter(|(g, _)| !g.persistent)
-            .map(|(g, v)| {
-                (
-                    global_name(program, g.module, &g.name),
-                    SavedValue::from_value(v),
-                )
-            })
-            .collect();
-        let host_vars: Vec<(String, SavedValue)> = self
-            .registry
-            .vars()
-            .iter()
-            .zip(&self.host_vars)
-            .filter(|(d, _)| d.kind == Kind::Save)
-            .map(|(d, v)| (d.name.clone(), SavedValue::from_value(v)))
-            .collect();
-        let var_types = program
-            .globals
-            .iter()
-            .filter(|g| !g.persistent)
-            .map(|g| (global_name(program, g.module, &g.name), g.ty.name()))
-            .chain(
-                self.registry
-                    .vars()
-                    .iter()
-                    .filter(|d| d.kind == Kind::Save)
-                    .map(|d| (d.name.clone(), d.ty.name())),
-            )
-            .collect();
-        body.vars = vars;
-        body.host_vars = host_vars;
-        body.var_types = var_types;
-        body.visited = self
-            .visited
-            .iter()
-            .map(|&l| {
-                let lc = &program.labels[l as usize];
-                (program.modules[lc.module as usize].clone(), lc.name.clone())
-            })
-            .collect();
-        body.once_done = self
-            .once_done
-            .iter()
-            .map(|(l, id)| {
-                let lc = &program.labels[*l as usize];
-                (
-                    program.modules[lc.module as usize].clone(),
-                    lc.name.clone(),
-                    id.clone(),
-                )
-            })
-            .collect();
-        body.rules = self
-            .registry
-            .package_entries()
-            .iter()
-            .map(|e| (e.name.clone(), e.rules_version))
-            .collect();
-    }
-
-    /// The body of a save taken while idle: the variables, package state, labels entered and random generator, without a
-    /// position.
-    fn idle_body(&self, with_history: bool) -> Result<SaveBody, VmError> {
-        let program = &self.program;
-        let mut body = SaveBody {
-            schema_version: program.schema_version(),
-            types: type_signatures(program),
-            var_types: Vec::new(),
-            position: Position {
-                module: String::new(),
-                label: String::new(),
-                id: None,
-                hash: 0,
-                ordinal: 0,
-            },
-            vars: Vec::new(),
-            host_vars: Vec::new(),
-            slices: match self.save_slices(false) {
-                Ok(s) => s,
-                Err(name) => return Err(self.misuse(VmErrorKind::SliceSerialize(name))),
-            },
-            locals: Vec::new(),
-            frames: Vec::new(),
-            visited: Vec::new(),
-            once_done: Vec::new(),
-            rng: self.rng.main.state(),
-            history: if with_history {
-                self.history()
-                    .iter()
-                    .map(|r| SavedRecord::from_record(r))
-                    .collect()
-            } else {
-                Vec::new()
-            },
-            prints: Vec::new(),
-            rules: Vec::new(),
-            blocks: Vec::new(),
-            idle: true,
-            host_entry: false,
-            rng_seed: self.rng.seed(),
-            rng_streams: self.rng.stream_states(),
-        };
-        self.fill_common(&mut body);
-        Ok(body)
     }
 }
 
@@ -604,52 +632,79 @@ struct VarChanges {
     type_changed: Vec<String>,
 }
 
-/// Reads the bytes of a save. `Corrupt` if values (`NaN`, `±∞`, nesting that is too deep, sequences with the wrong number
-/// of nodes are broken), the random generator or the history are broken.
+#[cfg(feature = "dev")]
 /// The schema inside a save: its version, the type declarations, and the types of the script variables (without the
 /// host-declared ones).
 pub(crate) fn embedded_schema(
     bytes: &[u8],
 ) -> Result<super::save::persistent::Embedded, LoadError> {
-    let body_bytes = body_bytes(bytes)?;
-    let body: SaveBody = match postcard::from_bytes(body_bytes) {
-        Ok(b) => b,
-        Err(_) => return fail(LoadErrorKind::Corrupt),
-    };
-    if !schema::consistent(&body.var_types, &body.vars, &body.host_vars) {
-        return fail(LoadErrorKind::Corrupt);
-    }
-    let mut var_types = body.var_types;
-    var_types.truncate(body.vars.len());
-    Ok(super::save::persistent::Embedded {
-        version: body.schema_version,
-        types: body.types,
-        var_types,
-    })
+    let parts = read_container(bytes, &FORMAT)?;
+    let schema = read_schema(None, &parts.body)?;
+    Ok(super::save::persistent::Embedded::of(
+        parts.schema_version,
+        &schema,
+    ))
 }
 
-fn decode_save(bytes: &[u8]) -> Result<(SaveBody, RngSet, Vec<Arc<StopRecord>>), LoadError> {
-    let body_bytes = body_bytes(bytes)?;
-    let mut body: SaveBody = match postcard::from_bytes(body_bytes) {
+/// Reads the bytes of a save: the container, the schema table, the schema version (against `program`, when given) and
+/// the payload.
+/// `Corrupt` if the table or the payload is broken, or values (`NaN`, `±∞`, nesting that is too deep, sequences with the
+/// wrong number of nodes are broken), the random generator or the history are.
+fn decode_save(
+    bytes: &[u8],
+    program: Option<&Program>,
+) -> Result<(SaveBody, RngSet, Vec<Arc<StopRecord>>), LoadError> {
+    let parts = read_container(bytes, &FORMAT)?;
+    let current = program.and_then(|p| p.schemas.save.as_ref());
+    let schema = read_schema(current, &parts.body)?;
+    if let Some(program) = program {
+        schema::check_version(program, parts.schema_version)?;
+    }
+    let mut body: SaveBody = match postcard::from_bytes(&parts.body.payload) {
         Ok(b) => b,
         Err(_) => return fail(LoadErrorKind::Corrupt),
     };
-    if !schema::consistent(&body.var_types, &body.vars, &body.host_vars) {
+    if !body.read_ids(parts.schema_version, &schema) {
         return fail(LoadErrorKind::Corrupt);
     }
-    // Check that the values are not broken (`NaN`, `±∞`, nesting that is too deep, and sequences with the wrong number of
-    // nodes are broken). `-0.0` is normalized to `0.0`.
+    if let Some(program) = program {
+        let versions = SavedVersions {
+            root: body.schema_version,
+            packages: &body.package_versions,
+        };
+        if let Some(renames) = rename::Renames::new(program, &versions) {
+            renames.save(&mut body);
+        }
+    }
+    let (rng, history) = finish_body(&mut body)?;
+    Ok((body, rng, history))
+}
+
+/// Checks the values of a body read from bytes (`-0.0` is normalized to `0.0`), and takes out its random generator and
+/// history.
+fn finish_body(body: &mut SaveBody) -> Result<(RngSet, Vec<Arc<StopRecord>>), LoadError> {
+    if !schema::consistent(&body.var_types, &body.vars, &body.host_vars)
+        || !body.fibers.consistent()
+    {
+        return fail(LoadErrorKind::Corrupt);
+    }
     let all_values = body
         .vars
         .iter()
         .chain(body.host_vars.iter())
         .map(|(_, v)| v)
-        .chain(body.locals.iter().map(|(_, _, v)| v))
+        .chain(body.locals.iter().map(|l| &l.value))
         .chain(
             body.frames
                 .iter()
-                .flat_map(|f| f.locals.iter().map(|(_, _, v)| v)),
-        );
+                .flat_map(|f| f.locals.iter().map(|l| &l.value)),
+        )
+        .chain(body.fibers.flows.iter().flat_map(|f| {
+            f.locals
+                .iter()
+                .chain(f.frames.iter().flat_map(|fr| fr.locals.iter()))
+                .map(|l| &l.value)
+        }));
     for v in all_values {
         if v.decode().is_none() {
             return fail(LoadErrorKind::Corrupt);
@@ -659,11 +714,11 @@ fn decode_save(bytes: &[u8]) -> Result<(SaveBody, RngSet, Vec<Arc<StopRecord>>),
         return fail(LoadErrorKind::Corrupt);
     };
     let mut history = Vec::with_capacity(body.history.len());
-    for r in std::mem::take(&mut body.history) {
+    for r in core::mem::take(&mut body.history) {
         match r.into_record() {
             Some(r) => history.push(Arc::new(r)),
             None => return fail(LoadErrorKind::Corrupt),
         }
     }
-    Ok((body, rng, history))
+    Ok((rng, history))
 }

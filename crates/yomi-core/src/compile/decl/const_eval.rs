@@ -1,8 +1,10 @@
 //! Compilation: evaluating constant expressions (`const` values and the arguments that must be known at compile time).
 
+use crate::value::OptionValue;
+use crate::value::saved::Code;
+
 use crate::compile::*;
 use crate::value::{EnumValue, StructValue};
-use std::sync::Arc;
 
 impl Compiler<'_> {
     /// A constant initial value (literals, and expressions of only literals; values of `list`, `Some`, `None`, `struct` and
@@ -10,9 +12,16 @@ impl Compiler<'_> {
     /// If it is not a constant, emits a diagnostic and returns `None`.
     pub(in crate::compile) fn const_value(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
         let before = self.diags.len();
-        let quiet = std::mem::replace(&mut self.const_quiet, false);
+        let quiet = core::mem::replace(&mut self.const_quiet, false);
+        let outer_stand_in = core::mem::replace(&mut self.const_stand_in, false);
         let v = self.const_rec(e, hint);
-        let used_failed = std::mem::replace(&mut self.const_quiet, quiet);
+        let used_failed = core::mem::replace(&mut self.const_quiet, quiet);
+        if core::mem::replace(&mut self.const_stand_in, outer_stand_in) {
+            // A `const fn` call has no value yet: this pass is not the last, and what it reports here may be wrong
+            self.const_stand_in = true;
+            self.diags.truncate(before);
+            return v.or_else(|| hint.map(|t| t.default_in(&self.types)));
+        }
         // If no diagnostic was emitted inside, the whole expression is not a constant
         if v.is_none() && self.diags.len() == before && !used_failed {
             self.error(e.pos(), DiagCode::NotConstant, vec![]);
@@ -51,18 +60,22 @@ impl Compiler<'_> {
         } else {
             (&i.otherwise, &i.then)
         };
-        let v = self.const_rec(&taken.value, hint)?;
+        let (Some(taken), Some(other)) = (&taken.value, &other.value) else {
+            self.error(c.pos(), DiagCode::NotConstant, vec![]);
+            return None;
+        };
+        let v = self.const_rec(taken, hint)?;
         let before = self.diags.len();
         let quiet = self.const_quiet;
         let vt = v.ty();
-        let o = self.const_rec(&other.value, Some(hint.unwrap_or(&vt)));
+        let o = self.const_rec(other, Some(hint.unwrap_or(&vt)));
         self.diags.truncate(before);
         self.const_quiet = quiet;
         if let Some(o) = o
             && !o.matches_in(&vt, &self.types)
             && !v.matches_in(&o.ty(), &self.types)
         {
-            self.type_mismatch(other.value.pos(), &vt.name(), &o.ty().name());
+            self.type_mismatch(other.pos(), &vt.name(), &o.ty().name());
             return None;
         }
         Some(v)
@@ -92,7 +105,7 @@ impl Compiler<'_> {
     /// returns `None`. `hint` is the expected type (for deciding the type of `[]` and `map {}`).
     /// The contents of `decl` for a value made in a constant expression. The type arguments of a declaration with type
     /// parameters come only from the expected type.
-    pub(super) fn const_kind(
+    pub(in crate::compile) fn const_kind(
         &mut self,
         decl: &TypeDecl,
         hint: Option<&Ty>,
@@ -102,7 +115,7 @@ impl Compiler<'_> {
             return Some(decl.kind.clone());
         }
         match hint {
-            Some(Ty::Struct(n, args) | Ty::Enum(n, args)) if *n == decl.name => {
+            Some(Ty::Struct(n, args) | Ty::Enum(n, args)) if **n == *decl.name => {
                 Some(decl.kind_with(args).into_owned())
             }
             _ => {
@@ -123,7 +136,28 @@ impl Compiler<'_> {
         let TypeKind::Enum { variants } = &self.const_kind(&decl, hint, vr.pos)? else {
             return None;
         };
+        if variants[vi].fields.is_some() {
+            let written = format!(
+                "{}::{}",
+                crate::value::short_type_name(&decl.name),
+                vr.variant
+            );
+            self.variant_kind_error(&written, true, vr.pos);
+            return None;
+        }
         let want = &variants[vi].args;
+        if want.is_empty() && vr.args.is_empty() && vr.called {
+            self.name_error(
+                vr.pos,
+                DiagCode::NameNotCallable,
+                &format!(
+                    "{}::{}",
+                    crate::value::short_type_name(&decl.name),
+                    vr.variant
+                ),
+            );
+            return None;
+        }
         if want.len() != vr.args.len() {
             self.arg_count_error(
                 &format!("{}::{}", decl.name, vr.variant),
@@ -142,14 +176,22 @@ impl Compiler<'_> {
             }
             args.push(v);
         }
-        Some(Value::Enum(Arc::new(EnumValue::new_typed(
+        Some(Value::Enum(Shared::new(EnumValue::new_typed(
             self.names.name(&decl.name),
-            self.names.name(vr.variant),
+            self.names.name(&vr.variant),
             args,
         ))))
     }
 
     pub(in crate::compile) fn const_rec(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
+        match self.module_path_reading(e) {
+            Some(Ok(alt)) => return self.const_rec(&alt, hint),
+            Some(Err(())) => {
+                self.const_quiet = true;
+                return None;
+            }
+            None => {}
+        }
         if let Expr::Field(base, name, p, sep) | Expr::Method(base, name, _, p, sep) = e
             && self.misused_sep(base, name, *sep, *p)
         {
@@ -159,7 +201,7 @@ impl Compiler<'_> {
         if let Some(vr) = self.hinted_variant(e, hint) {
             return self.const_variant(&vr, hint);
         }
-        if hint == Some(&Ty::Fixed)
+        if (hint == Some(&Ty::Fixed) || crate::compile::expr::is_fx_literal(e))
             && let Some((v, _)) = self.fixed_literal(e)
         {
             return v.map(Value::Fixed);
@@ -171,13 +213,42 @@ impl Compiler<'_> {
             return self.const_int_as_float(*n, true, *p);
         }
         match e {
+            Expr::Unary(op, inner, _) => {
+                let h = if *op == UnOp::Neg { hint } else { None };
+                self.const_unary(*op, inner, h)
+            }
+            Expr::Binary(op, a, b, p) => self.const_binary(*op, a, b, *p, hint),
+            Expr::If(i) => self.const_if(i, hint),
+            Expr::Turbofish(t) => self.const_turbofish(t, hint),
+            Expr::Field(_, _, _, Sep::Dot) | Expr::Method(_, _, _, _, Sep::Dot) => {
+                self.const_access(e, hint)
+            }
+            Expr::Field(..)
+            | Expr::Method(..)
+            | Expr::Qualified(..)
+            | Expr::QueryCall(..)
+            | Expr::Index(..) => self.const_member(e, hint),
+            _ => self.const_literal(e, hint),
+        }
+    }
+
+    // `const_rec` is on the stack once per nesting level and per method of a chain, so the larger kinds are apart.
+
+    /// The kinds that hold their parts, and names.
+    #[inline(never)]
+    fn const_literal(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
+        match e {
             Expr::Int(n, p, _) if hint == Some(&Ty::Float) => {
                 self.const_int_as_float(*n, false, *p)
             }
             Expr::Int(n, _, _) => Some(Value::Int(*n)),
             Expr::Float(x, ..) => Some(Value::Float(*x)),
             Expr::Bool(b, _) => Some(Value::Bool(*b)),
-            Expr::Str(parts, _) => {
+            Expr::Char(c, _) => Some(Value::Char(*c)),
+            Expr::Str(parts, p) => {
+                if self.unit.is_none() {
+                    self.note_string(parts, *p);
+                }
                 let mut out = String::new();
                 for p in parts {
                     match p {
@@ -190,13 +261,7 @@ impl Compiler<'_> {
                 }
                 Some(Value::Str(out.into()))
             }
-            Expr::Unary(op, inner, _) => {
-                let h = if *op == UnOp::Neg { hint } else { None };
-                self.const_unary(*op, inner, h)
-            }
-            Expr::Binary(op, a, b, p) => self.const_binary(*op, a, b, *p, hint),
-            Expr::If(i) => self.const_if(i, hint),
-            Expr::Call(n, args, p) if (n == "Ok" || n == "Err") && args.len() == 1 => {
+            Expr::Call(n, args, p, ..) if (n == "Ok" || n == "Err") && args.len() == 1 => {
                 let ok = n == "Ok";
                 let Some(Ty::Result(t, e)) = hint else {
                     self.error(*p, DiagCode::CannotInferType, vec![]);
@@ -208,10 +273,10 @@ impl Compiler<'_> {
                     self.type_mismatch(args[0].pos(), &inner.name(), &v.ty().name());
                     return None;
                 }
-                Some(Value::Result(Box::new(if ok { Ok(v) } else { Err(v) })))
+                Some(Value::result(if ok { Ok(v) } else { Err(v) }))
             }
             Expr::None(p) => match hint {
-                Some(Ty::Option(_)) => Some(Value::Option(None)),
+                Some(Ty::Option(_)) => Some(Value::Option(OptionValue(None))),
                 Some(_) => None,
                 None => {
                     self.error(*p, DiagCode::CannotInferType, vec![]);
@@ -224,10 +289,13 @@ impl Compiler<'_> {
                     _ => None,
                 };
                 let v = self.const_rec(inner, inner_hint.as_ref())?;
-                Some(Value::Option(Some(Box::new(v))))
+                Some(Value::some(v))
             }
             Expr::Tuple(items, p) => {
-                if !(crate::value::MIN_TUPLE..=crate::value::MAX_TUPLE).contains(&items.len()) {
+                if items.is_empty() {
+                    return Some(Value::Unit);
+                }
+                if items.len() > crate::value::MAX_TUPLE {
                     self.error(
                         *p,
                         DiagCode::InvalidTuple,
@@ -236,7 +304,7 @@ impl Compiler<'_> {
                     return None;
                 }
                 let elems = match hint {
-                    Some(Ty::Tuple(ts)) if ts.len() == items.len() => Some(ts.as_slice()),
+                    Some(Ty::Tuple(ts)) if ts.len() == items.len() => Some(&ts[..]),
                     _ => None,
                 };
                 let mut out = Vec::new();
@@ -301,8 +369,13 @@ impl Compiler<'_> {
                 // If a key repeats, the later value updates it (the position stays the first one)
                 Some(Value::Map(crate::value::MapData::from_pairs(out)))
             }
+            Expr::StructLit(tr, fields, base, p) if self.variant_lit_target(tr, hint).is_some() => {
+                let ty = self.variant_lit_target(tr, hint)?;
+                self.const_variant_lit(ty, tr, fields, base.as_deref(), *p, hint)
+            }
             Expr::StructLit(tr, fields, base, p) => {
-                let (idx, plan) = self.struct_lit_plan(tr, fields, base.is_some(), *p)?;
+                let (idx, plan, filled) = self.struct_lit_plan(tr, fields, base.as_deref(), *p)?;
+                let base = base.as_deref().filter(|b| !matches!(b, Expr::Default(..)));
                 let decl = self.types[idx as usize].clone();
                 let TypeKind::Struct { fields: decls } = &self.const_kind(&decl, hint, *p)? else {
                     return None;
@@ -311,10 +384,31 @@ impl Compiler<'_> {
                 for (src, di) in plan {
                     let want = &decls[di].1;
                     let v = self.const_rec(&fields[src].value, Some(want))?;
+                    if let Value::Int(x) = &v
+                        && let Some(r) = self.registry.field_range_of(&decl.name, &decls[di].0)
+                    {
+                        self.check_in_range(
+                            (&decl.name, &decls[di].0),
+                            r,
+                            *x,
+                            fields[src].value.pos(),
+                        );
+                    }
+                    if let Value::Str(text) = &v {
+                        self.check_field_str(
+                            &decl.name,
+                            &decls[di].0,
+                            text,
+                            fields[src].value.pos(),
+                        );
+                    }
                     if !v.matches_in(want, &self.types) {
                         self.type_mismatch(fields[src].value.pos(), &want.name(), &v.ty().name());
                         return None;
                     }
+                    values[di] = Some(v);
+                }
+                for (di, v) in filled {
                     values[di] = Some(v);
                 }
                 if let Some(b) = base {
@@ -323,7 +417,7 @@ impl Compiler<'_> {
                         self.type_mismatch(b.pos(), &decl.name, &bv.ty().name());
                         return None;
                     };
-                    if st.ty() != decl.name {
+                    if st.ty() != &*decl.name {
                         self.type_mismatch(b.pos(), &decl.name, &bv.ty().name());
                         return None;
                     }
@@ -333,7 +427,7 @@ impl Compiler<'_> {
                         }
                     }
                 }
-                Some(Value::Struct(Arc::new(StructValue::new_typed(
+                Some(Value::Struct(Shared::new(StructValue::new_typed(
                     self.names.shape(&decl),
                     values
                         .into_iter()
@@ -354,8 +448,8 @@ impl Compiler<'_> {
                     let trace = self.const_trace.as_mut().expect("checked");
                     trace.slots.push(slot);
                     trace.slots.extend(lv.slots);
-                    trace.add_origin(crate::tools::source_map::ValueOrigin {
-                        kind: crate::tools::source_map::OriginKind::Let,
+                    trace.add_origin(crate::tooling::source_map::ValueOrigin {
+                        kind: crate::tooling::source_map::OriginKind::Let,
                         module,
                         name: name.clone(),
                         at: crate::compile::stmt::text::src_pos(lv.at),
@@ -366,7 +460,13 @@ impl Compiler<'_> {
                     return Some(lv.value);
                 }
                 if let Some(r) = self.const_ref(e) {
-                    return self.const_use(r);
+                    return self.const_named(r, hint, *p);
+                }
+                if let Some(v) = self.const_fn_name(e, hint) {
+                    return v;
+                }
+                if let Some(lit) = self.fieldless_struct(self.cur_mod, None, name, *p) {
+                    return self.const_rec(&lit, hint);
                 }
                 // The name of an identity declaration (an `Identity` constant)
                 let r = IdentRef {
@@ -377,28 +477,78 @@ impl Compiler<'_> {
                 self.resolve_identity_const(&r)
                     .map(|i| Value::Identity(i.into()))
             }
-            _ => {
-                if let Some(vr) = self.as_variant_ref(e) {
-                    return self.const_variant(&vr, hint);
-                }
-                if let Some(r) = self.const_ref(e) {
-                    return self.const_use(r);
-                }
-                // An identity constant of another module (`module.案内人`)
-                if let Expr::Qualified(module, name, p) = e
-                    && self.peek_module(module).is_some()
-                {
-                    let r = IdentRef {
-                        module: Some((module.clone(), *p)),
-                        name: name.clone(),
-                        pos: *p,
-                    };
-                    return self
-                        .resolve_identity_const(&r)
-                        .map(|i| Value::Identity(i.into()));
-                }
-                None
+            Expr::Default(v, _) => Some(v.clone()),
+            Expr::DefaultLiteral(lit, p) => {
+                self.const_rec(&super::super::expr::literal_at(lit, *p), hint)
             }
+            _ => self.const_member(e, hint),
         }
+    }
+
+    /// A call, a path, a field or a method.
+    #[inline(never)]
+    fn const_member(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
+        if let Some(v) = self.const_tuple_struct(e, hint) {
+            return v;
+        }
+        if let Some(v) = self.const_command(e, hint) {
+            return v;
+        }
+        if let Some(call) = self.const_fn_target(e) {
+            return self.const_fn_call(call, hint);
+        }
+        if let Some(r) = self.const_ref(e) {
+            return self.const_named(r, hint, e.pos());
+        }
+        if let Some(v) = self.const_fn_name(e, hint) {
+            return v;
+        }
+        if let Some(vr) = self.as_variant_ref(e) {
+            return self.const_variant(&vr, hint);
+        }
+        if let Expr::Qualified(module, name, p) = e
+            && let Some(midx) = self.peek_module(module)
+            && let Some(lit) = self.fieldless_struct(midx, Some(&(module.clone(), *p)), name, *p)
+        {
+            return self.const_rec(&lit, hint);
+        }
+        // An identity constant of another module (`module.案内人`)
+        if let Expr::Qualified(module, name, p) = e
+            && self.peek_module(module).is_some()
+        {
+            let r = IdentRef {
+                module: Some((module.clone(), *p)),
+                name: name.clone(),
+                pos: *p,
+            };
+            return self
+                .resolve_identity_const(&r)
+                .map(|i| Value::Identity(i.into()));
+        }
+        None
+    }
+
+    /// `value.name` and `value.name(…)`.
+    fn const_access(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
+        let v = match e {
+            Expr::Field(..) => self.const_field(e),
+            _ => self.const_method(e),
+        }??;
+        if let Some(want @ (Ty::Fn(..) | Ty::Label(..))) = hint {
+            self.keep_const_fn_part(e, &v, want);
+        }
+        Some(v)
+    }
+
+    /// A function value taken out of a constant.
+    #[inline(never)]
+    fn keep_const_fn_part(&mut self, e: &Expr, v: &Value, want: &Ty) {
+        let code = match v {
+            Value::Fn(fv) => Code::Fn(fv.f),
+            Value::Label(l) => Code::Label(l.0),
+            _ => return,
+        };
+        let written = crate::syntax::canon::expr(e);
+        self.keep_const_fn_value(code, written, want, e.pos());
     }
 }

@@ -1,0 +1,28 @@
+// @spec: num.return-type option.take-replace
+struct Slot { item: Option<str> = None }
+
+label start {
+    ${(-7).rem_euclid(3)} ${(-7).div_euclid(3)} ${9223372036854775807.checked_add(1)} ${5.checked_sub(2)} ${7.checked_div(0)} ${2.checked_pow(10)}
+    ${9223372036854775807.saturating_add(1)} ${(-3).saturating_mul(4)} ${(-2).saturating_pow(63)} ${(-5).signum()} ${0.signum()}
+    ${(-2.5).trunc()} ${(-2.5).fract()} ${8.0.log2()} ${1000.0.log10()} ${8.0.log(2.0)} ${(-8.0).cbrt()}
+    let x: fixed = -2.5
+    ${x.trunc()} ${x.fract()} ${x.signum()}
+    ${"a\nb\n\nc\n".lines()} ${"  a  b ".split_whitespace()} ${"a,b,c".splitn(2, ",")} ${"a,b".splitn(0, ",")}
+    ${"key=v".strip_prefix("key=")} ${"key=v".strip_prefix("x")} ${"a.txt".strip_suffix(".txt")} ${"abcabc".rfind("bc")}
+    let parts = ["a", "b", "c"]
+    ${parts.join(", ")} ${[1, 2, 3, 4].rotate_left(1)} ${[1, 2, 3, 4].rotate_right(1)} ${parts.rotate_left(3)}
+    let a: Option<int> = Some(1)
+    let b: Option<str> = Some("x")
+    let n: Option<int> = None
+    ${a.zip(b)} ${n.zip(b)} ${a.xor(n)} ${a.xor(Some(2))} ${n.xor(Some(3))}
+    let mut slot = Slot { item: Some("薬草") }
+    let got = slot.item.take()
+    ${got} ${slot.item}
+    let old = slot.item.replace("剣")
+    ${old} ${slot.item}
+    @slot.item.take()
+    ${slot.item}
+    let mut m = map { "a": 1, "b": 2, "c": 3 }
+    m.retain(|k, v| v != 2 && k != "c")
+    ${m} ${m.contains_key("a")} ${m.contains_key("b")}
+}

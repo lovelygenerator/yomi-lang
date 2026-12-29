@@ -1,0 +1,10 @@
+// @spec: attr.deprecated-forms attr.duplicate attr.where.misplaced
+#[deprecated(when = "x")]
+fn a() {}
+
+#[deprecated]
+#[deprecated]
+fn b() {}
+
+#[non_exhaustive]
+fn c() {}

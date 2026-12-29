@@ -1,0 +1,3 @@
+警告 3:8 suspicious_assignment written="=+" new="+="
+警告 4:8 suspicious_assignment written="=-" new="-="
+終了

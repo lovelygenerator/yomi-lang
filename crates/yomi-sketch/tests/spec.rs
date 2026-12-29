@@ -1,5 +1,5 @@
-//! Checks that the specs (`spec/packages/gfx.md`, `frame.md`) match the registry and the error codes, and that their
-//! script examples compile_script.
+//! Checks that the specs (`spec/packages/gfx.md`, `frame.md`, `play.md`) match the registry and the error codes, and that their
+//! script examples compile.
 //!
 //! The spec files are relative to the workspace root. If they are missing (such as a crate downloaded on its own), it
 //! finishes without checking anything.
@@ -57,7 +57,7 @@ fn table(text: &str, section: &str) -> Vec<(String, Vec<String>)> {
 #[test]
 fn command_tables_match_the_registry() {
     let reg = registry();
-    for package in ["gfx", "frame"] {
+    for package in ["gfx", "frame", "play"] {
         let Some(text) = spec_text(package) else {
             return;
         };
@@ -94,12 +94,12 @@ fn command_tables_match_the_registry() {
 
 #[test]
 fn error_code_tables_match_error_codes() {
-    let (Some(gfx), Some(frame)) = (spec_text("gfx"), spec_text("frame")) else {
-        return;
-    };
     let mut written: Vec<(String, Vec<String>)> = Vec::new();
-    for text in [&gfx, &frame] {
-        written.extend(table(text, "エラーコード"));
+    for package in ["gfx", "frame", "play"] {
+        let Some(text) = spec_text(package) else {
+            return;
+        };
+        written.extend(table(&text, "エラーコード"));
     }
     let listed: Vec<(String, Vec<String>)> = yomi_sketch::error_codes()
         .iter()
@@ -116,7 +116,7 @@ fn error_code_tables_match_error_codes() {
 #[test]
 fn script_examples_compile() {
     let reg = registry();
-    for package in ["gfx", "frame"] {
+    for package in ["gfx", "frame", "play"] {
         let Some(text) = spec_text(package) else {
             return;
         };
@@ -125,7 +125,7 @@ fn script_examples_compile() {
         let mut examples = Vec::new();
         for line in text.lines() {
             if line.starts_with("```") {
-                if in_code && code.contains("use sketch::gfx") {
+                if in_code && code.contains("use sketch::") {
                     examples.push(std::mem::take(&mut code));
                 }
                 code.clear();
@@ -173,7 +173,11 @@ fn compile_script_with_warnings(
     registry: &yomi_core::Registry,
 ) -> Result<(yomi_core::Program, Vec<yomi_core::Diagnostic>), Vec<yomi_core::Diagnostic>> {
     yomi_core::compile(
-        &[yomi_core::Source::script(module, source)],
+        &[yomi_core::Source::new(
+            yomi_core::SourceKind::Core,
+            module,
+            source,
+        )],
         registry,
         &yomi_core::CompileOptions::default(),
     )

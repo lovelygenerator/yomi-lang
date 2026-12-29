@@ -1,0 +1,14 @@
+// @spec: pub-use.variant pub-use.identity
+// @packages: probe counter
+use hub::*
+use facade::{門番, 係, Navy}
+use facade
+
+label start {
+  ${inner::f()} ${probe::get()} ${counter::get()}
+  ${match Navy(3) { Navy(n) => n, _ => 0 }} ${match Blue { Blue => 1, _ => 0 }}
+  let c = facade::Navy(5)
+  ${match c { facade::Navy(n) => n * 2, facade::Red => 0, _ => 9 }}
+  門番「{ } でまとめた pub use の identity」
+  係「別名にした identity は話し手にならない」
+}

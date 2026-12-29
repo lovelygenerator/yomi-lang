@@ -1,0 +1,13 @@
+//! ライブラリ。ほかのパッケージからは `use PACKAGE_NAME::lib` で使う。
+//! `heal` をこのライブラリの計算に書き換え、テストも合わせて直す。
+
+/// 体力 hp に回復量 amount を足し、上限 max を越えないようにする
+pub fn heal(hp: int, amount: int, max: int) -> int {
+    (hp + amount).min(max)
+}
+
+#[test]
+fn heal_stops_at_the_max() {
+    assert_eq(heal(8, 5, 10), 10)
+    assert_eq(heal(3, 5, 10), 8)
+}

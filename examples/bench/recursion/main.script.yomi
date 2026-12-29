@@ -14,8 +14,8 @@ fn sum_to(n: int) -> int {
 }
 
 label start {
-    let total = 0
-    for i in range(0, 500) {
+    let mut total = 0
+    for i in 0..500 {
         total += sum_to(200)
     }
     fib(24) = ${fib(24)}、深さ 200 の足し算 500 回の合計 = ${total}

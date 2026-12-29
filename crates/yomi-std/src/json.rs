@@ -1,11 +1,32 @@
 //! The `json` package: reads and rewrites JSON text by path (query commands only; `spec/packages/json.md`).
 //!
-//! JSON stays a `str` in scripts. Every function parses the text it is given, so a failure of any kind (invalid JSON,
-//! a path that finds nothing, a value of another type) is `None` or `false`, never a runtime error.
+//! The path functions keep JSON a `str` in scripts: they parse the text they are given, so a failure of any kind (invalid
+//! JSON, a path that finds nothing, a value of another type) is `None` or `false`, never a runtime error. The typed
+//! functions (`to_string`, `to_string_pretty`, `from_str`) turn values of `Serializable` types into JSON and back.
+
+use crate::prelude::*;
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use yomi_core::{Ctx, Package, PackageReg};
+use yomi_core::{Constraint, Ctx, Package, PackageReg, Ty};
+
+mod typed;
+pub use typed::{Error, ErrorKind};
+
+/// Writes `value` as `json::to_string` does (the default form of `serde_json`; `spec/packages/json.md`).
+pub fn to_string(value: &yomi_core::Value) -> String {
+    typed::write(value, false)
+}
+
+/// Reads `s` as a value of the type `ty` decided for a generic command, as `json::from_str` does. Values larger than
+/// `max_bytes` are [`ErrorKind::TooLarge`].
+pub fn from_str(
+    s: &str,
+    ty: &yomi_core::TypeArg,
+    max_bytes: usize,
+) -> Result<yomi_core::Value, Error> {
+    typed::from_str(s, ty, max_bytes)
+}
 
 /// The `json` package. It has no state.
 pub struct Json;
@@ -33,30 +54,7 @@ fn parse_doc(s: &str) -> Option<Value> {
 }
 
 fn nesting_exceeds_limit(s: &str) -> bool {
-    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
-    for b in s.bytes() {
-        if in_string {
-            match (escaped, b) {
-                (true, _) => escaped = false,
-                (false, b'\\') => escaped = true,
-                (false, b'"') => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-        match b {
-            b'"' => in_string = true,
-            b'[' | b'{' => {
-                depth += 1;
-                if depth > MAX_DEPTH {
-                    return true;
-                }
-            }
-            b']' | b'}' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    false
+    yomi_core::__private::json_nesting_exceeds(s, MAX_DEPTH)
 }
 
 fn depth(v: &Value) -> usize {
@@ -185,9 +183,9 @@ fn set(s: &str, path: &str, value: &str) -> Option<String> {
         Seg::Index(n) => {
             let a = parent.as_array_mut()?;
             match (*n).cmp(&a.len()) {
-                std::cmp::Ordering::Less => a[*n] = new,
-                std::cmp::Ordering::Equal => a.push(new),
-                std::cmp::Ordering::Greater => return None,
+                core::cmp::Ordering::Less => a[*n] = new,
+                core::cmp::Ordering::Equal => a.push(new),
+                core::cmp::Ordering::Greater => return None,
             }
         }
     }
@@ -231,102 +229,106 @@ impl Package for Json {
     type Cues = ();
 
     fn register(reg: &mut PackageReg<'_, Self>) {
-        reg.query("json::valid", |_: &Ctx<Json>, s: String| {
-            parse_doc(&s).is_some()
-        })
+        reg.ty::<ErrorKind>();
+        reg.ty::<Error>();
+        let t = || Ty::Param("T".into());
+        for (name, pretty) in [("json::to_string", false), ("json::to_string_pretty", true)] {
+            reg.query_generic(
+                name,
+                Some(Constraint::Serializable),
+                (vec![t()], Ty::Str),
+                move |_: &Ctx<Json>, _, args| {
+                    Ok(yomi_core::Value::Str(typed::write(&args[0], pretty).into()))
+                },
+            )
+            .charge_by_size()
+            .param_names(&["value"]);
+        }
+        reg.query_generic(
+            "json::from_str",
+            Some(Constraint::Serializable),
+            (vec![Ty::Str], Ty::result(t(), typed::error_ty())),
+            |ctx: &Ctx<Json>, ty, args| {
+                let yomi_core::Value::Str(s) = &args[0] else {
+                    return Ok(yomi_core::Value::Unit);
+                };
+                Ok(yomi_core::Value::result(
+                    typed::from_str(s, ty, ctx.max_value_bytes())
+                        .map_err(yomi_core::IntoValue::into_value),
+                ))
+            },
+        )
         .charge_by_size()
-        .doc("文字列が、ちょうど 1 つの正しい JSON の値か")
         .param_names(&["s"]);
-        reg.query("json::has", |_: &Ctx<Json>, s: String, path: String| {
+        reg.query_const("json::valid", |s: String| parse_doc(&s).is_some())
+            .charge_by_size()
+            .param_names(&["s"]);
+        reg.query_const("json::has", |s: String, path: String| {
             at(&s, &path).is_some()
         })
         .charge_by_size()
-        .doc("パスに値があるか（null も値）")
         .param_names(&["s", "path"]);
-        reg.query("json::kind", |_: &Ctx<Json>, s: String, path: String| {
+        reg.query_const("json::kind", |s: String, path: String| {
             at(&s, &path).map(|v| kind(&v).to_string())
         })
         .charge_by_size()
-        .doc("値の種類（null・bool・number・string・array・object）")
         .param_names(&["s", "path"]);
-        reg.query(
-            "json::get_str",
-            |_: &Ctx<Json>, s: String, path: String| match at(&s, &path)? {
+        reg.query_const("json::get_str", |s: String, path: String| {
+            match at(&s, &path)? {
                 Value::String(x) => Some(x),
                 _ => None,
-            },
-        )
+            }
+        })
         .charge_by_size()
-        .doc("文字列の値を取り出す")
         .param_names(&["s", "path"]);
-        reg.query("json::get_int", |_: &Ctx<Json>, s: String, path: String| {
+        reg.query_const("json::get_int", |s: String, path: String| {
             at(&s, &path)?.as_i64()
         })
         .charge_by_size()
-        .doc("整数の値を取り出す（小数点・指数のある書き方と範囲の外は None）")
         .param_names(&["s", "path"]);
-        reg.query(
-            "json::get_float",
-            |_: &Ctx<Json>, s: String, path: String| {
-                at(&s, &path)?.as_f64().filter(|x| x.is_finite())
-            },
-        )
+        reg.query_const("json::get_float", |s: String, path: String| {
+            at(&s, &path)?.as_f64().filter(|x| x.is_finite())
+        })
         .charge_by_size()
-        .doc("数の値を取り出す（整数も含む）")
         .param_names(&["s", "path"]);
-        reg.query(
-            "json::get_bool",
-            |_: &Ctx<Json>, s: String, path: String| at(&s, &path)?.as_bool(),
-        )
+        reg.query_const("json::get_bool", |s: String, path: String| {
+            at(&s, &path)?.as_bool()
+        })
         .charge_by_size()
-        .doc("真偽の値を取り出す")
         .param_names(&["s", "path"]);
-        reg.query("json::get_raw", |_: &Ctx<Json>, s: String, path: String| {
+        reg.query_const("json::get_raw", |s: String, path: String| {
             dump(at(&s, &path)?)
         })
         .charge_by_size()
-        .doc("値を、コンパクトな JSON の文字列として取り出す")
         .param_names(&["s", "path"]);
-        reg.query(
-            "json::len",
-            |_: &Ctx<Json>, s: String, path: String| match at(&s, &path)? {
+        reg.query_const("json::len", |s: String, path: String| {
+            match at(&s, &path)? {
                 Value::Array(a) => i64::try_from(a.len()).ok(),
                 Value::Object(o) => i64::try_from(o.len()).ok(),
                 _ => None,
-            },
-        )
+            }
+        })
         .charge_by_size()
-        .doc("配列の要素数、またはオブジェクトのキーの数")
         .param_names(&["s", "path"]);
-        reg.query(
-            "json::keys",
-            |_: &Ctx<Json>, s: String, path: String| match at(&s, &path)? {
+        reg.query_const("json::keys", |s: String, path: String| {
+            match at(&s, &path)? {
                 Value::Object(o) => Some(keys(&o)),
                 _ => None,
-            },
-        )
-        .charge_by_size()
-        .doc("オブジェクトのキー（コードポイント順）")
-        .param_names(&["s", "path"]);
-        reg.query("json::quote", |_: &Ctx<Json>, s: String| {
-            Value::String(s).to_string()
+            }
         })
         .charge_by_size()
-        .doc("文字列を JSON の文字列のリテラルにする")
-        .param_names(&["s"]);
-        reg.query(
-            "json::set",
-            |_: &Ctx<Json>, s: String, path: String, value: String| set(&s, &path, &value),
-        )
+        .param_names(&["s", "path"]);
+        reg.query_const("json::quote", |s: String| Value::String(s).to_string())
+            .charge_by_size()
+            .param_names(&["s"]);
+        reg.query_const("json::set", |s: String, path: String, value: String| {
+            set(&s, &path, &value)
+        })
         .charge_by_size()
-        .doc("パスの値を、JSON の文字列 value で置き換えた文書を返す")
         .param_names(&["s", "path", "value"]);
-        reg.query("json::remove", |_: &Ctx<Json>, s: String, path: String| {
-            remove(&s, &path)
-        })
-        .charge_by_size()
-        .doc("パスの値を消した文書を返す")
-        .param_names(&["s", "path"]);
+        reg.query_const("json::remove", |s: String, path: String| remove(&s, &path))
+            .charge_by_size()
+            .param_names(&["s", "path"]);
     }
 }
 

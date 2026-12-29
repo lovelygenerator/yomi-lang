@@ -1,0 +1,8 @@
+identity guide = "案内係"
+
+// 引用行の後ろにもコメントを書ける
+label start {
+    「ようこそ、Yomi の Playground へ。」 #hello
+    guide「ここでは台本を書いて、その場で動かせます。」 #intro  // 案内係のせりふ
+    guide「止まった所でセーブして、あとからロードすることもできます。」 #save
+}

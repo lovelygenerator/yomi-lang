@@ -1,0 +1,47 @@
+struct Enemy { name: str, hp: int, stun: Option<int> }
+
+enum Phase {
+    Ready { wait: int },
+    Attack(int),
+}
+
+fn tick(enemies: &mut list<Enemy>, phase: &mut Phase) {
+    // e は写しではなく要素そのもの。書き換えは enemies に入ります
+    for e in &mut enemies {
+        if let Some(t) = &mut e.stun {
+            t -= 1
+            if t <= 0 { e.stun = None }
+            continue
+        }
+        e.hp -= 3
+    }
+    enemies.retain(|e| e.hp > 0)
+
+    // enum の中身も同じ。後で wait を使わなければ、次の状態を入れられます
+    match &mut phase {
+        Phase::Ready { wait } => {
+            wait -= 1
+            if wait == 0 { phase = Phase::Attack(1) }
+        }
+        Phase::Attack(n) => { n += 1 }
+    }
+}
+
+label start {
+    let mut enemies = [
+        Enemy { name: "スライム", hp: 5, stun: None },
+        Enemy { name: "ゴーレム", hp: 9, stun: Some(2) },
+    ]
+    let mut phase = Phase::Ready { wait: 2 }
+    let mut score = map { "青": 0, "赤": 0 }
+    for turn in 1..=4 {
+        tick(&mut enemies, &mut phase)
+        for (team, points) in &mut score {
+            points += if team == "青" { turn } else { 1 }
+        }
+        @ui::say("${turn} 回目：${enemies}")
+        @ui::say("${phase}")
+    }
+    @ui::say("得点 ${score}")
+    end
+}

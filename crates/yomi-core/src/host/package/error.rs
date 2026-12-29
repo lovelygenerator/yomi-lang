@@ -163,8 +163,8 @@ impl CommandError {
 }
 
 /// In the form `code (name=value, …)` (for logs; not a message for users).
-impl std::fmt::Display for CommandError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}", self.code())?;
         let args = self.args();
         if !args.is_empty() {
@@ -181,7 +181,7 @@ impl std::fmt::Display for CommandError {
     }
 }
 
-impl std::error::Error for CommandError {}
+impl core::error::Error for CommandError {}
 
 /// A failure of a slice's `migrate`. The load fails with `LoadErrorKind::PackageSlice`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,13 +208,13 @@ impl MigrateError {
     }
 }
 
-impl std::fmt::Display for MigrateError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for MigrateError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}", self.message)
     }
 }
 
-impl std::error::Error for MigrateError {}
+impl core::error::Error for MigrateError {}
 
 /// Turns the bytes of a slice (`postcard`) back into a type. Used by `migrate` to read bytes of an older version (the core
 /// provides this so that packages need not depend on `postcard`).
@@ -224,5 +224,5 @@ pub fn decode_slice<T: DeserializeOwned>(raw: &[u8]) -> Result<T, MigrateError> 
 
 /// Turns a value into the bytes of a slice (`postcard`) (used in tests of `migrate` and so on).
 pub fn encode_slice<T: Serialize>(value: &T) -> Result<Vec<u8>, MigrateError> {
-    postcard::to_stdvec(value).map_err(|e| MigrateError::new(format!("encode: {e}")))
+    postcard::to_allocvec(value).map_err(|e| MigrateError::new(format!("encode: {e}")))
 }

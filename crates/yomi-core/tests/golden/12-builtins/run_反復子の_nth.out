@@ -1,0 +1,5 @@
+停止 ui::say("案内人「Some(剣) Some(薬草) None」")
+停止 ui::say("案内人「Some(薬草) Some(に)」")
+停止 ui::say("案内人「Some(13) None Some(8)」")
+停止 ui::say("案内人「Some(4)」")
+終了

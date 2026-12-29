@@ -1,0 +1,156 @@
+// ゲーム制作の流れ。人が企画と遊んだ感想を決め、エージェントが作る・直す。
+// エージェントへの依頼（agent::task）・判断（judge::triage）と自動の確認（ci::check）は停止型コマンドで、答えるのはホスト。
+// 人の判断は event::wait で待つ。待っているあいだはセーブでき、何日でも止めておける。
+use std::event
+use agent
+use judge
+
+// 直しの回数の上限（ここを越えたら人に返す）
+const MAX_FIXES = 3
+// 判断特化のエージェントに任せる確信度（0〜100）。これより低ければ人が決める
+const TRUST = 80
+// 人の判断を待つ時間（秒）
+const REVIEW_SECONDS = 259200.0
+
+// いまの企画書・遊べる版のパス
+save var plan: str = ""
+save var build: str = ""
+// 直した回数
+save var fixes: int = 0
+// いまの遊べる版が自動の確認を通ったか
+save var verified: bool = false
+
+// 人に判断を頼み、"approve" か "revise"（data は直してほしいこと）を待つ
+label ask_human(topic: str, target: str) -> Option<str> {
+    @event::emit("review_requested", "${topic}: ${target}")
+    let r = @event::wait(["approve", "revise"], Some(REVIEW_SECONDS)) #review
+    match r {
+        Arrived("approve", _) => return None
+        Arrived(_, note) => return Some(note)
+        TimedOut => return Some("期限までに判断がなかった")
+    }
+}
+
+label start {
+    let mut idea = @agent::task(agent::Role::Planner, "短いアクションゲームの企画書を書く", []) #draft_plan
+    loop {
+        if !idea.done {
+            jump stuck
+        }
+        plan = idea.artifacts.first().unwrap_or("")
+        let verdict = call ask_human("企画", plan)
+        match verdict {
+            None => break
+            Some(note) => {
+                idea = @agent::task(agent::Role::Planner, "企画書を直す：${note}", [plan]) #revise_plan
+            }
+        }
+    }
+    jump make
+}
+
+// 絵・音・コードを並べて作り、そろったら組み上げる
+label make {
+    let art = spawn part(agent::Role::Artist, "企画書のキャラクターと背景の絵を描く")
+    let sound = spawn part(agent::Role::Sound, "企画書の効果音と BGM を作る")
+    let code = spawn part(agent::Role::Programmer, "企画書の遊びを Yomi で書く")
+    let mut parts = [art, sound, code]
+    let mut inputs = [plan]
+    // 終わった順に受け取る。1 つでも失敗したら、残りの依頼を取り消して人に渡す
+    while let Some(files) = parts.join_next() {
+        match files {
+            Ok(paths) => inputs.extend(paths)
+            Err(_) => {
+                for p in parts {
+                    p.cancel()
+                }
+                jump stuck
+            }
+        }
+    }
+    let r = @agent::task(agent::Role::Programmer, "絵・音・コードを組み上げて遊べる版にする", inputs) #integrate
+    if !r.done {
+        jump stuck
+    }
+    build = r.artifacts.first().unwrap_or("")
+    jump verify
+}
+
+// 1 つの役割の仕事。成果物のパスを返す
+label part(role: agent::Role, goal: str) -> list<str> {
+    let r = @agent::task(role, goal, [plan]) #part
+    return r.artifacts
+}
+
+// 自動の確認が通るまで直す
+label verify {
+    let result = @ci::check(build) #ci
+    verified = result.passed
+    if result.passed {
+        jump playtest
+    }
+    fixes += 1
+    if fixes > MAX_FIXES {
+        jump stuck
+    }
+    let r = @agent::task(agent::Role::Programmer, "確認の失敗を直す：${result.log}", [build]) #fix
+    build = r.artifacts.first().unwrap_or(build)
+    jump verify
+}
+
+// 人が遊んで決める
+label playtest {
+    let tester = @agent::task(agent::Role::Tester, "遊べる版を遊んで、気になる点をまとめる", [build]) #auto_play
+    let t = @judge::triage(tester.summary) #triage
+    if t.confidence >= TRUST {
+        match t.severity {
+            // 遊べない不具合だと確かなら、人に見せる前に直す
+            judge::Severity::Blocker => {
+                fixes += 1
+                if fixes > MAX_FIXES {
+                    jump stuck
+                }
+                let r = @agent::task(agent::Role::Programmer, "遊べない不具合を直す：${t.reason}", [build]) #fix_blocker
+                build = r.artifacts.first().unwrap_or(build)
+                verified = false
+                jump verify
+            }
+            _ => {}
+        }
+    }
+    let verdict = call ask_human("遊べる版（${tester.summary}。判断：${t.reason}、確信度 ${t.confidence}）", build)
+    match verdict {
+        None => jump release
+        Some(note) => {
+            let r = @agent::task(agent::Role::Programmer, "遊んだ感想を反映する：${note}", [build, plan]) #polish
+            build = r.artifacts.first().unwrap_or(build)
+            verified = false
+            fixes = 0
+            jump verify
+        }
+    }
+}
+
+label release {
+    @event::emit("released", build)
+    end
+}
+
+// エージェントが進めなくなった。人に返して、続けるかを決めてもらう
+label stuck {
+    let verdict = call ask_human("行き詰まり", build)
+    match verdict {
+        None => {
+            // 人が手を入れたので、止まった所からやり直す
+            fixes = 0
+            if plan == "" {
+                jump start
+            }
+            if build == "" {
+                jump make
+            }
+            jump verify
+        }
+        Some(_) => end
+    }
+}

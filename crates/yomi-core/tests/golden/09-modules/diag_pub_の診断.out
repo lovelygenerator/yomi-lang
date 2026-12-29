@@ -1,0 +1,9 @@
+3:1 pub_not_allowed what="reexport"
+4:1 pub_not_allowed what="impl"
+10:3 pub_not_allowed what="trait_method"
+14:3 pub_not_allowed what="trait_impl_method"
+19:1 private_removed
+23:18 private_removed
+25:15 pub_not_allowed what="variant"
+27:19 pub_not_allowed what="variant_field"
+29:22 pub_not_allowed what="variant_field"

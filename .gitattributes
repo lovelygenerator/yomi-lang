@@ -2,3 +2,10 @@
 
 # Test inputs that must keep CRLF.
 crates/yomi-core/tests/golden/*CRLF*.yomi -text
+
+# Highlight scripts on GitHub with Rust's grammar (no Linguist grammar for yomi).
+*.yomi linguist-language=Rust
+
+# Saves of released versions, kept byte for byte.
+crates/yomi-core/tests/save/released/**/*.save binary
+crates/yomi-core/tests/save/released/**/*.persistent binary

@@ -1,0 +1,9 @@
+3:16 duplicate_name name="a"
+4:27 not_constant
+5:18 unexpected_token found="="
+6:22 unexpected_eol
+7:19 arg_count name="Option" expected=1 found=0
+警告 8:16 shadowed_builtin name="random"
+9:12 unexpected_token found="d"
+12:3 declaration_not_allowed what="persistent"
+13:7 duplicate_name name="b"

@@ -1,0 +1,10 @@
+// 台本DSLのモジュール MODULE_NAME。ほかの台本からは `use MODULE_USE` のあと `jump MODULE_LAST::start` で入る。
+// 本文の行の後ろの `#…` は安定 ID（yomi assign-ids で付けられる）。
+
+label start {
+    ここに本文を書く。 #MODULE_LAST_start
+    choice {
+        「もう一度」 #MODULE_LAST_again => jump start
+        「終わる」 #MODULE_LAST_end     => end
+    }
+}

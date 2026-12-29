@@ -1,12 +1,19 @@
-//! VM: starting labels and calling `fn`s from the host (`spec/host/01-execution.md`, 1.4b).
+//! VM: starting labels and calling `fn`s from the host (`spec/host/01-execution/`, 1.4b).
+
+use crate::prelude::*;
 
 use crate::vm::*;
 
 impl<'a> Vm<'a> {
     /// The program this VM runs (after `reload`, the new one). For resolving names in advance ([`Program::label_entry`],
-    /// [`Program::fn_entry`]) and reading values ([`Program::value_from_json`]).
+    /// [`Program::fn_entry`]) and reading values (`Program::value_from_json`, feature `json`).
     pub fn program(&self) -> &Program {
         &self.program
+    }
+
+    /// The registry.
+    pub(crate) fn registry(&self) -> &crate::host::registry::RegRef<'a> {
+        &self.registry
     }
 
     /// Whether the VM is idle: nothing is running and it is not stopped (before the first `run`, after `Yield::End` or
@@ -54,16 +61,109 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// Leaves the current stop point and the call stack and starts the label `name` (`module::label`) with arguments, as
+    /// [`Vm::start_label`] does. While idle or stopped; the stop point is not answered, and variables, package states, the
+    /// random generator, the history, passed stop points, `visited` and `once` are kept. The next `run` runs the label;
+    /// its end gives `Yield::Returned`. To come back to the stop point, take a [`Vm::snapshot`] before.
+    ///
+    /// The flows left (the main flow and the fibers, which are all cancelled) run their `defer`s at the start of that
+    /// `run`, before the label: the last started first and the main flow last, as `cancel` does. A runtime error in one of
+    /// those `defer`s leaves the rest of its body and goes on to the next, also in the main flow; it is in
+    /// [`Vm::failed_fibers`]. Until that `run`, the VM is neither idle nor stopped (no save, no snapshot).
+    ///
+    /// Fails, leaving the VM unchanged (still at the same stop point), with `NotIdle` (after `resume`, `start_label` or
+    /// `jump_label` before `run`, or paused by the debugger), `Poisoned`, `EntryNotFound`, `EntryNotCallable` (a label that
+    /// takes a block), `ArgCount` or `ArgMismatch`.
+    pub fn jump_label(&mut self, name: &str, args: Vec<Value>) -> Result<(), VmError> {
+        self.check_jumpable()?;
+        let Some(idx) = find_label(&self.program, name) else {
+            return Err(self.misuse(VmErrorKind::EntryNotFound(name.to_string())));
+        };
+        self.start_label_at(idx, name, args)
+    }
+
+    /// [`Vm::jump_label`] with a name resolved in advance ([`Program::label_entry`]). `EntryNotFound` if this VM's
+    /// program does not hold the label the entry points to (after `reload`, or from another compilation).
+    pub fn jump_label_entry(
+        &mut self,
+        label: &LabelEntry,
+        args: Vec<Value>,
+    ) -> Result<(), VmError> {
+        self.check_jumpable()?;
+        match self.program.labels.get(label.index) {
+            Some(code) if Arc::ptr_eq(code, &label.code) => {
+                self.start_label_at(label.index, &label.name, args)
+            }
+            _ => Err(self.misuse(VmErrorKind::EntryNotFound(label.name.to_string()))),
+        }
+    }
+
+    fn check_jumpable(&self) -> Result<(), VmError> {
+        match self.state {
+            State::Poisoned => Err(self.misuse(VmErrorKind::Poisoned)),
+            State::Stopped { .. } => Ok(()),
+            _ if self.is_idle() => Ok(()),
+            _ => Err(self.misuse(VmErrorKind::NotIdle)),
+        }
+    }
+
     fn start_label_at(&mut self, idx: usize, name: &str, args: Vec<Value>) -> Result<(), VmError> {
+        self.begin_label(idx, name, args, true)
+    }
+
+    /// Starts the label `idx` with arguments. `host_entry` tells whether its end gives `Yield::Returned` (a label the host
+    /// started) or not (the label `run` starts in a new VM).
+    pub(in crate::vm) fn begin_label(
+        &mut self,
+        idx: usize,
+        name: &str,
+        args: Vec<Value>,
+        host_entry: bool,
+    ) -> Result<(), VmError> {
         let program = self.program.clone();
         let sig = program.label_entries.get(idx).unwrap_or(&NO_SIG);
         let args = self.entry_args(name, sig, args)?;
+        self.replay_entry(idx, &args, host_entry);
+        self.fibers.cancelled.clear();
+        self.fibers.failed.clear();
+        self.warnings.clear();
+        self.fibers.events.clear();
+        if matches!(self.state, State::Stopped { .. }) && self.leave_flows() {
+            self.fibers.entering = Some((idx, args));
+            self.fresh = false;
+            return Ok(());
+        }
+        self.place_label(idx, args, host_entry);
+        Ok(())
+    }
+
+    /// Starts the label the host moved to, after the flows left ran their `defer`s.
+    pub(in crate::vm) fn enter_pending(&mut self) {
+        let Some((idx, args)) = self.fibers.entering.take() else {
+            return;
+        };
+        self.forget_flows();
+        self.frames.clear();
+        self.locals.clear();
+        // The checkpoint of a replay is the state now, as if idle
+        self.state = State::Ended;
+        self.replay_entry(idx, &args, true);
+        self.replay.ran = true;
+        self.place_label(idx, args, true);
+    }
+
+    fn place_label(&mut self, idx: usize, args: Vec<Value>, host_entry: bool) {
+        let program = self.program.clone();
         let code = &program.labels[idx];
         let mut locals = default_locals(&program, code);
         for (slot, v) in locals.iter_mut().zip(args) {
             *slot = v;
         }
+        self.drop_fibers();
+        self.leave_all_history();
         self.label = idx;
+        self.loop_miss = [usize::MAX; 4];
+        self.fibers.cur_from = self.fibers.last;
         self.pc = 0;
         self.locals = locals;
         self.in_block = false;
@@ -71,12 +171,17 @@ impl<'a> Vm<'a> {
         self.stack.clear();
         self.current = None;
         self.cur_src = None;
+        self.choice = ChoiceBuild::default();
+        self.yielded.clear();
         self.visited.insert(idx as u32);
+        #[cfg(feature = "dev")]
+        {
+            self.dbg_entered = Some(idx);
+        }
         self.state = State::Ready;
-        self.host_entry = true;
+        self.host_entry = host_entry;
         self.fresh = false;
         self.total_valid = false;
-        Ok(())
     }
 
     /// Calls the `fn` `name` (`module::name`) with arguments and returns its value (`Value::Unit` for a `fn` without a
@@ -101,6 +206,12 @@ impl<'a> Vm<'a> {
             Some(code) if Arc::ptr_eq(code, &f.code) => self.call_fn_at(f.index, &f.name, args),
             _ => Err(self.misuse(VmErrorKind::EntryNotFound(f.name.to_string()))),
         }
+    }
+
+    /// [`Vm::call_fn`] by the index of the `fn` in the program (computing `const fn` calls while compiling).
+    pub(crate) fn call_fn_index(&mut self, f: usize, args: Vec<Value>) -> Result<Value, VmError> {
+        let name = self.program.fns[f].name.clone();
+        self.call_fn_at(f, &name, args)
     }
 
     fn call_fn_at(&mut self, f: usize, name: &str, args: Vec<Value>) -> Result<Value, VmError> {
@@ -134,7 +245,7 @@ impl<'a> Vm<'a> {
                 self.sync_marks.pop();
                 match r {
                     Ok(Inner::SyncDone) => Ok(self.sync_value.take().unwrap_or(Value::Unit)),
-                    Ok(_) => unreachable!("fn は止まらない"),
+                    Ok(_) => Err(self.err(VmErrorKind::CorruptProgram)),
                     Err(e) => Err(e),
                 }
             }
@@ -148,11 +259,16 @@ impl<'a> Vm<'a> {
         }
         self.cur_fn = None;
         self.sync_value = None;
+        self.fibers.spent = 0;
         self.locals.truncate(start);
         self.pc = pc;
         self.state = state;
         self.rng = rng;
         self.total = total;
+        // A broken program may have changed what is not put back: the VM cannot go on
+        if matches!(&r, Err(e) if e.kind == VmErrorKind::CorruptProgram) {
+            self.state = State::Poisoned;
+        }
         r
     }
 
@@ -166,7 +282,7 @@ impl<'a> Vm<'a> {
         if let Some(reason) = sig.blocked {
             return Err(self.misuse(VmErrorKind::EntryNotCallable {
                 name: name.to_string(),
-                reason,
+                reason: reason.reason(),
             }));
         }
         let count = |given: usize| {
@@ -203,7 +319,7 @@ impl<'a> Vm<'a> {
                 return Err(
                     self.misuse(VmErrorKind::ArgMismatch(Box::new(ArgMismatch::new(
                         name,
-                        i as i64,
+                        i as i64 + 1,
                         ty.name(),
                         v.ty().name(),
                     )))),
@@ -219,8 +335,8 @@ impl<'a> Vm<'a> {
 pub struct LabelEntry {
     index: usize,
     code: Arc<crate::program::LabelCode>,
-    name: Arc<str>,
-    params: Arc<[Ty]>,
+    name: Shared<str>,
+    params: Shared<[Ty]>,
     required: usize,
 }
 
@@ -229,8 +345,8 @@ pub struct LabelEntry {
 pub struct FnEntry {
     index: usize,
     code: Arc<crate::program::FnCode>,
-    name: Arc<str>,
-    params: Arc<[Ty]>,
+    name: Shared<str>,
+    params: Shared<[Ty]>,
     required: usize,
 }
 
@@ -259,7 +375,7 @@ static NO_SIG: crate::program::EntrySig = crate::program::EntrySig {
     blocked: None,
 };
 
-fn sig_parts(sig: Option<&crate::program::EntrySig>) -> (Arc<[Ty]>, usize) {
+fn sig_parts(sig: Option<&crate::program::EntrySig>) -> (Shared<[Ty]>, usize) {
     match sig {
         Some(s) => (
             s.params.clone().into(),
@@ -268,7 +384,7 @@ fn sig_parts(sig: Option<&crate::program::EntrySig>) -> (Arc<[Ty]>, usize) {
                 .rposition(Option::is_none)
                 .map_or(0, |i| i + 1),
         ),
-        None => (Arc::from(Vec::new()), 0),
+        None => (Shared::from(Vec::new()), 0),
     }
 }
 
@@ -285,6 +401,14 @@ impl Program {
             params,
             required,
         })
+    }
+
+    /// The `#[test]` `fn`s and labels, in the order to run them: by module name, then in declaration order. The tests of
+    /// package sources are left out. Each runs without arguments in a new VM without a start label, with its own seed:
+    /// a `fn` with [`Vm::call_fn`], a label with [`Vm::start_label`]. A runtime error is a failure. What answers the stop
+    /// points of a label is up to the host (`yomi_sketch::play::run_test` runs both kinds).
+    pub fn tests(&self) -> &[crate::TestInfo] {
+        &self.tests
     }
 
     /// Resolves a `fn` by name (`module::name`; with one module, just the name also works) for [`Vm::call_fn_entry`].

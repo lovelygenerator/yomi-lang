@@ -1,0 +1,13 @@
+pub struct Bag { pub n: int }
+
+pub trait Count {
+    fn count(&self) -> int
+    fn zero() -> Self
+}
+
+impl Count for Bag {
+    fn count(&self) -> int { self.n }
+    fn zero() -> Bag { Bag { n: 0 } }
+}
+
+pub trait Unused { fn nothing(&self) -> int }

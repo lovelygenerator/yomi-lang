@@ -1,0 +1,21 @@
+[package]
+name = "yomi-contract"
+description = "Contracts for Yomi scripts: rules on commands, variable writes and invariants, checked statically and by exploring the branches"
+version = "0.5.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["scripting", "verification", "contracts", "testing"]
+categories = ["development-tools::testing"]
+
+[lints]
+workspace = true
+
+[dependencies]
+yomi-core = { workspace = true, features = ["std", "dev", "json"] }
+
+[dev-dependencies]
+serde_json = "1"

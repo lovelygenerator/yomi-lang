@@ -7,11 +7,15 @@
 //! - `Mirror`: depends on `Counter` (reads its state). It does not declare `Other`, so reading it is a runtime error.
 //! - [`VerV1`], [`VerV2`]: two definitions with the same name `ver` and different versions (for checking `migrate`).
 
-#![allow(
+#![expect(
     dead_code,
     reason = "テストの実行ファイルごとに、使う部分が違う（expect にすると、全部を使う実行ファイルで外れる）"
 )]
 
+// Also compiled inside the crate, which is `no_std` (its tests link `std`)
+use std::prelude::rust_2024::*;
+
+pub mod broken;
 pub mod rng;
 
 use serde::{Deserialize, Serialize};
@@ -414,4 +418,21 @@ pub fn crc32(data: &[u8]) -> u32 {
         }
     }
     !c
+}
+
+/// Makes the lengths and both checksums of a container (saves, persistent data, compiled programs) match its bytes
+/// again, so that edited bytes get as far as the body.
+pub fn reseal(bytes: &mut [u8]) {
+    if bytes.len() < 36 {
+        return;
+    }
+    let n = bytes.len() - 4;
+    let schema_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
+    if let Some(payload) = (n - 32).checked_sub(schema_len) {
+        bytes[24..28].copy_from_slice(&(payload as u32).to_le_bytes());
+    }
+    let head = crc32(&bytes[..28]);
+    bytes[28..32].copy_from_slice(&head.to_le_bytes());
+    let foot = crc32(&bytes[32..n]);
+    bytes[n..].copy_from_slice(&foot.to_le_bytes());
 }

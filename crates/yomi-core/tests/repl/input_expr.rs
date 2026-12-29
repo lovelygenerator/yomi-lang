@@ -2,6 +2,7 @@
 
 use super::*;
 
+// @spec: repl-input.expr-first repl-expr.type-checked repl-api.repl-text
 #[test]
 fn expressions_return_value_and_type_in_display_form() {
     let reg = registry();
@@ -25,10 +26,11 @@ fn expressions_return_value_and_type_in_display_form() {
     let s = repl.submit("mood_of(1)").unwrap();
     assert_eq!(
         s.kind,
-        InputKind::Expression(Ty::Enum("main::Mood".into(), Vec::new()))
+        InputKind::Expression(Ty::Enum("main::Mood".into(), Default::default()))
     );
 }
 
+// @spec: repl-input.undeclared-name
 #[test]
 fn expression_detection_uses_only_input_characters_and_undeclared_names_are_not_plain_lines() {
     let reg = registry();
@@ -78,18 +80,19 @@ fn expressions_starting_with_keywords_are_read_as_expressions() {
     assert_eq!(codes(&submit_err(&mut repl, "None")), ["cannot_infer_type"]);
 }
 
+// @spec: repl-expr.unit-call
 #[test]
-fn valueless_expressions_cannot_be_written_as_expressions() {
+fn calls_without_a_value_show_unit_without_a_warning() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
     repl.set_source_kind(SourceKind::Script);
-    exec(&mut repl, "fn nothing() {\n  let x = 1\n}");
-    let r = repl.submit("nothing()");
-    match r {
-        Err(d) => assert!(!d.is_empty()),
-        Ok(s) => panic!("値のない呼び出しは式にならない: {s:?}"),
-    }
+    exec(&mut repl, "fn nothing() {\n  let mut x = 1\n  x += 1\n}");
+    let s = repl.submit("nothing()").unwrap();
+    assert_eq!(s.kind, InputKind::Expression(Ty::Unit));
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    repl.abort();
+    assert_eq!(eval(&mut repl, "nothing()"), "()");
 }
 
 #[test]

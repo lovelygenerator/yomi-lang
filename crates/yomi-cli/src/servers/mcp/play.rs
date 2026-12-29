@@ -11,16 +11,18 @@ use base64::engine::general_purpose::STANDARD;
 use lingokit::Localizer;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
-use yomi_core::{Input, Program, Registry, Value, Vm, VmConfig, Yield};
-use yomi_std::audio::Audio;
-use yomi_std::image::Image;
-use yomi_std::screen::Screen;
+use yomi_core::tools::clock;
+use yomi_core::{Input, Program, Registry, Value, Vm, Yield};
+use yomi_present::audio::Audio;
+use yomi_present::image::Image;
+use yomi_present::screen::Screen;
 
 use crate::diag::vm_error_message;
 use crate::modules;
 use crate::servers::dap::eval_failure;
 use crate::session::{
-    self, Answer, AnswerError, Expect, expectation, parse_answer, write_cues, write_stop,
+    self, Answer, AnswerError, Expect, expectation, parse_answer, resume_stop, write_cues,
+    write_stop, write_wait_over,
 };
 
 /// How many states the server keeps; past it, the oldest are dropped.
@@ -95,6 +97,9 @@ pub enum Job {
     Answer {
         save: String,
         persistent: String,
+        /// The copy of the memory store (base64; empty for an empty store).
+        #[serde(default)]
+        store: String,
         answer: String,
     },
     Inspect {
@@ -110,6 +115,8 @@ pub enum Job {
     Set {
         save: String,
         persistent: String,
+        #[serde(default)]
+        store: String,
         name: String,
         expr: String,
         frame: usize,
@@ -124,6 +131,8 @@ pub struct ChildResult {
     /// The next state (base64), when there is one.
     pub save: Option<String>,
     pub persistent: Option<String>,
+    /// The copy of the memory store after the step (base64).
+    pub store: Option<String>,
     pub output: Vec<String>,
     pub stop: Option<StopInfo>,
     pub ended: bool,
@@ -143,8 +152,12 @@ pub struct PlayState {
     pub scripts: Arc<Vec<String>>,
     pub entry: String,
     pub decls: Option<Arc<String>>,
+    pub settings: crate::project::SandboxSettings,
     pub save: Vec<u8>,
     pub persistent: Vec<u8>,
+    /// The copy of the memory store that answers `store` ([`yomi_store::MemoryStore::to_bytes`]; empty for an empty
+    /// store). Each state has its own, so answering an older state starts from the store as it was then.
+    pub store: Vec<u8>,
 }
 
 /// The states, by ID (`p1`, `p2`, ...), dropping the oldest past [`MAX_STATES`].
@@ -249,20 +262,32 @@ fn child(
         return r;
     };
     let program = Arc::new(program);
+    let store = match &job {
+        Job::Answer { store, .. } | Job::Set { store, .. } if !store.is_empty() => {
+            match decode(store).and_then(|b| yomi_store::MemoryStore::from_bytes(&b)) {
+                Some(s) => s,
+                None => {
+                    r.error = Some("bad store".into());
+                    return r;
+                }
+            }
+        }
+        _ => yomi_store::MemoryStore::new(),
+    };
     let play = Play {
         loc,
         reg: &reg,
         builtin: session::registry(),
+        store: std::cell::RefCell::new(yomi_store::StoreHost::new(store)),
     };
     match job {
         Job::Start { seed, args, .. } => {
-            let cfg = crate::start_args::config(VmConfig::default(), &start, &args)
+            let cfg = crate::start_args::config(crate::project::vm_config(), &start, &args)
                 .seed(seed.unwrap_or_else(session::time_seed));
             match Vm::new_shared(program.clone(), reg.clone(), cfg) {
                 Ok(mut vm) => {
                     if let Err(kind) = crate::start_args::begin(&mut vm, &program, &start, &args) {
-                        r.error =
-                            Some(crate::diag::vm_kind_message(loc, &kind, (None, None), None));
+                        r.error = Some(crate::diag::vm_kind_message(loc, &kind));
                         return r;
                     }
                     let y = vm.run();
@@ -275,6 +300,7 @@ fn child(
             save,
             persistent,
             answer,
+            ..
         } => {
             let Some(mut vm) = play.load(&program, &save, &persistent, &mut r) else {
                 return r;
@@ -351,6 +377,7 @@ fn child(
             name,
             expr,
             frame,
+            ..
         } => {
             let Some(mut vm) = play.load(&program, &save, &persistent, &mut r) else {
                 return r;
@@ -374,6 +401,7 @@ struct Play<'a> {
     reg: &'a Arc<Registry>,
     /// The built-in registry: commands not in it are the host's commands of `decls`.
     builtin: Registry,
+    store: std::cell::RefCell<yomi_store::StoreHost<yomi_store::MemoryStore>>,
 }
 
 impl Play<'_> {
@@ -388,7 +416,7 @@ impl Play<'_> {
             r.error = Some("bad base64".into());
             return None;
         };
-        let cfg = VmConfig::default().persistent_data(persistent);
+        let cfg = crate::project::vm_config().persistent_data(persistent);
         match Vm::load_shared(program.clone(), self.reg.clone(), cfg, &save) {
             Ok((vm, _)) => Some(vm),
             Err(e) => {
@@ -422,7 +450,17 @@ impl Play<'_> {
         r: &mut ChildResult,
     ) {
         let mut out = Vec::new();
+        let mut told = crate::diag::ToldWarnings::default();
         loop {
+            let mut lines =
+                crate::diag::fiber_failure_lines(self.loc, vm.failed_fibers(), |module| {
+                    module.unwrap_or_default().to_string()
+                });
+            lines.extend(told.lines(self.loc, vm.command_warnings(), str::to_string));
+            for line in lines {
+                r.stderr.push_str(&line);
+                r.stderr.push('\n');
+            }
             let _ = write_cues(
                 self.loc,
                 &mut out,
@@ -431,7 +469,14 @@ impl Play<'_> {
                 vm.package_cues::<Screen>(),
                 vm.package_cues::<yomi_std::log::Log>(),
                 vm.package_cues::<yomi_std::metrics::Metrics>(),
+                vm.package_cues::<yomi_std::event::Event>()
+                    .map(Vec::as_slice),
             );
+            if y.is_ok()
+                && let Some(front) = clock::front(vm)
+            {
+                y = Ok(front);
+            }
             let stop = match &y {
                 Err(e) => {
                     r.error = Some(vm_error_message(self.loc, e));
@@ -444,10 +489,33 @@ impl Play<'_> {
                 }
             };
             let (command, args) = stop;
+            if crate::store::is_command(&self.reg.command(command).name) {
+                let answered = match &y {
+                    Ok(stop) => self.store.borrow_mut().answer(self.reg, stop),
+                    Err(_) => None,
+                };
+                match answered {
+                    Some(Ok(input)) => {
+                        y = vm.resume(input).and_then(|()| vm.run());
+                        continue;
+                    }
+                    Some(Err(e)) => {
+                        r.error = Some(crate::store::failure(self.loc, &e));
+                        break;
+                    }
+                    None => break,
+                }
+            }
             if self.is_host(&self.reg.command(command).name) {
                 break;
             }
-            let answer = match expectation(self.reg, command, &args) {
+            if clock::is_over(vm) {
+                let _ = write_wait_over(self.loc, &mut out, &args);
+                y = clock::resume(vm, Input::Return(Value::Unit)).and_then(|()| vm.run());
+                continue;
+            }
+            let expect = expectation(self.reg, command, &args);
+            let answer = match &expect {
                 Expect::Next => Value::Unit,
                 Expect::Frame => yomi_core::IntoValue::into_value(yomi_sketch::frame::Tick::idle(
                     yomi_sketch::TOOL_FRAME_SECONDS,
@@ -455,7 +523,7 @@ impl Play<'_> {
                 _ => break,
             };
             let _ = write_stop(self.loc, self.reg, &mut out, true, command, &args);
-            y = vm.resume(Input::Return(answer)).and_then(|()| vm.run());
+            y = resume_stop(vm, &expect, answer).and_then(|()| vm.run());
         }
         r.output = String::from_utf8_lossy(&out)
             .lines()
@@ -471,8 +539,16 @@ impl Play<'_> {
     fn keep(&self, vm: &Vm<'static>, r: &mut ChildResult) {
         match vm.save() {
             Ok(bytes) => {
+                let persistent = match vm.save_persistent() {
+                    Ok(p) => p,
+                    Err(e) => {
+                        r.error = Some(vm_error_message(self.loc, &e));
+                        return;
+                    }
+                };
                 r.save = Some(encode(&bytes));
-                r.persistent = Some(encode(&vm.save_persistent()));
+                r.persistent = Some(encode(&persistent));
+                r.store = Some(encode(&self.store.borrow().store().to_bytes()));
             }
             Err(e) => r.error = Some(vm_error_message(self.loc, &e)),
         }
@@ -493,7 +569,7 @@ impl Play<'_> {
             match expectation(self.reg, *command, args) {
                 Expect::Choice(ids) => {
                     let items = match args.first() {
-                        Some(Value::List(items)) => items.iter().map(Value::to_text).collect(),
+                        Some(Value::List(items)) => items.iter().map(|v| v.to_text()).collect(),
                         _ => Vec::new(),
                     };
                     let choices = ids
@@ -552,7 +628,7 @@ impl Play<'_> {
             return self
                 .reg
                 .value_from_json(&decl.ret, answer)
-                .map_err(|e| bad(crate::commands::decls::decl_error_message(self.loc, &e)));
+                .map_err(|e| bad(crate::diag::decl_error_message(self.loc, &e)));
         }
         let expect = expectation(self.reg, *command, args);
         match parse_answer(&expect, answer) {
@@ -564,8 +640,10 @@ impl Play<'_> {
                 | AnswerError::BadConfirm(t)
                 | AnswerError::Invalid(t)
                 | AnswerError::UnknownId(t)
-                | AnswerError::UnknownEvent(t) => t,
+                | AnswerError::UnknownEvent(t)
+                | AnswerError::BadPart(t) => t,
                 AnswerError::EmptyEvent => String::new(),
+                AnswerError::BadHost(t, _) => t,
             })),
         }
     }

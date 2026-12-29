@@ -1,5 +1,7 @@
 //! Compilation: higher-order methods of lists (`map`, `filter`, ...): their types, their code and inlining a lambda argument.
 
+use crate::value::OptionValue;
+
 use super::*;
 
 /// How a higher-order method calls its function argument.
@@ -226,14 +228,14 @@ pub(super) fn hof_stmts(ir: &mut Ir, hof: Hof, s: &HofSlots, callee: Callee) -> 
     ));
     let result = match hof {
         Hof::Map | Hof::Filter | Hof::Count => var(ir, out),
-        Hof::Position => konst(ir, Value::Option(None)),
+        Hof::Position => konst(ir, Value::Option(OptionValue(None))),
         Hof::TakeWhile => var(ir, 0),
         Hof::SkipWhile => konst(ir, Value::List(Vec::new().into())),
         Hof::Partition => list_op(ir, ListOp::Partition, 0, Some(out)),
         Hof::GroupBy => list_op(ir, ListOp::GroupBy, 0, Some(out)),
         Hof::FlatMap | Hof::FilterMap => list_op(ir, ListOp::Flatten, out, None),
         Hof::Fold => var(ir, s.acc),
-        Hof::Find => konst(ir, Value::Option(None)),
+        Hof::Find => konst(ir, Value::Option(OptionValue(None))),
         Hof::Any | Hof::All => konst(ir, Value::Bool(hof == Hof::All)),
         Hof::SortBy | Hof::MinBy | Hof::MaxBy => {
             let method = match hof {
@@ -257,6 +259,27 @@ pub(super) fn hof_stmts(ir: &mut Ir, hof: Hof, s: &HofSlots, callee: Callee) -> 
     stmts
 }
 
+/// The type of the result of a higher-order method on a list of `elem`, whose function returns `body`. `None` if there was
+/// an error.
+fn hof_result(hof: Hof, elem: &Ty, hints: &[Ty], body: Option<&Ty>) -> Option<Ty> {
+    let body = body?;
+    let list = || Ty::list(elem.clone());
+    Some(match hof {
+        Hof::Map => Ty::list(body.clone()),
+        Hof::Filter | Hof::SortBy | Hof::TakeWhile | Hof::SkipWhile => list(),
+        Hof::Any | Hof::All => Ty::Bool,
+        Hof::Count => Ty::Int,
+        Hof::Position => Ty::option(Ty::Int),
+        Hof::Find | Hof::MinBy | Hof::MaxBy => Ty::option(elem.clone()),
+        Hof::Partition => Ty::Tuple(vec![list(), list()].into()),
+        Hof::GroupBy => Ty::map(body.clone(), list()),
+        Hof::FlatMap if let Ty::List(_) = body => body.clone(),
+        Hof::FilterMap if let Ty::Option(t) = body => Ty::List(t.clone()),
+        Hof::Fold => hints[0].clone(),
+        Hof::FlatMap | Hof::FilterMap => return None,
+    })
+}
+
 /// The fields read by an expression `x.f.g` (`[f, g]`) where `x` is the local variable `slot`.
 pub(super) fn field_path(ir: &Ir, mut e: ExprId, slot: u32) -> Option<Box<[u32]>> {
     let mut path = Vec::new();
@@ -278,6 +301,8 @@ pub(super) fn field_path(ir: &Ir, mut e: ExprId, slot: u32) -> Option<Box<[u32]>
 impl Compiler<'_> {
     /// The error for a type that a `list` method cannot order or add up.
     pub(in crate::compile) fn unsupported_element(&mut self, method: &str, ty: &Ty, pos: Pos) {
+        // The hidden value forms (`$dedup`) are written with their own names
+        let method = method.trim_start_matches('$');
         self.error(
             pos,
             DiagCode::UnsupportedElementType,
@@ -288,13 +313,13 @@ impl Compiler<'_> {
     /// The type of `map`, `sort_by`, `min_by` and `max_by` from the type `r` their function returns.
     pub(super) fn keyed_ty(&mut self, hof: Hof, r: Option<Ty>, elem: Ty, pos: Pos) -> Option<Ty> {
         match r {
-            Some(r) if hof == Hof::Map => Some(Ty::List(Box::new(r))),
+            Some(r) if hof == Hof::Map => Some(Ty::list(r)),
             Some(k) if !self.meets(&k, &Constraint::Ord) => {
                 self.unsupported_element(hof.name(), &k, pos);
                 None
             }
-            Some(_) if hof == Hof::SortBy => Some(Ty::List(Box::new(elem))),
-            Some(_) => Some(Ty::Option(Box::new(elem))),
+            Some(_) if hof == Hof::SortBy => Some(Ty::list(elem)),
+            Some(_) => Some(Ty::option(elem)),
             None => None,
         }
     }
@@ -326,19 +351,24 @@ impl Compiler<'_> {
             | Hof::FilterMap => {
                 let (r, f) = match inline_lambda(&args[0], 1) {
                     Some(l) => {
-                        let (r, id) =
-                            self.inline_hof(hof, l, ids.clone(), std::slice::from_ref(&elem), None);
+                        let (r, id) = self.inline_hof(
+                            hof,
+                            l,
+                            ids.clone(),
+                            core::slice::from_ref(&elem),
+                            None,
+                        );
                         inlined = Some(id);
                         (r, id)
                     }
-                    None => self.fn_arg(&args[0], std::slice::from_ref(&elem), None),
+                    None => self.fn_arg(&args[0], core::slice::from_ref(&elem), None),
                 };
                 if inlined.is_none() {
                     ids.push(f);
                 }
                 match (hof, r) {
                     (Hof::GroupBy, Some(k)) if self.meets(&k, &Constraint::Key) => {
-                        Some(Ty::Map(Box::new(k), Box::new(Ty::List(Box::new(elem)))))
+                        Some(Ty::map(k, Ty::list(elem)))
                     }
                     (Hof::FlatMap, Some(Ty::List(u))) | (Hof::FilterMap, Some(Ty::Option(u))) => {
                         Some(Ty::List(u))
@@ -368,7 +398,7 @@ impl Compiler<'_> {
             | Hof::Partition
             | Hof::TakeWhile
             | Hof::SkipWhile => {
-                let hint = std::slice::from_ref(&elem);
+                let hint = core::slice::from_ref(&elem);
                 match inline_lambda(&args[0], 1) {
                     Some(l) => {
                         let (_, id) = self.inline_hof(hof, l, ids.clone(), hint, Some(&Ty::Bool));
@@ -380,13 +410,13 @@ impl Compiler<'_> {
                     }
                 }
                 Some(match hof {
-                    Hof::Filter | Hof::TakeWhile | Hof::SkipWhile => Ty::List(Box::new(elem)),
-                    Hof::Find => Ty::Option(Box::new(elem)),
+                    Hof::Filter | Hof::TakeWhile | Hof::SkipWhile => Ty::list(elem),
+                    Hof::Find => Ty::option(elem),
                     Hof::Count => Ty::Int,
-                    Hof::Position => Ty::Option(Box::new(Ty::Int)),
+                    Hof::Position => Ty::option(Ty::Int),
                     Hof::Partition => {
-                        let l = Ty::List(Box::new(elem));
-                        Ty::Tuple(vec![l.clone(), l])
+                        let l = Ty::list(elem);
+                        Ty::Tuple(vec![l.clone(), l].into())
                     }
                     _ => Ty::Bool,
                 })
@@ -471,19 +501,21 @@ impl Compiler<'_> {
             format!("<{}>", hof.name()),
             (ir, stmts),
             &["xs", "f"],
-            2,
+            // It only reads `xs` and `f`
+            (2, crate::compile::stmt::body::all_params(2)),
             line,
         )
     }
 
     /// The code of a function the compiler makes for a built-in method (`<name>`). Its locals have no types (all are given
-    /// values before use); the first `params` are the parameters.
+    /// values before use; [`FnCode::set_types`] gives them); the first `params` are the parameters, and `fixed` those the body never rewrites
+    /// ([`FnCode::fixed`]).
     pub(in crate::compile) fn builtin_fn_code(
         &mut self,
         name: String,
         (ir, stmts): (Ir, Vec<StmtId>),
         names: &[&str],
-        params: u32,
+        (params, fixed): (u32, u64),
         line: u32,
     ) -> FnCode {
         let locals: Vec<LocalInfo> = names
@@ -503,7 +535,8 @@ impl Compiler<'_> {
             line,
         };
         let code = self.lower_body(&body, Pos { line, col: 0 });
-        FnCode {
+        let mut code = FnCode {
+            site: None,
             module: 0,
             name,
             reg: code.reg,
@@ -512,8 +545,11 @@ impl Compiler<'_> {
             params,
             captures: 0,
             refs: Vec::new(),
+            fixed,
             ret: None,
-        }
+        };
+        code.uncount_fixed_takes();
+        code
     }
 
     /// The body of a higher-order method. The parameters are `xs` and `f` (`xs`, `init` and `f` for `fold`). It does not
@@ -535,11 +571,16 @@ impl Compiler<'_> {
         }
         names.extend(["$list", "$idx", "x"]);
         let line = 0;
+        // It rewrites only the accumulator of `fold` among the parameters
+        let mut fixed = crate::compile::stmt::body::all_params(s.params);
+        if hof == Hof::Fold {
+            fixed &= !(1 << s.acc);
+        }
         self.builtin_fn_code(
             format!("<{}>", hof.name()),
             (ir, stmts),
             &names,
-            s.params,
+            (s.params, fixed),
             line,
         )
     }
@@ -570,7 +611,7 @@ impl Compiler<'_> {
                 ty: hints[0].clone(),
             });
         }
-        let mut scope: Scope = HashMap::new();
+        let mut scope: Scope = HashMap::default();
         for (i, (name, _, ty)) in caps.iter().enumerate() {
             scope.insert(name.clone(), (s.f + i as u32, ty.clone()));
             locals.push(LocalInfo {
@@ -606,6 +647,13 @@ impl Compiler<'_> {
             scope.insert(p.name.clone(), (*slot, Some(ty.clone())));
         }
         let outer = self.cur.replace(LabelCtx::lambda(locals, scope));
+        for (p, slot) in l.params.iter().zip(&slots) {
+            let c = self.ctx();
+            c.decl_at.insert(*slot, p.pos);
+            if p.mutable.is_some() {
+                c.muts.insert(*slot, p.mutable);
+            }
+        }
         let (mut bt, body) = self.expr_ir(&l.body, ret);
         if let Some(want) = ret {
             self.expect_ty(&l.body, bt.clone(), want.clone());
@@ -613,7 +661,9 @@ impl Compiler<'_> {
                 bt = Some(want.clone());
             }
         }
-        let mut ctx = std::mem::replace(&mut self.cur, outer).expect("ラムダ式の途中");
+        self.warn_unused_mut();
+        self.settle_places(&[], Some(body));
+        let mut ctx = core::mem::replace(&mut self.cur, outer).expect("ラムダ式の途中");
         let line = l.pos.line;
         // `xs.map(|b| b.f.g)`: one instruction gathers the fields, without a loop of instructions
         if hof == Hof::Map
@@ -625,9 +675,11 @@ impl Compiler<'_> {
             return (bt, id);
         }
         let stmts = hof_stmts(&mut ctx.ir, hof, &s, Callee::Inline(body));
+        let elem = &hints[hints.len() - 1];
+        let result = hof_result(hof, elem, hints, bt.as_ref());
         let nlocals = ctx.locals.len() as u32;
         let code = Body {
-            ir: std::mem::take(&mut ctx.ir),
+            ir: core::mem::take(&mut ctx.ir),
             stmts,
             tail: Tail::Return,
             in_fn: true,
@@ -637,7 +689,8 @@ impl Compiler<'_> {
         };
         let pos = l.body.pos();
         let lowered = self.lower_body(&code, pos);
-        self.lambdas[(f - self.fn_total) as usize] = Some(FnCode {
+        let mut code = FnCode {
+            site: None,
             module: self.cur_mod as u32,
             name: ctx.name,
             reg: lowered.reg,
@@ -646,8 +699,28 @@ impl Compiler<'_> {
             params: s.params,
             captures: 0,
             refs: Vec::new(),
+            // Only the list (`xs`) is surely never rewritten (the body of the lambda is written in the loop)
+            fixed: 1,
             ret: None,
-        });
+        };
+        code.uncount_fixed_takes();
+        if let (Some(result), Some(body)) = (result, &bt) {
+            let xs = Ty::list(elem.clone());
+            let mut types = vec![(0, xs.clone()), (s.list, xs.clone()), (s.idx, Ty::Int)];
+            if s.has_out {
+                let out = match hof {
+                    Hof::Count | Hof::Position | Hof::TakeWhile | Hof::SkipWhile => Ty::Int,
+                    Hof::Filter => xs,
+                    _ => Ty::list(body.clone()),
+                };
+                types.push((s.out, out));
+            }
+            for (slot, t) in types {
+                code.locals[slot as usize].ty = t;
+            }
+            code.ret = Some(result);
+        }
+        self.lambdas[(f - self.fn_total) as usize] = Some(code);
         for (_, place, _) in &caps {
             ids.push(self.node(ExprKind::Var(*place), line));
         }

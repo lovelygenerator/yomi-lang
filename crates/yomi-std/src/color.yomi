@@ -1,0 +1,33 @@
+use std::color
+
+pub const WHITE: color::Color = color::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+pub const BLACK: color::Color = color::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+pub const TRANSPARENT: color::Color = color::Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+
+impl Lerp for color::Color {
+    fn lerp(self, other: color::Color, x: float) -> color::Color {
+        return color::mix(self, other, x)
+    }
+}
+
+impl Lerp for color::Matrix {
+    fn lerp(self, other: color::Matrix, x: float) -> color::Matrix {
+        return color::lerp_matrix(self, other, x)
+    }
+}
+
+impl color::Palette {
+    pub fn iter(self) -> Iter<(str, color::Color)> {
+        return self.entries.iter()
+    }
+}
+
+impl color::Gradient {
+    pub fn iter(self) -> Iter<(float, color::Color)> {
+        return self.stops.iter()
+    }
+
+    pub fn space(self) -> color::Space {
+        return self.space
+    }
+}

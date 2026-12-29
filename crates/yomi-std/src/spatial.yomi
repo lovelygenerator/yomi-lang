@@ -1,0 +1,86 @@
+use std::spatial
+
+pub trait Coord {
+    fn pairs_within(xs: list<Self>, ys: list<Self>, r: Self) -> list<spatial::Pair>
+    fn overlaps(xs: list<Self>, ys: list<Self>, rs: list<Self>) -> list<spatial::Pair>
+    fn within(xs: list<Self>, ys: list<Self>, x: Self, y: Self, r: Self) -> list<int>
+    fn in_rect(xs: list<Self>, ys: list<Self>, x: Self, y: Self, w: Self, h: Self) -> list<int>
+    fn rect_overlaps(xs: list<Self>, ys: list<Self>, ws: list<Self>, hs: list<Self>) -> list<spatial::Pair>
+    fn nearest(xs: list<Self>, ys: list<Self>, x: Self, y: Self, r: Self) -> Option<int>
+}
+
+impl Coord for int {
+    fn pairs_within(xs: list<int>, ys: list<int>, r: int) -> list<spatial::Pair> {
+        return spatial::pairs_within_int(xs, ys, r)
+    }
+
+    fn overlaps(xs: list<int>, ys: list<int>, rs: list<int>) -> list<spatial::Pair> {
+        return spatial::overlaps_int(xs, ys, rs)
+    }
+
+    fn within(xs: list<int>, ys: list<int>, x: int, y: int, r: int) -> list<int> {
+        return spatial::within_int(xs, ys, x, y, r)
+    }
+
+    fn in_rect(xs: list<int>, ys: list<int>, x: int, y: int, w: int, h: int) -> list<int> {
+        return spatial::in_rect_int(xs, ys, x, y, w, h)
+    }
+
+    fn rect_overlaps(xs: list<int>, ys: list<int>, ws: list<int>, hs: list<int>) -> list<spatial::Pair> {
+        return spatial::rect_overlaps_int(xs, ys, ws, hs)
+    }
+
+    fn nearest(xs: list<int>, ys: list<int>, x: int, y: int, r: int) -> Option<int> {
+        return spatial::nearest_int(xs, ys, x, y, r)
+    }
+}
+
+impl Coord for fixed {
+    fn pairs_within(xs: list<fixed>, ys: list<fixed>, r: fixed) -> list<spatial::Pair> {
+        return spatial::pairs_within_fixed(xs, ys, r)
+    }
+
+    fn overlaps(xs: list<fixed>, ys: list<fixed>, rs: list<fixed>) -> list<spatial::Pair> {
+        return spatial::overlaps_fixed(xs, ys, rs)
+    }
+
+    fn within(xs: list<fixed>, ys: list<fixed>, x: fixed, y: fixed, r: fixed) -> list<int> {
+        return spatial::within_fixed(xs, ys, x, y, r)
+    }
+
+    fn in_rect(xs: list<fixed>, ys: list<fixed>, x: fixed, y: fixed, w: fixed, h: fixed) -> list<int> {
+        return spatial::in_rect_fixed(xs, ys, x, y, w, h)
+    }
+
+    fn rect_overlaps(xs: list<fixed>, ys: list<fixed>, ws: list<fixed>, hs: list<fixed>) -> list<spatial::Pair> {
+        return spatial::rect_overlaps_fixed(xs, ys, ws, hs)
+    }
+
+    fn nearest(xs: list<fixed>, ys: list<fixed>, x: fixed, y: fixed, r: fixed) -> Option<int> {
+        return spatial::nearest_fixed(xs, ys, x, y, r)
+    }
+}
+
+pub fn pairs_within<T: Coord>(xs: list<T>, ys: list<T>, r: T) -> list<spatial::Pair> {
+    return T::pairs_within(xs, ys, r)
+}
+
+pub fn overlaps<T: Coord>(xs: list<T>, ys: list<T>, rs: list<T>) -> list<spatial::Pair> {
+    return T::overlaps(xs, ys, rs)
+}
+
+pub fn within<T: Coord>(xs: list<T>, ys: list<T>, x: T, y: T, r: T) -> list<int> {
+    return T::within(xs, ys, x, y, r)
+}
+
+pub fn in_rect<T: Coord>(xs: list<T>, ys: list<T>, x: T, y: T, w: T, h: T) -> list<int> {
+    return T::in_rect(xs, ys, x, y, w, h)
+}
+
+pub fn rect_overlaps<T: Coord>(xs: list<T>, ys: list<T>, ws: list<T>, hs: list<T>) -> list<spatial::Pair> {
+    return T::rect_overlaps(xs, ys, ws, hs)
+}
+
+pub fn nearest<T: Coord>(xs: list<T>, ys: list<T>, x: T, y: T, r: T) -> Option<int> {
+    return T::nearest(xs, ys, x, y, r)
+}

@@ -179,7 +179,7 @@ fn exit_is_unknown_command_in_yomi_run() {
     assert_eq!(o.code, 0);
     assert!(
         o.stderr.contains(
-            "unknown command: :exit (available: :save :load :back :vars :texts :repl :reload :quit)"
+            "unknown command: :exit (available: :save :load :back :vars :wait :texts :repl :reload :quit)"
         ),
         "{}",
         o.stderr

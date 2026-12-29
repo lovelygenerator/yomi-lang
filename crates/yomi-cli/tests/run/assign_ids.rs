@@ -29,6 +29,7 @@ pub(super) fn mask_ids(s: &str) -> String {
     out
 }
 
+// @spec: assign-ids-cli.write-all cli-assign-ids.write-all assign-ids-cli.seed
 #[test]
 fn assign_ids_writes_missing_ids_and_second_run_changes_nothing() {
     let dir = scratch("aid_basic");
@@ -62,6 +63,7 @@ fn assign_ids_writes_missing_ids_and_second_run_changes_nothing() {
     assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
 }
 
+// @spec: assign-ids-cli.encoding
 #[test]
 fn assign_ids_keeps_line_endings_and_bom() {
     let dir = scratch("aid_crlf");
@@ -80,6 +82,7 @@ fn assign_ids_keeps_line_endings_and_bom() {
     );
 }
 
+// @spec: assign-ids-cli.dry-run
 #[test]
 fn assign_ids_dry_run_prints_ids_and_positions_without_writing() {
     let dir = scratch("aid_dry");
@@ -113,6 +116,7 @@ fn assign_ids_dry_run_prints_ids_and_positions_without_writing() {
     }
 }
 
+// @spec: assign-ids-cli.check
 #[test]
 fn assign_ids_check_returns_1_without_writing_when_lines_lack_ids() {
     let dir = scratch("aid_check");
@@ -131,6 +135,7 @@ fn assign_ids_check_returns_1_without_writing_when_lines_lack_ids() {
     assert_eq!(o.stdout, "付ける ID はありません\n");
 }
 
+// @spec: assign-ids-cli.compile-errors cli-assign-ids.compile-errors
 #[test]
 fn assign_ids_leaves_all_files_on_compile_errors() {
     let dir = scratch("aid_error");
@@ -240,6 +245,7 @@ fn chosen_once_option_still_disappears_after_assign_ids_adds_once_ids() {
     assert_eq!(o.stdout.matches("「見る」").count(), 1, "{}", o.stdout);
 }
 
+// @spec: assign-ids-cli.paths
 #[test]
 fn assign_ids_handles_files_and_directories_and_leaves_non_targets() {
     let dir = scratch("aid_multi");
@@ -275,6 +281,7 @@ fn assign_ids_handles_files_and_directories_and_leaves_non_targets() {
     assert!(std::fs::read_to_string(&c).unwrap().contains("う #"));
 }
 
+// @spec: texts-cli.assign-ids
 #[test]
 fn texts_template_lists_all_lines_after_assign_ids() {
     let dir = scratch("aid_texts");
@@ -314,6 +321,7 @@ fn assign_ids_returns_1_without_script() {
     );
 }
 
+// @spec: cli-codes.default cli-codes.json codes-command.default codes-command.json texts-cli.codes
 #[test]
 fn codes_prints_one_line_per_code_and_json_is_language_independent() {
     let ja = yomi(&["--lang", "ja", "codes"], "");
@@ -323,7 +331,7 @@ fn codes_prints_one_line_per_code_and_json_is_language_independent() {
     assert!(
         ja.stdout
             .lines()
-            .any(|l| l.starts_with("diag\tunknown_name\tエラー\tname,suggestions\t"))
+            .any(|l| l.starts_with("diag\tunknown_name\tエラー\tname,suggestions,jumped_from\t"))
     );
     assert!(
         en.stdout
@@ -357,6 +365,7 @@ fn codes_prints_one_line_per_code_and_json_is_language_independent() {
     );
 }
 
+// @spec: cli-codes.packages codes-command.packages
 #[test]
 fn codes_packages_appends_command_error_codes_and_output_without_it_is_unchanged() {
     for lang in ["ja", "en"] {
@@ -368,7 +377,7 @@ fn codes_packages_appends_command_error_codes_and_output_without_it_is_unchanged
             "{lang}: 先頭が変わった"
         );
         let extra: Vec<&str> = with.stdout[base.stdout.len()..].lines().collect();
-        assert_eq!(extra.len(), 63 + 8);
+        assert_eq!(extra.len(), 105 + 17);
         assert!(
             extra.iter().all(|l| l.split('\t').count() == 5),
             "{extra:?}"
@@ -378,7 +387,7 @@ fn codes_packages_appends_command_error_codes_and_output_without_it_is_unchanged
             extra
                 .last()
                 .unwrap()
-                .starts_with("core\tcore.decl_only_function\t")
+                .starts_with("core\tcore.return_out_of_range\t")
         );
         let jb = yomi(&["--lang", lang, "codes", "--json"], "");
         let jw = yomi(&["--lang", lang, "codes", "--json", "--packages"], "");
@@ -389,7 +398,7 @@ fn codes_packages_appends_command_error_codes_and_output_without_it_is_unchanged
         );
         assert_eq!(
             jw.stdout.matches("\"code\": \"").count(),
-            jb.stdout.matches("\"code\": \"").count() + 63 + 8
+            jb.stdout.matches("\"code\": \"").count() + 105 + 17
         );
     }
     let a = yomi(&["--lang", "ja", "codes", "--json", "--packages"], "");
@@ -421,5 +430,34 @@ fn invalid_identifier_chars_stop_as_unexpected_tokens() {
         o.stderr.contains("2:8: error: unexpected token 🐱"),
         "{}",
         o.stderr
+    );
+}
+
+// @spec: assign-ids-cli.decls
+#[test]
+fn assign_ids_plans_with_the_registry_of_a_declaration_file() {
+    let dir = scratch("aid_decls");
+    let decls = write_file(
+        &dir,
+        "host.decls.json",
+        r#"{ "format": "yomi-decls", "version": 2,
+  "packages": [ { "name": "game", "version": 1, "depends": [] } ],
+  "commands": [ { "name": "game::ask", "kind": "stop", "params": [ { "type": "str" } ], "returns": "bool" } ] }"#,
+    );
+    let script =
+        "use game\nlabel start {\n    let ok = @game::ask(\"go?\")\n    @assert(ok || !ok)\n}\n";
+    let path = write_file(&dir, "a.script.yomi", script);
+    let p = path.to_str().unwrap();
+    // The built-in registry does not know the command
+    let o = yomi(&["assign-ids", p, "--seed", "5"], "");
+    assert_eq!(o.code, 1, "{}", o.stdout);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), script);
+
+    let d = decls.to_str().unwrap();
+    let o = yomi(&["assign-ids", p, "--seed", "5", "--decls", d], "");
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(
+        mask_ids(&std::fs::read_to_string(&path).unwrap()),
+        script.replace("@game::ask(\"go?\")", "@game::ask(\"go?\") #ID")
     );
 }

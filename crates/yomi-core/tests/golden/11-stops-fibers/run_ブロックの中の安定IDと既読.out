@@ -1,0 +1,10 @@
+警告 12:43 unknown_position position="frame#inner"
+停止 ui::say("枠の始め")
+停止 ui::say("中の行") #inner
+停止 ui::say("枠の終わり")
+停止 ui::say("呼び出し元 true 枠の側 false")
+停止 ui::say("枠の始め")
+停止 ui::say("二度目") #again
+停止 ui::say("枠の終わり")
+停止 ui::say("二度目 true")
+終了

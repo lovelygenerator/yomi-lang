@@ -17,6 +17,7 @@ fn text(b: &[u8]) -> String {
     String::from_utf8(b.to_vec()).expect("UTF-8")
 }
 
+// @spec: cli-release.ready-line
 #[test]
 fn release_freezes_when_every_check_passes_and_dry_run_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -32,6 +33,7 @@ fn release_freezes_when_every_check_passes_and_dry_run_writes_nothing() {
     assert_eq!(yomi(dir.path(), &["release"]).status.code(), Some(0));
 }
 
+// @spec: cli-release.exit-code cli-release.same-as-single
 #[test]
 fn release_requires_ids_only_with_the_option_and_stops_on_formatting() {
     let dir = tempfile::tempdir().unwrap();
@@ -74,8 +76,74 @@ fn release_checks_that_saves_load() {
 }
 
 #[test]
-fn saves_and_decls_cannot_be_used_together() {
+fn saves_and_decls_can_be_used_together() {
     let dir = tempfile::tempdir().unwrap();
     let out = yomi(dir.path(), &["release", "--saves", "x", "--decls", "y"]);
-    assert_eq!(out.status.code(), Some(2));
+    // Not an argument error (2): the declaration file is read and is missing
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn release_loads_real_save_and_persistent_files() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = "save var hp: int = 1\npersistent var flag: bool = true\nlabel start {\n    one #a1\n    end\n}\n";
+    std::fs::write(dir.path().join("main.script.yomi"), script).unwrap();
+    std::fs::create_dir(dir.path().join("saves")).unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_yomi"))
+        .args([
+            "run",
+            "main.script.yomi",
+            "--persistent",
+            "saves/persist.yomp",
+        ])
+        .current_dir(dir.path())
+        .env("YOMI_CLI_LANG", "en")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b":save saves/good.sav\n\n")
+        .unwrap();
+    let run_out = child.wait_with_output().unwrap();
+    assert_eq!(run_out.status.code(), Some(0), "{}", text(&run_out.stderr));
+    assert!(dir.path().join("saves/good.sav").exists());
+    assert!(dir.path().join("saves/persist.yomp").exists());
+
+    let out = yomi(dir.path(), &["release", "--saves", "saves"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains("ready for release"));
+}
+
+#[test]
+fn release_fails_on_warnings_unless_allowed_in_lints() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("main.script.yomi"),
+        "label start {\n    let unused = 1\n    one #a1\n    end\n}\n",
+    )
+    .unwrap();
+    let out = yomi(dir.path(), &["release", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("unused"),
+        "{}",
+        text(&out.stderr)
+    );
+
+    std::fs::write(
+        dir.path().join("yomi.toml"),
+        "[project]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lints]\nunused_variable = \"allow\"\n",
+    )
+    .unwrap();
+    let out = yomi(dir.path(), &["release", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }

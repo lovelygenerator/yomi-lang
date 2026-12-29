@@ -1,9 +1,12 @@
 //! Tables indexed by position (arenas) and typed indices.
 
-use std::collections::HashMap;
-use std::fmt;
-use std::hash::{BuildHasher, Hash, RandomState};
-use std::marker::PhantomData;
+use crate::prelude::*;
+
+use crate::base::hash::HashMap;
+use core::fmt;
+use core::hash::{BuildHasher, Hash};
+use core::marker::PhantomData;
+use rustc_hash::FxBuildHasher as RandomState;
 
 /// An index pointing to an element of a [`Pool<T>`]. Mixing it up with an index of a table of another type is a compile
 /// error.
@@ -53,8 +56,8 @@ impl<T> PartialEq for Idx<T> {
 
 impl<T> Eq for Idx<T> {}
 
-impl<T> std::hash::Hash for Idx<T> {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+impl<T> core::hash::Hash for Idx<T> {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         self.raw.hash(state);
     }
 }
@@ -86,8 +89,8 @@ impl<T> Pool<T> {
     pub(crate) fn new() -> Self {
         Self {
             items: Vec::new(),
-            index: HashMap::new(),
-            hasher: RandomState::new(),
+            index: HashMap::default(),
+            hasher: RandomState,
         }
     }
 
@@ -141,7 +144,7 @@ impl<T> Default for Pool<T> {
     }
 }
 
-impl<T> std::ops::Index<Idx<T>> for Pool<T> {
+impl<T> core::ops::Index<Idx<T>> for Pool<T> {
     type Output = T;
 
     fn index(&self, i: Idx<T>) -> &T {
@@ -149,7 +152,7 @@ impl<T> std::ops::Index<Idx<T>> for Pool<T> {
     }
 }
 
-impl<T> std::ops::IndexMut<Idx<T>> for Pool<T> {
+impl<T> core::ops::IndexMut<Idx<T>> for Pool<T> {
     fn index_mut(&mut self, i: Idx<T>) -> &mut T {
         &mut self.items[i.index()]
     }
@@ -158,6 +161,42 @@ impl<T> std::ops::IndexMut<Idx<T>> for Pool<T> {
 impl<T: fmt::Debug> fmt::Debug for Pool<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(&self.items).finish()
+    }
+}
+
+// Compiled programs keep indices as numbers and tables as their elements (the index for `intern` is left empty: programs read
+// back are not added to)
+impl<T> serde::Serialize for Idx<T> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_u32(self.raw)
+    }
+}
+
+impl<'de, T> serde::Deserialize<'de> for Idx<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        u32::deserialize(d).map(Self::new)
+    }
+}
+
+impl<T: serde::Serialize> serde::Serialize for Pool<T> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.items.serialize(s)
+    }
+}
+
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Pool<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Self {
+            items: Vec::deserialize(d)?,
+            ..Self::new()
+        })
+    }
+}
+
+impl<T> Pool<T> {
+    /// The elements in order.
+    pub(crate) fn items(&self) -> &[T] {
+        &self.items
     }
 }
 

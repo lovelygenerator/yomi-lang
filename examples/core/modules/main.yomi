@@ -1,0 +1,15 @@
+// モジュールと公開（pub）・委譲（by）。ほかのファイルは、ファイル名がモジュール名になる
+use inventory::{Bag, Holds, Item}
+use shop::Shop
+
+label start {
+    let mut bag = Bag::new(3)
+    bag.add(Item::new("薬草", 8))
+    bag.add(Item::new("毒消し", 12))
+    @ui::say("袋：${bag.len()} / ${bag.capacity()} 品、重さ ${bag.weight()}")
+
+    // Shop は Bag の働きを by で引き継ぎ、describe だけを自分で書く
+    let shop = Shop::new("北の店", bag)
+    @ui::say(shop.describe())
+    @ui::say("店の品：${shop.len()} 品、重さ ${shop.weight()}")
+}

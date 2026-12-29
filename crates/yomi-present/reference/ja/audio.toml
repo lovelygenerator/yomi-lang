@@ -1,0 +1,23 @@
+[commands."audio::play"]
+doc = "チャンネルで音を鳴らし続ける（鳴っていれば入れ替える）。`fade` 秒でフェードする。"
+
+[commands."audio::playing"]
+doc = "チャンネルで鳴らしている音の名前。鳴っていなければ `None`。"
+
+[commands."audio::se"]
+doc = "効果音を 1 回鳴らす。"
+
+[commands."audio::se_stop"]
+doc = "鳴っている効果音を、すべて止める（合図だけ）。"
+
+[commands."audio::stop"]
+doc = "チャンネルの音を止める（鳴っていなければ何もしない）。"
+
+[commands."audio::voice"]
+doc = "ボイスを 1 回鳴らす。"
+
+[commands."audio::voice_stop"]
+doc = "鳴っているボイスを止める（合図だけ）。"
+
+[commands."audio::volume"]
+doc = "チャンネルの音量（0.0〜1.0）を `fade` 秒かけて変える。鳴っていなければ実行時エラー。"

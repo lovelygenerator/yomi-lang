@@ -1,0 +1,5 @@
+// @spec: op.int-overflow
+label start {
+  let a = -9223372036854775807 - 1
+  ${a / -1}
+}

@@ -1,0 +1,67 @@
+// @spec: impl.types impl.method impl.assoc-fn impl.self-type impl.method-by-path
+struct Item {
+    title: str,
+    price: int,
+}
+
+impl Item {
+    fn new(title: str) -> Self {
+        return Item { title: title, price: 10 }
+    }
+    fn caption(self) -> str {
+        return "[${self.title}:${self.price}]"
+    }
+    fn discount(&mut self, n: int) {
+        self.price -= n
+    }
+    fn twice(self) -> Self {
+        let a = Self::new(self.title)
+        return Self { title: a.title, price: self.price * 2 }
+    }
+}
+
+struct Stack<T> {
+    items: list<T>,
+}
+
+impl<T> Stack<T> {
+    fn new() -> Self {
+        return Stack { items: [] }
+    }
+    fn push(&mut self, x: T) {
+        self.items.push(x)
+    }
+    fn top(self) -> Option<T> {
+        return self.items.last()
+    }
+    fn map_all<U>(self, f: fn(T) -> U) -> Stack<U> {
+        return Stack { items: self.items.map(f) }
+    }
+}
+
+enum Dir { Up, Down }
+
+impl Dir {
+    fn flip(self) -> Dir {
+        if self == Dir::Up {
+            return Dir::Down
+        }
+        return Dir::Up
+    }
+}
+
+label start {
+    let mut it = Item::new("薬草")
+    @it.discount(3)
+    案内人「${it.caption()}」
+    @Item::discount(&mut it, 2)
+    案内人「${Item::caption(it)} ${it.twice().caption()}」
+    let f = Item::caption
+    案内人「${f(it)}」
+    let mut s: Stack<int> = Stack::new()
+    @s.push(1)
+    @s.push(2)
+    案内人「${s.top()} ${s.map_all(|x| x * 10).top()}」
+    案内人「${Dir::Up.flip() == Dir::Down}」
+    end
+}

@@ -1,0 +1,29 @@
+// ゲーム制作の流れの契約（yomi verify examples/game_dev/game_dev.script.yomi --decls examples/game_dev/game_dev.decls.json --max-states 3000）
+contract game_dev for game_dev {
+    // 直しの回数は上限を 1 つまでしか越えない（越えたら人に返す）
+    invariant fixes >= 0 && fixes <= MAX_FIXES + 1
+
+    // 出すのは、いまの遊べる版が自動の確認を通った後だけ
+    label release {
+        requires verified
+        requires build != ""
+    }
+    // 人に見せる前に、エージェントが遊んで確かめる
+    protocol @agent::task before @event::wait
+    // 公開に着ける・行き詰まりに着ける
+    reach release
+    reach stuck
+    // どの状態からも終わりに着ける
+    can always end
+
+    // エージェントの報告・判断（確信度の高低）と確認の結果で試す答え
+    input agent::task = {"done": true, "summary": "ok", "artifacts": ["out/a"]}
+    input agent::task = {"done": false, "summary": "ng", "artifacts": []}
+    input judge::triage = {"severity": "Blocker", "confidence": 95, "reason": "開始直後に落ちる"}
+    input judge::triage = {"severity": "Blocker", "confidence": 40, "reason": "落ちたかもしれない"}
+    input judge::triage = {"severity": "Fine", "confidence": 90, "reason": "問題なし"}
+    input ci::check = {"passed": true, "log": ""}
+    input ci::check = {"passed": false, "log": "テスト失敗"}
+    event approve
+    event revise = "もっと短く"
+}

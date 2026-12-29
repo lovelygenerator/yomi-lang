@@ -1,0 +1,11 @@
+// @spec: diag.ordered-batch
+label start {
+  let a = )
+  if ) {
+    あ
+  }
+  b = 1
+  if 1 {
+  }
+  jump x
+}

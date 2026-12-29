@@ -1,0 +1,23 @@
+// Two flows that each show a menu (for the test of the order they are shown in).
+
+use ui
+use sketch::frame
+
+fn ask(name: str) -> ui::Node {
+    ui::column(gap: 8) {
+        button(name, name)
+    }.anchor(ui::Anchor::TopLeft)
+}
+
+label other() {
+    let _ = @ui::show(ask("second"))
+}
+
+label start {
+    @frame::size(320, 240)
+    let f = spawn other()
+    let _ = @ui::show(ask("first"))
+    let _ = f.join()
+    ui::clear()
+    @frame::next([])
+}

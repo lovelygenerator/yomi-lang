@@ -1,38 +1,44 @@
-# yomi の VS Code 拡張
+# Yomi for VS Code
 
-`.yomi` ファイル（コア言語の `名前.yomi` と台本の `名前.script.yomi`）のシンタックスハイライトと、Language Server（`yomi lsp`）・デバッガ（`yomi dap`）への接続。ファイルの種類は、Language Server がファイル名で判定する（コア言語のファイルに台本の構文を書くと、警告が出る）。
+English | [日本語](https://github.com/lovelygenerator/yomi-lang/blob/main/editors/vscode/README.ja.md)
 
-## 使い方
+Syntax highlighting for `.yomi` files (core language files `name.yomi` and script DSL files `name.script.yomi`), with a connection to the Language Server (`yomi lsp`) and the debugger (`yomi dap`). The Language Server tells the kind of a file by its name (script DSL syntax in a core language file is a warning).
 
-1. `yomi` コマンドを PATH に置く（`cargo install --path crates/yomi-cli`）。
-2. この拡張のディレクトリで `npm install` する（`vscode-languageclient` が入る）。
-3. VS Code で、このディレクトリを開いて F5 で試す（または `vsce package` で作った `.vsix` を入れる）。
+## Getting started
 
-## 設定
+1. Put the `yomi` command on your PATH (`cargo install yomi-cli`, or a prebuilt binary from the Releases). If it is not on the PATH, write its path in the setting `yomi.server.path`.
+2. Install the extension (from the Marketplace, or a `.vsix` from the Releases with "Install from VSIX").
+3. Open a `.yomi` file: the Language Server starts.
 
-| 設定 | 内容 |
+To work on the extension: run `npm ci` in this directory, open it in VS Code and press F5. Build a `.vsix` with `npx @vscode/vsce package`.
+
+## Settings
+
+| Setting | Meaning |
 | --- | --- |
-| `yomi.server.path` | `yomi` コマンドのパス（既定は `yomi`。`yomi lsp`・`yomi dap` の両方に使う） |
-| `yomi.server.decls` | ホストの登録表の宣言ファイル（`yomi decls` が書く JSON）。空なら組み込みの登録表 |
+| `yomi.server.path` | The path of the `yomi` command (`yomi` by default; used for both `yomi lsp` and `yomi dap`) |
+| `yomi.server.decls` | The declaration file of the host's registry (the JSON written by `yomi decls`). When empty, `host.decls` of `yomi.toml` (per project), or else the built-in registry |
 
-Language Server の機能は、診断・補完・定義へ移動・参照・ホバー・名前の変更・同名の強調・アウトライン・ワークスペースのシンボル検索・整形・コードアクション（書き間違いを候補に置き換える・旧い書き方の書き換え・安定 ID の追加）・引数のヒント・インレイヒント。引数の文字列の中では、ホストが許す値（メトリクスの名前など）と、`map` のキーに許す名前（メトリクスの属性など）を補完し、その説明（メトリクスの種類・単位・説明など）を補完とホバーで見せる。トレイトと `impl` も、アウトライン・定義へ移動・参照・名前の変更・補完の対象になる。
+The Language Server offers diagnostics, completion, go to definition, references, hover, rename, highlighting of the same name, outline, workspace symbols, formatting, code actions (replacing a misspelled name with a suggestion, rewriting old forms, the same fixes as `yomi fix` such as adding `mut` or `pub` or a missing `use` or match arm, and adding stable IDs), signature help and inlay hints. Inside string arguments it completes the values the host allows (such as metric names) and the keys allowed in a `map`, with their descriptions in completion and hover. Hovering a command, a type or a built-in method (of `str`, `list` and so on) shows its description and examples in the display language. Traits and `impl`s are covered by the outline, go to definition, references, rename and completion.
 
-## デバッグ
+Contract files (`name.contract.yomi`) are a language of their own (`yomi-contract`) with their own highlighting. The Language Server reads them with the scripts of the workspace: diagnostics (reading errors and names that the scripts do not have), completion of keywords, modules, labels, stop point IDs, commands and module variables, hover, go to definition (into the scripts), the outline, formatting (the same as `yomi fmt`) and rename. Renaming a label or a module variable in a script also renames it in the contract files, and renaming it in a contract file renames it in the scripts.
 
-`.yomi` を開いて F5（または「実行とデバッグ」）で、`yomi dap` を起動する。起動の設定（`launch.json`）の `type` は `yomi`。
+## Debugging
 
-| 項目 | 内容 |
+Open a `.yomi` file and press F5 (or "Run and Debug") to start `yomi dap`. The `type` of the launch configuration (`launch.json`) is `yomi`.
+
+| Field | Meaning |
 | --- | --- |
-| `program` | 起動ファイル（必須。既定は `${file}`） |
-| `root`・`start`・`seed`・`texts` | `yomi run` の同名のオプションと同じ |
-| `stopOnEntry` | 最初の行で止まる（既定は真） |
+| `program` | The entry file (required; `${file}` by default) |
+| `root`, `start`, `seed`, `texts`, `store` | The same as the options of the same names of `yomi run` |
+| `stopOnEntry` | Stop at the first line (true by default) |
 
-できること（`yomi dap` の仕様は spec/host/06-cli/ の 6.19）：
+What it can do (the specification of `yomi dap` is section 6.19 of `spec/host/06-cli/`):
 
-- ブレークポイント・ステップ（In / Over / Out）・一時停止・呼び出しの並びと変数の表示。
-- 条件つきブレークポイント（比較 1 つ、または `bool` の式。例 `n == 3`・`n % 2 == 0`）、回数の条件（`hitCondition`。例 `>= 3`・`% 2`）、ログポイント（`logMessage`。`{変数の名前}` を値に置き換える）。
-- 式の評価（ウォッチ・ホバー・デバッグコンソール）と、変数の書き換え（値は式）。
-- 停止点へ戻る（`stepBack`・`reverseContinue`。台本の停止点の単位のロールバック）と、最初からやり直す（`restart`）。
-- 実行時エラーで止まる（例外のブレークポイントの「実行時エラー」。既定で有効）。止まった位置で、呼び出しの並び・変数・式を調べられる。続きは実行できない。
+- Breakpoints, stepping (in, over, out), pausing, the call stack and variables.
+- Conditional breakpoints (one comparison or a `bool` expression, such as `n == 3` or `n % 2 == 0`), hit conditions (`hitCondition`, such as `>= 3` or `% 2`) and log points (`logMessage`, where `{name}` is replaced with the variable's value).
+- Evaluating expressions (watch, hover, debug console) and changing variables (the value is an expression).
+- Going back to a stop point (`stepBack`, `reverseContinue`: rolling back by the script's stop points) and starting again (`restart`).
+- Stopping on runtime errors (the exception breakpoint "Runtime errors", on by default). At the place it stopped, the call stack, variables and expressions can be inspected; the run cannot go on.
 
-台本の停止点（本文・選択肢・入力）の答えは、デバッグコンソールに書く（`yomi run` の答えと同じ 1 行。`:step` のように `:` を付けると、答えのあとの続け方を変える）。
+Answer the script's stop points (lines, choices, inputs) in the debug console, with the same one line as an answer to `yomi run` (a leading `:`, as in `:step`, changes how it goes on after the answer).

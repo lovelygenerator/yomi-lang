@@ -1,0 +1,2 @@
+警告 5:7 unused_variable name="ys"
+実行時エラー division_by_zero label=<lambda> line=5

@@ -1,0 +1,13 @@
+停止 ui::say("2 -3 None Some(3) None Some(1024)")
+停止 ui::say("9223372036854775807 -12 -9223372036854775808 -1 0")
+停止 ui::say("-2 -0.5 3.0 3.0 3.0 -2.0")
+停止 ui::say("-2 -0.5 -1.0")
+停止 ui::say("[a, b, , c] [a, b] [a, b,c] []")
+停止 ui::say("Some(v) None Some(a) Some(4)")
+停止 ui::say("a, b, c [2, 3, 4, 1] [4, 1, 2, 3] [a, b, c]")
+停止 ui::say("Some((1, x)) None Some(1) None Some(3)")
+停止 ui::say("Some(薬草) None")
+停止 ui::say("None Some(剣)")
+停止 ui::say("None")
+停止 ui::say("map { a: 1 } true false")
+終了

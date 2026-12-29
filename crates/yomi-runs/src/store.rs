@@ -21,6 +21,17 @@ pub trait Store: Send {
     fn load_persistent(&self) -> io::Result<Option<Vec<u8>>>;
     /// Writes the persistent data.
     fn save_persistent(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// Adds lines (JSON, without line breaks) to the end of the journal of a run. The default keeps nothing.
+    fn append_journal(&mut self, key: &RunKey, lines: &[String]) -> io::Result<()> {
+        let _ = (key, lines);
+        Ok(())
+    }
+    /// The whole journal of a run, one entry per line (`None` if there is none). [`Store::remove`] removes it too; a run
+    /// that ended keeps it.
+    fn load_journal(&self, key: &RunKey) -> io::Result<Option<String>> {
+        let _ = key;
+        Ok(None)
+    }
 }
 
 /// A store in memory, for tests and for runs that live only as long as the process.
@@ -30,6 +41,7 @@ pub struct MemoryStore {
     next: HashMap<Group, u64>,
     runs: BTreeMap<RunKey, (RunMeta, Option<Vec<u8>>)>,
     persistent: Option<Vec<u8>>,
+    journals: HashMap<RunKey, String>,
 }
 
 impl MemoryStore {
@@ -45,6 +57,7 @@ impl MemoryStore {
             next: HashMap::new(),
             runs: BTreeMap::new(),
             persistent: None,
+            journals: HashMap::new(),
         }
     }
 }
@@ -77,6 +90,7 @@ impl Store for MemoryStore {
 
     fn remove(&mut self, key: &RunKey) -> io::Result<()> {
         self.runs.remove(key);
+        self.journals.remove(key);
         Ok(())
     }
 
@@ -87,5 +101,18 @@ impl Store for MemoryStore {
     fn save_persistent(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.persistent = Some(bytes.to_vec());
         Ok(())
+    }
+
+    fn append_journal(&mut self, key: &RunKey, lines: &[String]) -> io::Result<()> {
+        let j = self.journals.entry(key.clone()).or_default();
+        for l in lines {
+            j.push_str(l);
+            j.push('\n');
+        }
+        Ok(())
+    }
+
+    fn load_journal(&self, key: &RunKey) -> io::Result<Option<String>> {
+        Ok(self.journals.get(key).cloned())
     }
 }

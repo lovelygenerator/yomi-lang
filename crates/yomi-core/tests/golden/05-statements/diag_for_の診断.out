@@ -1,0 +1,13 @@
+5:12 type_mismatch expected="list<_> | map<_, _> | Range | Iter<_>" found="int"
+警告 8:12 deprecated_builtin name="range" new="a..b"
+警告 10:12 deprecated_builtin name="range" new="a..b"
+10:12 arg_count name="range" expected=2 found=1
+警告 12:12 deprecated_builtin name="range" new="a..b"
+12:21 arg_type_mismatch name="range" arg="2" expected="int" found="float"
+14:12 unknown_name name="nope"
+17:9 invalid_operation op="." type="int"
+20:5 unknown_name name="u" suggestions=["p", "x"]
+21:7 unexpected_token found="3"
+23:9 unexpected_token found="["
+25:3 outside_loop what="break"
+警告 30:7 shadowed_builtin name="range"

@@ -1,0 +1,22 @@
+// @spec: number.exponent number.suffix string.escapes string.raw
+// 指数表記・接尾辞・エスケープ・生の文字列
+label start {
+  let a = 1e3
+  let b = 2.5e-3
+  let c = 7_i64 + 0xFFi64
+  let d = 3f64
+  let gold: fixed = 1.5e1
+  ${a} ${b} ${c} ${d} ${gold}
+  let s = "\x41\u{3042}\'"
+  ${s} ${s.len()}
+  ${"[\r]".len()} ${"\0".len()}
+  let path = r"C:\data\${name}"
+  ${path}
+  let line = r#"宿屋の主人が "ようこそ" と言った {"#
+  ${line}
+  match "{" {
+    r"{" => ${"かっこ"}
+    _ => ${"ほか"}
+  }
+  end
+}

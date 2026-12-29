@@ -1,10 +1,12 @@
+//! Unit tests of the string operations of `text`: replace, split, join and their errors and limits.
+
 use super::*;
 
 const FLAG: &str = "\u{1F1EF}\u{1F1F5}";
 const FAMILY: &str = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
 const E_ACUTE: &str = "e\u{0301}";
 
-fn msg(r: Result<impl std::fmt::Debug, CommandError>) -> String {
+fn msg(r: Result<impl core::fmt::Debug, CommandError>) -> String {
     format!("{:?}", r.unwrap_err())
 }
 
@@ -77,6 +79,7 @@ fn join_over_limit_is_runtime_error() {
     assert!(msg(join(&parts, &sep)).contains("text.result_too_large"));
 }
 
+// @spec: pkg-text.slice
 #[test]
 fn slice_cuts_at_grapheme_positions() {
     assert_eq!(slice("あいうえお", 1, 3).unwrap(), "いう");
@@ -90,6 +93,7 @@ fn slice_cuts_at_grapheme_positions() {
     assert_eq!(slice(&s, 4, 5).unwrap(), "z");
 }
 
+// @spec: pkg-text.slice
 #[test]
 fn slice_out_of_range_is_runtime_error() {
     assert!(slice("abc", -1, 2).is_err());
@@ -113,6 +117,7 @@ fn find_returns_grapheme_position_of_first_match() {
     assert_eq!(find(&s, "c"), Some(4));
 }
 
+// @spec: pkg-text.find
 #[test]
 fn find_returns_cluster_position_when_match_starts_mid_cluster() {
     let s = format!("a{E_ACUTE}b");
@@ -280,7 +285,7 @@ fn counting_samples_are_fixed_per_version() {
     // counting version fails here
     assert_eq!(
         (GRAPHEME_RULES_VERSION, <Text as Package>::RULES_VERSION),
-        (1, 1),
+        (1, 2),
         "版を上げたら、下の見本を見直す（数え方を直したら、両方を上げる）"
     );
     let samples: &[(&str, usize)] = &[
@@ -304,9 +309,12 @@ fn counting_samples_are_fixed_per_version() {
 fn non_counting_rule_samples_are_fixed_per_version() {
     assert_eq!(
         <Text as Package>::RULES_VERSION,
-        1,
+        2,
         "版を上げたら、下の見本を見直す"
     );
+    // A flag and a character with the emoji presentation selector U+FE0F are two columns wide (version 2)
+    assert_eq!(display_width("\u{1F1EF}\u{1F1F5}"), 2);
+    assert_eq!(display_width("\u{2764}\u{FE0F}"), 2);
     // trim uses Unicode White_Space (removes the full-width space, keeps the zero-width space)
     assert_eq!("\u{3000} a\u{00A0}\t".trim(), "a");
     assert_eq!("\u{200B}a".trim(), "\u{200B}a");
@@ -416,7 +424,10 @@ fn random_input_never_panics_any_function_and_pad_fits_width() {
             let out = pad("t", &s, width as i64, fill, left).unwrap();
             // Combining characters at the end or start can attach to fill and change the count, so count only when they do not
             // attach
-            if !s.is_empty() && !is_extend(s.chars().next().unwrap()) && s != "\u{200D}" {
+            if !s.is_empty()
+                && grapheme_count(&format!("a{}", s.chars().next().unwrap())) == 2
+                && s != "\u{200D}"
+            {
                 let want = width.max(len);
                 let got = grapheme_count(&out);
                 assert!(

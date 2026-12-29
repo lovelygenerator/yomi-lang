@@ -1,0 +1,343 @@
+//! Tests of the contract attributes `#[requires]`, `#[ensures]` and `#![invariant]`: checks at entry and exit, `old`,
+//! trait conditions, invariants at stops and at the end, the purity diagnostics, skipping and save/load.
+
+use crate::util::{self, *};
+use yomi_core::Program;
+use yomi_core::*;
+
+fn registry() -> Registry {
+    ui_registry(&[], |_| {})
+}
+
+fn compile_ok(src: &str) -> Program {
+    util::compile_ok(src, &registry())
+}
+
+fn breach(src: &str, cfg: VmConfig) -> (VmErrorKind, Vec<String>) {
+    let reg = registry();
+    let prog = compile_ok(src);
+    let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
+    let mut texts = Vec::new();
+    loop {
+        match vm.run() {
+            Ok(Yield::End) => panic!("no breach: {texts:?}"),
+            Ok(y) => {
+                texts.push(text_of(&y));
+                resume(&mut vm);
+            }
+            Err(e) => return (e.kind, texts),
+        }
+    }
+}
+
+fn info(kind: &VmErrorKind) -> &ContractBreach {
+    match kind {
+        VmErrorKind::RequiresFailed(b)
+        | VmErrorKind::EnsuresFailed(b)
+        | VmErrorKind::InvariantFailed(b) => b,
+        k => panic!("not a breach: {k:?}"),
+    }
+}
+
+const PRICE: &str = "#[requires(price > 0)]\nfn buy(price: int) -> int {\n  price * 2\n}\n\nlabel start {\n  ${buy(3)}\n  ${buy(-1)}\n}\n";
+
+// @spec: contract.when.requires contract.failure contract.failure.values contract.failure.name contract.failure.condition
+#[test]
+fn requires_failure_names_the_values() {
+    let (kind, texts) = breach(PRICE, VmConfig::default());
+    assert_eq!(texts, ["6"]);
+    assert_eq!(kind.code(), "requires_failed");
+    let b = info(&kind);
+    assert_eq!(b.name, "main::buy");
+    assert_eq!(b.condition, "price > 0");
+    assert_eq!(b.line, 1);
+    assert_eq!(b.values, [("price".to_string(), "-1".to_string())]);
+}
+
+// @spec: contract.when.config vm-config.contracts
+#[test]
+fn skipped_contracts_are_not_checked() {
+    let cfg = {
+        let mut cfg = VmConfig::default();
+        cfg.contracts = ContractCheck::Skip;
+        cfg
+    };
+    assert_eq!(
+        texts_with(PRICE, &registry(), cfg, 10),
+        ["6", "-2", "<end>"]
+    );
+}
+
+// @spec: contract.when.ensures contract.old
+#[test]
+fn ensures_sees_the_return_value_and_old() {
+    let src = "#[ensures(|r| r == old(n) * 2)]\nfn twice(n: int) -> int {\n  if n > 5 {\n    return n * 2 - 1\n  }\n  n * 2\n}\n\nlabel start {\n  ${twice(2)}\n  ${twice(9)}\n}\n";
+    let (kind, texts) = breach(src, VmConfig::default());
+    assert_eq!(texts, ["4"]);
+    assert_eq!(kind.code(), "ensures_failed");
+    let b = info(&kind);
+    assert_eq!(b.condition, "r == old(n) * 2");
+    let names: Vec<&str> = b.values.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(names == ["return", "old#1"], "{names:?}");
+}
+
+// @spec: contract.failure.values
+#[test]
+fn a_failed_ensures_gives_the_old_values_of_its_own_condition() {
+    let src = "#[ensures(|r| r >= old(a))]\n#[ensures(|r| r < old(b))]\nfn sum(a: int, b: int) -> int {\n  a + b\n}\n\nlabel start {\n  ${sum(1, 2)}\n}\n";
+    let (kind, _) = breach(src, VmConfig::default());
+    let b = info(&kind);
+    assert_eq!(b.condition, "r < old(b)");
+    let values: Vec<String> = b.values.iter().map(|(n, v)| format!("{n}={v}")).collect();
+    assert_eq!(values, ["return=3", "old#2=2"]);
+}
+
+// @spec: contract.trait.applies-to-impls
+#[test]
+fn trait_conditions_hold_for_every_impl() {
+    let src = "trait Shape {\n  #[requires(k > 0)]\n  fn scale(self, k: int) -> int\n}\n\nstruct Sq {\n  side: int,\n}\n\nimpl Shape for Sq {\n  fn scale(self, factor: int) -> int {\n    self.side * factor\n  }\n}\n\nlabel start {\n  let s = Sq { side: 2 }\n  ${s.scale(3)}\n  ${s.scale(0)}\n}\n";
+    let (kind, texts) = breach(src, VmConfig::default());
+    assert_eq!(texts, ["6"]);
+    assert_eq!(kind.code(), "requires_failed");
+    let names: Vec<&str> = info(&kind).values.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["self", "k"]);
+}
+
+// @spec: contract.when.invariant
+#[test]
+fn invariant_is_checked_at_stops_and_end() {
+    let at_stop = "#![invariant(gold >= 0)]\n\nsave var gold: int = 5\n\nlabel start {\n  gold -= 3\n  a\n  gold -= 3\n  b\n}\n";
+    let (kind, texts) = breach(at_stop, VmConfig::default());
+    assert_eq!(texts, ["a"]);
+    assert_eq!(kind.code(), "invariant_failed");
+    assert_eq!(info(&kind).values, [("gold".to_string(), "-1".to_string())]);
+
+    let at_end = "#![invariant(gold >= 0)]\n\nsave var gold: int = 5\n\nlabel start {\n  a\n  gold = -1\n  end\n}\n";
+    let (kind, texts) = breach(at_end, VmConfig::default());
+    assert_eq!(texts, ["a"]);
+    assert_eq!(kind.code(), "invariant_failed");
+}
+
+#[test]
+fn label_ensures_is_checked_on_return() {
+    let src = "save var hp: int = 10\n\n#[ensures(|r| hp <= old(hp))]\nlabel hurt {\n  hp += 1\n}\n\nlabel start {\n  call hurt()\n  done\n}\n";
+    let (kind, _) = breach(src, VmConfig::default());
+    assert_eq!(kind.code(), "ensures_failed");
+}
+
+// @spec: contract.pure.write contract.bool
+#[test]
+fn conditions_must_be_pure() {
+    let reg = registry();
+    let codes = |src: &str| util::error_codes(src, &reg);
+    assert_eq!(
+        codes(
+            "#[requires(random(1, 6) > 0)]\nfn f() -> int {\n  1\n}\n\nlabel start {\n  let _ = f()\n}\n"
+        ),
+        ["contract_side_effect"]
+    );
+    assert_eq!(
+        codes(
+            "#[requires(old(k) > 0)]\nfn f(k: int) -> int {\n  k\n}\n\nlabel start {\n  let _ = f(1)\n}\n"
+        ),
+        ["old_outside_ensures"]
+    );
+    assert_eq!(
+        codes(
+            "#[requires(k)]\nfn f(k: int) -> int {\n  k\n}\n\nlabel start {\n  let _ = f(1)\n}\n"
+        ),
+        ["condition_not_bool"]
+    );
+}
+
+// @spec: contract.save.old-values
+#[test]
+fn old_values_survive_save_and_load() {
+    let src = "save var gold: int = 10\n\n#[ensures(|r| gold >= old(gold))]\nlabel shop {\n  gold += 1\n  inside\n  gold -= 5\n}\n\nlabel start {\n  call shop()\n  after\n}\n";
+    let reg = registry();
+    let prog = compile_ok(src);
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    assert_eq!(text_of(&vm.run().unwrap()), "inside");
+    let save = vm.save().unwrap();
+    let (mut back, _) = Vm::load(&prog, &reg, VmConfig::default(), &save).unwrap();
+    resume(&mut back);
+    let e = back.run().unwrap_err();
+    assert_eq!(e.kind.code(), "ensures_failed");
+}
+
+const SHAPES: &str = "#![invariant(gold >= LOW)]\n\nconst LOW: int = 0\n\nsave var gold: int = 5\n\nfn cap() -> int {\n  100\n}\n\nstruct Sq {\n  side: int,\n}\n\nimpl Sq {\n  #[requires(k > 0 && self.side > 0 && gold < cap())]\n  #[ensures(|r| r.side == old(self.side) + k)]\n  fn scale(&self, k: int) -> Sq {\n    Sq { side: self.side * k }\n  }\n}\n\ntrait Shape {\n  #[requires(factor > 0)]\n  fn grow(&self, factor: int) -> int\n\n  #[ensures(|r| r >= 0)]\n  fn area(&self) -> int {\n    1\n  }\n}\n\nimpl Shape for Sq {\n  fn grow(&self, by: int) -> int {\n    self.side * by\n  }\n}\n\n#[requires(n > 0)]\nlabel pay(n: int) {\n  gold -= n\n}\n\n#[requires(10 / n > 0)]\nfn div(n: int) -> int {\n  n\n}\n\n";
+
+// @spec: contract.where contract.readable-names contract.failure.name contract.failure.condition contract.failure.position
+#[test]
+fn conditions_go_on_fns_labels_and_methods_and_a_failure_names_its_item() {
+    let run = |body: &str| {
+        breach(
+            &format!("{SHAPES}label start {{\n{body}}}\n"),
+            VmConfig::default(),
+        )
+    };
+    // Twice the side is not the side and `k`: the condition is told without its `|r|`
+    let (kind, texts) =
+        run("  ${Sq { side: 2 }.scale(2).side}\n  ${Sq { side: 2 }.scale(3).side}\n");
+    assert_eq!(texts, ["4"]);
+    assert_eq!(kind.code(), "ensures_failed");
+    let b = info(&kind);
+    assert_eq!(b.name, "main::Sq::scale");
+    assert_eq!(b.condition, "r.side == old(self.side) + k");
+    assert_eq!((b.line, b.col), (17, 3));
+    let (kind, _) = run("  ${Sq { side: 2 }.scale(0).side}\n");
+    assert_eq!(
+        info(&kind).condition,
+        "k > 0 && self.side > 0 && gold < cap()"
+    );
+    let (kind, _) = run("  call pay(0)\n");
+    assert_eq!(kind.code(), "requires_failed");
+    assert_eq!(info(&kind).name, "main::pay");
+    let (kind, texts) = run("  call pay(7)\n  ここまで\n");
+    assert_eq!(texts, [] as [&str; 0]);
+    assert_eq!(kind.code(), "invariant_failed");
+    assert_eq!(info(&kind).name, "main");
+    assert_eq!((info(&kind).line, info(&kind).col), (1, 1));
+}
+
+// @spec: contract.trait.impl-cannot-change contract.eval-error
+#[test]
+fn a_trait_condition_reads_the_names_of_the_trait_and_an_error_in_a_condition_stays_an_error() {
+    let run = |body: &str| {
+        breach(
+            &format!("{SHAPES}label start {{\n{body}}}\n"),
+            VmConfig::default(),
+        )
+    };
+    let (kind, _) = run("  ${Sq { side: 2 }.grow(0)}\n");
+    assert_eq!(kind.code(), "requires_failed");
+    let values = &info(&kind).values;
+    assert!(
+        values.contains(&("factor".to_string(), "0".to_string())),
+        "{values:?}"
+    );
+    let (kind, _) = run("  ${div(0)}\n");
+    assert_eq!(kind.code(), "division_by_zero");
+}
+
+// @spec: contract.not-on-others contract.not-on-trait-impl
+#[test]
+fn conditions_do_not_go_on_other_declarations() {
+    let reg = registry();
+    for decl in [
+        "#[requires(true)]\nconst LOW: int = 0\n",
+        "#[requires(true)]\nsave var gold: int = 5\n",
+        "#[ensures(|r| true)]\nstruct Sq {\n  side: int,\n}\n",
+        "struct Sq {\n  side: int,\n}\n\ntrait Shape {\n  fn grow(&self, factor: int) -> int\n}\n\nimpl Shape for Sq {\n  #[requires(factor > 0)]\n  fn grow(&self, factor: int) -> int {\n    self.side * factor\n  }\n}\n",
+    ] {
+        let src = format!("{decl}\nlabel start {{\n  end\n}}\n");
+        assert_eq!(
+            util::error_codes(&src, &reg),
+            ["misplaced_attribute"],
+            "{decl}"
+        );
+    }
+}
+
+// @spec: contract.pure.block-lambda
+#[test]
+fn a_lambda_is_allowed_only_as_an_argument_and_its_body_is_checked_too() {
+    let reg = registry();
+    let codes = |cond: &str| {
+        let src = format!(
+            "#[requires({cond})]\nfn f(xs: list<int>) -> int {{\n  xs.len()\n}}\n\nlabel start {{\n  let _ = f([1])\n}}\n"
+        );
+        util::error_codes(&src, &reg)
+    };
+    assert_eq!(codes("xs.iter().all(|x| x > 0)"), [""; 0]);
+    assert_eq!(
+        codes("xs.iter().all(|x| x > random(0, 1))"),
+        ["contract_side_effect"]
+    );
+    assert_eq!(
+        codes("(|n: int| n > 0)(xs.len())"),
+        ["contract_side_effect"]
+    );
+    assert_eq!(codes("{ xs.len() > 0 }"), ["contract_side_effect"]);
+}
+
+// @spec: contract.save.old-changed
+#[test]
+fn a_load_into_a_script_with_other_old_values_drops_them_and_skips_only_their_checks() {
+    let shop = |ensures: &str| {
+        format!(
+            "save var gold: int = 10\nsave var gems: int = 0\n\n{ensures}\nlabel shop {{\n  let bonus = 3\n  gold += 1\n  inside\n  gold -= 5\n  left ${{bonus}}\n}}\n\nlabel start {{\n  call shop()\n  after\n}}\n"
+        )
+    };
+    let reg = registry();
+    let old = compile_ok(&shop("#[ensures(|r| gold >= old(gold))]"));
+    let mut vm = Vm::new(&old, &reg, VmConfig::default()).unwrap();
+    assert_eq!(text_of(&vm.run().unwrap()), "inside");
+    let save = vm.save().unwrap();
+    // The texts after the load, or the code of the error that ends it
+    let after_load = |ensures: &str| -> Vec<String> {
+        let new = compile_ok(&shop(ensures));
+        let (mut back, report) = Vm::load(&new, &reg, VmConfig::default(), &save).unwrap();
+        assert_eq!(report.resolved_by, yomi_core::ResolvedBy::Hash, "{ensures}");
+        let mut seen = Vec::new();
+        loop {
+            resume(&mut back);
+            match back.run() {
+                Ok(Yield::End) => return seen,
+                Ok(y) => seen.push(text_of(&y)),
+                Err(e) => {
+                    seen.push(e.kind.code().to_string());
+                    return seen;
+                }
+            }
+        }
+    };
+    let passed = ["left 3", "after"];
+    // The same condition keeps its value (gold went down, so it fails), and the local variable keeps its own
+    assert_eq!(
+        after_load("#[ensures(|r| gold >= old(gold))]"),
+        ["left 3", "ensures_failed"]
+    );
+    // More, fewer or other `old(…)`: the load does not fail, and the conditions that lost their values are not checked
+    assert_eq!(after_load(""), passed);
+    assert_eq!(after_load("#[ensures(|r| gold >= 0)]"), passed);
+    assert_eq!(
+        after_load("#[ensures(|r| gems >= old(gems) && gold >= old(gold))]"),
+        passed
+    );
+    assert_eq!(
+        after_load("#[ensures(|r| gems >= old(gems))]\n#[ensures(|r| gold > old(gold) - 100)]"),
+        passed
+    );
+    // A condition without `old(…)` is still checked beside one that lost its value
+    assert_eq!(
+        after_load("#[ensures(|r| gold > old(gold) - 100)]\n#[ensures(|r| gems == 1)]"),
+        ["left 3", "ensures_failed"]
+    );
+}
+
+// @spec: contract.save.old-changed
+#[test]
+fn conditions_added_to_a_label_keep_positions_inside_forms_with_hidden_variables() {
+    let bodies = [
+        "  let (a, b) = pair()\n  inside\n  left ${a + b}\n",
+        "  let c: (Sender<int>, Receiver<int>) = channel()\n  let mut n = 0\n  select {\n    let v = c.1.recv() if gold < 0 => { n = v.unwrap_or(0) }\n    else => { n = 4 }\n  }\n  @assert_eq(n, 4)\n  inside\n  left ${n}\n",
+    ];
+    let reg = registry();
+    for body in bodies {
+        let shop = |ensures: &str| {
+            compile_ok(&format!(
+                "save var gold: int = 10\n\nfn pair() -> (int, int) {{\n  (1, 2)\n}}\n\n{ensures}\nlabel start {{\n{body}}}\n"
+            ))
+        };
+        let (plain, checked) = (shop(""), shop("#[ensures(|r| gold >= old(gold))]"));
+        for (from, to) in [(&plain, &checked), (&checked, &plain)] {
+            let mut vm = Vm::new(from, &reg, VmConfig::default()).unwrap();
+            assert_eq!(text_of(&vm.run().unwrap()), "inside");
+            let (mut vm, report) = vm.reload(to).unwrap();
+            assert_eq!(report.resolved_by, yomi_core::ResolvedBy::Hash, "{body}");
+            resume(&mut vm);
+            assert!(text_of(&vm.run().unwrap()).starts_with("left "), "{body}");
+        }
+    }
+}

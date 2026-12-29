@@ -27,7 +27,7 @@ pub(super) fn check_save_restore(prog: &Program, reg: &Registry, what: &str) {
             // Saves from the same state are the same bytes
             assert_eq!(bytes, vm.save().unwrap(), "{what}: 同じ状態のセーブが違う");
             // `persistent var` and `seen` do not go into saves. Pass the persistent data the host had, as is
-            let persistent = vm.save_persistent();
+            let persistent = vm.save_persistent().unwrap();
             let cfg = config().persistent_data(persistent.clone());
             let (mut vm2, report) = Vm::load(prog, reg, cfg, &bytes)
                 .unwrap_or_else(|e| panic!("{what}: 復元できない（停止点 {index}）: {e}"));
@@ -71,7 +71,7 @@ pub(super) fn check_save_restore(prog: &Program, reg: &Registry, what: &str) {
             );
             // Saving persistent data again gives the same bytes (save → read equivalence)
             assert_eq!(
-                vm2.save_persistent(),
+                vm2.save_persistent().unwrap(),
                 persistent,
                 "{what}: 停止点 {index}: 永続データ"
             );
@@ -89,7 +89,7 @@ pub(super) fn check_save_restore(prog: &Program, reg: &Registry, what: &str) {
                 assert_eq!(late.variables(), vm2.variables(), "{what}: 停止点 {index}");
                 assert_eq!(late.history(), vm2.history(), "{what}: 停止点 {index}");
                 assert_eq!(late.save().unwrap(), bytes, "{what}: 停止点 {index}");
-                assert_eq!(late.save_persistent(), persistent);
+                assert_eq!(late.save_persistent().unwrap(), persistent);
             }
             assert_eq!(vm2.variables(), vm.variables(), "{what}: 停止点 {index}");
             assert_eq!(vm2.label_name(), vm.label_name(), "{what}: 停止点 {index}");

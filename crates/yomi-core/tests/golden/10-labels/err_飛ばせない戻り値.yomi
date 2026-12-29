@@ -1,0 +1,9 @@
+// 戻り値の候補を並べられないラベルは、探索で飛ばせない
+#[explore(skip)]
+label score() -> int {
+  return 3
+}
+
+label start {
+  let _ = call score()
+}

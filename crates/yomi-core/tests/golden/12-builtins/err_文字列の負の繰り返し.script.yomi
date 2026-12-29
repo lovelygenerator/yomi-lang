@@ -1,0 +1,5 @@
+// @spec: list.negative-count
+label start {
+    let n = -1
+    ${"a".repeat(n)}
+}

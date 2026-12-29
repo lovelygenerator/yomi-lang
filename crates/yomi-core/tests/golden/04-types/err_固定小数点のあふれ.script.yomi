@@ -1,0 +1,7 @@
+// @spec: fixed.operators
+label start {
+    let mut big: fixed = 100000000000000
+    前
+    big *= 4
+    後
+}

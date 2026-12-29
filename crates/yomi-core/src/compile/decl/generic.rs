@@ -3,8 +3,6 @@
 
 use crate::compile::*;
 
-use crate::compile::model::s as s_arg;
-
 /// The prefix of the type parameters of the callee (or of the declaration of a value being made) while they are decided.
 /// It is not part of identifiers, so they never clash with the type parameters of the code being compiled.
 const FRESH: char = '?';
@@ -21,7 +19,7 @@ pub(in crate::compile) fn fresh_name(name: &str) -> String {
 pub(in crate::compile) fn fresh(t: &Ty, names: &[&str]) -> Ty {
     let tys: Vec<Ty> = names
         .iter()
-        .map(|n| Ty::Param(format!("{FRESH}{n}")))
+        .map(|n| Ty::Param(format!("{FRESH}{n}").into()))
         .collect();
     let map: Vec<(&str, &Ty)> = names.iter().copied().zip(&tys).collect();
     t.put_params(&map)
@@ -30,25 +28,29 @@ pub(in crate::compile) fn fresh(t: &Ty, names: &[&str]) -> Ty {
 /// Binds the renamed type parameters in `p` so that it becomes `t`. False if they disagree.
 pub(in crate::compile) fn unify(p: &Ty, t: &Ty, s: &mut HashMap<String, Ty>) -> bool {
     match (p, t) {
-        (Ty::Param(n), t) if n.starts_with(FRESH) => match s.get(n) {
+        (Ty::Param(n), t) if n.starts_with(FRESH) => match s.get(&n[..]) {
             Some(bound) => bound == t,
             None => {
-                s.insert(n.clone(), t.clone());
+                s.insert(n.to_string(), t.clone());
                 true
             }
         },
-        (Ty::List(a), Ty::List(b)) | (Ty::Option(a), Ty::Option(b)) => unify(a, b, s),
+        (Ty::List(a), Ty::List(b))
+        | (Ty::Option(a), Ty::Option(b))
+        | (Ty::MutRef(a), Ty::MutRef(b)) => unify(a, b, s),
         (Ty::Map(a, b), Ty::Map(c, d)) | (Ty::Result(a, b), Ty::Result(c, d)) => {
             unify(a, c, s) && unify(b, d, s)
         }
         (Ty::Struct(a, xs), Ty::Struct(b, ys)) | (Ty::Enum(a, xs), Ty::Enum(b, ys)) => {
-            a == b && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| unify(x, y, s))
+            a == b && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| unify(x, y, s))
         }
-        (Ty::Fn(ps, r), Ty::Fn(qs, q)) => {
-            ps.len() == qs.len() && ps.iter().zip(qs).all(|(a, b)| unify(a, b, s)) && unify(r, q, s)
+        (Ty::Fn(ps, r), Ty::Fn(qs, q)) | (Ty::Label(ps, r), Ty::Label(qs, q)) => {
+            ps.len() == qs.len()
+                && ps.iter().zip(qs.iter()).all(|(a, b)| unify(a, b, s))
+                && unify(r, q, s)
         }
         (Ty::Tuple(xs), Ty::Tuple(ys)) => {
-            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| unify(x, y, s))
+            xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| unify(x, y, s))
         }
         _ => p == t,
     }
@@ -63,10 +65,10 @@ fn put_in(p: &Ty, s: &HashMap<String, Ty>) -> Ty {
 fn has_fresh(t: &Ty) -> bool {
     match t {
         Ty::Param(n) => n.starts_with(FRESH),
-        Ty::List(t) | Ty::Option(t) => has_fresh(t),
+        Ty::List(t) | Ty::Option(t) | Ty::MutRef(t) => has_fresh(t),
         Ty::Map(k, v) | Ty::Result(k, v) => has_fresh(k) || has_fresh(v),
         Ty::Struct(_, a) | Ty::Enum(_, a) | Ty::Tuple(a) => a.iter().any(has_fresh),
-        Ty::Fn(ps, r) => ps.iter().any(has_fresh) || has_fresh(r),
+        Ty::Fn(ps, r) | Ty::Label(ps, r) => ps.iter().any(has_fresh) || has_fresh(r),
         _ => false,
     }
 }
@@ -82,15 +84,15 @@ pub(in crate::compile) fn shown(p: &Ty, s: &HashMap<String, Ty>) -> String {
     let t = put_in(p, s);
     let mut names = Vec::new();
     collect_fresh(&t, &mut names);
-    let unknown = Ty::Param("_".to_string());
+    let unknown = Ty::Param("_".into());
     let map: Vec<(&str, &Ty)> = names.iter().map(|n| (n.as_str(), &unknown)).collect();
     t.put_params(&map).name()
 }
 
 fn collect_fresh(t: &Ty, out: &mut Vec<String>) {
     match t {
-        Ty::Param(n) if n.starts_with(FRESH) => out.push(n.clone()),
-        Ty::List(t) | Ty::Option(t) => collect_fresh(t, out),
+        Ty::Param(n) if n.starts_with(FRESH) => out.push(n.to_string()),
+        Ty::List(t) | Ty::Option(t) | Ty::MutRef(t) => collect_fresh(t, out),
         Ty::Map(k, v) | Ty::Result(k, v) => {
             collect_fresh(k, out);
             collect_fresh(v, out);
@@ -107,6 +109,43 @@ fn collect_fresh(t: &Ty, out: &mut Vec<String>) {
 }
 
 impl Compiler<'_> {
+    /// Whether the type of `e` comes only from the type expected where it is: `None`, an empty `[]`, a call of a `fn`
+    /// with a type parameter that no parameter has (`wait(0.2)`), and `list`s and `Some` of those. Such arguments and
+    /// elements are compiled after the others, whose types they can then use.
+    pub(in crate::compile) fn position_only(&self, e: &Expr) -> bool {
+        match e {
+            Expr::None(_) | Expr::DefaultLiteral(..) => true,
+            Expr::List(items, _) => items.iter().all(|i| self.position_only(i)),
+            Expr::Some(inner, _) => self.position_only(inner),
+            Expr::Call(name, ..) => self.return_only_generic(name),
+            Expr::QueryCall(m, member, ..) => self.return_only_generic(&format!("{m}::{member}")),
+            _ => false,
+        }
+    }
+
+    fn return_only_generic(&self, written: &str) -> bool {
+        let flat = match self.lookup_fn(written) {
+            Some(f) => f,
+            None => match crate::base::ident::split_last(written) {
+                None => match self.omitted_fn(written) {
+                    Some(m) => match self.lookup_fn(&format!("{m}::{written}")) {
+                        Some(f) => f,
+                        None => return false,
+                    },
+                    None => return false,
+                },
+                Some(_) => return false,
+            },
+        };
+        let sig = &self.fn_sigs[flat as usize];
+        sig.type_params.iter().any(|tp| {
+            !sig.params
+                .iter()
+                .flatten()
+                .any(|t| t.mentions_param(&tp.name))
+        })
+    }
+
     /// Whether the `fn` has type parameters.
     pub(in crate::compile) fn is_generic(&self, flat: u32) -> bool {
         !self.fn_sigs[flat as usize].type_params.is_empty()
@@ -119,11 +158,12 @@ impl Compiler<'_> {
         flat: u32,
         written: &str,
         args: &[Expr],
-        pos: Pos,
-        want_value: bool,
+        (pos, want_value): (Pos, bool),
+        seed: Bindings,
     ) -> (Option<Ty>, ExprId) {
         let sig = self.fn_sigs[flat as usize].clone();
-        self.call_with_sig(sig, written, args, pos, want_value, &|_, _, ids| {
+        let seed = (seed, Some(flat));
+        self.call_with_sig_seeded(sig, written, args, (pos, want_value), seed, &|_, _, ids| {
             ExprKind::CallFn { f: flat, args: ids }
         })
     }
@@ -132,14 +172,29 @@ impl Compiler<'_> {
     /// call node from the decided type parameters (by the name renamed with [`fresh`]) and the compiled arguments.
     pub(in crate::compile) fn call_with_sig(
         &mut self,
-        mut sig: Sig,
+        sig: Sig,
         written: &str,
         args: &[Expr],
         pos: Pos,
         want_value: bool,
         make: &dyn Fn(&Self, &Bindings, Vec<ExprId>) -> ExprKind,
     ) -> (Option<Ty>, ExprId) {
-        let names: Vec<&str> = sig.type_params.iter().map(|p| p.name.as_str()).collect();
+        let seed = (HashMap::default(), None);
+        self.call_with_sig_seeded(sig, written, args, (pos, want_value), seed, make)
+    }
+
+    /// [`Self::call_with_sig`] with some type parameters already decided (`seed`, by the name renamed with [`fresh`]), and
+    /// the hidden arguments of the `fn` `dicts_of` after the written ones.
+    pub(in crate::compile) fn call_with_sig_seeded(
+        &mut self,
+        mut sig: Sig,
+        written: &str,
+        args: &[Expr],
+        (pos, want_value): (Pos, bool),
+        (seed, dicts_of): (Bindings, Option<u32>),
+        make: &dyn Fn(&Self, &Bindings, Vec<ExprId>) -> ExprKind,
+    ) -> (Option<Ty>, ExprId) {
+        let names: Vec<&str> = sig.type_params.iter().map(|p| p.name.as_ref()).collect();
         for p in sig.params.iter_mut().flatten() {
             *p = fresh(p, &names);
         }
@@ -151,33 +206,74 @@ impl Compiler<'_> {
             self.arg_count_error(written, sig.params.len(), args.len(), pos);
             return self.failed();
         }
-        let mut s = HashMap::new();
+        let mut s = seed;
+        self.seed_explicit(&sig, (written, pos), dicts_of, &mut s);
+        // The type expected where the call is decides the type parameters of the return type first
+        // (`let x: float = id(1)`)
+        if let (RetTy::Ty(t), Some(h)) = (
+            &sig.ret,
+            self.call_hints
+                .iter()
+                .rev()
+                .find(|(q, _)| *q == pos)
+                .map(|(_, h)| h.clone()),
+        ) {
+            let mut tried = s.clone();
+            if unify(t, &h, &mut tried) {
+                // An associated type (`T::Item`) is decided by its `T`, not by where the call is
+                tried.retain(|k, _| !k.contains("::") || s.contains_key(k));
+                s = tried;
+            }
+        }
         let mut ids: Vec<Option<ExprId>> = vec![None; args.len()];
-        let later = |a: &Expr, p: &Option<Ty>| {
-            matches!(a, Expr::Lambda(l) if l.params.iter().any(|q| q.ty.is_none()))
-                && matches!(p, Some(Ty::Fn(..)))
-                || matches!((a, p), (Expr::Block(_), Some(Ty::Fn(..))))
-        };
+        // The arguments are compiled in three rounds: those with a type of their own, then number literals (without
+        // `fx`) for a parameter whose type is a type parameter of its own, then those whose type comes only from where
+        // they are. A type parameter still undecided before the second round takes its default type, so that
+        // `ease(e, 1)` with `T = float` passes a `float` and `or_else(None, 10)` decides `T` by the `10`.
+        let own = |p: &Option<Ty>| matches!(p, Some(Ty::Param(n)) if names.iter().any(|m| *n.as_ref() == fresh_name(m)));
+        let round: Vec<u8> = args
+            .iter()
+            .zip(&sig.params)
+            .map(|(a, p)| {
+                let lambda = matches!(a, Expr::Lambda(l) if l.params.iter().any(|q| q.ty.is_none()))
+                    && matches!(p, Some(Ty::Fn(..)))
+                    || matches!((a, p), (Expr::Block(_), Some(Ty::Fn(..))));
+                if lambda || self.position_only(a) {
+                    2
+                } else if crate::compile::expr::is_number_literal(a) && own(p) {
+                    1
+                } else {
+                    0
+                }
+            })
+            .collect();
         let mut ok = true;
         let start = self.ref_log.len();
         let mut direct = Vec::new();
-        for pass in [false, true] {
+        for pass in 0..3u8 {
+            if pass == 1 {
+                for (tp, d) in sig.type_params.iter().zip(&sig.type_defaults) {
+                    if let Some(d) = d {
+                        s.entry(fresh_name(&tp.name)).or_insert_with(|| d.clone());
+                    }
+                }
+            }
             for (i, (a, p)) in args.iter().zip(&sig.params).enumerate() {
-                if later(a, p) != pass {
+                if round[i] != pass {
                     continue;
                 }
                 let (got, id) = match (a, p) {
-                    (Expr::Lambda(l), Some(Ty::Fn(ps, r))) if pass => {
+                    (Expr::Lambda(l), Some(Ty::Fn(ps, r))) if pass == 2 => {
                         let ps: Option<Vec<Ty>> = ps.iter().map(|t| bound(t, &s)).collect();
                         self.lambda_expr(l, ps.as_deref(), bound(r, &s).as_ref())
                     }
-                    (Expr::Block(b), Some(Ty::Fn(ps, r))) if pass => {
+                    (Expr::Block(b), Some(Ty::Fn(ps, r))) if pass == 2 => {
                         let ps: Option<Vec<Ty>> = ps.iter().map(|t| bound(t, &s)).collect();
                         self.fn_block(b, ps.as_deref(), bound(r, &s).as_ref())
                     }
                     (Expr::Block(b), Some(Ty::List(t))) => {
                         let elem = bound(t, &s);
-                        self.collect_block(b, elem.as_ref())
+                        self.collect_block(b, elem.as_ref(), Some(t))
                     }
                     _ => {
                         let hint = p.as_ref().and_then(|p| bound(p, &s));
@@ -203,38 +299,42 @@ impl Compiler<'_> {
                             self.type_mismatch(a.pos(), &shown(p, &s), &got.name());
                             ok = false;
                         }
+                        if let Err((want, other)) = self.bind_assoc(&sig.type_params, &mut s) {
+                            self.type_mismatch(a.pos(), &want.name(), &other.name());
+                            ok = false;
+                        }
                     }
                     _ => ok = false,
                 }
             }
         }
         self.check_ref_conflicts(start, &direct, pos);
-        let ids = ids
+        let mut ids: Vec<ExprId> = ids
             .into_iter()
             .map(|i| i.expect("どの引数も読んだ"))
             .collect();
+        ok &= self.bind_assoc(&sig.type_params, &mut s).is_ok();
+        if let (true, Some(_)) = (ok, dicts_of) {
+            self.open_call_params(&sig.type_params, &mut s, pos);
+        }
+        if let Some(f) = dicts_of {
+            let hidden = self.dict_args(f, &s, pos);
+            ids.extend(hidden);
+        }
         let kind = make(self, &s, ids);
         let id = self.node(kind, pos.line);
         if ok {
-            for tp in &sig.type_params {
-                match s.get(&format!("{FRESH}{}", tp.name)).cloned() {
-                    Some(t) => ok &= self.check_bounds(tp, &t, pos),
-                    None => {
-                        self.error(pos, DiagCode::CannotInferType, vec![]);
-                        ok = false;
-                        break;
-                    }
-                }
-            }
+            ok = self.inferred_args(&sig.type_params, &s, pos).is_some();
         }
         match sig.ret {
             RetTy::None => {
                 if want_value {
-                    self.name_error(pos, DiagCode::CallWithoutValue, written);
+                    return self.unit_of_call(pos, written, id);
                 }
                 (None, id)
             }
             RetTy::Ty(t) if ok => (bound(&t, &s), id),
+            RetTy::Never => (Some(self.call_hint(pos).unwrap_or(Ty::Unit)), id),
             _ => (None, id),
         }
     }
@@ -245,12 +345,12 @@ impl Compiler<'_> {
         decl: &TypeDecl,
         hint: Option<&Ty>,
     ) -> HashMap<String, Ty> {
-        let mut s = HashMap::new();
+        let mut s = HashMap::default();
         if let Some(Ty::Struct(n, args) | Ty::Enum(n, args)) = hint
-            && *n == decl.name
+            && **n == *decl.name
             && args.len() == decl.params.len()
         {
-            for (p, a) in decl.params.iter().zip(args) {
+            for (p, a) in decl.params.iter().zip(args.iter()) {
                 s.insert(format!("{FRESH}{}", p.name), a.clone());
             }
         }
@@ -283,35 +383,88 @@ impl Compiler<'_> {
         s: &HashMap<String, Ty>,
         pos: Pos,
     ) -> Option<Ty> {
-        let mut args = Vec::new();
-        for p in &decl.params {
-            let Some(t) = s.get(&format!("{FRESH}{}", p.name)).cloned() else {
+        let mut s = s.clone();
+        if let Err((want, got)) = Self::project_bindings(decl, &mut s) {
+            self.type_mismatch(pos, &want.name(), &got.name());
+            return None;
+        }
+        let args = self.inferred_args(&decl.params, &s, pos)?;
+        Some(decl.ty_with(args.into()))
+    }
+
+    /// Decides the associated types of the parameters of `decl` (`B::Item`, by the name renamed with [`fresh`]) whose
+    /// parameters are decided. The types that disagree (the one `B` gives and the one decided by a field) if one was
+    /// decided otherwise already.
+    pub(in crate::compile) fn project_bindings(
+        decl: &TypeDecl,
+        s: &mut HashMap<String, Ty>,
+    ) -> Result<(), (Ty, Ty)> {
+        let n = decl.params.len();
+        for p in &decl.projections {
+            let o = p.owner as usize;
+            let owner_name = match decl.params.get(o) {
+                Some(tp) => tp.name.clone(),
+                None => decl.projections[o - n].param.name.clone(),
+            };
+            let Some(owner) = bound(&Ty::Param(fresh_name(&owner_name).into()), s) else {
+                continue;
+            };
+            let Some(ty) = p.resolve(&owner, &owner_name) else {
+                continue;
+            };
+            let key = fresh_name(&p.param.name);
+            match s.get(&key) {
+                Some(old) if *old != ty => return Err((ty, old.clone())),
+                Some(_) => {}
+                None => {
+                    s.insert(key, ty);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The types inferred for the type parameters `params` (in `s` under their [`fresh`] names), after checking that each
+    /// meets its constraints. Reports the first one not inferred, or every constraint not met.
+    fn inferred_args(
+        &mut self,
+        params: &[TypeParam],
+        s: &HashMap<String, Ty>,
+        pos: Pos,
+    ) -> Option<Vec<Ty>> {
+        let mut args = Vec::with_capacity(params.len());
+        for p in params {
+            let Some(t) = s.get(&format!("{FRESH}{}", p.name)) else {
                 self.error(pos, DiagCode::CannotInferType, vec![]);
                 return None;
             };
-            if t.contains_fn() {
-                self.error(
-                    pos,
-                    DiagCode::FnNotSaveable,
-                    vec![("type", s_arg(&t.name())), ("what", s_arg("field"))],
-                );
-                return None;
-            }
-            if !self.check_bounds(p, &t, pos) {
-                return None;
-            }
-            args.push(t);
+            args.push(t.clone());
         }
-        Some(match decl.kind {
-            TypeKind::Struct { .. } => Ty::Struct(decl.name.clone(), args),
-            TypeKind::Enum { .. } => Ty::Enum(decl.name.clone(), args),
-        })
+        let map: Vec<(String, Ty)> = params
+            .iter()
+            .zip(&args)
+            .map(|(p, t)| (p.name.to_string(), t.clone()))
+            .collect();
+        let mut ok = true;
+        for (p, t) in params.iter().zip(&args) {
+            // An associated type (`T::Item`) met its bounds where the `impl` or the constraint gave it
+            if !p.name.contains("::") {
+                ok &= self.check_bounds(p, t, pos, &map);
+            }
+        }
+        ok.then_some(args)
     }
 }
 
 /// The field types of `decl` renamed with [`fresh`].
 pub(in crate::compile) fn fresh_kind(decl: &TypeDecl) -> TypeKind {
-    let names: Vec<&str> = decl.params.iter().map(|p| p.name.as_str()).collect();
+    // The associated types (`B::Item`) are renamed too: they are decided with their parameters
+    let names: Vec<&str> = decl
+        .params
+        .iter()
+        .map(|p| p.name.as_ref())
+        .chain(decl.projections.iter().map(|p| p.param.name.as_ref()))
+        .collect();
     match &decl.kind {
         TypeKind::Struct { fields } => TypeKind::Struct {
             fields: fields
@@ -325,6 +478,7 @@ pub(in crate::compile) fn fresh_kind(decl: &TypeDecl) -> TypeKind {
                 .map(|v| VariantDecl {
                     name: v.name.clone(),
                     args: v.args.iter().map(|t| fresh(t, &names)).collect(),
+                    fields: v.fields.clone(),
                 })
                 .collect(),
         },

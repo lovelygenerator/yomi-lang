@@ -1,0 +1,42 @@
+use store
+
+struct Hero { id: int = 0, name: str, gold: int }
+struct Item { id: int = 0, owner: int, name: str }
+
+const HEROES: store::Table<Hero> = store::Table { name: "hero" }
+const ITEMS: store::Table<Item> = store::Table { name: "item" }
+
+label start {
+    let made = @store::insert(HEROES, Hero { name: "ミナ", gold: 100, .. })
+    let id = made.unwrap_or(0)
+    call buy(id, "薬草", 30)
+    call buy(id, "鉄の剣", 90)
+    let items: list<Item> = @store::find(ITEMS, filter: store::eq("owner", id), order: [store::asc("name")])
+    ${items.map(|i| i.name).join("・")}を持っている。
+    end
+}
+
+label buy(hero_id: int, name: str, price: int) {
+    let found: Option<Hero> = @store::get(HEROES, hero_id)
+    let Some(hero) = found else {
+        勇者がいない。
+        return
+    }
+    if hero.gold < price {
+        ${name}を買うお金がない（所持金 ${hero.gold}）。
+        return
+    }
+    let paid = Hero { gold: hero.gold - price, ..hero }
+    let done = @store::apply([
+        store::update_op(HEROES, paid),
+        store::insert_op(ITEMS, Item { owner: hero.id, name: name, .. }),
+    ])
+    match done {
+        Ok(_) => {
+            ${name}を買った（残り ${paid.gold}）。
+        }
+        Err(e) => {
+            買えなかった：${e.message}
+        }
+    }
+}

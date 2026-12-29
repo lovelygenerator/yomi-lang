@@ -1,0 +1,17 @@
+// @spec: stable-id.block-labels
+label frame() yields {
+  枠の始め
+  yield
+  枠の終わり
+}
+
+label start {
+  call frame() {
+    中の行 #inner
+  }
+  呼び出し元 ${seen("start#inner")} 枠の側 ${seen("frame#inner")}
+  call frame() {
+    二度目 #again
+  }
+  二度目 ${seen("start#again")}
+}

@@ -1,0 +1,9 @@
+// @spec: texts-key.from-stable-id
+// @show: render check
+use scene
+
+label start {
+  メインの行 #m1
+  call scene::intro()
+  戻った #m2
+}

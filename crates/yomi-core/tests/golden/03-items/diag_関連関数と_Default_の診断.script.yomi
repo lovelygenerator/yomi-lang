@@ -1,0 +1,54 @@
+// @spec: trait.assoc-fn.no-dyn builtin-trait.default-constraint
+struct Stats { hp: int = 10 }
+struct Raw { n: int }
+struct Slot<T> { item: T }
+
+trait Make {
+    fn make() -> Self
+    fn show(self) -> str
+}
+
+impl Default for Stats {
+    fn default() -> Stats {
+        return Stats { hp: 1 }
+    }
+}
+
+impl Default for int {
+    fn default() -> int {
+        return 1
+    }
+}
+
+impl Make for Raw {
+    fn make(self) -> Raw {
+        return self
+    }
+    fn show(self) -> str {
+        return "raw"
+    }
+}
+
+trait Fill {
+    fn fill(self) -> int
+}
+
+impl<T: Default> Fill for Slot<T> {
+    fn fill(self) -> int {
+        let x = T::default()
+        return 0
+    }
+}
+
+fn fresh<T: Default>() -> T {
+    return T::default()
+}
+
+label start {
+    let a: dyn Make = Raw { n: 1 }
+    let b: dyn Default = 1
+    let c: Raw = fresh()
+    let d = Default::default()
+    let e: str = Make::make()
+    let f = int::default(3)
+}

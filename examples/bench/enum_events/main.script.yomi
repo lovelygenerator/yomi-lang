@@ -9,13 +9,13 @@ const H: int = 2400
 const R: int = 400
 
 fn tick(bodies: list<Body>) -> Out {
-    let next: list<Body> = []
-    let events: list<Ev> = []
+    let mut next: list<Body> = []
+    let mut events: list<Ev> = []
     for i, b in bodies {
         let x = b.x + b.vx
         let y = b.y + b.vy
-        let vx = b.vx
-        let vy = b.vy
+        let mut vx = b.vx
+        let mut vy = b.vy
         if x < 0 || x > W || y < 0 || y > H {
             vx = -vx
             vy = -vy
@@ -34,14 +34,14 @@ fn tick(bodies: list<Body>) -> Out {
 }
 
 label start {
-    let bodies: list<Body> = []
-    for i in range(0, 200) {
+    let mut bodies: list<Body> = []
+    for i in 0..200 {
         bodies.push(Body { x: i * 7919 % W, y: i * 104729 % H, vx: i % 13 - 6, vy: i % 11 - 5 })
     }
-    let moves = 0
-    let bounces = 0
-    let nears = 0
-    for _ in range(0, 1000) {
+    let mut moves = 0
+    let mut bounces = 0
+    let mut nears = 0
+    for _ in 0..1000 {
         let out = tick(bodies)
         bodies = out.bodies
         for e in out.events {

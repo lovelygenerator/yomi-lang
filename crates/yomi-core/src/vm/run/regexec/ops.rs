@@ -4,21 +4,50 @@ use super::*;
 
 /// The order of two sort keys (both `int`, `float`, `str` or `bool`, or tuples of them compared from the front; floats are
 /// always finite).
-pub(super) fn compare_keys(a: &Value, b: &Value) -> std::cmp::Ordering {
+pub(super) fn compare_keys(a: &Value, b: &Value) -> Result<core::cmp::Ordering, Corrupt> {
+    let mut bad = false;
+    let o = key_order(a, b, &mut bad);
+    if bad { Err(Corrupt) } else { Ok(o) }
+}
+
+/// [`compare_keys`] that is a total order on any values (for `sort_by`): keys of different kinds, which only a broken
+/// program gives, are ordered by kind and set `bad`.
+pub(super) fn key_order(a: &Value, b: &Value, bad: &mut bool) -> core::cmp::Ordering {
+    use core::cmp::Ordering;
     match (a, b) {
         (Value::Tuple(x), Value::Tuple(y)) => x
             .values()
             .iter()
             .zip(y.values())
-            .map(|(p, q)| compare_keys(p, q))
+            .map(|(p, q)| key_order(p, q, bad))
             .find(|o| o.is_ne())
-            .unwrap_or(std::cmp::Ordering::Equal),
+            .unwrap_or_else(|| x.values().len().cmp(&y.values().len())),
+        (Value::Unit, Value::Unit) => Ordering::Equal,
         (Value::Int(a), Value::Int(b)) => a.cmp(b),
         (Value::Float(a), Value::Float(b)) => a.total_cmp(b),
         (Value::Fixed(a), Value::Fixed(b)) => a.cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
-        other => unreachable!("同じ型の並べ替えのキーのはず: {other:?}"),
+        (Value::Char(a), Value::Char(b)) => a.cmp(b),
+        _ => {
+            *bad = true;
+            key_rank(a).cmp(&key_rank(b))
+        }
+    }
+}
+
+#[cold]
+fn key_rank(v: &Value) -> u8 {
+    match v {
+        Value::Unit => 0,
+        Value::Int(_) => 1,
+        Value::Float(_) => 2,
+        Value::Fixed(_) => 3,
+        Value::Str(_) => 4,
+        Value::Bool(_) => 5,
+        Value::Char(_) => 6,
+        Value::Tuple(_) => 7,
+        _ => 8,
     }
 }
 
@@ -33,14 +62,14 @@ pub(super) fn bits(op: BinOp, a: &Value, b: &Value) -> Result<Value, VmErrorKind
                 let n = shift_amount(*y)?;
                 if op == BinOp::Shl { x << n } else { x >> n }
             }
-            other => unreachable!("ビットの演算のはず: {other:?}"),
+            _ => return Err(VmErrorKind::CorruptProgram),
         }),
         (Value::Bool(x), Value::Bool(y)) => Value::Bool(match op {
             BinOp::BitAnd => x & y,
             BinOp::BitOr => x | y,
             _ => x ^ y,
         }),
-        other => unreachable!("int か bool の組のはず: {other:?}"),
+        _ => return Err(VmErrorKind::CorruptProgram),
     })
 }
 

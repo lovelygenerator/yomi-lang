@@ -63,6 +63,7 @@ fn attr_value(v: &Attr) -> Value {
         Attr::Int(i) => Value::I64(*i),
         Attr::Float(f) => Value::F64(*f),
         Attr::Bool(b) => Value::Bool(*b),
+        other => Value::from(format!("{other:?}")),
     }
 }
 

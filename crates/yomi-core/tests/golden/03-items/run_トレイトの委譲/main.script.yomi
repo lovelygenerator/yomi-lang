@@ -1,0 +1,67 @@
+// @spec: trait.delegate.self-args trait.delegate.field-implements trait.delegate.default-methods
+use shapes::{Box, Convert, Describe}
+
+// The methods not written here call the field's
+struct Labeled {
+    inner: Box,
+    label: str,
+}
+
+impl Describe for Labeled by self.inner {
+    fn name(&self) -> str {
+        return self.label
+    }
+}
+
+impl Convert<str> for Labeled by self.inner {}
+
+impl Display for Labeled by self.inner {}
+
+// A type parameter as the field's type
+struct Holder<T> {
+    item: T,
+}
+
+impl<T: Describe> Describe for Holder<T> by self.item {}
+
+struct Counter {
+    n: int,
+}
+
+impl Iterator for Counter {
+    type Item = int
+    fn next(&mut self) -> Option<int> {
+        if self.n >= 3 {
+            return None
+        }
+        self.n += 1
+        return Some(self.n)
+    }
+}
+
+struct Steps {
+    c: Counter,
+}
+
+// `type Item` is taken from the field's `impl` (`int` of `Counter`)
+impl Iterator for Steps by self.c {}
+
+fn show<T: Describe>(x: T) -> str {
+    return "${x.name()} ${x.size(10)} ${x.hello()}"
+}
+
+fn total() -> int {
+    let steps = Steps { c: Counter { n: 0 } }
+    let mut sum = 0
+    for v in steps {
+        sum += v
+    }
+    return sum
+}
+
+label start {
+    let l = Labeled { inner: Box { w: 2 }, label: "札" }
+    ${show(l)} ${l.convert()} ${l}
+    ${show(Holder { item: l })} ${total()}
+    end
+}

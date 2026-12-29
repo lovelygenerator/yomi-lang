@@ -1,0 +1,15 @@
+// @spec: private-field.own-module private-field.whole-value private-field.to-string
+use 隊
+
+label start {
+    let mut p = 隊::party(2)
+    @p.join("戦士")
+    @p.join("魔法使い")
+    @p.join("僧侶")
+    ${p.size()}人、上限 ${p.limit}
+    ${p}
+    ${隊::secret()}
+    let q = 隊::party(2)
+    ${p == q}
+    end
+}

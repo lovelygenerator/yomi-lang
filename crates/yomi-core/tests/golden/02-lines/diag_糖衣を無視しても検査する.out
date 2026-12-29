@@ -1,0 +1,8 @@
+5:9 unknown_name name="nope"
+5:23 type_mismatch expected="int" found="str"
+6:6 unknown_name name="n"
+7:6 unknown_name name="n"
+9:9 once_without_id
+10:8 unknown_name name="nope2"
+10:22 unknown_label name="nowhere"
+11:12 condition_not_bool found="int"

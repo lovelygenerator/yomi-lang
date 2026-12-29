@@ -5,6 +5,8 @@
 //! expression, so at a `call` or a stop point, temporaries are no longer in use). Sequences of values such as arguments
 //! and elements are placed in consecutive temporaries.
 
+use crate::prelude::*;
+
 mod access;
 mod binary;
 mod control;
@@ -19,7 +21,9 @@ use crate::ir::{
     Body, Builtin, Choice, ExprId, ExprKind, ForKind, Ir, Method, Operand, Pat, StmtId, StmtKind,
     Stop, Tail, TextPiece,
 };
-use crate::program::{ArithOp, CallSite, PlaceRef, Reg, RegCode, RegOp, StopInfo};
+use crate::program::{
+    ArithOp, CallSite, DeferRange, FreeAt, PlaceRef, Reg, RegCode, RegOp, StopInfo,
+};
 use crate::syntax::ast::{BinOp, UnOp};
 use crate::value::Value;
 
@@ -55,13 +59,13 @@ impl super::Backend for RegBackend {
             super::alias::find(body)
         };
         let mut last_uses = if self.keep_variables {
-            std::collections::HashSet::new()
+            crate::base::hash::HashSet::default()
         } else {
             super::last_use::last_uses(body)
         };
         // Variables read through an alias are read by register, so they are never moved out
         if !aliases.is_empty() {
-            let read: std::collections::HashSet<u32> =
+            let read: crate::base::hash::HashSet<u32> =
                 aliases.values().flat_map(|&(bs, j)| [bs, j]).collect();
             last_uses.retain(|&e| {
                 !matches!(body.ir.exprs[e].kind, crate::ir::ExprKind::Var(PlaceRef::Local(x)) if read.contains(&x))
@@ -78,17 +82,29 @@ impl super::Backend for RegBackend {
                 stops: Vec::new(),
                 calls: Vec::new(),
             },
-            hash_counts: std::collections::HashMap::new(),
+            hash_counts: crate::base::hash::HashMap::default(),
             in_fn: body.in_fn,
             last_uses,
             locals: body.locals,
             next: body.locals,
             max: body.locals,
             loops: Vec::new(),
+            looped: false,
+            defers: Vec::new(),
+            open_defers: Vec::new(),
+            defer_runs: Vec::new(),
+            landed: 0,
+            never: Vec::new(),
+            fn_end: None,
         };
         g.body(body);
+        g.defer_pads();
         if g.max > MAX_REGS {
             return Err(TooManyRegisters);
+        }
+        // Only the typed form of the loops of a label reads them
+        if g.in_fn || !g.looped {
+            g.out.code.frees = Vec::new();
         }
         g.out.code.regs = g.max;
         g.out.code.vars = body.locals;
@@ -106,15 +122,15 @@ struct RegGen<'a> {
     ir: &'a Ir,
     kinds: &'a [crate::ir::LocalKind],
     /// Local `struct` variables that are read through the element of a list they were bound from (`alias.rs`).
-    aliases: std::collections::HashMap<u32, (u32, u32)>,
+    aliases: crate::base::hash::HashMap<u32, (u32, u32)>,
     /// The statements that bind them (they only check the index).
-    alias_stores: std::collections::HashMap<StmtId, u32>,
+    alias_stores: crate::base::hash::HashMap<StmtId, u32>,
     out: RegOut,
     /// How many stop points of the body so far have each `hash` (for `StopInfo::nth`).
-    hash_counts: std::collections::HashMap<u64, u32>,
+    hash_counts: crate::base::hash::HashMap<u64, u32>,
     in_fn: bool,
     /// The reads of local variables that move the value out.
-    last_uses: std::collections::HashSet<ExprId>,
+    last_uses: crate::base::hash::HashSet<ExprId>,
     /// The number of local variables (registers after these are temporaries).
     locals: u32,
     /// The next temporary register to use.
@@ -122,6 +138,30 @@ struct RegGen<'a> {
     /// The number of registers used.
     max: u32,
     loops: Vec<LoopTargets>,
+    /// The body has a loop.
+    looped: bool,
+    /// The `defer`s of the body, in the order written.
+    defers: Vec<DeferRegion>,
+    /// The `defer`s whose statement list is being emitted, innermost last.
+    open_defers: Vec<usize>,
+    /// Where the body of a `defer` (the last number) has begun to run on a way out, from the first position to the second.
+    defer_runs: Vec<(u32, u32, usize)>,
+    /// The last position that a jump so far goes to. The instructions around it cannot be made into one.
+    landed: u32,
+    /// Jumps of a `fn` that are never taken. They go to the `return` at its end.
+    never: Vec<usize>,
+    /// Where that `return` is. Only the bodies of `defer`s come after it.
+    fn_end: Option<u32>,
+}
+
+/// Where a `defer` is in effect.
+struct DeferRegion {
+    start: u32,
+    end: u32,
+    body: Vec<StmtId>,
+    /// The `defer` in effect where this one is written.
+    parent: Option<usize>,
+    line: u32,
 }
 
 /// Turns a number into a register number. Numbers over the limit are truncated (code that exceeds the limit is not used).
@@ -142,6 +182,7 @@ impl RegGen<'_> {
 
     /// Sets the target of the jump instruction at position `at` to `to`.
     fn patch(&mut self, at: usize, to: u32) {
+        self.landed = self.landed.max(to);
         match &mut self.out.code.ops[at] {
             RegOp::Jump { to: t }
             | RegOp::JumpIfFalse { to: t, .. }
@@ -156,6 +197,7 @@ impl RegGen<'_> {
             | RegOp::JumpUnlessNeIK { to: t, .. }
             | RegOp::ForNext { end: t, .. }
             | RegOp::ForNextAt { end: t, .. }
+            | RegOp::ForIter { end: t, .. }
             | RegOp::ForMapNext { end: t, .. }
             | RegOp::ForRange { end: t, .. }
             | RegOp::MatchLit { next: t, .. }
@@ -195,6 +237,11 @@ impl RegGen<'_> {
         let line = body.line;
         match &body.tail {
             Tail::Return if self.in_fn => {
+                let end = self.here();
+                for j in core::mem::take(&mut self.never) {
+                    self.patch(j, end);
+                }
+                self.fn_end = Some(end);
                 self.emit(RegOp::ReturnFn { src: None }, line);
             }
             Tail::Return => {
@@ -211,8 +258,106 @@ impl RegGen<'_> {
     }
 
     fn block(&mut self, ids: &[StmtId]) {
-        for &id in ids {
+        let open = self.open_defers.len();
+        for (i, &id) in ids.iter().enumerate() {
+            if !self.open_defers.is_empty() && self.defer_of(id).is_some() {
+                self.way_out(&ids[i..]);
+                break;
+            }
             self.stmt(id);
+        }
+        if self.open_defers.len() > open {
+            self.close_defers(open);
+        }
+    }
+
+    /// The `defer` in effect that the statement is of the body of.
+    fn defer_of(&self, id: StmtId) -> Option<usize> {
+        self.open_defers
+            .iter()
+            .rev()
+            .copied()
+            .find(|&d| self.defers[d].body.contains(&id))
+    }
+
+    /// The rest of a statement list from where the bodies of its `defer`s run: once a body has begun, a flow that ends
+    /// goes on to the next `defer`, not to that body again.
+    #[inline(never)]
+    fn way_out(&mut self, ids: &[StmtId]) {
+        let mut run: Option<(u32, usize)> = None;
+        for &id in ids {
+            if let Some(d) = self.defer_of(id)
+                && run.is_none_or(|(_, r)| r != d)
+            {
+                self.end_run(run);
+                run = Some((self.here(), d));
+            }
+            self.stmt(id);
+        }
+        self.end_run(run);
+    }
+
+    fn end_run(&mut self, run: Option<(u32, usize)>) {
+        let end = self.here();
+        if let Some((start, d)) = run
+            && start < end
+        {
+            self.defer_runs.push((start, end, d));
+        }
+    }
+
+    /// The end of the statement list whose `defer`s are those open from `open` (kept out of `block`, which nests deeply).
+    #[inline(never)]
+    fn close_defers(&mut self, open: usize) {
+        let end = self.here();
+        for d in self.open_defers.drain(open..) {
+            self.defers[d].end = end;
+        }
+    }
+
+    /// `defer`: its region starts here (the front end puts its body before each way out).
+    fn defer_mark(&mut self, body: &[StmtId], line: u32) {
+        let parent = self.open_defers.last().copied();
+        self.open_defers.push(self.defers.len());
+        self.defers.push(DeferRegion {
+            start: self.here(),
+            end: 0,
+            body: body.to_vec(),
+            parent,
+            line,
+        });
+    }
+
+    /// The pads that run the `defer`s of a flow that is cancelled or fails, after the code of the body.
+    fn defer_pads(&mut self) {
+        let Some(last) = self.defers.last() else {
+            return;
+        };
+        // Where a flow goes on when no `defer` of the frame is left
+        let none = self.emit(RegOp::DeferEnd, last.line) as u32;
+        let mut pads: Vec<u32> = Vec::with_capacity(self.defers.len());
+        let mut runs = core::mem::take(&mut self.defer_runs);
+        for i in 0..self.defers.len() {
+            let start = self.here();
+            pads.push(start);
+            let body = core::mem::take(&mut self.defers[i].body);
+            self.block(&body);
+            let to = self.defers[i].parent.map_or(none, |p| pads[p]);
+            self.emit(RegOp::Jump { to }, self.defers[i].line);
+            runs.push((start, self.here(), i));
+        }
+        let ranges = &mut self.out.code.defers;
+        for (d, &pad) in self.defers.iter().zip(&pads) {
+            ranges.push(DeferRange {
+                start: d.start,
+                end: d.end,
+                pad,
+            });
+        }
+        // After the `defer`s: of the ranges that start at one position, the last counts
+        for (start, end, d) in runs {
+            let pad = self.defers[d].parent.map_or(none, |p| pads[p]);
+            ranges.push(DeferRange { start, end, pad });
         }
     }
 

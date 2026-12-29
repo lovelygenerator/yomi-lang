@@ -1,0 +1,9 @@
+停止 ui::choose(["「聞く」", "「去る」"], [Some("listen"), Some("leave")])
+選択 0
+停止 ui::say("聞いた")
+停止 ui::say("聞く true 去る false")
+停止 ui::choose(["「去る」"], [Some("leave")])
+選択 0
+停止 ui::say("去る")
+停止 ui::say("聞く true 去る true")
+終了

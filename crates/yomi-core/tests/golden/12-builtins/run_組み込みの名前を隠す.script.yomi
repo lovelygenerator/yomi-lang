@@ -1,0 +1,60 @@
+// @spec: builtin-trait.rust-aliases
+struct Range { lo: int, hi: int }
+
+enum Option { Nothing, Just(int) }
+
+struct str { v: i64 }
+
+trait Ord {
+    fn rank(self) -> int
+}
+
+trait Add {
+    fn plus(self, n: int) -> Self
+}
+
+trait Serializable {
+    fn tag(self) -> int
+}
+
+impl Serializable for Range {
+    fn tag(self) -> int {
+        return self.hi
+    }
+}
+
+fn tagged<T: Serializable>(x: T) -> int {
+    return x.tag()
+}
+
+trait Lerp {
+    fn mix(self) -> str
+}
+
+impl Ord for Range {
+    fn rank(self) -> int {
+        return 0
+    }
+}
+
+impl Add for Range {
+    fn plus(self, n: int) -> Range {
+        return Range { lo: self.lo, hi: self.hi }
+    }
+}
+
+fn best<T: Ord>(x: T) -> T {
+    return x
+}
+
+label start {
+    let r = Range { lo: 1, hi: 3 }
+    let o = Option::Just(2)
+    let i = str { v: 5 }
+    let s = best(r)
+    let mut total = 0
+    for k in 0..3 {
+        total += k
+    }
+    ${s.lo} ${o} ${i.v} ${total} ${tagged(r)}
+}

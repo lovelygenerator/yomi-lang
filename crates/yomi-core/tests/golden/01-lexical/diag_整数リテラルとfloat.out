@@ -1,0 +1,4 @@
+4:18 type_mismatch expected="float" found="int"
+5:18 int_literal_not_exact value="9007199254740993"
+7:20 type_mismatch expected="float" found="int"
+8:17 type_mismatch expected="float" found="int"

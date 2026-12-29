@@ -1,0 +1,12 @@
+// @spec: use.package-command
+// @packages: probe
+use facade
+use facade::hidden
+use std::probe::nope
+use std::probe::get
+use std::probe::get
+use std::probe::get as unused
+
+fn a() -> int {
+  return hidden() + get() + facade::hidden() + facade::twice()
+}

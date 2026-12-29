@@ -1,3 +1,7 @@
+//! Helpers shared by the unit tests of the parser and the formatter (the tests are in `tests/`).
+
+use crate::prelude::*;
+
 use super::ast::{Expr, IdentRef, StableId, Stmt, StrPart, SugarLineKind};
 use super::parser::parse;
 use crate::diag::DiagCode;
@@ -31,6 +35,7 @@ fn codes(src: &str) -> Vec<DiagCode> {
 mod canon;
 mod command_returns;
 mod continuation;
+#[cfg(feature = "fmt")]
 mod format;
 mod imports;
 mod parse;

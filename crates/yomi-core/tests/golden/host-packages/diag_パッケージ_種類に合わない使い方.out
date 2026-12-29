@@ -1,0 +1,5 @@
+5:3 invalid_command_use name="counter::get" kind="query" reason="query_with_at"
+6:11 invalid_command_use name="counter::inc" kind="effect" reason="needs_at"
+7:11 invalid_command_use name="counter::wait" kind="stop" reason="needs_at"
+8:11 invalid_command_use name="ui::say" kind="stop" reason="needs_at"
+9:20 stable_id_not_allowed id="id" reason="effect"

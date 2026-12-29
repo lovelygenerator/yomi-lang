@@ -1,0 +1,3 @@
+警告 main:3:5 unused_import name="bag::Unused"
+停止 ui::say("2 0")
+終了

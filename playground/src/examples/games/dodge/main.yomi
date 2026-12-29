@@ -1,0 +1,103 @@
+// アクション：落ちてくる岩をよける。左右の矢印キー（A・D）で動き、当たったら Space でやり直す。
+use sketch::gfx
+use sketch::frame
+use sketch::play
+use std::color
+
+const W: float = 320.0
+const H: float = 240.0
+
+struct Rock { x: float, y: float, r: float, speed: float }
+
+struct Game { x: float, rocks: list<Rock>, spawn: float, time: float, over: bool }
+
+fn new_game() -> Game {
+    Game { x: W / 2.0, rocks: [], spawn: 0.0, time: 0.0, over: false }
+}
+
+fn hit(px: float, rock: Rock) -> bool {
+    let dx = rock.x - px
+    let dy = rock.y - (H - 16.0)
+    dx * dx + dy * dy < (rock.r + 8.0) * (rock.r + 8.0)
+}
+
+fn update(g: Game, input: frame::Input, dt: float) -> Game {
+    if g.over {
+        return if input.keys_pressed.contains("Space") { new_game() } else { g }
+    }
+    let mut next = g
+    let keys = input.keys_down
+    if keys.contains("ArrowLeft") || keys.contains("KeyA") { next.x -= 160.0 * dt }
+    if keys.contains("ArrowRight") || keys.contains("KeyD") { next.x += 160.0 * dt }
+    next.x = next.x.clamp(8.0, W - 8.0)
+    next.time += dt
+    next.spawn -= dt
+    if next.spawn <= 0.0 {
+        next.spawn = 0.6 - (next.time / 60.0).min(0.4)
+        next.rocks.push(Rock { x: random_float() * W, y: -10.0, r: 6.0 + random_float() * 8.0, speed: 60.0 + random_float() * 80.0 + next.time * 2.0 })
+    }
+    next.rocks = next.rocks.map(|r| Rock { y: r.y + r.speed * dt, ..r }).filter(|r| r.y < H + 20.0)
+    next.over = next.rocks.any(|r| hit(next.x, r))
+    next
+}
+
+fn draw(g: Game) -> list<gfx::Shape> {
+    gfx::scene() {
+        clear(color::hex("#14161f"))
+        for r in g.rocks {
+            circle(r.x, r.y, r.r, fill(color::hex("#9a8c7a")))
+        }
+        rect(g.x - 8.0, H - 24.0, 16.0, 16.0, fill(color::hex("#5ad1ff")))
+        text("${to_int(g.time)} 秒", 8.0, 8.0, 14.0)
+        if g.over {
+            text("当たった！ Space でもう一度", W / 2.0, H / 2.0, 16.0, anchor: gfx::Anchor::Center)
+        }
+    }
+}
+
+#[test]
+fn a_rock_on_the_player_hits() {
+    let rock = Rock { x: 100.0, y: H - 16.0, r: 6.0, speed: 0.0 }
+    assert(hit(100.0, rock))
+    assert(!hit(130.0, rock), "離れていれば当たらない")
+}
+
+#[test]
+fn space_restarts_after_a_hit() {
+    let over = Game { over: true, time: 12.0, ..new_game() }
+    let input = frame::Input { keys_pressed: ["Space"], .. }
+    assert_eq(update(over, input, 0.016).time, 0.0)
+    assert(update(over, frame::Input::default(), 0.016).over, "Space を押すまで止まったまま")
+}
+
+save var game: Game = Game { x: 160.0, rocks: [], spawn: 0.0, time: 0.0, over: false }
+
+label start {
+    @frame::size(320, 240)
+    game = new_game()
+    loop {
+        let { dt, input } = @frame::next(draw(game))
+        game = update(game, input, dt)
+    }
+}
+
+// ラベルのテスト：ゲームを始め、1 フレームずつ進めて確かめる
+#[test(seed = 3)]
+label standing_still_ends_in_a_hit {
+    spawn start()
+    @play::frames(60, frame::Input::default())
+    assert(!game.over, "1 秒は無事")
+    @play::frames(60 * 60, frame::Input::default())
+    assert(game.over, "1 分も立っていれば当たる")
+}
+
+// でたらめに動いても、画面の外へは出ない
+#[test]
+label the_player_stays_on_the_screen {
+    spawn start()
+    for _ in 0..600 {
+        let key = ["ArrowLeft", "ArrowRight", "Space"][random(0, 2)]
+        @play::frames(5, frame::Input { keys_down: [key], keys_pressed: [key], .. })
+        assert(game.x >= 8.0 && game.x <= W - 8.0)
+    }
+}

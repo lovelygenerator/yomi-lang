@@ -10,21 +10,27 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
 use lingokit::{FluentArgs, Localizer};
+use yomi_core::tools::repl::ApplyError;
+use yomi_core::tools::repl::ApplyInvalid;
+use yomi_core::tools::repl::Completeness;
+use yomi_core::tools::repl::Declared;
+use yomi_core::tools::repl::Repl;
+use yomi_core::tools::repl::ReplYield;
+use yomi_core::tools::repl::completeness;
 use yomi_core::{
-    ApplyError, ApplyInvalid, Completeness, Declared, Diagnostic, Input, Registry, Repl, ReplYield,
-    SnapshotLog, Ty, Value, Variable, Vm, VmConfig, VmError, VmErrorKind, completeness,
+    Diagnostic, Input, Registry, SnapshotLog, Ty, Value, Variable, Vm, VmError, VmErrorKind,
 };
-use yomi_std::audio::Audio;
-use yomi_std::image::Image;
-use yomi_std::screen::Screen;
+use yomi_present::audio::Audio;
+use yomi_present::image::Image;
+use yomi_present::screen::Screen;
 
 use crate::diag::{
     diagnostic_line, error_line, load_kind_message, vm_error_message, vm_kind_message,
 };
 use crate::modules::SourceFile;
 use crate::session::{
-    Answer, AnswerError, compile_files, eof_answer, expectation, one_arg, parse_answer, registry,
-    say, time_seed, write_cues, write_stop, write_vars,
+    Answer, AnswerError, compile_files, eof_answer, expectation, one_arg, parse_answer, say,
+    time_seed, write_cues, write_stop, write_vars,
 };
 
 /// The "file" name of REPL input (used to show diagnostics and errors).
@@ -83,6 +89,8 @@ pub(crate) struct Driver<'d, R, O, E> {
     pub qualify: bool,
     /// The current module (`:type` shows this module's types without the module name).
     pub current: Option<&'d str>,
+    /// Answers the stop points of `store`.
+    pub store: &'d mut crate::store::Host,
     pub input: &'d mut R,
     pub out: &'d mut O,
     pub err: &'d mut E,
@@ -213,8 +221,19 @@ impl<R: BufRead, O: Write, E: Write> Driver<'_, R, O, E> {
             }
         };
         self.report_diags(&submitted.warnings)?;
+        let mut told = crate::diag::ToldWarnings::default();
         loop {
-            match repl.run() {
+            let ran = repl.run();
+            let mut lines =
+                crate::diag::fiber_failure_lines(self.loc, repl.failed_fibers(), |_| {
+                    REPL_FILE.to_string()
+                });
+            let warned = repl.command_warnings();
+            lines.extend(told.lines(self.loc, warned, |_| REPL_FILE.to_string()));
+            for line in lines {
+                writeln!(self.err, "{line}")?;
+            }
+            match ran {
                 Err(e) => {
                     self.report_runtime(&e, multiline)?;
                     return Ok(After::Continue);
@@ -229,9 +248,43 @@ impl<R: BufRead, O: Write, E: Write> Driver<'_, R, O, E> {
                         repl.package_cues::<Screen>(),
                         repl.package_cues::<yomi_std::log::Log>(),
                         repl.package_cues::<yomi_std::metrics::Metrics>(),
+                        repl.package_cues::<yomi_std::event::Event>()
+                            .map(Vec::as_slice),
                     )?;
                     match y {
-                        ReplYield::Stop { command, args, .. } => {
+                        ReplYield::Stop {
+                            command,
+                            args,
+                            type_arg,
+                            ..
+                        } => {
+                            let answered = self.store.answer_stop(
+                                self.reg,
+                                command,
+                                &args,
+                                type_arg.as_deref(),
+                            );
+                            match answered {
+                                Some(Ok(input)) => match repl.resume(input) {
+                                    Ok(()) => continue,
+                                    Err(e) => {
+                                        repl.abort();
+                                        self.report_runtime(&e, multiline)?;
+                                        return Ok(After::Continue);
+                                    }
+                                },
+                                Some(Err(e)) => {
+                                    repl.abort();
+                                    let message = crate::store::failure(self.loc, &e);
+                                    writeln!(
+                                        self.err,
+                                        "{}",
+                                        error_line(self.loc, REPL_FILE, &message)
+                                    )?;
+                                    return Ok(After::Continue);
+                                }
+                                None => {}
+                            }
                             match self.stop(repl, command, &args, multiline)? {
                                 StopCmd::Resumed => continue,
                                 StopCmd::Stay | StopCmd::Abort => return Ok(After::Continue),
@@ -279,12 +332,26 @@ impl<R: BufRead, O: Write, E: Write> Driver<'_, R, O, E> {
         loop {
             let answer = match self.read_line()? {
                 None => match eof_answer(&expect) {
+                    Answer::EndOfInput if matches!(expect, crate::session::Expect::Host { .. }) => {
+                        return self.bad_input(repl, "run-host-input-ended", "");
+                    }
+                    Answer::EndOfInput
+                        if matches!(expect, crate::session::Expect::Screen { .. }) =>
+                    {
+                        return self.bad_input(repl, "run-ui-input-ended", "");
+                    }
                     Answer::EndOfInput => {
                         return self.bad_input(repl, "run-event-input-ended", "");
                     }
                     other => other,
                 },
-                Some(line) => match parse_answer(&expect, &line) {
+                Some(line) => match parse_answer(&expect, &line).and_then(|a| match a {
+                    Answer::Json(text) => {
+                        crate::session::host_value(self.loc, self.reg, &expect, &text)
+                            .map(Answer::Return)
+                    }
+                    other => Ok(other),
+                }) {
                     Ok(Answer::Command) => {
                         match self.stop_command(repl, line.trim())? {
                             StopCmd::Stay => continue,
@@ -302,10 +369,21 @@ impl<R: BufRead, O: Write, E: Write> Driver<'_, R, O, E> {
                     Err(AnswerError::BadConfirm(text)) => {
                         return self.bad_input(repl, "run-input-invalid-confirm", &text);
                     }
+                    Err(AnswerError::BadHost(text, reason)) => {
+                        let mut a = one_arg("text", &text);
+                        a.set("reason", reason);
+                        self.complain("run-host-invalid", Some(&a))?;
+                        continue;
+                    }
                     Err(AnswerError::UnknownEvent(text)) => {
                         let mut a = one_arg("name", &text);
                         a.set("names", crate::session::event_names(&expect));
                         self.complain("run-event-unknown", Some(&a))?;
+                        continue;
+                    }
+                    Err(AnswerError::BadPart(text)) => {
+                        let a = crate::session::bad_part_args(&expect, &text);
+                        self.complain("run-ui-unknown", Some(&a))?;
                         continue;
                     }
                     Err(AnswerError::EmptyEvent) => {
@@ -573,7 +651,7 @@ fn type_name(ty: &Ty, current: Option<&str>) -> String {
         Ty::Struct(n, args) | Ty::Enum(n, args) => {
             let base = match n.rsplit_once("::") {
                 Some((m, short)) if m == REPL_MODULE || Some(m) == current => short.to_string(),
-                _ => n.clone(),
+                _ => n.to_string(),
             };
             if args.is_empty() {
                 base
@@ -606,7 +684,7 @@ fn split_command(line: &str) -> (&str, &str) {
 /// is attached only for multiple lines.
 fn repl_error_message(loc: &Localizer, e: &VmError, multiline: bool) -> String {
     if e.module.as_deref() == Some(REPL_MODULE) {
-        let message = vm_kind_message(loc, &e.kind, (None, None), None);
+        let message = vm_kind_message(loc, &e.kind);
         return match e.line.filter(|_| multiline) {
             Some(line) => {
                 let mut a = FluentArgs::new();
@@ -633,6 +711,8 @@ pub struct ReplOptions {
     pub kind: yomi_core::SourceKind,
     /// Whether standard input is a terminal (whether to show prompts).
     pub interactive: bool,
+    /// The declaration file whose host commands are added to the registry (`--decls`).
+    pub decls: Option<PathBuf>,
 }
 
 /// `yomi repl`. If there is a script (the collected modules and the name of the entry file's module), runs on the
@@ -646,7 +726,13 @@ pub fn run_repl<R: BufRead, O: Write, E: Write>(
     out: &mut O,
     err: &mut E,
 ) -> i32 {
-    let reg = registry();
+    let reg = match crate::commands::decls::runnable_registry_for(loc, options.decls.as_deref()) {
+        Ok(r) => r,
+        Err(line) => {
+            let _ = writeln!(err, "{line}");
+            return 1;
+        }
+    };
     let start = script.map(|(_, module)| format!("{module}::start"));
     let program = match script {
         Some((files, _)) => {
@@ -659,7 +745,7 @@ pub fn run_repl<R: BufRead, O: Write, E: Write>(
         }
         None => None,
     };
-    let mut cfg = VmConfig::default()
+    let mut cfg = crate::project::vm_config()
         .seed(options.seed.unwrap_or_else(time_seed))
         .load_policy(crate::session::load_policy(options.lenient));
     if let Some(start) = &start {
@@ -705,6 +791,13 @@ pub fn run_repl<R: BufRead, O: Write, E: Write>(
         }
     };
     repl.set_source_kind(options.kind);
+    let mut store = match crate::store::open(loc, None, program.as_ref().map(|p| p.types())) {
+        Ok(s) => s,
+        Err(message) => {
+            let _ = writeln!(err, "{}", error_line(loc, "yomi", &message));
+            return 1;
+        }
+    };
     let mut driver = Driver {
         loc,
         reg: &reg,
@@ -714,6 +807,7 @@ pub fn run_repl<R: BufRead, O: Write, E: Write>(
             .as_ref()
             .is_some_and(|p| p.module_names().count() > 1),
         current: script.map(|(_, module)| module),
+        store: &mut store,
         input,
         out,
         err,

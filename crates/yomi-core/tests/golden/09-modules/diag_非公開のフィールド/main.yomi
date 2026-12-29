@@ -1,0 +1,16 @@
+// @spec: private-field.other-module pattern.private-fields vis.fields-and-methods
+use 隊
+
+fn check(mut p: 隊::Party) -> int {
+    let n = p.members.len()
+    p.members = []
+    p.members.push("戦士")
+    let q = 隊::Party { members: [], limit: 3 }
+    let r = 隊::Party { limit: 3, ..p }
+    let 隊::Party { members, limit } = p
+    match p {
+        隊::Party { members: m } => {}
+        _ => {}
+    }
+    return p.limit + limit
+}

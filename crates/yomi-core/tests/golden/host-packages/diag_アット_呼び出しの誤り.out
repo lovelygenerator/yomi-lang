@@ -1,0 +1,14 @@
+10:17 invalid_command_use name="add" kind="fn" reason="mid_expr"
+11:10 invalid_command_use name="add" kind="fn" reason="compound_assign"
+12:10 invalid_command_use name="counter::inc" kind="effect" reason="compound_assign"
+13:17 invalid_command_use name="counter::wait" kind="stop" reason="mid_expr"
+14:13 invalid_command_use name="counter::get" kind="query" reason="query_with_at"
+警告 15:13 call_without_value name="counter::inc"
+16:5 unknown_command name="ad" suggestions=["add"]
+17:12 expected_arg_separator found="2"
+18:5 expected_call_after_at
+19:5 expected_call_after_at
+20:5 expected_call_after_at
+21:5 expected_call_after_at
+警告 22:5 possible_missing_at name="add"
+警告 23:5 possible_missing_at name="counter::inc"

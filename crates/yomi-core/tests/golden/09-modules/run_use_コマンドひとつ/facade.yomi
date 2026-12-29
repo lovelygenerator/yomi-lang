@@ -1,0 +1,9 @@
+// @packages: counter probe
+// One command of a package, passed on by name (also under another name)
+pub use std::probe::get
+pub use std::probe::get as seven
+use std::probe::get as hidden
+
+pub fn twice() -> int {
+  return hidden() * 2
+}

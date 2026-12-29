@@ -1,0 +1,9 @@
+use std::text
+
+pub fn fill<T>(template: str, values: map<str, T>) -> str {
+    let mut texts: map<str, str> = map {}
+    for k, v in values {
+        texts[k] = "${v}"
+    }
+    return text::fill_text(template, texts)
+}

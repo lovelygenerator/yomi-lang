@@ -1,0 +1,52 @@
+[commands."grid::distances"]
+doc = "For each cell, the least total cost from any cell of `froms` (`-1` where none can reach), in the order of `cells`."
+examples = ['''
+let g = grid::new(5, 5)
+let d = grid::distances(g, [grid::Point { x: 0, y: 0 }])
+''']
+
+[commands."grid::get"]
+doc = "The value of cell `p`."
+examples = ['let v = grid::get(grid::new(3, 3), grid::Point { x: 1, y: 2 }) // 1']
+
+[commands."grid::line"]
+doc = "The cells on the straight line from `a` to `b`, both included."
+examples = ['let cells = grid::line(grid::Point { x: 0, y: 0 }, grid::Point { x: 3, y: 1 })']
+
+[commands."grid::new"]
+doc = "A board whose cells all have the value `fill` (`0` is a wall; `1` or more is passable at that cost)."
+examples = ['let g = grid::new(8, 6)']
+
+[commands."grid::path"]
+doc = "The path with the least total cost from `from` to `to` (both included), or `None` when `to` cannot be reached."
+examples = ['''
+let mut g = grid::new(5, 5)
+@grid::set(&mut g, grid::Point { x: 2, y: 1 }, 0) // a wall
+let route = grid::path(g, grid::Point { x: 0, y: 1 }, grid::Point { x: 4, y: 1 })
+''']
+
+[commands."grid::region"]
+doc = "The cells with the same value as `start` that can be reached from it through cells with that value, in ascending index order."
+examples = ['let room = grid::region(grid::new(4, 4), grid::Point { x: 0, y: 0 })']
+
+[commands."grid::set"]
+doc = "Sets cell `p` of board `g` to `value` (rewrites `g`)."
+examples = ['''
+let mut g = grid::new(4, 4)
+@grid::set(&mut g, grid::Point { x: 1, y: 1 }, 0)
+''']
+
+[commands."grid::visible"]
+doc = "Whether every cell between `a` and `b` (not counting the ends) is passable."
+examples = ['let seen = grid::visible(grid::new(6, 6), grid::Point { x: 0, y: 0 }, grid::Point { x: 5, y: 3 })']
+
+[types."grid::Grid"]
+doc = "A board of cells. The value of cell `(x, y)` is `cells[y * width + x]`."
+fields.width = "The number of columns."
+fields.height = "The number of rows."
+fields.cells = "The values of the cells, row by row from the top. `0` is a wall; `1` or more is the cost of entering."
+
+[types."grid::Point"]
+doc = "The position of a cell."
+fields.x = "The column (from 0)."
+fields.y = "The row (from 0)."

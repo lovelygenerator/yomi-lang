@@ -1,0 +1,73 @@
+// 会話つき：村を歩き、人の近くで Space を押すと話す。話の中身は talk.script.yomi（台本DSL）に書いてある。
+use sketch::gfx
+use sketch::frame
+use std::color
+use talk
+
+struct Npc { name: str, x: float, y: float, tint: str }
+
+const SPEED: float = 90.0
+
+fn npcs() -> list<Npc> {
+    [
+        Npc { name: "elder", x: 70.0, y: 70.0, tint: "#c38bff" },
+        Npc { name: "smith", x: 250.0, y: 160.0, tint: "#ff9f6b" },
+    ]
+}
+
+fn near(px: float, py: float, n: Npc) -> bool {
+    (n.x - px).abs() < 24.0 && (n.y - py).abs() < 24.0
+}
+
+fn move_by(keys: list<str>, dt: float) -> (float, float) {
+    let mut dx = 0.0
+    let mut dy = 0.0
+    if keys.contains("ArrowLeft") || keys.contains("KeyA") { dx -= 1.0 }
+    if keys.contains("ArrowRight") || keys.contains("KeyD") { dx += 1.0 }
+    if keys.contains("ArrowUp") || keys.contains("KeyW") { dy -= 1.0 }
+    if keys.contains("ArrowDown") || keys.contains("KeyS") { dy += 1.0 }
+    (dx * SPEED * dt, dy * SPEED * dt)
+}
+
+fn draw(px: float, py: float, people: list<Npc>) -> list<gfx::Shape> {
+    gfx::scene() {
+        clear(color::hex("#2d4a2b"))
+        for n in people {
+            circle(n.x, n.y, 10.0, fill(color::hex(n.tint)))
+            if near(px, py, n) {
+                text("Space で話す", n.x, n.y - 16.0, 11.0, anchor: gfx::Anchor::Bottom)
+            }
+        }
+        circle(px, py, 8.0, fill(color::hex("#f2f2f2")))
+        text("鉱石 ${talk::ore} ・ 剣 ${if talk::has_sword { "あり" } else { "なし" }}", 8.0, 8.0, 12.0)
+    }
+}
+
+#[test]
+fn moving_diagonally_takes_both_keys() {
+    assert_eq(move_by(["ArrowLeft", "KeyS"], 1.0), (-SPEED, SPEED))
+    assert_eq(move_by([], 1.0), (0.0, 0.0))
+}
+
+label start {
+    @frame::size(320, 240)
+    let mut x = 160.0
+    let mut y = 120.0
+    let people = npcs()
+    loop {
+        let { dt, input } = @frame::next(draw(x, y, people))
+        let (dx, dy) = move_by(input.keys_down, dt)
+        x = (x + dx).clamp(8.0, 312.0)
+        y = (y + dy).clamp(8.0, 232.0)
+        if input.keys_pressed.contains("Space") {
+            for n in people {
+                if near(x, y, n) {
+                    match n.name {
+                        "elder" => call talk::elder()
+                        _ => call talk::smith()
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,18 @@
+// @spec: use.item.unused
+use Rank::{Common, Rare, Epic as Top}
+
+enum Rank {
+    Common,
+    Rare,
+    Epic,
+}
+
+label start {
+    let r = Common
+    match r {
+        Common => {}
+        Rank::Rare => {}
+        Rank::Epic => {}
+    }
+    end
+}

@@ -15,11 +15,11 @@ fn step(b: Body) -> Body {
 }
 
 fn hits(bodies: list<Body>) -> int {
-    let n = 0
+    let mut n = 0
     let count = bodies.len()
-    for i in range(0, count) {
+    for i in 0..count {
         let a = bodies[i]
-        for j in range(i + 1, count) {
+        for j in i + 1..count {
             let b = bodies[j]
             let dx = a.x - b.x
             let dy = a.y - b.y
@@ -32,8 +32,8 @@ fn hits(bodies: list<Body>) -> int {
 }
 
 label start {
-    let bodies: list<Body> = []
-    for i in range(0, 200) {
+    let mut bodies: list<Body> = []
+    for i in 0..200 {
         bodies.push(
             Body {
                 x:  i * 7919 % W,
@@ -43,8 +43,8 @@ label start {
             },
         )
     }
-    let total = 0
-    for frame in range(0, 60) {
+    let mut total = 0
+    for frame in 0..60 {
         bodies = bodies.map(|b| step(b))
         total += hits(bodies)
     }

@@ -1,0 +1,13 @@
+use store
+
+struct Hero { id: int = 0, name: str, hp: int }
+
+const HEROES: store::Table<Hero> = store::Table { name: "hero" }
+
+label start() {
+    let a = @store::insert(HEROES, Hero { name: "ミナ", hp: 10, .. })
+    let b = @store::insert(HEROES, Hero { name: "ロイ", hp: 3, .. })
+    let strong: list<Hero> = @store::find(HEROES, store::gt("hp", 5))
+    let total = @store::count(HEROES)
+    @ui::say("${a.unwrap_or(0)} ${b.unwrap_or(0)} ${strong.len()} ${total}")
+}

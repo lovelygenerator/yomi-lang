@@ -1,0 +1,32 @@
+// トレイトと型引数・dyn・演算子のトレイト
+trait Priced { fn price(&self) -> int }
+
+struct Sword { power: int }
+struct Herb
+
+impl Priced for Sword { fn price(&self) -> int { self.power * 10 } }
+impl Priced for Herb { fn price(&self) -> int { 8 } }
+
+// 型引数に制約を書く
+fn total<T: Priced>(items: list<T>) -> int {
+    items.iter().map(|i| i.price()).sum()
+}
+
+// 型の違う値を 1 つの list に入れるときは dyn
+fn cheapest(items: list<dyn Priced>) -> int {
+    items.iter().map(|i| i.price()).min().unwrap_or(0)
+}
+
+struct Gold { n: int }
+impl Add for Gold {
+    type Output = Gold
+    fn add(self, o: Gold) -> Gold { Gold { n: self.n + o.n } }
+}
+
+label start {
+    @ui::say("剣 2 本：${total([Sword { power: 3 }, Sword { power: 5 }])} ゴールド")
+    let mixed: list<dyn Priced> = [Sword { power: 2 }, Herb]
+    @ui::say("いちばん安い品：${cheapest(mixed)} ゴールド")
+    let purse = Gold { n: 30 } + Gold { n: 12 }
+    @ui::say("財布：${purse.n} ゴールド")
+}

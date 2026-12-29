@@ -1,5 +1,6 @@
 //! Compilation: parameters that rewrite the caller's place (`&mut`).
 
+use crate::compile::heads::{PlaceKey, overlap};
 use crate::compile::*;
 use crate::ir::Ir;
 
@@ -7,33 +8,14 @@ use crate::ir::Ir;
 #[derive(Debug, Clone)]
 pub(crate) struct RefDesc {
     root: PlaceRef,
-    keys: Vec<RefKey>,
+    keys: Vec<PlaceKey>,
     /// The variable the place starts from, as written.
     name: String,
 }
 
-/// One step of the path of a [`RefDesc`].
-#[derive(Debug, Clone, PartialEq)]
-enum RefKey {
-    Field(u32),
-    /// An index written as an integer literal.
-    Lit(i64),
-    /// Any other index or key (may be any position).
-    Any,
-}
-
 impl RefDesc {
     fn overlaps(&self, other: &RefDesc) -> bool {
-        self.root == other.root
-            && self
-                .keys
-                .iter()
-                .zip(&other.keys)
-                .all(|(a, b)| match (a, b) {
-                    (RefKey::Field(x), RefKey::Field(y)) => x == y,
-                    (RefKey::Lit(x), RefKey::Lit(y)) => x == y,
-                    _ => true,
-                })
+        self.root == other.root && overlap(&self.keys, &other.keys)
     }
 }
 
@@ -48,14 +30,21 @@ impl Compiler<'_> {
         is_mut: bool,
         direct: &mut Vec<usize>,
     ) -> Typed {
-        let arg = || name.map_or_else(|| i.to_string(), str::to_string);
+        let arg = || name.map_or_else(|| (i + 1).to_string(), str::to_string);
         match (a, is_mut) {
             (Expr::MutRef(inner, at), true) => {
+                if self.contract_impure(*at, "mut_ref", callee) {
+                    self.discard_exprs(core::slice::from_ref(&**inner));
+                    return self.failed();
+                }
                 let r = self.ref_arg(inner, callee, *at);
                 if r.0.is_some() {
                     direct.push(self.ref_log.len() - 1);
                 }
-                r
+                if self.open.is_empty() {
+                    return r;
+                }
+                self.settle_expr(r, hint, inner.pos())
             }
             (Expr::MutRef(inner, at), false) => {
                 self.error(
@@ -121,15 +110,16 @@ impl Compiler<'_> {
         let keys = t
             .steps
             .iter()
-            .zip(written.iter().copied().chain(std::iter::repeat(None)))
+            .zip(written.iter().copied().chain(core::iter::repeat(None)))
             .map(|(st, lit)| match (st, lit) {
-                (PathStep::Field(f), _) => RefKey::Field(*f),
-                (_, Some(n)) => RefKey::Lit(n),
-                _ => RefKey::Any,
+                (PathStep::Field(f) | PathStep::Payload(f), _) => PlaceKey::Field(*f),
+                (_, Some(n)) => PlaceKey::Lit(n),
+                _ => PlaceKey::Any,
             })
             .collect();
+        let (root, keys, _) = self.ctx().places.resolve(t.place, keys);
         self.ref_log.push(RefDesc {
-            root: t.place,
+            root,
             keys,
             name: name.to_string(),
         });
@@ -158,7 +148,11 @@ impl Compiler<'_> {
             }
         }
         if let Some(name) = bad {
-            self.name_error(pos, DiagCode::MutRefConflict, &name);
+            self.error(
+                pos,
+                DiagCode::MutRefConflict,
+                vec![("name", s(&name)), ("what", s("call"))],
+            );
         }
     }
 }

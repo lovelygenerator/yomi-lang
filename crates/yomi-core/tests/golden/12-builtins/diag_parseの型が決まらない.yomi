@@ -1,0 +1,10 @@
+label start {
+    let x = "1".parse()
+    let y: Result<str, ()> = "1".parse()
+    let z: Result<int, ()> = "1".parse(10)
+}
+struct N { x: int }
+fn f(o: Option<N>, r: Result<int, str>) -> int {
+    let a = o.unwrap_or_default()
+    return r.unwrap_or_default(1)
+}

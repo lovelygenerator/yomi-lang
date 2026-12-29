@@ -1,0 +1,13 @@
+//! A library. Other packages use it with `use PACKAGE_NAME::lib`.
+//! Replace `heal` with the calculations of the library, and its test to match.
+
+/// Adds `amount` to `hp`, up to `max`
+pub fn heal(hp: int, amount: int, max: int) -> int {
+    (hp + amount).min(max)
+}
+
+#[test]
+fn heal_stops_at_the_max() {
+    assert_eq(heal(8, 5, 10), 10)
+    assert_eq(heal(3, 5, 10), 8)
+}

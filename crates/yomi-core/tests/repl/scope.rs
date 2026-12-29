@@ -25,6 +25,7 @@ fn name_collisions_follow_script_rules_as_duplicate_name() {
     assert_eq!(eval(&mut repl, "shop"), "1");
 }
 
+// @spec: repl-names.let-redeclare
 #[test]
 fn repl_let_is_replaced_by_same_named_let_even_with_new_type() {
     let reg = registry();
@@ -44,8 +45,9 @@ fn repl_let_is_replaced_by_same_named_let_even_with_new_type() {
     );
 }
 
+// @spec: repl-names.fn
 #[test]
-fn repl_fn_replaces_body_only_with_same_types_otherwise_duplicate_name() {
+fn repl_fn_replaces_body_only_with_same_types_otherwise_signature_changed() {
     let reg = registry();
     let prog = program(&reg);
     let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
@@ -62,12 +64,13 @@ fn repl_fn_replaces_body_only_with_same_types_otherwise_duplicate_name() {
         "fn f() -> int {\n  return 1\n}",
     ] {
         let d = submit_err(&mut repl, input);
-        assert_eq!(codes(&d), ["duplicate_name"], "{input:?}");
+        assert_eq!(codes(&d), ["fn_signature_changed"], "{input:?}");
         assert_eq!(d[0].arg_str("name"), Some("f"));
     }
     assert_eq!(eval(&mut repl, "f(1)"), "11");
 }
 
+// @spec: repl-names.types
 #[test]
 fn struct_enum_identity_cannot_be_replaced() {
     let reg = registry();
@@ -91,6 +94,7 @@ fn struct_enum_identity_cannot_be_replaced() {
     }
 }
 
+// @spec: repl-names.repl-types
 #[test]
 fn repl_type_diagnostics_show_repl_type_names() {
     let reg = registry();
@@ -103,10 +107,11 @@ fn repl_type_diagnostics_show_repl_type_names() {
     assert_eq!(d[0].arg_str("found"), Some("<repl>::Prize2"));
     assert_eq!(
         repl.type_of("Prize2 { name: \"a\" }").unwrap(),
-        Ty::Struct("<repl>::Prize2".into(), Vec::new())
+        Ty::Struct("<repl>::Prize2".into(), Default::default())
     );
 }
 
+// @spec: repl-names.fn-body
 #[test]
 fn repl_fn_bodies_cannot_see_repl_let_but_can_read_module_variables() {
     let reg = registry();
@@ -126,6 +131,7 @@ fn repl_fn_bodies_cannot_see_repl_let_but_can_read_module_variables() {
     assert_eq!(codes(&d), ["duplicate_name"]);
 }
 
+// @spec: repl-lifetime.session repl-api.program-unchanged
 #[test]
 fn repl_declarations_are_valid_only_in_repl_and_do_not_change_script_compilation() {
     let reg = registry();
@@ -146,6 +152,7 @@ fn repl_declarations_are_valid_only_in_repl_and_do_not_change_script_compilation
     assert_eq!(codes(&submit_err(&mut other, "f()")), ["unknown_function"]);
 }
 
+// @spec: repl-names.identities
 #[test]
 fn declaring_identity_enables_quote_lines_with_that_name() {
     let reg = registry();
@@ -174,6 +181,7 @@ fn declaring_identity_enables_quote_lines_with_that_name() {
     }
 }
 
+// @spec: repl-names.impl
 #[test]
 fn repl_traits_and_impls_work_and_a_second_impl_of_the_same_pair_replaces_it() {
     let reg = registry();
@@ -207,6 +215,30 @@ fn repl_traits_and_impls_work_and_a_second_impl_of_the_same_pair_replaces_it() {
     assert_eq!(d[0].code, DiagCode::DuplicateName);
 }
 
+// @spec: repl-names.inherent-impl
+#[test]
+fn repl_inherent_impls_work_for_script_types_and_a_second_one_for_the_same_type_replaces_it() {
+    let reg = registry();
+    let prog = program(&reg);
+    let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
+    exec(
+        &mut repl,
+        "impl Prize {\n  fn new(name: str) -> Self {\n    return Prize { name: name, hp: 1 }\n  }\n  fn tag(self) -> str {\n    return \"[${self.name}]\"\n  }\n}",
+    );
+    assert_eq!(eval(&mut repl, "Prize::new(\"お面\").tag()"), "\"[お面]\"");
+    exec(
+        &mut repl,
+        "impl Prize {\n  fn tag(self) -> str {\n    return \"<${self.name}>\"\n  }\n}",
+    );
+    assert_eq!(
+        eval(&mut repl, "Prize { name: \"お面\", hp: 1 }.tag()"),
+        "\"<お面>\""
+    );
+    let defs: Vec<String> = repl.defs().iter().map(ToString::to_string).collect();
+    assert_eq!(defs, ["impl Prize"]);
+}
+
 #[test]
 fn repl_can_use_and_implement_the_traits_of_the_script() {
     let reg = registry();
@@ -221,4 +253,24 @@ fn repl_can_use_and_implement_the_traits_of_the_script() {
     );
     exec(&mut repl, "let all: list<dyn Score> = [Gem { v: 1 }, 2]");
     assert_eq!(eval(&mut repl, "all[0].score() + all[1].score()"), "21");
+}
+
+// @spec: private-field.repl
+#[test]
+fn private_fields_of_any_module_can_be_read_and_written() {
+    let reg = registry();
+    let party = "pub struct Party { pub name: str, limit: int }\npub fn make() -> Party {\n  return Party { name: \"旅団\", limit: 4 }\n}\n";
+    let main = "use party\nlabel start {\n  はじまり\n}\n";
+    let prog = compile_script_modules(&[("main", main), ("party", party)], &reg).unwrap();
+    let mut repl = Repl::from_program(&prog, &reg, config()).unwrap();
+    repl.set_source_kind(SourceKind::Script);
+    assert_eq!(eval(&mut repl, "party::make().limit"), "4");
+    exec(&mut repl, "let mut p = party::make()");
+    exec(&mut repl, "p.limit = 6");
+    assert_eq!(eval(&mut repl, "p.limit"), "6");
+    exec(
+        &mut repl,
+        "let q = party::Party { name: \"別働隊\", limit: 2 }",
+    );
+    assert_eq!(eval(&mut repl, "q.limit"), "2");
 }

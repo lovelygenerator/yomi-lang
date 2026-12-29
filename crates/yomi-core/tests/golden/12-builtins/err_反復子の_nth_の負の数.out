@@ -1,0 +1,2 @@
+警告 5:7 unused_variable name="y"
+実行時エラー invalid_count label=start line=5

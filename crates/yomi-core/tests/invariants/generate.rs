@@ -229,8 +229,11 @@ impl<'r> Gen<'r> {
                 let m = *self.rng.pick(&mods);
                 let labels = self.plans[m].labels.clone();
                 let l = self.rng.pick(&labels).name.clone();
-                let path = self.label_path(m, &l);
-                format!("visited(\"{path}\")")
+                if m == self.cur {
+                    format!("visited({l})")
+                } else {
+                    format!("visited({}::{l})", self.plans[m].name)
+                }
             }
             0 => if self.rng.chance(1, 2) {
                 "true"
@@ -379,9 +382,9 @@ impl<'r> Gen<'r> {
                     _ => (Kind::Str, self.str_expr(2), "str"),
                 };
                 if self.rng.chance(1, 2) {
-                    self.line(&format!("let {name}: {ann} = {init}"));
+                    self.line(&format!("let mut {name}: {ann} = {init}"));
                 } else {
-                    self.line(&format!("let {name} = {init}"));
+                    self.line(&format!("let mut {name} = {init}"));
                 }
                 self.scopes.last_mut().unwrap().push((name.clone(), kind));
                 if kind == Kind::Float {
@@ -457,9 +460,9 @@ impl<'r> Gen<'r> {
         self.next_local += 1;
         let name = format!("v{}", self.next_local);
         if self.rng.chance(1, 2) {
-            self.line(&format!("let {name}: {} = {call}{id}", kind_name(kind)));
+            self.line(&format!("let mut {name}: {} = {call}{id}", kind_name(kind)));
         } else {
-            self.line(&format!("let {name} = {call}{id}"));
+            self.line(&format!("let mut {name} = {call}{id}"));
         }
         self.scopes.last_mut().unwrap().push((name.clone(), kind));
         if kind == Kind::Float {
@@ -481,12 +484,12 @@ impl<'r> Gen<'r> {
         s
     }
 
-    /// How to write a visible identity (sometimes only the name, sometimes with the module).
+    /// How to write a visible identity (sometimes only the name, sometimes with the module or `self::`).
     pub(super) fn identity_ref(&mut self) -> String {
         let mods = self.visible_modules();
         let m = *self.rng.pick(&mods);
         if m == self.cur && self.rng.chance(1, 3) {
-            format!("{}::{}", self.plans[m].name, IDENTITIES[m])
+            format!("self::{}", IDENTITIES[m])
         } else {
             IDENTITIES[m].to_string()
         }
@@ -579,12 +582,14 @@ impl<'r> Gen<'r> {
         }
     }
 
-    /// How to write a referenced label. In the same module, sometimes only the name, sometimes with the module.
+    /// How to write a referenced label. In the same module, sometimes only the name, sometimes with `self::`.
     pub(super) fn label_path(&mut self, module: usize, name: &str) -> String {
-        if module == self.cur && self.rng.chance(1, 2) {
+        if module != self.cur {
+            format!("{}::{name}", self.plans[module].name)
+        } else if self.rng.chance(1, 2) {
             name.to_string()
         } else {
-            format!("{}::{name}", self.plans[module].name)
+            format!("self::{name}")
         }
     }
 
@@ -659,11 +664,11 @@ impl<'r> Gen<'r> {
                 let name = format!("v{}", self.next_local);
                 if self.rng.chance(1, 2) {
                     self.line(&format!(
-                        "let {name}: {} = call {path}({args})",
+                        "let mut {name}: {} = call {path}({args})",
                         kind_name(kind)
                     ));
                 } else {
-                    self.line(&format!("let {name} = call {path}({args})"));
+                    self.line(&format!("let mut {name} = call {path}({args})"));
                 }
                 self.scopes.last_mut().unwrap().push((name.clone(), kind));
                 if kind == Kind::Float {
@@ -787,7 +792,7 @@ impl<'r> Gen<'r> {
         self.next_local += 1;
         let counter = format!("lp{}", self.next_local);
         let n = self.rng.range(1, 3);
-        self.line(&format!("let {counter} = 0"));
+        self.line(&format!("let mut {counter} = 0"));
         self.scopes
             .last_mut()
             .unwrap()
@@ -947,10 +952,10 @@ pub(super) fn gen_program(rng: &mut Rng, n: usize) -> Vec<(String, String)> {
         for &i in &plan.imports {
             writeln!(g.out, "use {}", plans[i].name).unwrap();
         }
-        // Each module declares identities with names of its own (names do not collide, so they can be written by name alone from
+        // Each module declares public identities with names of its own (names do not collide, so they can be written by name alone from
         // anywhere)
-        writeln!(g.out, "identity {0} = \"{0}\"", IDENTITIES[m]).unwrap();
-        g.out.push_str("save var fuel: int = 25\n");
+        writeln!(g.out, "pub identity {0} = \"{0}\"", IDENTITIES[m]).unwrap();
+        g.out.push_str("pub save var fuel: int = 25\n");
         g.scopes[0].push(("fuel".to_string(), Kind::Int));
         for (name, kind, persistent) in &plan.globals {
             let init = match kind {
@@ -960,11 +965,16 @@ pub(super) fn gen_program(rng: &mut Rng, n: usize) -> Vec<(String, String)> {
                 Kind::Str => g.rng.pick(STR_LITERALS).to_string(),
             };
             let decl = if *persistent { "persistent" } else { "save" };
-            writeln!(g.out, "{decl} var {name}: {} = {init}", kind_name(*kind)).unwrap();
+            writeln!(
+                g.out,
+                "pub {decl} var {name}: {} = {init}",
+                kind_name(*kind)
+            )
+            .unwrap();
             g.scopes[0].push((name.clone(), *kind));
-            // It can also be read and written with its own module's name
+            // It can also be read and written with `self::`
             if g.rng.chance(1, 4) {
-                g.scopes[0].push((format!("{}::{name}", plan.name), *kind));
+                g.scopes[0].push((format!("self::{name}"), *kind));
             }
         }
         for &i in &plan.imports {
@@ -988,9 +998,9 @@ pub(super) fn gen_program(rng: &mut Rng, n: usize) -> Vec<(String, String)> {
                 .collect();
             let header: Vec<String> = params
                 .iter()
-                .map(|(n, k)| format!("{n}: {}", kind_name(*k)))
+                .map(|(n, k)| format!("mut {n}: {}", kind_name(*k)))
                 .collect();
-            let mut head = format!("label {}", label.name);
+            let mut head = format!("pub label {}", label.name);
             if g.callable {
                 write!(head, "({})", header.join(", ")).unwrap();
                 if let Some(k) = label.ret {

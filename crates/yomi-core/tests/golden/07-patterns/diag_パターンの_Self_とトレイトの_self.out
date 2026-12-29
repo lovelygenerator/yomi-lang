@@ -1,0 +1,9 @@
+7:13 unknown_type name="Self"
+20:13 unknown_type name="Self"
+28:9 non_exhaustive_match missing=["Rank::Rare(_)"] arms=["Rank::Rare(_)"]
+34:19 unknown_variant name="Comon" type="main::Rank" suggestions=["Common"]
+40:13 type_mismatch expected="Option<int>" found="main::Rank"
+48:9 unknown_type name="Self"
+53:6 unknown_type name="self::Missing"
+55:15 unknown_type name="self::Eq"
+55:15 unknown_type name="self::Eq"

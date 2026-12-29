@@ -1,0 +1,62 @@
+// @spec: trait.super.params trait.assoc-type.qualified trait.assoc-type.chained
+// 型引数つきの親トレイト、<T as Trait>::Item、入れ子の関連型 T::Item::X
+trait Named<T> {
+    fn name(&self) -> T
+}
+trait Loud<T>: Named<T> {
+    fn loud(&self) -> str { "!" }
+}
+struct A
+impl Named<int> for A {
+    fn name(&self) -> int { 1 }
+}
+impl Loud<int> for A {}
+struct B
+impl Named<str> for B {
+    fn name(&self) -> str { "b" }
+}
+impl Loud<str> for B {}
+fn shout<X: Loud<int>>(x: X) -> int {
+    return x.name() + 1
+}
+fn both<U, X: Loud<U>>(x: X) -> U {
+    return x.name()
+}
+trait Inner {
+    type X
+    fn x(&self) -> Self::X
+}
+trait Outer {
+    type Item: Inner
+    fn item(&self) -> Self::Item
+}
+struct I
+impl Inner for I {
+    type X = str
+    fn x(&self) -> str { "x" }
+}
+struct O
+impl Outer for O {
+    type Item = I
+    fn item(&self) -> I { I }
+}
+fn deep<T: Outer>(t: T) -> <T as Outer>::Item::X {
+    return t.item().x()
+}
+trait Bagish {
+    type Item
+    fn first(&self) -> Self::Item
+}
+struct Coins { n: int }
+impl Bagish for Coins {
+    type Item = int
+    fn first(&self) -> int { self.n }
+}
+fn get<T: Bagish>(b: T) -> <T as Bagish>::Item {
+    return b.first()
+}
+label start {
+    @ui::say("${shout(A)} ${both::<str, B>(B)} ${B.loud()}")
+    @ui::say(deep(O))
+    @ui::say("${get(Coins { n: 3 })}")
+}

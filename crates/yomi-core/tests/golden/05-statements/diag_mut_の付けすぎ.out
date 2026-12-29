@@ -1,0 +1,6 @@
+警告 3:9 unused_mut name="n"
+警告 8:7 unused_mut name="hp"
+警告 11:8 unused_mut name="a"
+警告 12:7 unused_mut name="i"
+警告 15:12 unused_mut name="x"
+終了

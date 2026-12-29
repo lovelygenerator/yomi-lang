@@ -8,6 +8,7 @@ pub(super) fn cues(vm: &Vm<'_>) -> Vec<String> {
 
 pub(super) const CUED_SCRIPT: &str = "use cued\nlabel start {\n  @cued::cue(\"a\")\n  @cued::cue(\"b\")\n  一 #one\n  @cued::cue(\"c\")\n  二 #two\n  三 #three\n}\n";
 
+// @spec: cue.one-shot cue.cleared.run ctx.cues
 #[test]
 fn cues_hold_only_those_added_after_last_resume_and_empty_at_resume_start() {
     let reg = cued_registry();
@@ -38,6 +39,7 @@ fn failed_resume_does_not_empty_cues() {
     assert_eq!(cues(&vm), ["a", "b"]);
 }
 
+// @spec: cue.cleared.load load.cues-cleared
 #[test]
 fn cues_are_in_saves_but_empty_after_load_and_persistent_part_restores() {
     let reg = cued_registry();
@@ -59,6 +61,7 @@ fn cues_are_in_saves_but_empty_after_load_and_persistent_part_restores() {
     assert_eq!(cues(&loaded), ["c"]);
 }
 
+// @spec: rollback.cues-cleared
 #[test]
 fn cues_are_in_snapshots_but_empty_after_rollback_and_persistent_part_restores() {
     let reg = cued_registry();
@@ -95,6 +98,7 @@ fn emptying_cues_leaves_the_state() {
     assert_eq!(*vm.package_state::<Counter>().unwrap(), before);
 }
 
+// @spec: cue.not-saved package.cues-type
 #[test]
 fn cues_are_not_saved() {
     let reg = cued_registry();

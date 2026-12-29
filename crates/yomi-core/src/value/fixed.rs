@@ -1,5 +1,8 @@
 //! The fixed-point number of scripts (`fixed`): a 64-bit integer with 16 fractional bits.
 
+#[cfg_attr(feature = "std", expect(unused_imports))]
+use crate::base::float::FloatExt as _;
+
 use serde::{Deserialize, Serialize};
 
 /// A `fixed` value: `bits / 65536`, from `-2^47` to just under `2^47` in steps of `1/65536`.
@@ -121,6 +124,12 @@ impl Fixed {
         self.0.checked_neg().map(Fixed)
     }
 
+    /// `self + (other - self) * x` computed exactly and rounded to the nearest value (halves away from zero), as the
+    /// scripts' `a.lerp(b, x)`. `None` if `x` is not finite or the result is out of range.
+    pub fn checked_lerp(self, other: Fixed, x: f64) -> Option<Fixed> {
+        checked_lerp_int(self.0, other.0, x).map(Fixed)
+    }
+
     /// Reads a decimal (`1.5`, `-3`, `0.0001`), rounding to the nearest value (ties to the even internal integer). `None` if
     /// it is not a decimal or is out of range.
     pub fn parse_decimal(text: &str) -> Option<Fixed> {
@@ -181,16 +190,16 @@ pub(crate) fn decimal_bits(digits: &str) -> Option<u64> {
         let wide = num * 65536;
         let (q, r) = (wide / scale, wide % scale);
         let q = match (r * 2).cmp(&scale) {
-            std::cmp::Ordering::Greater => q + 1,
-            std::cmp::Ordering::Equal if sticky || q % 2 == 1 => q + 1,
+            core::cmp::Ordering::Greater => q + 1,
+            core::cmp::Ordering::Equal if sticky || q % 2 == 1 => q + 1,
             _ => q,
         };
         u64::try_from((int << 16) + q).ok()
     }
 }
 
-impl std::fmt::Display for Fixed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for Fixed {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let mag = self.0.unsigned_abs();
         let (int, frac) = (mag >> 16, u128::from(mag & 0xFFFF));
         if self.0 < 0 {
@@ -202,9 +211,19 @@ impl std::fmt::Display for Fixed {
     }
 }
 
+/// `a + (b - a) * x` computed exactly and rounded to the nearest integer (halves away from zero), as the scripts'
+/// `a.lerp(b, x)` of `int`. `None` if `x` is not finite or the result is out of range.
+pub fn checked_lerp_int(a: i64, b: i64, x: f64) -> Option<i64> {
+    if !x.is_finite() {
+        return None;
+    }
+    crate::value::numeric::lerp_exact(a, b, x)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prelude::*;
 
     #[test]
     fn text_is_the_exact_decimal() {
@@ -275,5 +294,41 @@ mod tests {
         assert_eq!(f(-2.5).to_int(), -2);
         assert_eq!(Fixed::from_f64(f64::NAN), None);
         assert_eq!(Fixed::from_f64(1e15), None);
+    }
+}
+
+#[cfg(feature = "fixed")]
+impl From<fixed::types::I48F16> for Fixed {
+    /// The same value: both are 64-bit integers with 16 fractional bits.
+    fn from(x: fixed::types::I48F16) -> Self {
+        Fixed(x.to_bits())
+    }
+}
+
+#[cfg(feature = "fixed")]
+impl From<Fixed> for fixed::types::I48F16 {
+    /// The same value: both are 64-bit integers with 16 fractional bits.
+    fn from(x: Fixed) -> Self {
+        fixed::types::I48F16::from_bits(x.0)
+    }
+}
+
+#[cfg(all(test, feature = "fixed"))]
+mod fixed_crate_tests {
+    use super::Fixed;
+    use fixed::types::I48F16;
+
+    #[test]
+    fn converts_to_and_from_i48f16_without_loss() {
+        for bits in [0, 1, -1, 98304, -98304, i64::MIN, i64::MAX] {
+            let ours = Fixed::from_bits(bits);
+            let theirs = I48F16::from(ours);
+            assert_eq!(theirs.to_bits(), bits);
+            assert_eq!(Fixed::from(theirs), ours);
+        }
+        assert_eq!(
+            I48F16::from(Fixed::from_int(3).unwrap()),
+            I48F16::from_num(3)
+        );
     }
 }

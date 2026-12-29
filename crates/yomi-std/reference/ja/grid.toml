@@ -1,0 +1,39 @@
+[commands."grid::distances"]
+doc = "各マスへの、`froms` のどれかからの費用の合計の最小（行けなければ `-1`）。並びは `cells` と同じ。"
+
+[commands."grid::get"]
+doc = "マス `p` の値。"
+
+[commands."grid::line"]
+doc = "`a` から `b` までの直線上のマス（両端を含む）。"
+
+[commands."grid::new"]
+doc = "すべてのマスが `fill` の盤面（`0` は壁、`1` 以上はその費用で通れる）。"
+
+[commands."grid::path"]
+doc = "`from` から `to` までの費用の合計が最小の経路（両端を含む）。行けなければ `None`。"
+examples = ['''
+let mut g = grid::new(5, 5)
+@grid::set(&mut g, grid::Point { x: 2, y: 1 }, 0) // 壁
+let route = grid::path(g, grid::Point { x: 0, y: 1 }, grid::Point { x: 4, y: 1 })
+''']
+
+[commands."grid::region"]
+doc = "`start` と同じ値のマスのうち、同じ値のマスを隣へたどって着けるもの（添字の昇順）。"
+
+[commands."grid::set"]
+doc = "盤面 `g` のマス `p` を `value` にする（`g` を書き換える）。"
+
+[commands."grid::visible"]
+doc = "`a` と `b` の間（両端を除く）のマスが、すべて通れるか。"
+
+[types."grid::Grid"]
+doc = "マスの盤面。マス `(x, y)` の値は `cells[y * width + x]`。"
+fields.width = "列の数。"
+fields.height = "行の数。"
+fields.cells = "マスの値（行ごとに、上の行から）。`0` は壁、`1` 以上は入るときの費用。"
+
+[types."grid::Point"]
+doc = "マスの位置。"
+fields.x = "列（0 から）。"
+fields.y = "行（0 から）。"

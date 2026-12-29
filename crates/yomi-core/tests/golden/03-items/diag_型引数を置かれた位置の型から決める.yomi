@@ -1,0 +1,33 @@
+// @spec: generic.position-typed-args
+fn empty<T>() -> list<T> {
+    return []
+}
+
+fn unused<T>() -> int {
+    return 0
+}
+
+fn f() -> int {
+    let xs = empty()
+    let ys = [None, None]
+    return 0
+}
+
+struct Node<M> {
+    on: Option<M>,
+}
+
+impl<M> Node<M> {
+    fn wide(self) -> Node<M> {
+        return self
+    }
+}
+
+fn node<M>() -> Node<M> {
+    return Node { on: None }
+}
+
+fn g() -> int {
+    let n = node().wide()
+    return 0
+}

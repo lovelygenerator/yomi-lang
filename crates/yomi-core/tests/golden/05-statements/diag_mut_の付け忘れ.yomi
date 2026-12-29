@@ -1,0 +1,19 @@
+// @spec: let.immutable mut.writes
+// mut のない変数・引数・ループ変数は書き換えられない（メソッドで変える・&mut で渡すのも書き換え）
+fn grow(n: int) -> int {
+  n += 1
+  return n
+}
+
+label start {
+  let hp = 10
+  hp -= 3
+  let bag = ["薬草"]
+  bag.push("鍵")
+  for i in 0..3 {
+    i += 1
+  }
+  let mut ok = 0
+  ok += grow(hp)
+  end
+}

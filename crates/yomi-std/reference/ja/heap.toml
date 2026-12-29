@@ -1,0 +1,25 @@
+[commands."heap::heapify"]
+doc = "リストをその場で並べ替えて、最小ヒープにする。"
+examples = ['''
+let mut q = [5, 1, 4]
+@heap::heapify(&mut q)
+''']
+
+[commands."heap::peek"]
+doc = "ヒープの最小の要素（取り出さない）。空なら `None`。"
+examples = ['let next = heap::peek([1, 5, 4]) // Some(1)']
+
+[commands."heap::pop"]
+doc = "ヒープの最小の要素を取り出して返す。空なら `None`。"
+examples = ['''
+let mut q = [1, 5, 4]
+let first = heap::pop(&mut q) // Some(1)
+''']
+
+[commands."heap::push"]
+doc = "リストで持つ最小ヒープに要素を足す。優先度で並べるには `(優先度, 名前)` のようなタプルにする。"
+examples = ['''
+let mut q: list<(int, str)> = []
+@heap::push(&mut q, (2, "門を守る"))
+@heap::push(&mut q, (1, "鍵を探す"))
+''']

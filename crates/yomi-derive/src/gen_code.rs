@@ -1,6 +1,6 @@
 //! Generating the code that `#[derive(YomiType)]` emits (as strings; independent of `proc_macro`).
 
-use crate::parse::{Item, ItemKind};
+use crate::parse::{Default, Item, ItemKind};
 
 /// The path that refers to the `yomi-core` crate in the generated code.
 const Y: &str = "::yomi_core";
@@ -15,7 +15,7 @@ pub fn generate(item: &Item) -> String {
     };
     let mut out = String::new();
     out.push_str(&format!(
-        "impl {Y}::YomiType for {name} {{ fn ty() -> {Y}::Ty {{ {Y}::Ty::{ty_ctor}(::std::string::ToString::to_string({full_lit}), ::std::vec::Vec::new()) }} }}\n"
+        "impl {Y}::YomiType for {name} {{ fn ty() -> {Y}::Ty {{ {Y}::Ty::{ty_ctor}({Y}::Shared::from({full_lit}), ::core::default::Default::default()) }} }}\n"
     ));
     let (decl_kind, into_body, from_body) = match &item.kind {
         ItemKind::Struct(fields) => {
@@ -23,7 +23,7 @@ pub fn generate(item: &Item) -> String {
                 .iter()
                 .map(|f| {
                     format!(
-                        "(::std::string::ToString::to_string({:?}), <{} as {Y}::YomiType>::ty())",
+                        "({Y}::Shared::from({:?}), <{} as {Y}::YomiType>::ty())",
                         f.name, f.ty
                     )
                 })
@@ -44,13 +44,13 @@ pub fn generate(item: &Item) -> String {
                 .collect();
             (
                 format!(
-                    "{Y}::TypeKind::Struct {{ fields: ::std::vec![{}] }}",
+                    "{Y}::TypeKind::Struct {{ fields: {Y}::__private::vec![{}] }}",
                     decl_fields.join(", ")
                 ),
                 format!(
-                    "static SHAPE: ::std::sync::OnceLock<::std::sync::Arc<{Y}::StructShape>> = ::std::sync::OnceLock::new(); \
-                     let shape = ::std::sync::Arc::clone(SHAPE.get_or_init(|| {Y}::StructShape::new({full_lit}, <[&str; {}]>::from([{}])))); \
-                     {Y}::Value::Struct(::std::sync::Arc::new({Y}::StructValue::new(shape, ::std::vec![{}])))",
+                    "static SHAPE: {Y}::__private::OnceShared<{Y}::Shared<{Y}::StructShape>> = {Y}::__private::OnceShared::new(); \
+                     let shape = SHAPE.get(|| {Y}::StructShape::new({full_lit}, <[&str; {}]>::from([{}]))); \
+                     {Y}::Value::Struct({Y}::Shared::new({Y}::StructValue::new(shape, {Y}::__private::vec![{}])))",
                     field_names.len(),
                     field_names.join(", "),
                     into_fields.join(", ")
@@ -71,7 +71,7 @@ pub fn generate(item: &Item) -> String {
                         .map(|t| format!("<{t} as {Y}::YomiType>::ty()"))
                         .collect();
                     format!(
-                        "{Y}::VariantDecl {{ name: ::std::string::ToString::to_string({v:?}), args: ::std::vec![{}] }}",
+                        "{Y}::VariantDecl::positional({v:?}, {Y}::__private::vec![{}])",
                         tys.join(", ")
                     )
                 })
@@ -92,7 +92,7 @@ pub fn generate(item: &Item) -> String {
                         .map(|b| format!("{Y}::IntoValue::into_value({b})"))
                         .collect();
                     format!(
-                        "{pat} => {Y}::Value::Enum(::std::sync::Arc::new({Y}::EnumValue::new(::std::sync::Arc::clone(&names.0), ::std::sync::Arc::clone(&names.1[{vi}]), ::std::vec![{}])))",
+                        "{pat} => {Y}::Value::Enum({Y}::Shared::new({Y}::EnumValue::new({Y}::Shared::clone(&names.0), {Y}::Shared::clone(&names.1[{vi}]), {Y}::__private::vec![{}])))",
                         vals.join(", ")
                     )
                 })
@@ -119,19 +119,19 @@ pub fn generate(item: &Item) -> String {
                 .collect();
             (
                 format!(
-                    "{Y}::TypeKind::Enum {{ variants: ::std::vec![{}] }}",
+                    "{Y}::TypeKind::Enum {{ variants: {Y}::__private::vec![{}] }}",
                     decl_variants.join(", ")
                 ),
                 if variants.is_empty() {
                     "match self {}".to_string()
                 } else {
                     format!(
-                        "static NAMES: ::std::sync::OnceLock<(::std::sync::Arc<str>, [::std::sync::Arc<str>; {n}])> = ::std::sync::OnceLock::new(); \
-                     let names = NAMES.get_or_init(|| (::std::sync::Arc::from({full_lit}), [{}])); \
+                        "static NAMES: {Y}::__private::OnceShared<({Y}::Shared<str>, [{Y}::Shared<str>; {n}])> = {Y}::__private::OnceShared::new(); \
+                     let names = NAMES.get(|| ({Y}::Shared::from({full_lit}), [{}])); \
                      match self {{ {} }}",
                         variants
                             .iter()
-                            .map(|v| format!("::std::sync::Arc::from({:?})", v.name))
+                            .map(|v| format!("{Y}::Shared::from({:?})", v.name))
                             .collect::<Vec<_>>()
                             .join(", "),
                         into_arms.join(", "),
@@ -145,8 +145,55 @@ pub fn generate(item: &Item) -> String {
             )
         }
     };
+    let private: Vec<String> = match &item.kind {
+        ItemKind::Struct(fields) => fields
+            .iter()
+            .filter(|f| f.private)
+            .map(|f| format!("{:?}", f.name))
+            .collect(),
+        ItemKind::Enum(_) => Vec::new(),
+    };
+    let private_fn = if private.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " fn private_fields() -> &'static [&'static str] {{ &[{}] }}",
+            private.join(", ")
+        )
+    };
+    let mut evolution = String::new();
+    for a in &item.aliases {
+        evolution.push_str(&format!(".with_alias({a:?})"));
+    }
+    match &item.kind {
+        ItemKind::Struct(fields) => {
+            for f in fields {
+                for a in &f.aliases {
+                    evolution.push_str(&format!(".with_field_alias({:?}, {a:?})", f.name));
+                }
+                let value = match &f.default {
+                    Some(Default::Trait) => {
+                        format!("<{} as ::core::default::Default>::default()", f.ty)
+                    }
+                    Some(Default::Path(p)) => format!("{p}()"),
+                    None => continue,
+                };
+                evolution.push_str(&format!(
+                    ".with_field_default({:?}, <{} as {Y}::IntoValue>::into_value({value}))",
+                    f.name, f.ty
+                ));
+            }
+        }
+        ItemKind::Enum(variants) => {
+            for v in variants {
+                for a in &v.aliases {
+                    evolution.push_str(&format!(".with_variant_alias({:?}, {a:?})", v.name));
+                }
+            }
+        }
+    }
     out.push_str(&format!(
-        "impl {Y}::YomiDecl for {name} {{ fn decl() -> {Y}::TypeDecl {{ {Y}::TypeDecl {{ name: ::std::string::ToString::to_string({full_lit}), params: ::std::vec::Vec::new(), kind: {decl_kind} }} }} }}\n"
+        "impl {Y}::YomiDecl for {name} {{ fn decl() -> {Y}::TypeDecl {{ {Y}::TypeDecl::new({full_lit}, {Y}::__private::Vec::new(), {decl_kind}){evolution} }}{private_fn} }}\n"
     ));
     out.push_str(&format!(
         "impl {Y}::IntoValue for {name} {{ fn into_value(self) -> {Y}::Value {{ {into_body} }} }}\n"

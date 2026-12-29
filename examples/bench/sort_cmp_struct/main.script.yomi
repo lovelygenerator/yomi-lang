@@ -1,0 +1,14 @@
+// 負荷用: 要素数 2 万の struct の list を、比較の関数 `|a, b| …` で 10 回並べ替える。
+struct Item { n: int, name: str }
+label start {
+    let mut xs: list<Item> = []
+    for i in 0..20000 {
+        xs.push(Item { n: (i * 7919) % 10007, name: "a" })
+    }
+    let mut total = 0
+    for round in 0..10 {
+        let ys = xs.sorted_by(|a, b| a.n.cmp(b.n))
+        total += ys[round].n
+    }
+    結果: ${total}
+}

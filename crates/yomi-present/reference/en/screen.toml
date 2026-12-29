@@ -1,0 +1,19 @@
+[commands."screen::cover_color"]
+doc = "The color covering the screen, or `None`."
+examples = ['let cover = screen::cover_color()']
+
+[commands."screen::fade_in"]
+doc = "Removes the cover over `seconds` seconds (nothing happens when the screen is not covered)."
+examples = ['@screen::fade_in(1.0)']
+
+[commands."screen::fade_out"]
+doc = "Covers the screen with a color over `seconds` seconds (replacing the color when already covered)."
+examples = ['@screen::fade_out("black", 1.0)']
+
+[commands."screen::flash"]
+doc = "Flashes the screen with a color (a cue only; it disappears in `seconds` seconds)."
+examples = ['@screen::flash("white", 0.2)']
+
+[commands."screen::shake"]
+doc = "Shakes the screen for `seconds` seconds (a cue only; the host decides what `strength` means)."
+examples = ['@screen::shake(4.0, 0.5)']

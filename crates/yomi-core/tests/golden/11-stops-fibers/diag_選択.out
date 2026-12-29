@@ -1,0 +1,11 @@
+5:3 empty_choice
+8:9 once_without_id
+10:9 duplicate_stable_id id="x"
+11:12 condition_not_bool found="int"
+12:8 unknown_name name="nope"
+13:9 unexpected_token found="jump"
+19:8 unexpected_eol
+20:9 unexpected_eol
+24:12 unknown_label name="nowhere"
+25:19 type_mismatch expected="int" found="str"
+31:5 unterminated_quote

@@ -35,7 +35,7 @@ impl Compiler<'_> {
     ) -> Option<Typed> {
         let first_is = |this: &Self, flat: u32| {
             let sig = &this.fn_sigs[flat as usize];
-            let names: Vec<&str> = sig.type_params.iter().map(|p| p.name.as_str()).collect();
+            let names: Vec<&str> = sig.type_params.iter().map(|p| p.name.as_ref()).collect();
             sig.params
                 .first()
                 .and_then(Option::as_ref)
@@ -43,11 +43,14 @@ impl Compiler<'_> {
                     crate::compile::decl::generic::unify(
                         &crate::compile::decl::generic::fresh(p, &names),
                         ty,
-                        &mut HashMap::new(),
+                        &mut HashMap::default(),
                     )
                 })
         };
+        self.instantiate_templates(ty);
         let mut found: Vec<(String, Candidate)> = Vec::new();
+        // The arguments with the ratio of `lerp` already compiled (to choose between `Lerp` and `Lerp<fixed>`)
+        let mut replaced: Option<Vec<Expr>> = None;
         if let Some(&flat) = self.md().fn_map.get(name)
             && first_is(self, flat)
         {
@@ -65,11 +68,13 @@ impl Compiler<'_> {
             .imports
             .iter()
             .map(|(n, &i)| (n.clone(), i))
+            .chain(self.source_imports())
+            .filter(|(_, i)| *i != self.cur_mod)
             .collect();
         modules.sort();
         for (m, idx) in modules {
             if let Some(&flat) = self.modules[idx].fn_map.get(name)
-                && (self.repl.is_some() || !self.modules[idx].private.contains(name))
+                && !self.item_hidden(idx, name)
                 && first_is(self, flat)
             {
                 let written = format!("{m}::{name}");
@@ -84,12 +89,17 @@ impl Compiler<'_> {
             }
         }
         for (m, t) in self.visible_traits() {
-            let Some(method) = self.traits[t].methods.iter().position(|x| x.name == name) else {
+            let Some(method) = self.traits[t]
+                .methods
+                .iter()
+                .position(|x| x.name == name && x.has_self)
+            else {
                 continue;
             };
             if !self.implements(ty, &self.traits[t].name) {
                 continue;
             }
+            self.mark_trait_import(t);
             let short = self.traits[t]
                 .name
                 .rsplit("::")
@@ -110,6 +120,53 @@ impl Compiler<'_> {
                 },
             ));
         }
+        // The built-in `Display`
+        if name == "fmt" && self.implements(ty, crate::compile::decl::traits::DISPLAY) {
+            let t = self
+                .trait_index(crate::compile::decl::traits::DISPLAY)
+                .expect("組み込みのトレイト Display は宣言してある");
+            let written = "Display::fmt".to_string();
+            found.push((
+                written.clone(),
+                Candidate::Trait {
+                    t,
+                    method: 0,
+                    written,
+                    module: None,
+                },
+            ));
+        }
+        // The built-in `Lerp` and `Lerp<fixed>` (numbers have their own method, found before)
+        if name == "lerp" && !matches!(ty, Ty::Int | Ty::Float | Ty::Fixed) {
+            let float = self.implements(ty, crate::compile::decl::traits::LERP);
+            let fixed = self.implements(ty, crate::compile::decl::traits::LERP_FIXED);
+            let t = match (float, fixed) {
+                (true, true) => {
+                    let (by_fixed, compiled) = self.lerp_ratio(args);
+                    replaced = compiled;
+                    Some(if by_fixed {
+                        self.lerp_fixed_trait()
+                    } else {
+                        self.lerp_trait()
+                    })
+                }
+                (true, false) => Some(self.lerp_trait()),
+                (false, true) => Some(self.lerp_fixed_trait()),
+                (false, false) => None,
+            };
+            if let Some(t) = t {
+                let written = "Lerp::lerp".to_string();
+                found.push((
+                    written.clone(),
+                    Candidate::Trait {
+                        t,
+                        method: 0,
+                        written,
+                        module: None,
+                    },
+                ));
+            }
+        }
         let mut packages: Vec<String> = self.md().pkg_imports.iter().cloned().collect();
         packages.sort();
         for p in packages {
@@ -121,7 +178,16 @@ impl Compiler<'_> {
                 found.push((full, Candidate::Query { package: p }));
             }
         }
+        let args = match &replaced {
+            Some(a) => &a[..],
+            None => args,
+        };
         let call_pos = pos;
+        if found.len() > 1 && !self.narrow_instances(&mut found, pos) {
+            self.discard_exprs(args);
+            self.error(pos, DiagCode::CannotInferType, vec![]);
+            return Some(self.failed());
+        }
         match found.len() {
             0 => None,
             1 => {
@@ -154,7 +220,7 @@ impl Compiler<'_> {
                         if let Some(m) = module {
                             self.mark_import(&m);
                         }
-                        self.fn_call(flat, &written, &full, call_pos, want_value)
+                        self.fn_call(flat, &written, &full, (call_pos, want_value), None)
                     }
                     Candidate::Trait {
                         t,
@@ -164,6 +230,22 @@ impl Compiler<'_> {
                     } => {
                         if let Some(m) = module {
                             self.mark_import(&m);
+                        }
+                        if let Ty::Param(p) = ty
+                            && self.passes_methods(t)
+                            && let Some(r) = self.open_method_call(p, (t, method), &full, call_pos)
+                        {
+                            return Some(r);
+                        }
+                        // A method whose `impl` takes tables is called as the type's own, with the tables
+                        if !matches!(ty, Ty::Param(_) | Ty::Dyn(_)) && self.passes_methods(t) {
+                            return Some(self.assoc_call_of(
+                                ty,
+                                (t, method),
+                                &written,
+                                &full,
+                                (call_pos, want_value),
+                            ));
                         }
                         self.trait_call(t, method, &written, &full, call_pos, want_value)
                     }
@@ -184,5 +266,58 @@ impl Compiler<'_> {
                 Some(self.failed())
             }
         }
+    }
+}
+
+impl Compiler<'_> {
+    /// For `a.lerp(b, x)` on a type with both `Lerp` and `Lerp<fixed>`: whether the ratio `x` is a `fixed` (a number
+    /// literal without `fx` is a `float`), with the arguments where `x` is already compiled. Arguments of another count
+    /// are left as they are (the call reports them).
+    pub(in crate::compile) fn lerp_ratio(&mut self, args: &[Expr]) -> (bool, Option<Vec<Expr>>) {
+        let [other, x] = args else {
+            return (false, None);
+        };
+        // Other expressions get no expected type, so that a generic call takes its type from its own arguments
+        let hint = crate::compile::expr::is_number_literal(x).then_some(Ty::Float);
+        let (got, id) = self.expr_ir(x, hint.as_ref());
+        let compiled = Expr::Compiled(got.clone(), PreparedExpr(id.raw()), x.pos());
+        (got == Some(Ty::Fixed), Some(vec![other.clone(), compiled]))
+    }
+
+    /// Among methods of the instances of one trait (`Convert<int>`, `Convert<str>`), keeps the one whose return type
+    /// is the type the position wants. `false` if they are all such methods and none or several fit.
+    #[inline(never)]
+    fn narrow_instances(&self, found: &mut Vec<(String, Candidate)>, pos: Pos) -> bool {
+        let base_of = |c: &Candidate| match c {
+            Candidate::Trait { t, .. } => self.traits[*t].base.as_ref().map(|(b, _)| *b),
+            _ => None,
+        };
+        let Some(base) = found.first().and_then(|(_, c)| base_of(c)) else {
+            return true;
+        };
+        if !found.iter().all(|(_, c)| base_of(c) == Some(base)) {
+            return true;
+        }
+        let Some((_, want)) = self.call_hints.iter().rev().find(|(q, _)| *q == pos) else {
+            return false;
+        };
+        let fits: Vec<usize> = found
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, c))| match c {
+                Candidate::Trait { t, method, .. } => {
+                    matches!(&self.traits[*t].methods[*method].sig.ret, RetTy::Ty(r) if r == want)
+                }
+                _ => false,
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let [i] = fits[..] else {
+            return false;
+        };
+        let keep = found.swap_remove(i);
+        found.clear();
+        found.push(keep);
+        true
     }
 }

@@ -8,6 +8,7 @@ pub(super) fn stopped_at<'a>(prog: &'a Program, reg: &'a Registry, label: &str) 
     vm
 }
 
+// @spec: repl-copy.contents repl-copy.changes-stay repl-api.host-duty.attached-vm
 #[test]
 fn attach_runs_on_copy_of_stopped_vm_and_leaves_vm() {
     let reg = registry();
@@ -34,8 +35,8 @@ fn attach_runs_on_copy_of_stopped_vm_and_leaves_vm() {
         before
     );
     assert_eq!(
-        vm.save_persistent(),
-        stopped_at(&prog, &reg, "talk").save_persistent()
+        vm.save_persistent().unwrap(),
+        stopped_at(&prog, &reg, "talk").save_persistent().unwrap()
     );
     drop(repl);
     // The continuation is also the same as without using the REPL
@@ -69,6 +70,7 @@ fn attach_rejects_let_with_same_name_as_stop_point_local() {
     assert_eq!(eval(&mut repl, "mood_of(1)"), "Mood::Sulky");
 }
 
+// @spec: repl-apply.rebuild-stop
 #[test]
 fn apply_writes_back_save_vars_and_locals_and_rebuilds_stop_point() {
     let reg = registry();
@@ -106,7 +108,7 @@ fn apply_writes_back_save_vars_and_locals_and_rebuilds_stop_point() {
     let Some(last) = vm.history().last() else {
         panic!()
     };
-    assert_eq!(last.args, *args);
+    assert_eq!(*last.args, args[..]);
     // Package state is not written back
     assert_eq!(vm.package_state::<common::Counter>().unwrap().n, 0);
     // Saves and snapshots after applying
@@ -127,6 +129,7 @@ fn apply_writes_back_save_vars_and_locals_and_rebuilds_stop_point() {
     assert!(matches!(vm.run().unwrap(), Yield::Stop { .. }));
 }
 
+// @spec: repl-apply.changed-only
 #[test]
 fn apply_writes_only_changed_variables_and_skips_reverted_ones() {
     let reg = registry();
@@ -145,6 +148,7 @@ fn apply_writes_only_changed_variables_and_skips_reverted_ones() {
     assert_eq!(applied.skipped.len(), 1);
 }
 
+// @spec: repl-api.apply-err
 #[test]
 fn apply_is_all_or_nothing_and_keeps_script_when_args_cannot_be_rebuilt() {
     let reg = registry();
@@ -169,6 +173,7 @@ fn apply_is_all_or_nothing_and_keeps_script_when_args_cannot_be_rebuilt() {
     assert_eq!(eval(&mut repl, "favor"), "50");
 }
 
+// @spec: repl-api.apply-invalid
 #[test]
 fn apply_fails_for_advanced_or_other_vm_and_without_script() {
     let reg = registry();
@@ -191,6 +196,7 @@ fn apply_fails_for_advanced_or_other_vm_and_without_script() {
     assert_eq!(empty.apply(&mut vm).unwrap_err(), ApplyError::NotAttached);
 }
 
+// @spec: repl-apply.reset
 #[test]
 fn reset_after_apply_returns_to_copy_of_applied_script() {
     let reg = registry();

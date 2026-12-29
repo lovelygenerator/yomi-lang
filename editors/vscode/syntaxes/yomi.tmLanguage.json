@@ -3,9 +3,13 @@
   "name": "yomi",
   "patterns": [
     { "include": "#comment" },
+    { "include": "#block-comment" },
     { "include": "#command" },
     { "include": "#quote" },
+    { "include": "#raw-string" },
     { "include": "#string" },
+    { "include": "#char" },
+    { "include": "#attribute" },
     { "include": "#stable-id" },
     { "include": "#number" },
     { "include": "#keyword" },
@@ -16,6 +20,12 @@
     "comment": {
       "name": "comment.line.double-slash.yomi",
       "match": "//.*$"
+    },
+    "block-comment": {
+      "name": "comment.block.yomi",
+      "begin": "/\\*",
+      "end": "\\*/",
+      "patterns": [{ "include": "#block-comment" }]
     },
     "command": {
       "name": "support.function.command.yomi",
@@ -32,9 +42,18 @@
       "begin": "\"",
       "end": "\"",
       "patterns": [
-        { "name": "constant.character.escape.yomi", "match": "\\\\." },
+        { "name": "constant.character.escape.yomi", "match": "\\\\(x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]{1,6}\\}|.)" },
         { "include": "#interpolation" }
       ]
+    },
+    "char": {
+      "name": "string.quoted.single.yomi",
+      "match": "'(?:\\\\u\\{[0-9a-fA-F]{1,6}\\}|\\\\x[0-9a-fA-F]{2}|\\\\[nrt0\\\\'\"$]|[^'\\\\\\n])'"
+    },
+    "raw-string": {
+      "name": "string.quoted.raw.yomi",
+      "begin": "\\br(#*)\"",
+      "end": "\"\\1"
     },
     "interpolation": {
       "name": "meta.interpolation.yomi",
@@ -42,21 +61,26 @@
       "end": "\\}",
       "patterns": [{ "include": "$self" }]
     },
+    "attribute": {
+      "name": "meta.attribute.yomi",
+      "match": "#\\[\\s*(deprecated|non_exhaustive|requires|ensures|test|history|explore)\\b",
+      "captures": { "1": { "name": "entity.name.function.attribute.yomi" } }
+    },
     "stable-id": {
       "name": "entity.name.tag.stable-id.yomi",
       "match": "#[a-z0-9_]+"
     },
     "number": {
       "name": "constant.numeric.yomi",
-      "match": "\\b[0-9]+(\\.[0-9]+)?\\b"
+      "match": "\\b(0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+|[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][+-]?[0-9][0-9_]*)?)(_?(i64|f64|fx))?\\b"
     },
     "keyword": {
       "name": "keyword.control.yomi",
-      "match": "\\b(identity|label|jump|call|choice|use|end|save|persistent|var|let|fn|if|else|while|for|in|match|break|continue|true|false|enum|struct|trait|impl|self|dyn|mut|return|yield|script|spawn)\\b"
+      "match": "\\b(identity|label|jump|call|choice|use|end|save|persistent|pub|var|let|fn|if|else|while|for|loop|in|match|break|continue|true|false|enum|struct|trait|impl|type|self|dyn|mut|return|yield|script|spawn|defer|select|scope)\\b"
     },
     "type": {
       "name": "storage.type.yomi",
-      "match": "\\b(Self|int|float|fixed|bool|str|list|map|Option|Result|Identity|Ordering)\\b"
+      "match": "\\b(Self|int|float|i64|f64|fixed|bool|char|str|list|map|Option|Result|Identity|Ordering|Range|Iter|Fiber|JoinError|Sender|Receiver|String|Vec|HashMap)\\b"
     },
     "builtin-value": {
       "name": "constant.language.yomi",

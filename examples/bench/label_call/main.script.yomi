@@ -7,8 +7,8 @@ label add(a: int, b: int) -> int {
 }
 
 label start {
-    let total = 0
-    for i in range(0, 100000) {
+    let mut total = 0
+    for i in 0..100000 {
         let r = call add(i, 3)
         total += r
     }

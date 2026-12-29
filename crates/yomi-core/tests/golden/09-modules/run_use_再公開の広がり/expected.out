@@ -1,0 +1,6 @@
+停止 ui::say("1 7 0")
+停止 ui::say("3 1")
+停止 ui::say("10")
+停止 ui::say_as(Some(Identity(門番, "門番")), "「{ } でまとめた pub use の identity」")
+停止 ui::say("係「別名にした identity は話し手にならない」")
+終了

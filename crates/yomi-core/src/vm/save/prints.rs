@@ -1,29 +1,34 @@
 //! Fingerprints of the stop points of a label, and matching a saved list of them against the current script.
 
+use crate::prelude::*;
+
 use super::ResolvedBy;
+use crate::base::record::record;
 use crate::program::{LabelCode, StopInfo, StopKind, TextPart};
-use serde::{Deserialize, Serialize};
 
 /// The largest distance between two `sim`s for which two bodies still count as similar.
 pub(in crate::vm) const SIMILAR_DISTANCE: u32 = 16;
 /// The largest product of the lengths for which the longest common subsequence is computed.
 const LCS_LIMIT: usize = 4_194_304;
 
-/// The fingerprints of the stop points of one label, in script order.
-#[derive(Serialize, Deserialize)]
-pub(super) struct LabelPrint {
-    pub module: String,
-    pub label: String,
-    pub stops: Vec<StopPrint>,
+record! {
+    /// The fingerprints of the stop points of one label, in script order.
+    pub(super) struct LabelPrint {
+        pub module: String,
+        pub label: String,
+        pub stops: Vec<StopPrint>,
+    }
 }
 
-/// The fingerprint of one stop point.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
-pub(in crate::vm) struct StopPrint {
-    pub hash: u64,
-    /// `0` is an `@` command, `1` a plain line, `2` a quote line, `3` a choice.
-    pub kind: u8,
-    pub sim: Option<u64>,
+record! {
+    /// The fingerprint of one stop point.
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    pub(in crate::vm) struct StopPrint {
+        pub hash: u64,
+        /// `0` is an `@` command, `1` a plain line, `2` a quote line, `3` a choice.
+        pub kind: u8,
+        pub sim: Option<u64>,
+    }
 }
 
 pub(in crate::vm) fn kind_code(kind: StopKind) -> u8 {
@@ -334,5 +339,166 @@ mod tests {
             ^ sim("おはよう、今日は、いい天気ですね！"))
         .count_ones();
         assert!(d <= SIMILAR_DISTANCE);
+    }
+
+    #[test]
+    fn every_stop_point_is_matched_once_and_all_equal_ones_are_found() {
+        // Every pair of lists of up to four stop points out of three kinds of lines
+        let lists: Vec<Vec<StopPrint>> = (0..=4u32)
+            .flat_map(|len| (0..3u32.pow(len)).map(move |code| (len, code)))
+            .map(|(len, code)| {
+                (0..len)
+                    .map(|i| StopPrint {
+                        hash: u64::from(code / 3u32.pow(i) % 3),
+                        kind: 1,
+                        sim: None,
+                    })
+                    .collect()
+            })
+            .collect();
+        for old in &lists {
+            for new in &lists {
+                let m = match_stops(old, new);
+                let mut to: Vec<usize> = m.iter().flatten().map(|(n, _)| *n).collect();
+                let matched = to.len();
+                to.sort_unstable();
+                to.dedup();
+                assert_eq!(to.len(), matched, "{old:?} {new:?}: {m:?}");
+                let by_hash = m.iter().flatten().filter(|f| f.1 == ResolvedBy::Hash);
+                let count = |l: &[StopPrint], h| l.iter().filter(|p| p.hash == h).count();
+                let equal: usize = (0..3).map(|h| count(old, h).min(count(new, h))).sum();
+                assert_eq!(by_hash.count(), equal, "{old:?} {new:?}: {m:?}");
+            }
+        }
+    }
+
+    fn bare(hash: u64) -> StopPrint {
+        StopPrint {
+            hash,
+            kind: 1,
+            sim: None,
+        }
+    }
+
+    fn bares(hashes: &[u64]) -> Vec<StopPrint> {
+        hashes.iter().map(|h| bare(*h)).collect()
+    }
+
+    #[test]
+    fn stop_points_in_the_same_order_are_matched_before_the_nearest_ones() {
+        // `2 3` is in both in this order; the `3` nearest to the old one is before the `2`
+        let m = match_stops(&bares(&[1, 2, 3, 4]), &bares(&[5, 3, 2, 3, 6]));
+        assert_eq!(
+            m,
+            [
+                None,
+                Some((2, ResolvedBy::Hash)),
+                Some((3, ResolvedBy::Hash)),
+                Some((4, ResolvedBy::Gap)),
+            ]
+        );
+    }
+
+    /// The length of the longest common subsequence, by trying every choice.
+    fn longest_common(a: &[StopPrint], b: &[StopPrint]) -> usize {
+        match (a.split_first(), b.split_first()) {
+            (Some((x, ar)), Some((y, br))) if x.hash == y.hash => 1 + longest_common(ar, br),
+            (Some((_, ar)), Some((_, br))) => longest_common(ar, b).max(longest_common(a, br)),
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn as_many_stop_points_as_possible_keep_their_order() {
+        // Every pair of lists of up to five stop points out of three kinds of lines
+        let lists: Vec<Vec<StopPrint>> = (0..=5u32)
+            .flat_map(|len| (0..3u32.pow(len)).map(move |code| (len, code)))
+            .map(|(len, code)| {
+                (0..len)
+                    .map(|i| bare(u64::from(code / 3u32.pow(i) % 3)))
+                    .collect()
+            })
+            .collect();
+        for old in &lists {
+            for new in &lists {
+                let to: Vec<usize> = match_stops(old, new)
+                    .iter()
+                    .flatten()
+                    .filter(|(_, by)| *by == ResolvedBy::Hash)
+                    .map(|(n, _)| *n)
+                    .collect();
+                // The longest run of matches that go forward in both lists
+                let mut run = vec![1usize; to.len()];
+                for i in 0..to.len() {
+                    for j in 0..i {
+                        if to[j] < to[i] {
+                            run[i] = run[i].max(run[j] + 1);
+                        }
+                    }
+                }
+                let kept = run.into_iter().max().unwrap_or(0);
+                assert_eq!(kept, longest_common(old, new), "{old:?} {new:?}: {to:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_common_end_is_matched_in_lists_too_long_to_compare_in_full() {
+        let n = 2050;
+        assert!(n * n > LCS_LIMIT);
+        let mut old: Vec<StopPrint> = (0..n as u64).map(|i| bare(10_000 + i)).collect();
+        old.push(bare(1));
+        let mut new: Vec<StopPrint> = (0..n as u64).map(|i| bare(20_000 + i)).collect();
+        // The same line is also nearer to where it was than the end is
+        new.extend(bares(&[1, 30_001, 30_002, 30_003, 1]));
+        let m = match_stops(&old, &new);
+        assert_eq!(m[n], Some((n + 4, ResolvedBy::Hash)));
+        assert!(m[..n].iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn the_most_similar_body_in_a_gap_is_taken() {
+        let with_sim = |hash, sim| StopPrint {
+            hash,
+            kind: 1,
+            sim: Some(sim),
+        };
+        let old = [with_sim(2, 0b1111)];
+        // One bit away, though it has more bits set than the other
+        let new = [with_sim(7, 0), with_sim(8, 0b1_1111)];
+        assert_eq!(match_stops(&old, &new), [Some((1, ResolvedBy::Similar))]);
+    }
+
+    #[test]
+    fn a_stop_point_of_another_kind_is_not_taken_by_its_rank() {
+        let choice = StopPrint {
+            hash: 7,
+            kind: 3,
+            sim: None,
+        };
+        assert_eq!(
+            match_stops(&[bare(2)], core::slice::from_ref(&choice)),
+            [None]
+        );
+        assert_eq!(
+            match_stops(&[bare(1), bare(2)], &[bare(1), choice]),
+            [Some((0, ResolvedBy::Hash)), None]
+        );
+        assert_eq!(
+            match_stops(&[bare(2)], &[bare(7)]),
+            [Some((0, ResolvedBy::Gap))]
+        );
+    }
+
+    #[test]
+    fn the_kinds_of_stop_points_have_their_own_codes() {
+        let codes = [
+            StopKind::Plain,
+            StopKind::Quote,
+            StopKind::Choice,
+            StopKind::Command,
+        ]
+        .map(kind_code);
+        assert_eq!(codes, [1, 2, 3, 0]);
     }
 }

@@ -4,11 +4,13 @@
 //! is compared with `tests/compat/stops.txt` (`BLESS=1` writes it). If the golden directory is missing (a packaged
 //! crate), nothing is checked.
 
-use std::fmt::Write as _;
+use crate::prelude::*;
+
+use core::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 #[path = "../tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 
 use crate::compile::compile_modules_with_options;
 use crate::program::fnv1a;
@@ -36,12 +38,16 @@ fn split(file: &str) -> (String, SourceKind) {
 }
 
 fn cases() -> Vec<Case> {
-    let Ok(dir) = std::fs::read_dir(golden_dir()) else {
+    let Ok(groups) = std::fs::read_dir(golden_dir()) else {
         return Vec::new();
     };
+    // The cases are grouped in directories by chapter (`tests/golden/<chapter>/<case>`)
+    let entries: Vec<PathBuf> = groups
+        .flat_map(|g| std::fs::read_dir(g.unwrap().path()).unwrap())
+        .map(|e| e.unwrap().path())
+        .collect();
     let mut out = Vec::new();
-    for e in dir {
-        let p = e.unwrap().path();
+    for p in entries {
         let file = p.file_name().unwrap().to_string_lossy().into_owned();
         if p.is_dir() {
             let mut sources = Vec::new();
@@ -255,7 +261,7 @@ fn compiled_tables_match_the_compatibility_baseline() {
     let want = std::fs::read_to_string(&path).unwrap_or_default();
     let changed: Vec<&str> = got
         .lines()
-        .zip(want.lines().chain(std::iter::repeat("")))
+        .zip(want.lines().chain(core::iter::repeat("")))
         .filter(|(g, w)| g != w)
         .map(|(g, _)| g)
         .collect();

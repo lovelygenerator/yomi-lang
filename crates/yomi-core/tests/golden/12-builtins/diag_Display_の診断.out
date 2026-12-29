@@ -1,0 +1,6 @@
+5:1 orphan_impl trait="Display" type="int"
+12:8 impl_signature_mismatch name="fmt"
+18:8 impl_signature_mismatch name="fmt"
+28:13 constraint_not_met name="T" type="int" constraint="Display" form="param"
+29:26 type_mismatch expected="dyn Display" found="int"
+30:28 arg_count name="to_string" expected=0 found=1

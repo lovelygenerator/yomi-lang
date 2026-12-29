@@ -7,8 +7,8 @@
 //! so the sketch gets 0 seconds).
 
 use bevy::prelude::*;
-use yomi_bevy::{YomiDiagnostics, YomiFailed, YomiPlugin, YomiRunner, YomiSet};
 use yomi_bevy::sketch::SketchPlugin;
+use yomi_bevy::{YomiDiagnostics, YomiFailed, YomiPlugin, YomiRunner, YomiSet};
 
 fn setup(mut commands: Commands) {
     commands.spawn(Camera2d);

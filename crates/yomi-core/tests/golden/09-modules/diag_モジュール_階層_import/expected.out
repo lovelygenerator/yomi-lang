@@ -1,0 +1,7 @@
+main:4:5 unknown_module name="story::ch1x" suggestions=["story::ch1", "story::ch2", "story::ch3"]
+main:5:5 duplicate_import name="ch1"
+main:6:18 unknown_module name="ghost::x"
+main:7:5 package_alias name="counter"
+main:10:5 duplicate_import name="ch1"
+main:15:8 module_not_imported name="ch3" path="story::ch3"
+main:18:8 module_not_imported name="util" path="a::util"

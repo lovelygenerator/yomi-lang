@@ -1,0 +1,55 @@
+// @spec: pattern.self
+enum Rank { Common, Rare(int) }
+
+trait Named {
+    fn name(self) -> str {
+        match self {
+            Self::Common => "a",
+            _ => "b",
+        }
+    }
+}
+
+trait Sized {
+    fn size(self) -> int
+}
+
+impl Sized for int {
+    fn size(self) -> int {
+        match self {
+            Self::Rare(n) => n,
+            _ => 0,
+        }
+    }
+}
+
+impl Rank {
+    fn missing(self) -> int {
+        match self {
+            Self::Common => 0,
+        }
+    }
+    fn typo(self) -> int {
+        match self {
+            Self::Comon => 0,
+            _ => 1,
+        }
+    }
+    fn other(self, x: Option<int>) -> int {
+        match x {
+            Self::Common => 0,
+            _ => 1,
+        }
+    }
+}
+
+fn outside(r: Rank) -> int {
+    match r {
+        Self::Common => 0,
+        _ => 1,
+    }
+}
+
+impl self::Missing for Rank {}
+
+fn unknown<T: self::Eq>(x: T) {}

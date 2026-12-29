@@ -1,0 +1,5 @@
+use present::image
+
+label start {
+  @image::layer("left", 1)
+}

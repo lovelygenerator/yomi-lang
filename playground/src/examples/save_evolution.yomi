@@ -1,0 +1,24 @@
+// セーブのスキーマの進化：止まった所で「セーブ」し、台本を書き換えてから「ロード」してみてください
+// 1. 下の struct Hero に「mp: int = 5,」の行を足す（既定の値のあるフィールドを足す）
+// 2. 「ロード」を押す：古いセーブがそのまま読め、足したフィールドは既定の値（5）になります
+// 型を変える・フィールドを消すなど、そのままでは読めない変更は、移行（migrate）で値を作ります
+use std::input
+
+struct Hero {
+    name: str,
+    hp:   int,
+}
+
+save var hero: Hero = Hero { name: "ユウ", hp: 10, .. }
+
+label start {
+    @ui::say("${hero}")
+    loop {
+        let n = @input::integer("回復する量？（0 で終わり）", 1, 0, 9)
+        if n == 0 {
+            break
+        }
+        hero.hp += n
+        @ui::say("${hero}")
+    }
+}

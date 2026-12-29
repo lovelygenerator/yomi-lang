@@ -101,7 +101,7 @@ pub(super) fn gen_cstmt(
             // Copies are independent
             *ids += 1;
             let t = format!("t{ids}");
-            line(&format!("let {t} = c"));
+            line(&format!("let mut {t} = c"));
             line(&format!("{t}.hp += 100"));
             line(&format!("{t}.items.push(1)"));
             line(&format!("${{c.hp}} ${{{t}.hp}} ${{c.items}} #s{ids}"));
@@ -162,7 +162,7 @@ pub(super) fn gen_cstmt(
             // A while with a fixed number of iterations
             *ids += 1;
             let i = format!("i{ids}");
-            line(&format!("let {i} = 0"));
+            line(&format!("let mut {i} = 0"));
             line(&format!("while {i} < {} {{", rng.range(1, 4)));
             line(&format!("  c.items.push({i})"));
             line(&format!("  xs.push({i} * 2)"));
@@ -271,11 +271,10 @@ fn corrupting_compound_value_saves_does_not_panic_on_load() {
             }
             // Break the body and recompute the checksum. When it can be read, continuing to run does not panic
             for _ in 0..24 {
-                let mut body = bytes[..bytes.len() - 4].to_vec();
-                let pos = 8 + rng.below(body.len() - 8);
+                let mut body = bytes.clone();
+                let pos = 32 + rng.below(body.len() - 36);
                 body[pos] = body[pos].wrapping_add(1 + rng.below(255) as u8);
-                let crc = crc32(&body);
-                body.extend_from_slice(&crc.to_le_bytes());
+                reseal(&mut body);
                 let r = catch_unwind(AssertUnwindSafe(|| {
                     if let Ok((mut vm, _)) = Vm::load(&prog, &reg, config(), &body) {
                         let _ = vm.variables();
@@ -462,7 +461,7 @@ fn match_exhaustiveness_check_agrees_with_execution() {
             };
             writeln!(
                 src,
-                "  let x{m}: {ty} = {}",
+                "  let mut x{m}: {ty} = {}",
                 plan.scrut.value_text(plan.value)
             )
             .unwrap();

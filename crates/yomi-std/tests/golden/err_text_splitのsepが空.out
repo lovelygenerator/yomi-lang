@@ -1,2 +1,3 @@
+警告 5:5 deprecated_command_name
 停止 ui::say("前")
 実行時エラー command_failed label=start line=5

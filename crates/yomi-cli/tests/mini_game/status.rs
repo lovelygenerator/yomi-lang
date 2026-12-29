@@ -13,6 +13,7 @@ fn registry() -> Registry {
     reg.stop::<(Vec<String>, Vec<Option<String>>), i64>("ui::choose")
         .unwrap();
     yomi_std::register_all(&mut reg).unwrap();
+    yomi_present::register(&mut reg).unwrap();
     reg.bind(Sugar::Plain, "ui::say").unwrap();
     reg.bind(Sugar::Quote, "ui::say_as").unwrap();
     reg.bind(Sugar::Choice, "ui::choose").unwrap();
@@ -68,7 +69,7 @@ fn quest_lines_evaluate_in_outermost_frame_inside_shop() {
     let Value::List(lines) = &lines.value else {
         panic!("{:?}", lines.value);
     };
-    let lines: Vec<String> = lines.iter().map(Value::to_text).collect();
+    let lines: Vec<String> = lines.iter().map(|v| v.to_text()).collect();
     assert_eq!(
         lines,
         [

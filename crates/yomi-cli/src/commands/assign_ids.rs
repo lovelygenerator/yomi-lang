@@ -1,6 +1,6 @@
 //! `yomi assign-ids` (appends automatic stable IDs to lines without one; section 5.8 of `spec/host/05-texts.md`).
 //!
-//! The plan is made by the core (`yomi_core::plan_ids`). This collects the files and, only after everything compiles,
+//! The plan is made by the core (`yomi_core::tools::ids::plan`). This collects the files and, only after everything compiles,
 //! rewrites them all (writing to temporary files and renaming). The original text is unchanged except where `#id` is
 //! added (including line endings and BOM; files that are not UTF-8 cannot be read, so they are not rewritten).
 
@@ -9,7 +9,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use lingokit::{FluentArgs, Localizer};
-use yomi_core::{CompileOptions, IdRng, Insertion, Severity, StopKind, apply_insertions, plan_ids};
+use yomi_core::tools::ids::IdRng;
+use yomi_core::tools::ids::Insertion;
+use yomi_core::tools::ids::apply as apply_insertions;
+use yomi_core::tools::ids::plan as plan_ids;
+use yomi_core::{IdLine, Severity};
 
 use crate::commands::texts::collect_error_line;
 use crate::diag::{diagnostic_line, error_line};
@@ -41,11 +45,12 @@ fn default_seed() -> u64 {
 }
 
 /// The name of a kind of line.
-pub(crate) fn kind_name(loc: &Localizer, kind: StopKind) -> String {
+pub(crate) fn kind_name(loc: &Localizer, kind: IdLine) -> String {
     let key = match kind {
-        StopKind::Plain => "assign-ids-kind-plain",
-        StopKind::Quote => "assign-ids-kind-quote",
-        StopKind::Choice => "assign-ids-kind-choice",
+        IdLine::Plain => "assign-ids-kind-plain",
+        IdLine::Quote => "assign-ids-kind-quote",
+        IdLine::Choice => "assign-ids-kind-choice",
+        IdLine::Call => "assign-ids-kind-call",
         _ => "assign-ids-kind-command",
     };
     loc.fmt(key, None)
@@ -138,7 +143,7 @@ pub fn run<O: Write, E: Write>(
         .collect();
     let sources = modules::sources(&files);
     let mut rng = IdRng::new(options.seed.unwrap_or_else(default_seed));
-    let plan = match plan_ids(&sources, &reg, &CompileOptions::default(), &mut rng) {
+    let plan = match plan_ids(&sources, &reg, &crate::project::compile_options(), &mut rng) {
         Ok(p) => p,
         Err(diags) => {
             for d in diags.iter().filter(|d| d.severity == Severity::Error) {

@@ -1,14 +1,13 @@
 // 負荷用: 10 万文字の str を、ローカル変数へ 2 万回代入する。値の複製で、文字列を写さないことを見る。
-use std::text
 
 label start {
-    let s = text::repeat("あ", 100000)
-    let i = 0
-    let total = 0
+    let s = "あ".repeat(100000)
+    let mut i = 0
+    let mut total = 0
     while i < 20000 {
         let _t = s
         total += 1
         i += 1
     }
-    結果: ${total}、${text::len(s)} 文字
+    結果: ${total}、${s.graphemes().count()} 文字
 }

@@ -1,0 +1,18 @@
+// @spec: mut.positions mut.unused
+// 書き換えない mut は警告（let・引数・パターン・ループ変数・ラムダの引数）
+fn show(mut n: int) -> int {
+  return n
+}
+
+label start {
+  let mut hp = 10
+  let mut gold = 0
+  gold += hp
+  let (mut a, b) = (1, 2)
+  for mut i in 0..2 {
+    gold += i
+  }
+  let f = |mut x: int| x + 1
+  let _s = "${show(gold)} ${a} ${b} ${f(1)}"
+  end
+}

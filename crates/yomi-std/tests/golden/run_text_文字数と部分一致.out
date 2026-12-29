@@ -1,3 +1,9 @@
+警告 6:8 deprecated_command_name
+警告 6:43 deprecated_command_name
+警告 6:79 deprecated_command_name
+警告 7:9 deprecated_command_name
+警告 7:45 deprecated_command_name
+警告 7:82 deprecated_command_name
 停止 ui::say("文字数 0 3 5")
 停止 ui::say("結合 1 1")
 停止 ui::say("含む true false true")

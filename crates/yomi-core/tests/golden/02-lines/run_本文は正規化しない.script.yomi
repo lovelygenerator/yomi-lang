@@ -1,0 +1,5 @@
+// @spec: script-text.normalization
+label start {
+  let がく = 3
+  がく は ${がく} #gaku
+}

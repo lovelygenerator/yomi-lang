@@ -1,0 +1,4 @@
+停止 ui::say("前")
+  警告 image.slot_empty label=start line=5
+停止 ui::say("後")
+終了

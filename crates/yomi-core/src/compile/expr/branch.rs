@@ -9,13 +9,22 @@ use crate::syntax::ast::{IfCond, IfExpr, MatchExpr, ValueBlock};
 fn needs_hint(e: &Expr) -> bool {
     match e {
         Expr::None(_) | Expr::Int(..) | Expr::Lambda(_) => true,
-        Expr::Call(n, _, _) if n == "Ok" || n == "Err" => true,
-        Expr::Call(n, a, _) if n == "collect" => a.iter().all(needs_hint),
+        Expr::Call(n, ..) if n == "Ok" || n == "Err" || n == "todo" => true,
+        Expr::Call(n, a, ..) if n == "collect" => a.iter().all(needs_hint),
         Expr::List(xs, _) => xs.iter().all(needs_hint),
         Expr::Map(kv, _) => kv.is_empty(),
         Expr::Some(x, _) | Expr::Unary(_, x, _) => needs_hint(x),
-        Expr::If(i) => needs_hint(&i.then.value) && needs_hint(&i.otherwise.value),
-        Expr::Match(m) => m.arms.iter().all(|a| needs_hint(&a.body.value)),
+        Expr::If(i) => i
+            .then
+            .value
+            .iter()
+            .chain(&i.otherwise.value)
+            .all(needs_hint),
+        Expr::Match(m) => m
+            .arms
+            .iter()
+            .filter_map(|a| a.body.value.as_ref())
+            .all(needs_hint),
         _ => false,
     }
 }
@@ -28,7 +37,11 @@ impl Compiler<'_> {
             IfCond::Expr(c) => {
                 let cond = self.condition(c);
                 let (t, ids) = self.branch_values(
-                    vec![(Scope::new(), &ie.then), (Scope::new(), &ie.otherwise)],
+                    ie.pos,
+                    vec![
+                        (Scope::default(), &ie.then),
+                        (Scope::default(), &ie.otherwise),
+                    ],
                     hint,
                 );
                 let id = self.node(
@@ -43,12 +56,15 @@ impl Compiler<'_> {
             }
             IfCond::Let(p, e) => {
                 let (sty, sid) = self.expr(e);
-                self.ctx().scopes.push(Scope::new());
+                self.ctx().scopes.push(Scope::default());
                 let mut b = Binder::new();
                 let low = self.lower_pattern(p, sty.as_ref(), true, &mut b);
                 let scope = self.ctx().scopes.pop().unwrap_or_default();
-                let (t, ids) = self
-                    .branch_values(vec![(scope, &ie.then), (Scope::new(), &ie.otherwise)], hint);
+                let (t, ids) = self.branch_values(
+                    ie.pos,
+                    vec![(scope, &ie.then), (Scope::default(), &ie.otherwise)],
+                    hint,
+                );
                 let arms = vec![
                     ValueArm {
                         pat: low.pat,
@@ -73,11 +89,14 @@ impl Compiler<'_> {
                 (t, id)
             }
             IfCond::Chain(terms) => {
-                self.ctx().scopes.push(Scope::new());
-                let terms = self.cond_terms(terms);
+                self.ctx().scopes.push(Scope::default());
+                let (terms, _) = self.cond_terms(terms, "");
                 let scope = self.ctx().scopes.pop().unwrap_or_default();
-                let (t, ids) = self
-                    .branch_values(vec![(scope, &ie.then), (Scope::new(), &ie.otherwise)], hint);
+                let (t, ids) = self.branch_values(
+                    ie.pos,
+                    vec![(scope, &ie.then), (Scope::default(), &ie.otherwise)],
+                    hint,
+                );
                 let id = self.node(
                     ExprKind::IfChain {
                         terms,
@@ -96,13 +115,24 @@ impl Compiler<'_> {
         let (sty, sid) = self.expr(&me.scrutinee);
         let mut rows = Vec::new();
         let mut heads = Vec::new();
-        for arm in &me.arms {
-            self.ctx().scopes.push(Scope::new());
+        let mut broken = false;
+        let written: Vec<&crate::syntax::ast::ExprArm> = me
+            .arms
+            .iter()
+            .filter(|a| !matches!(a.pattern, Pattern::Error(_)))
+            .collect();
+        broken |= written.len() != me.arms.len();
+        for arm in &written {
+            self.ctx().scopes.push(Scope::default());
             let mut b = Binder::new();
             let low = self.lower_pattern(&arm.pattern, sty.as_ref(), true, &mut b);
-            self.check_reachable(&arm.pattern, &low.sp, &rows, sty.as_ref());
+            let failed = crate::compile::expr::pattern::has_error(&low.sp);
+            broken |= failed;
+            if !failed {
+                self.check_reachable(&arm.pattern, &low.sp, &rows, sty.as_ref());
+            }
             let guard = arm.guard.as_ref().map(|g| self.guard(g));
-            if arm.guard.is_none() {
+            if arm.guard.is_none() && !failed {
                 rows.push(vec![low.sp]);
             }
             let scope = self.ctx().scopes.pop().unwrap_or_default();
@@ -110,14 +140,14 @@ impl Compiler<'_> {
         }
         let branches = heads
             .iter_mut()
-            .zip(&me.arms)
-            .map(|((_, _, scope), arm)| (std::mem::take(scope), &arm.body))
+            .zip(&written)
+            .map(|((_, _, scope), arm)| (core::mem::take(scope), &arm.body))
             .collect();
-        let (t, ids) = self.branch_values(branches, hint);
+        let (t, ids) = self.branch_values(me.pos, branches, hint);
         let arms = heads
             .into_iter()
             .zip(ids)
-            .zip(&me.arms)
+            .zip(&written)
             .map(|(((pat, guard, _), value), arm)| ValueArm {
                 pat,
                 guard,
@@ -125,7 +155,9 @@ impl Compiler<'_> {
                 line: arm.pos.line,
             })
             .collect();
-        self.check_exhaustive(&rows, sty.as_ref(), me.pos);
+        if !broken {
+            self.check_exhaustive(&rows, sty.as_ref(), me.pos);
+        }
         let id = self.node(
             ExprKind::Match {
                 scrutinee: sid,
@@ -137,17 +169,33 @@ impl Compiler<'_> {
     }
 
     /// Compiles the value blocks of the branches (those whose type does not depend on the position first) and checks that
-    /// their types agree. The type is `None` if a branch failed.
+    /// their types agree. The type is `None` if a branch failed. A branch that leaves has no type; one of the others must
+    /// give a value (`pos` is the `if` or `match`).
     fn branch_values(
         &mut self,
+        pos: Pos,
         branches: Vec<(Scope, &ValueBlock)>,
         hint: Option<&Ty>,
     ) -> (Option<Ty>, Vec<ExprId>) {
         let n = branches.len();
-        let mut order: Vec<usize> = (0..n)
-            .filter(|&i| !needs_hint(&branches[i].1.value))
+        let later: Vec<bool> = branches
+            .iter()
+            .map(|(_, vb)| {
+                vb.value
+                    .as_ref()
+                    .is_some_and(|v| needs_hint(v) || self.position_only(v))
+            })
             .collect();
-        order.extend((0..n).filter(|&i| needs_hint(&branches[i].1.value)));
+        let mut order: Vec<usize> = (0..n).filter(|&i| !later[i]).collect();
+        // `Ok(x)` decides the type of a lambda passed to `Result::and_then`, so it goes before a branch of only `Err(e)`
+        let decides = |i: &usize| {
+            let v = branches[*i].1.value.as_ref();
+            v.is_some_and(|v| self.decides_open_result(v))
+        };
+        let (first, rest): (Vec<usize>, Vec<usize>) =
+            (0..n).filter(|&i| later[i]).partition(decides);
+        order.extend(first);
+        order.extend(rest);
         let mut ids = vec![None; n];
         let mut ty: Option<Ty> = None;
         let mut failed = false;
@@ -158,15 +206,21 @@ impl Compiler<'_> {
             let (t, id) = self.value_block(vb, h.as_ref());
             self.ctx().scopes.pop();
             ids[i] = Some(id);
+            let Some(value) = &vb.value else {
+                continue;
+            };
             match (t, &ty) {
                 (None, _) => failed = true,
                 (Some(t), None) => ty = Some(t),
                 (Some(t), Some(want)) if t != *want => {
-                    self.type_mismatch(vb.value.pos(), &want.name(), &t.name());
+                    self.type_mismatch(value.pos(), &want.name(), &t.name());
                     failed = true;
                 }
                 _ => {}
             }
+        }
+        if n > 0 && branches.iter().all(|(_, vb)| vb.value.is_none()) {
+            self.error(pos, DiagCode::ValueBlockWithoutValue, vec![]);
         }
         let ids = ids
             .into_iter()
@@ -177,16 +231,22 @@ impl Compiler<'_> {
 
     /// A value block: its statements in a scope of their own (where stop points cannot be written), then its value.
     pub(in crate::compile) fn value_block(&mut self, vb: &ValueBlock, hint: Option<&Ty>) -> Typed {
-        self.ctx().scopes.push(Scope::new());
+        self.ctx().scopes.push(Scope::default());
         let outer = self.fn_block_enter();
         self.value_depth += 1;
         self.value_kinds.push(false);
         self.ctx().collect.push(None);
+        let local = self.local_names_enter(&vb.stmts);
         let mut stmts = Vec::new();
         for st in &vb.stmts {
             self.stmt(st, &mut stmts);
         }
-        let (t, value) = self.expr_ir(&vb.value, hint);
+        let (t, value) = match &vb.value {
+            Some(v) => self.expr_ir(v, hint),
+            // Never computed: the last statement leaves
+            None => (None, self.node(ExprKind::Const(Value::Unit), vb.pos.line)),
+        };
+        self.local_names_exit(local);
         self.ctx().collect.pop();
         self.value_kinds.pop();
         self.value_depth -= 1;
@@ -197,6 +257,76 @@ impl Compiler<'_> {
         } else {
             (t, self.node(ExprKind::Block { stmts, value }, vb.pos.line))
         }
+    }
+
+    /// A `loop` expression: a `loop` whose `break value`s store into a hidden local variable, read after the loop. Its body
+    /// follows the rules of a value block (no stop points).
+    pub(in crate::compile) fn loop_expr(
+        &mut self,
+        l: &crate::syntax::ast::LoopExpr,
+        hint: Option<&Ty>,
+    ) -> Typed {
+        let slot = self.hidden_local("loop", Ty::Int);
+        let index = self.ctx().value_loops.len();
+        self.ctx()
+            .value_loops
+            .push(crate::compile::model::ValueLoop {
+                slot,
+                ty: None,
+                hint: hint.cloned(),
+                any: false,
+            });
+        let outer = self.fn_block_enter();
+        self.value_depth += 1;
+        self.value_kinds.push(false);
+        self.ctx().collect.push(None);
+        self.ctx().next_loop = Some(crate::compile::model::LoopKind::Value(index));
+        let body = match &l.label {
+            Some(label) if l.block => {
+                let (body, bad) =
+                    crate::compile::stmt::shape::labeled_block_body(&l.body, label, l.pos);
+                for (pos, what) in bad {
+                    self.error(
+                        pos,
+                        DiagCode::UnlabeledBreakInBlock,
+                        vec![("what", s(what))],
+                    );
+                }
+                body
+            }
+            _ => l.body.clone(),
+        };
+        let st = Stmt::While {
+            cond: Expr::Bool(true, l.pos),
+            body,
+            label: l.label.clone(),
+            is_loop: true,
+            pos: l.pos,
+        };
+        let mut stmts = Vec::new();
+        self.stmt(&st, &mut stmts);
+        self.ctx().next_loop = None;
+        self.ctx().collect.pop();
+        self.value_kinds.pop();
+        self.value_depth -= 1;
+        self.fn_block_exit(outer);
+        let vl = self.ctx().value_loops.pop().expect("loop の式");
+        if !vl.any {
+            self.error(
+                l.pos,
+                DiagCode::InvalidBreakValue,
+                vec![("reason", s("none"))],
+            );
+            return self.failed();
+        }
+        if let Some(t) = &vl.ty {
+            self.ctx().locals[slot as usize].ty = t.clone();
+        }
+        let value = self.node(ExprKind::Var(PlaceRef::Local(slot)), l.pos.line);
+        (
+            vl.ty,
+            self.node(ExprKind::Block { stmts, value }, l.pos.line),
+        )
     }
 
     /// Whether statements that are stop points cannot be written here (a `fn` or lambda body, or a value block).

@@ -4,20 +4,32 @@ use super::*;
 
 /// The `int` in a value (the compiler checked the type).
 #[inline(always)]
-pub(super) fn int_of(v: &Value) -> i64 {
+pub(super) fn int_of(v: &Value) -> Result<i64, Corrupt> {
     match *v {
-        Value::Int(n) => n,
-        ref other => unreachable!("整数のはず: {other:?}"),
+        Value::Int(n) => Ok(n),
+        // A `char` is compared by its code point (the ranges of `match`). Rare: keeps `int` the straight path.
+        Value::Char(c) => {
+            core::hint::cold_path();
+            Ok(i64::from(u32::from(c)))
+        }
+        _ => {
+            core::hint::cold_path();
+            Err(Corrupt)
+        }
     }
 }
 
-/// Field `f` of the `struct` at `index` of `items` (the position has been checked).
+/// The `int` field `f` of the `struct` at `index` of `items`.
 #[inline(always)]
-pub(super) fn item_field(items: &ListData, index: i64, f: u16) -> &Value {
-    let (Value::Struct(st) | Value::Tuple(st)) = &items[index as usize] else {
-        unreachable!("struct のはず")
-    };
-    &st.values()[f as usize]
+pub(super) fn item_int(items: &ListData, index: i64, f: u16) -> Result<i64, Corrupt> {
+    match usize::try_from(index).ok().and_then(|i| items.at(i)) {
+        Some(Value::Struct(st) | Value::Tuple(st)) => match st.values().get(f as usize) {
+            Some(Value::Int(n)) => Ok(*n),
+            Some(Value::Char(c)) => Ok(i64::from(u32::from(*c))),
+            _ => Err(Corrupt),
+        },
+        _ => Err(Corrupt),
+    }
 }
 
 /// Whether `index` is a position in `items`.
@@ -43,20 +55,20 @@ pub(super) fn arg<'v>(regs: &'v [Value], owned: &'v Option<Value>, r: Reg) -> &'
 
 /// The value reached by following the field numbers of `path` from `v` (the compiler checked the types).
 #[inline(always)]
-pub(super) fn walk<'v>(mut v: &'v Value, path: &[u32]) -> &'v Value {
+pub(super) fn walk<'v>(mut v: &'v Value, path: &[u32]) -> Result<&'v Value, Corrupt> {
     for &f in path {
         let (Value::Struct(st) | Value::Tuple(st)) = v else {
-            unreachable!("struct のはず: {v:?}")
+            return Err(Corrupt);
         };
-        v = &st.values()[f as usize];
+        v = st.values().get(f as usize).ok_or(Corrupt)?;
     }
-    v
+    Ok(v)
 }
 
 /// Takes the value of a register, leaving `()` (uses a temporary without copying).
 #[inline(always)]
 pub(super) fn take_value(v: &mut Value) -> Value {
-    std::mem::replace(v, Value::Unit)
+    core::mem::replace(v, Value::Unit)
 }
 
 /// The value of an operand to keep: taken if a temporary, copied if a local variable.
@@ -69,20 +81,25 @@ pub(super) fn own_or_clone(regs: &mut [Value], r: Reg, vars: usize) -> Value {
 #[inline(always)]
 pub(super) fn replace_sized(slot: &mut Value, v: Value) -> (usize, usize) {
     let grow = v.approx_bytes();
-    (std::mem::replace(slot, v).approx_bytes(), grow)
+    (core::mem::replace(slot, v).approx_bytes(), grow)
 }
 
 /// One step of `for i in range(..)`: if `idx < limit`, puts `idx` into `var`, advances `idx` and returns `true`.
 #[inline(always)]
-pub(super) fn range_step(regs: &mut [Value], idx: Reg, limit: Reg, var: Reg) -> bool {
-    let i = int(regs, idx);
-    if i >= int(regs, limit) {
-        return false;
+pub(super) fn range_step(
+    regs: &mut [Value],
+    idx: Reg,
+    limit: Reg,
+    var: Reg,
+) -> Result<bool, Corrupt> {
+    let i = int(regs, idx)?;
+    if i >= int(regs, limit)? {
+        return Ok(false);
     }
     put_int(&mut regs[var as usize], i);
     // Since `i < limit`, it does not overflow
     put_int(&mut regs[idx as usize], i + 1);
-    true
+    Ok(true)
 }
 
 /// If the operand is a temporary (at or after `vars`), takes it (discarded after use). For a local variable, `None`
@@ -105,10 +122,18 @@ pub(super) fn is_scalar(v: &Value) -> bool {
 #[inline(always)]
 pub(super) fn put(slot: &mut Value, v: Value) {
     if is_scalar(slot) {
-        std::mem::forget(std::mem::replace(slot, v));
+        core::mem::forget(core::mem::replace(slot, v));
     } else {
         *slot = v;
     }
+}
+
+/// Writes a value to a register known to hold a number, boolean or `()` (the registers of a reused array): the drop is
+/// not called.
+#[inline(always)]
+pub(super) fn put_over_scalar(slot: &mut Value, v: Value) {
+    debug_assert!(is_scalar(slot));
+    core::mem::forget(core::mem::replace(slot, v));
 }
 
 /// Writes a number or boolean to a register. If the previous value is the same kind, only overwrites it (the drop is not
@@ -137,47 +162,48 @@ pub(super) fn put_float(slot: &mut Value, f: f64) {
     }
 }
 
-/// The integer in a register (the compiler guarantees the type).
+/// The integer in a register (the compiler guarantees the type). A `char` gives its code point (range patterns of
+/// `char`s are matched as integers).
 #[inline(always)]
-pub(super) fn int(regs: &[Value], r: Reg) -> i64 {
+pub(super) fn int(regs: &[Value], r: Reg) -> Result<i64, Corrupt> {
+    int_of(&regs[r as usize])
+}
+
+#[inline(always)]
+pub(super) fn fixed(regs: &[Value], r: Reg) -> Result<crate::value::Fixed, Corrupt> {
     match regs[r as usize] {
-        Value::Int(n) => n,
-        ref other => unreachable!("整数のはず: {other:?}"),
+        Value::Fixed(x) => Ok(x),
+        _ => Err(Corrupt),
     }
 }
 
 #[inline(always)]
-pub(super) fn fixed(regs: &[Value], r: Reg) -> crate::value::Fixed {
+pub(super) fn float(regs: &[Value], r: Reg) -> Result<f64, Corrupt> {
     match regs[r as usize] {
-        Value::Fixed(x) => x,
-        ref other => unreachable!("固定小数点のはず: {other:?}"),
+        Value::Float(x) => Ok(x),
+        _ => Err(Corrupt),
     }
 }
 
 #[inline(always)]
-pub(super) fn float(regs: &[Value], r: Reg) -> f64 {
+pub(super) fn boolean(regs: &[Value], r: Reg) -> Result<bool, Corrupt> {
     match regs[r as usize] {
-        Value::Float(x) => x,
-        ref other => unreachable!("小数のはず: {other:?}"),
-    }
-}
-
-#[inline(always)]
-pub(super) fn boolean(regs: &[Value], r: Reg) -> bool {
-    match regs[r as usize] {
-        Value::Bool(b) => b,
-        ref other => unreachable!("真偽のはず: {other:?}"),
+        Value::Bool(b) => Ok(b),
+        _ => Err(Corrupt),
     }
 }
 
 impl Vm<'_> {
     /// Takes the values of the `n` registers from `start` (they are temporaries, so they are not copied).
-    pub(super) fn take_regs(&mut self, start: Reg, n: u16) -> Vec<Value> {
+    pub(super) fn take_regs(&mut self, start: Reg, n: u16) -> Result<Vec<Value>, Corrupt> {
         let at = start as usize;
-        self.locals[at..at + n as usize]
+        Ok(self
+            .locals
+            .get_mut(at..at + n as usize)
+            .ok_or(Corrupt)?
             .iter_mut()
             .map(take_value)
-            .collect()
+            .collect())
     }
 
     /// Puts a built value into a register after checking the size limit.

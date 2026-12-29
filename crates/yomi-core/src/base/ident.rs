@@ -1,10 +1,12 @@
-//! Rules for identifiers (section 1.5 of spec/language/01-lexical.md).
+//! Rules for identifiers (section 1.4 of spec/language/01-lexical.md).
 //!
 //! The start is `XID_Start` or `_`, and the rest is `XID_Continue` (UAX #31). Identifiers read from the source are
 //! normalized to Unicode Normalization Form C (identifiers that look the same and differ only in the sequence of code
 //! points become the same name). NFKC conversion is not done.
 
-use std::borrow::Cow;
+use crate::prelude::*;
+
+use alloc::borrow::Cow;
 use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
 /// Whether the character can be the first character of an identifier (`XID_Start` or `_`).
@@ -67,6 +69,21 @@ pub(crate) fn last_name(path: &str) -> &str {
 /// Joins a path and a name with `::`.
 pub(crate) fn join(path: &str, name: &str) -> String {
     format!("{path}{PATH_SEP}{name}")
+}
+
+/// The package of a path (`ui_kit::save.migrations.yomi`, `ui_kit::button::count` are `ui_kit`'s) among `packages`, with
+/// the rest of the path. Paths without one of the packages' prefix are the root package's (`""`).
+pub(crate) fn split_package<'a>(path: &'a str, packages: &[String]) -> (&'a str, &'a str) {
+    match path.split_once(PATH_SEP) {
+        Some((head, rest)) if packages.iter().any(|p| p == head) => (head, rest),
+        _ => ("", path),
+    }
+}
+
+/// Whether `path` is the package `package` itself or a name under it.
+pub(crate) fn under_package(path: &str, package: &str) -> bool {
+    path.strip_prefix(package)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(PATH_SEP))
 }
 
 #[cfg(test)]

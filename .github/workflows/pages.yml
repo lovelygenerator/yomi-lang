@@ -1,0 +1,62 @@
+# Playground（playground/）をビルドして GitHub Pages に置く。
+# 使うには、リポジトリの Settings > Pages で、Source を「GitHub Actions」にする。
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # 公開リポジトリだけで動かす
+    if: github.repository == 'lovelygenerator/yomi-lang'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # wasm-bindgen の CLI は、Cargo.lock の wasm-bindgen と同じ版にする
+      - id: wasm-bindgen
+        run: echo "version=$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version')" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      - run: npm ci
+        working-directory: playground
+      - run: npm run wasm
+        working-directory: playground
+      # 試験と例の検査を通ったものだけを公開する
+      - run: npm test
+        working-directory: playground
+      - run: npm run check
+        working-directory: playground
+      - run: npm run build
+        working-directory: playground
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: playground/dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,29 @@
+[package]
+name = "yomi-wasm"
+description = "JavaScript API of the Yomi scripting language for the Web (WebAssembly): check, format, run, save and load scripts"
+version = "0.5.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+readme = "README.md"
+keywords = ["scripting", "language", "wasm", "webassembly", "save"]
+categories = ["compilers", "game-development", "wasm"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+yomi-core = { workspace = true, features = ["std", "compiler", "messages", "editor", "fmt", "dev", "json", "reference", "unstable-dialect"] }
+yomi-std = { workspace = true, features = ["messages", "reference"] }
+yomi-present = { workspace = true, features = ["messages", "reference"] }
+yomi-sketch = { workspace = true, features = ["messages", "reference"] }
+yomi-ui = { workspace = true, features = ["frame", "graph", "messages", "reference"] }
+yomi-store = { workspace = true, features = ["messages", "reference"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+js-sys = "0.3"

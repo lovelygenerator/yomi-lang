@@ -1,0 +1,32 @@
+use std::json
+use std::regex
+use std::rand
+use std::time
+use std::color
+use std::text
+
+struct Reading { sensor: str, value: int }
+
+label start {
+    let raw = "{\"sensor\":\"temp-1\",\"value\":23}"
+    let Ok(r) = json::from_str::<Reading>(raw) else {
+        @ui::say("bad reading")
+        end
+    }
+    @ui::say("${r.sensor} = ${r.value}")
+    for line in ["ERR 12", "OK 3", "ERR 7"] {
+        if let Some(code) = regex::find(line, "[0-9]+") {
+            if regex::is_match(line, "^ERR") {
+                @ui::say("error ${code}")
+            }
+        }
+    }
+    let due = time::date(2026, 12, 16).add_days(30)
+    @ui::say("due ${time::format_date(due)}")
+    let gray = color::mix(color::hex("#000000"), color::hex("#ffffff"), 0.5)
+    @ui::say("gray ${color::to_hex(gray)}")
+    let dice = rand::between(1, 6)
+    @ui::say("dice ok ${dice >= 1 && dice <= 6}")
+    let name = "温度センサー"
+    @ui::say("width ${text::width(name)}")
+}

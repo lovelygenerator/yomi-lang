@@ -1,0 +1,295 @@
+[commands."ui::row"]
+doc = "子を左から右へ、`gap` の間を空けて並べる。"
+
+[commands."ui::column"]
+doc = "子を上から下へ、`gap` の間を空けて並べる。"
+
+[commands."ui::grid"]
+doc = "子を、同じ幅の `cols` 列に、左上から並べる。"
+
+[commands."ui::stack"]
+doc = "子を同じ場所に重ねる（後の子が上）。"
+
+[commands."ui::dialog"]
+doc = "子を、画面全体の手前の中央に置く。後ろの部品は、これのない木を見せるまで操作に答えない。"
+
+[commands."ui::panel"]
+doc = "背景のある `column`。下にある部品への操作をさえぎる。"
+
+[commands."ui::scroll"]
+doc = "縦に送れる `column`。収まらない子は切り取る。"
+
+[commands."ui::spacer"]
+doc = "何も描かず、余った長さを取る（`grow` が 1）。"
+
+[commands."ui::text"]
+doc = "文字。幅に収まらなければ折り返す。`size`・`color` を省けば、見た目の大きさ・色。"
+
+[commands."ui::image"]
+doc = "画像。幅と高さの片方だけを指定すると、もう片方は元の比で決まる。"
+
+[commands."ui::gauge"]
+doc = "`max` に対する `value` の割合だけ塗った横の棒。"
+
+[commands."ui::button"]
+doc = "押せる部品。文字・その左の画像（`icon`）・中の部品を持てる。"
+
+[commands."ui::check"]
+doc = "入り切りの四角。右の文字（`caption`）を押しても変わる。押すと、`Changed` で 1 か 0 を返す。"
+
+[commands."ui::slider"]
+doc = "`min` から `max` までのつまみ。`step` は刻み（0 なら、なし）。放したときに 1 回だけ（`live` なら引いている間も）`Changed` を返す。"
+
+[commands."ui::picker"]
+doc = "選択肢の 1 つを、左右の矢印で切り替える。選んだ番号で `Changed` を返す。"
+
+[commands."ui::area"]
+doc = "押せる範囲。何も描かない（マップの場所など）。"
+
+[commands."ui::beside"]
+doc = "`a` の右に `b` を並べる（`a beside b`）。"
+
+[commands."ui::above"]
+doc = "`a` の下に `b` を並べる（`a above b`）。"
+
+[commands."ui::over"]
+doc = "`b` の上に `a` を重ねる（`a over b`）。"
+
+[commands."ui::anchor"]
+doc = "自分の場所の、9 点のどこに置くか。"
+
+[commands."ui::align"]
+doc = "子を、並べる向きと交わる向きでどうそろえるか。"
+
+[commands."ui::offset"]
+doc = "決まった場所から、中身ごとずらす（ほかの部品は動かない）。"
+
+[commands."ui::margin"]
+doc = "外側の余白（4 辺が同じ）。"
+
+[commands."ui::margin4"]
+doc = "外側の余白（左・上・右・下）。"
+
+[commands."ui::padding"]
+doc = "縁と中身の間の余白（4 辺が同じ）。"
+
+[commands."ui::padding4"]
+doc = "縁と中身の間の余白（左・上・右・下）。"
+
+[commands."ui::width"]
+doc = "幅（内側の余白を含む）。"
+
+[commands."ui::height"]
+doc = "高さ（内側の余白を含む）。"
+
+[commands."ui::size"]
+doc = "幅と高さ（内側の余白を含む）。"
+
+[commands."ui::min_size"]
+doc = "幅と高さの下限。"
+
+[commands."ui::max_size"]
+doc = "幅と高さの上限。"
+
+[commands."ui::grow"]
+doc = "`row`・`column`・`panel` の向きに余った長さを、重みの割合で取る。"
+
+[commands."ui::enabled"]
+doc = "`false` なら、自分と中の部品が操作に答えない。"
+
+[commands."ui::focus_order"]
+doc = "フォーカスの順（小さいほうが先。既定は 0）。"
+
+[commands."ui::action"]
+doc = "重ねた木の中で押したときに、ホストが行うことの名前。"
+
+[commands."ui::style"]
+doc = "見た目の名前（中身はホストが決める）。"
+
+[commands."ui::selected"]
+doc = "選んでいるもの（タブ・一覧の行など）か。見た目だけが変わる。"
+
+[commands."ui::tooltip"]
+doc = "ポインタを重ねるか、フォーカスがある間、そばに出す説明。"
+
+[commands."ui::show"]
+doc = "木を見せて、押す・変える・戻るのどれかまで止まる。"
+
+[commands."ui::frame"]
+doc = "木を 1 フレーム見せて、その間の経過時間・残りの入力・部品にしたことを返す。"
+
+[commands."ui::answer"]
+doc = "テストで、見せている木に出来事を 1 つ起こし、1 フレーム進める。"
+
+[commands."ui::overlay"]
+doc = "木を重ねて、続ける。同じ `id` があれば差し替える。"
+
+[commands."ui::remove"]
+doc = "重ねた木を外す（なければ何もしない）。"
+
+[commands."ui::clear"]
+doc = "重ねた木と知らせを、すべて外す。"
+
+[commands."ui::popover"]
+doc = "背景のある並びを、`id` が `anchor` の部品のそばに、手前に置く。外を押すか戻ると `Dismissed` を返す。"
+
+[commands."ui::title"]
+doc = "見出し。見た目の名前が `title` の文字。"
+
+[commands."ui::icon_button"]
+doc = "画像だけのボタン。`name` は、そばに出す説明になる。"
+
+[commands."ui::radio"]
+doc = "選択肢を丸の印つきで並べ、1 つを選ぶ。選んだ番号で `Changed` を返す。"
+
+[commands."ui::tabs"]
+doc = "選択肢を横に並べ、1 つを選ぶ。選んだ番号で `Changed` を返す。"
+
+[commands."ui::dropdown"]
+doc = "押すと選択肢の一覧が開き、1 つを選ぶ。選んだ番号で `Changed` を返す。"
+
+[commands."ui::palette"]
+doc = "画像のボタンを `cols` 列に並べ、1 つを選ぶ。`tools` は、画像の名前と説明の組。"
+
+[commands."ui::text_input"]
+doc = "1 行の文字の入力。変わるたびに `Edited`、`Enter` で `Pressed` を返す。"
+
+[commands."ui::text_area"]
+doc = "複数行の文字の入力。高さは `rows` 行。変わるたびに `Edited` を返す。"
+
+[commands."ui::calendar"]
+doc = "月の暦から日付を 1 つ選ぶ。選んだ日付で `Dated` を返す。"
+
+[commands."ui::date_picker"]
+doc = "日付のボタン。押すと暦が開く。選んだ日付で `Dated` を返す。"
+
+[commands."ui::color_picker"]
+doc = "色のボタン。押すと色を選ぶ窓が開く。選んだ色で `Colored` を返す。"
+
+[commands."ui::canvas"]
+doc = "台本が描いた図形。`id` が空でなければ、押した・引いた位置で `Touched` を返す。`keys` のキーは、フォーカスがある間 `Key` で返す。"
+
+[commands."ui::pan"]
+doc = "縦と横に動かして見る重ねた部品。中身を `zoom` 倍で見せる。`min` が `max` より小さければ、ホイールで `Changed` を返す。"
+
+[commands."ui::graph"]
+doc = "子を `link` の線でつなぎ、`dir` の向きに段を分けて並べる。"
+
+[commands."ui::link"]
+doc = "`graph` の子の間の線（`from` と `to` は子の `id`）。"
+
+[commands."ui::id"]
+doc = "部品に名前を付ける（`link` の端や、`popover` の `anchor` にするため）。"
+
+[commands."ui::toast"]
+doc = "短い知らせを、画面の下の中央に `seconds` 秒だけ出す。"
+
+[commands."ui::theme"]
+doc = "見た目の組を切り替える（`dark`・`light`・`framed` か、ホストが決めた名前）。"
+
+[types."ui::Anchor"]
+doc = "置く場所の 9 点。"
+variants.TopLeft = "左上。"
+variants.Top = "上の中央。"
+variants.TopRight = "右上。"
+variants.Left = "左の中央。"
+variants.Center = "中央。"
+variants.Right = "右の中央。"
+variants.BottomLeft = "左下。"
+variants.Bottom = "下の中央。"
+variants.BottomRight = "右下。"
+
+[types."ui::Align"]
+doc = "部品や、文字の行のそろえ。"
+variants.Start = "左か上。"
+variants.Center = "中央。"
+variants.End = "右か下。"
+variants.Stretch = "場所いっぱい（文字の行では `Start` と同じ）。"
+
+[types."ui::Event"]
+doc = "見せた木で、人が行ったこと。"
+variants.Pressed = "その `id` の `button`・`area` を押した。`text_input` で `Enter` を押した。"
+variants.Changed = "その `id` の `check`（0 か 1）・`slider`・`pan`（倍率）・選択肢（番号）を、その値に変えた。"
+variants.Edited = "その `id` の文字を、その文字列に変えた。"
+variants.Dated = "その `id` の暦で、その日付を選んだ。"
+variants.Colored = "その `id` の `color_picker` で、その色を選んだ。"
+variants.Touched = "その `id` の `canvas` を、その位置で押した・引いた・放した。"
+variants.Key = "フォーカスのある `id` の `canvas` で、受け取るキーを押した。"
+variants.Dismissed = "戻る操作をした。`popover` の外を押した。"
+
+[types."ui::Touch"]
+doc = "`canvas` にしたこと。"
+variants.Down = "押した。"
+variants.Move = "引いた。"
+variants.Up = "放した。"
+
+[types."ui::Tick"]
+doc = "`ui::frame` の 1 フレーム。"
+fields.dt = "前のフレームからの秒数。"
+fields.input = "部品が使わなかった入力。"
+fields.events = "部品にしたこと（順に。何もなければ空）。"
+
+[types."ui::Dir"]
+doc = "`graph` の段の進む向き。"
+variants.Right = "右へ。"
+variants.Left = "左へ。"
+variants.Down = "下へ。"
+variants.Up = "上へ。"
+
+[types."ui::Kind"]
+doc = "部品の種類。部品は `ui` の関数で作る。"
+variants.Row = "左から右への並び。"
+variants.Column = "上から下への並び。"
+variants.Grid = "升目の並び（列の数）。"
+variants.Stack = "重ねた部品。"
+variants.Panel = "背景のある並び。"
+variants.Scroll = "縦に送れる並び。"
+variants.Spacer = "余った長さを取る。"
+variants.Text = "文字（文字列, 大きさ, 色, 行のそろえ）。"
+variants.Image = "画像（名前, 切り出す範囲, 9 スライスの縁, 掛ける色, 不透明度）。"
+variants.Gauge = "棒（値, 最大）。"
+variants.Button = "押せる部品。"
+variants.Check = "入り切りの四角（入っているか, 文字）。"
+variants.Slider = "つまみ（値, 最小, 最大, 刻み, 引いている間も返すか）。"
+variants.Area = "押せる範囲。"
+variants.Picker = "選択肢の切り替え（選択肢, 選んだ番号）。"
+variants.Dialog = "画面全体の手前に出す部品。"
+variants.Popover = "ある部品のそばに出す部品（その `id`）。"
+variants.Radio = "丸の印つきの選択肢（選択肢, 選んだ番号, 列の数）。"
+variants.Tabs = "横に並ぶ選択肢（選択肢, 選んだ番号）。"
+variants.Dropdown = "一覧が開く選択肢（選択肢, 選んだ番号）。"
+variants.Palette = "画像の選択肢（画像の名前と説明, 選んだ番号, 列の数）。"
+variants.TextInput = "1 行の文字の入力（文字, 空のときの文字）。"
+variants.TextArea = "複数行の文字の入力（文字, 空のときの文字, 行の数）。"
+variants.Calendar = "暦（月, 選んだ日, 月曜始まりか, 曜日の名前）。"
+variants.DatePicker = "暦が開く日付（日付, 月曜始まりか, 曜日の名前）。"
+variants.ColorPicker = "色を選ぶ窓が開く色（色, よく使う色）。"
+variants.Canvas = "台本の図形（図形, 受け取るキー）。"
+variants.Pan = "縦と横に動かして見る部品（倍率, 最小, 最大）。"
+variants.Graph = "線でつないだ部品（段の進む向き, 段の間）。"
+variants.Link = "`graph` の線（始まりと終わりの `id`, 文字, 矢じりがあるか, 破線か）。"
+
+[types."ui::Node"]
+doc = "部品と、その中の部品。`ui` の関数で作る。"
+fields.kind = "部品の種類。"
+fields.children = "中の部品。"
+fields.id = "出来事に入る名前。"
+fields.gap = "子の間。"
+fields.align = "子のそろえ。"
+fields.anchor = "置く点。"
+fields.offset = "ずらす量。"
+fields.margin = "外側の余白。"
+fields.padding = "内側の余白。"
+fields.width = "幅。"
+fields.height = "高さ。"
+fields.min_width = "幅の下限。"
+fields.min_height = "高さの下限。"
+fields.max_width = "幅の上限。"
+fields.max_height = "高さの上限。"
+fields.grow = "余った長さを取る重み。"
+fields.enabled = "操作に答えるか。"
+fields.focus_order = "フォーカスの順。"
+fields.action = "重ねた木で押したときに、ホストが行うことの名前。"
+fields.style = "見た目の名前。"
+fields.selected = "選んでいるものか。"
+fields.tooltip = "そばに出す説明。"

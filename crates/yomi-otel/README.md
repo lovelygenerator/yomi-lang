@@ -2,7 +2,7 @@
 
 English | [日本語](https://github.com/lovelygenerator/yomi-lang/blob/main/crates/yomi-otel/README.ja.md)
 
-Passes the log records of yomi scripts (the `log` package of `yomi-std`) to OpenTelemetry through the Logs Bridge API, and makes spans for the steps of a run and for the spans the scripts write.
+Passes the log records of Yomi scripts (the `log` package of `yomi-std`) to OpenTelemetry through the Logs Bridge API, and makes spans for the steps of a run and for the spans the scripts write.
 
 ```rust
 use yomi_otel::LogBridge;

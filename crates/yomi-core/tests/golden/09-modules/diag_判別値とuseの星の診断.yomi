@@ -1,0 +1,17 @@
+// @spec: type-decl.discriminant use.glob.ambiguous
+use P::*
+use Q::*
+
+enum A {
+  X = 1,
+  Y = 0,
+  Z,
+}
+enum P { On, Off }
+enum Q { On, Idle }
+
+label start {
+  let s = Off
+  let t = On
+  end
+}

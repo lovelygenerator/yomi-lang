@@ -1,0 +1,60 @@
+use sketch::gfx
+use sketch::frame
+use std::color
+
+// Design tokens as constants: the colors are computed while compiling, so a mistyped hex code is a compile error.
+const BRAND = color::hex("#4c8dff")
+const SOFT = BRAND.with_alpha(0.35)
+
+struct Dim(float)
+
+enum Scheme { Light, Dark }
+
+struct Roles { surface: color::Color, text: color::Color, primary: color::Color, pad: Dim }
+
+// A tone of the key color: mixed toward black (t < 50) or white (t > 50) in Oklab.
+const fn tone(t: float) -> color::Color {
+    if t < 50.0 {
+        BRAND.mix(color::BLACK, 1.0 - t / 50.0, space: color::Space::Oklab)
+    } else {
+        BRAND.mix(color::WHITE, (t - 50.0) / 50.0, space: color::Space::Oklab)
+    }
+}
+
+const fn roles(s: Scheme) -> Roles {
+    match s {
+        Scheme::Dark => Roles { surface: tone(8.0), text: tone(96.0), primary: BRAND, pad: Dim(16.0) }
+        Scheme::Light => Roles { surface: tone(98.0), text: tone(12.0), primary: tone(35.0), pad: Dim(16.0) }
+    }
+}
+
+const DARK = roles(Scheme::Dark)
+const LIGHT = roles(Scheme::Light)
+// Fields of constants can be read in constant expressions.
+const GAP = DARK.pad.0 / 2.0
+
+fn draw(r: Roles) -> list<gfx::Shape> {
+    let p = r.pad.0
+    gfx::scene() {
+        clear(r.surface)
+        text("デザイントークン（クリックで明暗）", p, p, 16.0, color: r.text)
+        for i in 0..9 {
+            let t = 10.0 + to_float(i) * 10.0
+            rect(p + to_float(i) * (28.0 + GAP), 48.0, 28.0, 28.0, fill(tone(t)))
+        }
+        rect(p, 100.0, 120.0, 40.0, fill(r.primary))
+        rect(p + 120.0 + GAP, 100.0, 120.0, 40.0, fill(SOFT))
+        text("${BRAND.to_hex()}", p, 160.0, 12.0, color: r.text)
+    }
+}
+
+label start {
+    @frame::size(320, 240)
+    let mut dark = true
+    loop {
+        let tick = @frame::next(draw(if dark { DARK } else { LIGHT }))
+        if tick.input.mouse_pressed.contains("left") {
+            dark = !dark
+        }
+    }
+}

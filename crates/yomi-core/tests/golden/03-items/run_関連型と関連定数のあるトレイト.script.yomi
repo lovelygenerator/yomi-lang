@@ -1,0 +1,39 @@
+// @spec: trait.assoc-const trait.assoc-type.paths trait.assoc-fn.call
+// 関連型を持つトレイトの、関連定数と関連関数：既定の実装の中の Self:: と、型引数の T::
+trait Tagged {
+    const NAME: str
+    type Item: Eq
+    fn get(&self) -> Self::Item
+    fn origin() -> Self::Item
+    fn unit() -> str { "個" }
+    fn label_text(&self) -> str { "${Self::NAME}${Self::unit()}" }
+    fn at_origin(&self) -> bool { self.get() == Self::origin() }
+}
+
+struct Herb { count: int }
+struct Bag { title: str }
+
+impl Tagged for Herb {
+    const NAME: str = "薬草"
+    type Item = int
+    fn get(&self) -> int { self.count }
+    fn origin() -> int { 0 }
+}
+
+impl Tagged for Bag {
+    const NAME: str = "袋"
+    type Item = str
+    fn get(&self) -> str { self.title }
+    fn origin() -> str { "" }
+    fn unit() -> str { "枚" }
+}
+
+fn same<T: Tagged>(x: T) -> bool { x.get() == T::origin() }
+
+label start {
+    let herb = Herb { count: 0 }
+    let bag = Bag { title: "革" }
+    ${herb.label_text()} ${herb.at_origin()} ${same(herb)}
+    ${bag.label_text()} ${bag.at_origin()} ${same(bag)}
+    end
+}

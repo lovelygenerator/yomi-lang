@@ -1,0 +1,24 @@
+// 方言「quiz」の文字列を、このファイルの中にブロックで埋め込む。変換は quiz.yomi に Yomi で書いてある。
+// 埋め込みが作る COUNT と play() は、このモジュールの項目になる。
+script quiz {
+    ? 日本でいちばん高い山は？
+    - 北岳
+    * 富士山
+    - 槍ヶ岳
+
+    ? 1 + 2 * 3 は？
+    - 9
+    * 7
+    - 6
+}
+
+// 名前のない script { } の中身は、台本DSLの行として読む
+identity 司会 = "司会"
+
+script {
+    label start {
+        司会「クイズを ${COUNT} 問 出します。」
+        let score = call play()
+        司会「${COUNT} 問中 ${score} 問 正解でした。」
+    }
+}

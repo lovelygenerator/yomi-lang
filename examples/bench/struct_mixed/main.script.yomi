@@ -1,0 +1,56 @@
+// 負荷用: 物 200 個を fn で作り直し、別の fn で全部の組を要素ごと読み、ラベルでも 1 つずつ読む。60 フレーム。
+struct Body { x: int, y: int, vx: int, vy: int }
+
+const W: int = 3200
+const H: int = 2400
+
+fn step(b: Body) -> Body {
+    let x = b.x + b.vx
+    let y = b.y + b.vy
+    let vx = if x < 0 || x > W { -b.vx } else { b.vx }
+    let vy = if y < 0 || y > H { -b.vy } else { b.vy }
+    return Body { x: x, y: y, vx: vx, vy: vy }
+}
+
+fn tick(bodies: list<Body>) -> list<Body> {
+    let mut next: list<Body> = []
+    for b in bodies {
+        next.push(step(b))
+    }
+    return next
+}
+
+fn far(a: Body, b: Body) -> int {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    return dx * dx + dy * dy
+}
+
+fn hits(bodies: list<Body>) -> int {
+    let mut n = 0
+    for i, a in bodies {
+        for j in i + 1..bodies.len() {
+            let b = bodies[j]
+            if far(a, b) < 6400 {
+                n += 1
+            }
+        }
+    }
+    return n
+}
+
+label start {
+    let mut bodies: list<Body> = []
+    for i in 0..200 {
+        bodies.push(Body { x: i * 7919 % W, y: i * 104729 % H, vx: i % 13 - 6, vy: i % 11 - 5 })
+    }
+    let mut total = 0
+    for _ in 0..60 {
+        bodies = tick(bodies)
+        total += hits(bodies)
+        for b in bodies {
+            if b.x > b.y { total += 1 }
+        }
+    }
+    合計: ${total}
+}

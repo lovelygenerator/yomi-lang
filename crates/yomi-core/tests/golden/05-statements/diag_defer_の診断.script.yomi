@@ -1,0 +1,43 @@
+// @spec: defer.where defer.body
+label worker() {
+    return
+}
+
+label each() yields (int) {
+    yield(1)
+}
+
+label start {
+    let (tx, rx): (Sender<int>, Receiver<int>) = channel()
+    defer {
+        途中の行
+        call worker()
+        return
+    }
+    loop {
+        defer break
+        defer {
+            defer tx.close()
+        }
+        break
+    }
+    defer if true {
+        tx.close()
+    }
+    let n = if true {
+        defer tx.close()
+        1
+    } else {
+        2
+    }
+    call each() { k =>
+        defer tx.close()
+    }
+}
+
+fn first(x: Option<int>) -> Option<int> {
+    defer {
+        let y = x?
+    }
+    return x
+}

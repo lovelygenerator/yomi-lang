@@ -1,0 +1,5 @@
+3:12 non_exhaustive_match missing=["[_]", "[_, _, _, ..]"] arms=["[_]", "[_, _, _, ..]"]
+警告 12:9 unreachable_pattern
+19:20 unexpected_token found=".."
+26:9 type_mismatch expected="str" found="list<_>"
+33:9 unexpected_token found="_"

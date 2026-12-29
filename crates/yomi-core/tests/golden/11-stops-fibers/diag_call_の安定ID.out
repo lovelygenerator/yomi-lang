@@ -1,0 +1,4 @@
+4:16 duplicate_stable_id id="same"
+6:16 duplicate_stable_id id="buy"
+7:16 invalid_stable_id id="Bad"
+8:25 unexpected_token found="#"

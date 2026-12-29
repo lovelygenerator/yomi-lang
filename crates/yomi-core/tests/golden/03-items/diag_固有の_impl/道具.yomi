@@ -1,0 +1,9 @@
+pub struct Sword {
+    pub power: int,
+}
+
+impl Sword {
+    fn hidden(self) -> int {
+        return self.power
+    }
+}

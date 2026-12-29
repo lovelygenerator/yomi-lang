@@ -4,12 +4,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use lingokit::{FluentArgs, Localizer};
-use yomi_core::{CompileOptions, FormatError, LoadPolicy, Program, Severity, Vm, VmConfig};
+use yomi_core::tools::format::FormatError;
+use yomi_core::{Program, Severity};
 
 use crate::commands::assign_ids::kind_name;
+use crate::commands::compat;
 use crate::commands::schema::{self, ProjectOptions};
+use crate::commands::testcmd::one;
 use crate::commands::texts::collect_error_line;
-use crate::diag::{diagnostic_line, error_line, load_kind_message};
+use crate::diag::{diagnostic_line, error_line};
 use crate::modules::{self, SourceFile};
 
 /// The options of `release`.
@@ -25,10 +28,12 @@ pub struct Options {
     pub require_ids: bool,
     /// Only checks (does not write the frozen schema).
     pub dry_run: bool,
+    /// Makes saves that lost their position a warning (otherwise they are a failure).
+    pub allow_lost_positions: bool,
 }
 
 /// The files under the given paths (directories: every file under them), in path order, with how each is shown.
-fn files_under(paths: &[PathBuf]) -> std::io::Result<Vec<(PathBuf, String)>> {
+pub(crate) fn files_under(paths: &[PathBuf]) -> std::io::Result<Vec<(PathBuf, String)>> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         for e in std::fs::read_dir(dir)? {
             let p = e?.path();
@@ -58,7 +63,7 @@ fn files_under(paths: &[PathBuf]) -> std::io::Result<Vec<(PathBuf, String)>> {
 }
 
 /// The label the VM starts from when checking loads: `main::start` if there is one, otherwise the first label.
-fn start_label(files: &[SourceFile], program: &Program) -> Option<String> {
+pub(crate) fn start_label(files: &[SourceFile], program: &Program) -> Option<String> {
     let mut first = None;
     for f in files
         .iter()
@@ -75,76 +80,74 @@ fn start_label(files: &[SourceFile], program: &Program) -> Option<String> {
     first
 }
 
-/// Step 3a: loads each file with `Strict`. Returns the number that loaded and the number that failed.
+/// Step 3a: loads the save samples of earlier versions (unless a declaration file is used) and the files of `--saves`
+/// with `Strict`, and explores on from each save (6.28). Returns the number that failed.
+#[expect(clippy::too_many_arguments)]
 fn check_loads<O: Write, E: Write>(
     loc: &Localizer,
     options: &Options,
+    root: &Path,
     files: &[SourceFile],
     program: &Program,
     reg: &yomi_core::Registry,
     out: &mut O,
     err: &mut E,
-) -> (usize, usize) {
-    let paths = match files_under(&options.saves) {
-        Ok(p) => p,
+) -> usize {
+    let mut targets = match compat::sample_targets(root, program.schema_version()) {
+        Ok(t) => t,
+        Err((path, reason)) => {
+            let _ = writeln!(err, "{}", error_line(loc, &path, &reason));
+            return 1;
+        }
+    };
+    match compat::given_targets(&options.saves) {
+        Ok(t) => targets.extend(t),
         Err(e) => {
             let _ = writeln!(err, "{}", error_line(loc, "yomi", &e.to_string()));
-            return (0, 1);
-        }
-    };
-    let Some(start) = start_label(files, program) else {
-        let _ = writeln!(
-            err,
-            "{}",
-            error_line(loc, "yomi", &loc.fmt("release-no-label", None))
-        );
-        return (0, 1);
-    };
-    let cfg = || {
-        VmConfig::default()
-            .start(&start)
-            .load_policy(LoadPolicy::Strict)
-    };
-    let (mut ok, mut bad) = (0, 0);
-    for (path, shown) in paths {
-        let report = |err: &mut E, msg: String| {
-            let _ = writeln!(err, "{}", error_line(loc, &shown, &msg));
-        };
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) => {
-                report(err, e.to_string());
-                bad += 1;
-                continue;
-            }
-        };
-        let result = match bytes.get(..4) {
-            Some(b"YOMS") => Vm::load(program, reg, cfg(), &bytes)
-                .map(|_| ())
-                .map_err(|e| load_kind_message(loc, &e.kind)),
-            Some(b"YOMP") => match Vm::new(program, reg, cfg()) {
-                Ok(mut vm) => vm
-                    .load_persistent(&bytes)
-                    .map(|_| ())
-                    .map_err(|e| load_kind_message(loc, &e.kind)),
-                Err(e) => Err(e.to_string()),
-            },
-            _ => Err(loc.fmt("release-not-a-save", None)),
-        };
-        match result {
-            Ok(()) => ok += 1,
-            Err(msg) => {
-                report(err, msg);
-                bad += 1;
-            }
+            return 1;
         }
     }
+    if targets.is_empty() {
+        return 0;
+    }
+    let count = targets.len();
+    let contracts = match compat::Contracts::read(loc, root) {
+        Ok(c) => c,
+        Err(lines) => {
+            for l in &lines {
+                let _ = writeln!(err, "{l}");
+            }
+            return 1;
+        }
+    };
+    let checked = match compat::check_targets(
+        loc,
+        files,
+        program,
+        reg,
+        targets,
+        &contracts,
+        compat::CheckOptions {
+            max_states: compat::MAX_STATES_DEFAULT,
+            allow_lost: options.allow_lost_positions,
+        },
+    ) {
+        Ok(c) => c,
+        Err(message) => {
+            let _ = writeln!(err, "{message}");
+            return 1;
+        }
+    };
+    let mut details = Vec::new();
+    let (bad, _) = compat::human_report(loc, files, reg, &checked, &mut details, err);
     if bad == 0 {
         let mut args = FluentArgs::new();
-        args.set("count", ok as i64);
+        args.set("count", count as i64);
         let _ = writeln!(out, "{}", loc.fmt("release-loads-ok", Some(&args)));
+    } else {
+        let _ = out.write_all(&details);
     }
-    (ok, bad)
+    bad
 }
 
 /// `yomi release`. Returns the exit code.
@@ -161,7 +164,7 @@ pub fn run<O: Write, E: Write>(
         return 1;
     };
     let root = options.root.clone().unwrap_or_else(|| PathBuf::from("."));
-    let files = match modules::collect_dir(&root) {
+    let files = match modules::collect_project_dir(&root) {
         Ok(f) => f,
         Err(errors) => {
             for e in &errors {
@@ -172,8 +175,12 @@ pub fn run<O: Write, E: Write>(
     };
     // 1. strict check: warnings are errors too
     let sources = modules::sources(&files);
-    let opts = CompileOptions::default();
-    let (program, warnings) = match yomi_core::compile(&sources, &reg, &opts) {
+    let opts = crate::project::compile_options();
+    // Allowed warnings are not counted (section 6.22.4)
+    let (program, warnings) = match crate::project::lints().apply_result(
+        yomi_core::compile(&sources, &reg, &opts),
+        crate::deps::current(),
+    ) {
         Ok(r) => r,
         Err(diags) => {
             for d in &diags {
@@ -240,12 +247,25 @@ pub fn run<O: Write, E: Write>(
     if unformatted {
         return 1;
     }
-    // 3a. loading saves
-    if !options.saves.is_empty() {
-        let (_, bad) = check_loads(loc, options, &files, &program, &reg, out, err);
-        if bad > 0 {
-            return 1;
-        }
+    // With a declaration file, the samples are taken and checked with the CLI's registry and the file's declarations
+    // added, whose host commands are answered from their types (the registry of the file alone cannot run)
+    let runnable = match &options.decls {
+        None => None,
+        Some(path) => match compat::runnable_program(loc, Some(path), &files) {
+            Ok(r) => Some(r),
+            Err(message) => {
+                let _ = writeln!(err, "{message}");
+                return 1;
+            }
+        },
+    };
+    let (run_reg, run_program) = match &runnable {
+        Some((r, p)) => (r, p),
+        None => (&reg, &program),
+    };
+    // 3a. loading saves (the samples of earlier versions and `--saves`)
+    if check_loads(loc, options, &root, &files, run_program, run_reg, out, err) > 0 {
+        return 1;
     }
     // 4. freeze
     let project = ProjectOptions {
@@ -253,14 +273,37 @@ pub fn run<O: Write, E: Write>(
         decls: options.decls.clone(),
         write: false,
     };
+    let samples = compat::samples_dir(&root, program.schema_version());
     if options.dry_run {
         let path = schema::frozen_path(&root, program.schema_version());
         let _ = writeln!(out, "{}", crate::modules::shown(&path));
+        if !samples.exists() {
+            let _ = writeln!(out, "{}", crate::modules::shown(&samples));
+        }
         let _ = writeln!(out, "{}", loc.fmt("release-dry-ok", None));
         return 0;
     }
     if schema::freeze(loc, &project, out, err) != 0 {
         return 1;
+    }
+    // 4a. the save samples
+    {
+        match compat::freeze_samples(loc, &root, &files, run_program, run_reg) {
+            Ok(compat::Frozen::Written(dir, n)) => {
+                let mut args = FluentArgs::new();
+                args.set("path", crate::modules::shown(&dir));
+                args.set("count", n as i64);
+                let _ = writeln!(out, "{}", loc.fmt("release-samples-written", Some(&args)));
+            }
+            Ok(compat::Frozen::Latest(dir)) => {
+                let args = one("path", crate::modules::shown(&dir));
+                let _ = writeln!(out, "{}", loc.fmt("release-samples-latest", Some(&args)));
+            }
+            Err(message) => {
+                let _ = writeln!(err, "{message}");
+                return 1;
+            }
+        }
     }
     let _ = writeln!(out, "{}", loc.fmt("release-ok", None));
     0

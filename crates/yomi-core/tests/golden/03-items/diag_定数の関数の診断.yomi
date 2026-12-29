@@ -1,0 +1,23 @@
+// @spec: const-fn.where-declared const-fn.no.plain-fn const-fn.no.variables
+save var hp: int = 10
+
+fn plain() -> int {
+    return 1
+}
+
+const fn uses_state(x: int) -> int {
+    let r = random(1, 6)
+    let f = |a: int| a + 1
+    return x + hp + plain() + r
+}
+
+const fn generic<T>(x: T) -> T {
+    return x
+}
+
+trait Named {
+    const fn name(self) -> str
+}
+
+label start {
+}

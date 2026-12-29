@@ -7,6 +7,7 @@ pub(super) fn path_of(name: &str) -> String {
     shown(&fixture(name))
 }
 
+// @spec: texts-cli.run-texts
 #[test]
 fn texts_table_prints_translated_bodies_and_options() {
     let table = path_of("texts_en.texts");
@@ -28,6 +29,7 @@ fn without_table_prints_original() {
     );
 }
 
+// @spec: cli-output.texts-errors
 #[test]
 fn unreadable_or_unsettable_texts_table_exits_1_without_running() {
     for (name, expect) in [
@@ -52,6 +54,7 @@ fn unreadable_or_unsettable_texts_table_exits_1_without_running() {
     assert!(o.stderr.contains("/no/such/table"), "{}", o.stderr);
 }
 
+// @spec: cli-run.commands.texts texts-cli.texts-command
 #[test]
 fn texts_switches_language_while_stopped_and_rebuilds_current_stop_point() {
     let table = path_of("texts_en.texts");
@@ -127,6 +130,7 @@ fn unreadable_or_unsettable_texts_table_reports_to_stderr_and_waits_at_same_stop
     assert!(o.stderr.contains("/no/such"), "{}", o.stderr);
 }
 
+// @spec: cli-texts.check.exit-code cli-texts.check.output texts-cli.check
 #[test]
 fn texts_check_warns_missing_and_extra_translations_and_exits_0() {
     let script = path_of("texts.script.yomi");
@@ -152,6 +156,7 @@ fn texts_check_warns_missing_and_extra_translations_and_exits_0() {
     assert_eq!(o.stdout, "text table check: 0 errors, 8 warnings\n");
 }
 
+// @spec: cli-texts.check.exit-code
 #[test]
 fn texts_check_makes_number_errors_errors_and_exits_1_ja() {
     let script = path_of("texts.script.yomi");
@@ -204,6 +209,7 @@ fn texts_check_reports_compile_errors_and_unreadable_tables_with_1() {
     assert!(o.stderr.contains("/no/such"), "{}", o.stderr);
 }
 
+// @spec: texts-cli.template
 #[test]
 fn texts_template_prints_table_of_original_id_bodies_that_passes_check() {
     let script = path_of("texts.script.yomi");
@@ -260,6 +266,7 @@ fn texts_template_prints_table_of_original_id_bodies_that_passes_check() {
     );
 }
 
+// @spec: texts-cli.keys-only texts-assets.keys-only
 #[test]
 fn texts_template_keys_only_leaves_values_empty_and_keeps_fingerprints() {
     let script = path_of("texts.script.yomi");

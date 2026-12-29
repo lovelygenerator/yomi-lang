@@ -14,8 +14,9 @@ fn pad(test: &str) -> String {
         .to_string()
 }
 
-const LEFT: &str = r#"{"variant": "Left", "args": []}"#;
+const LEFT: &str = r#""Left""#;
 
+// @spec: cli-run.arg.start cli-run.arg.returned
 #[test]
 fn run_starts_the_label_with_the_arguments_and_ends_at_its_end() {
     let path = pad("start_args_run");
@@ -41,13 +42,14 @@ fn run_starts_the_label_with_the_arguments_and_ends_at_its_end() {
             "--start",
             "update",
             "--arg",
-            r#"{"variant": "Right", "args": []}"#,
+            r#""Right""#,
         ],
         "\n2\n",
     );
     assert!(o.stdout.starts_with("みぎ 1\n"), "{}", o.stdout);
 }
 
+// @spec: cli-run.arg.errors
 #[test]
 fn arguments_that_do_not_fit_are_reported_without_running() {
     let path = pad("start_args_bad");
@@ -138,6 +140,7 @@ fn debug_starts_the_label_with_the_arguments() {
     assert!(o.stdout.contains("ひだり 2"), "{}", o.stdout);
 }
 
+// @spec: cli-run.arg.none
 #[test]
 fn a_start_label_with_parameters_without_defaults_needs_arguments() {
     let path = pad("start_args_missing");
@@ -157,9 +160,10 @@ fn steps(test: &str) -> String {
         .to_string()
 }
 
-const RIGHT: &str = r#"[{"variant": "Right", "args": []}]"#;
-const LEFT_ARRAY: &str = r#"[{"variant": "Left", "args": []}]"#;
+const RIGHT: &str = r#"["Right"]"#;
+const LEFT_ARRAY: &str = r#"["Left"]"#;
 
+// @spec: cli-test.frames.frame-arg cli-test.frames.answer-lines
 #[test]
 fn test_frames_explore_sequences_of_frame_arguments() {
     let path = steps("frames_seq");
@@ -202,11 +206,7 @@ fn test_frames_explore_sequences_of_frame_arguments() {
     assert_eq!(answers.len(), 3, "{r}");
     let first = answers[0].as_str().unwrap().strip_prefix("frame ").unwrap();
     let first: serde_json::Value = serde_json::from_str(first).unwrap();
-    assert_eq!(
-        first,
-        serde_json::json!([{ "variant": "Right", "args": [] }]),
-        "{r}"
-    );
+    assert_eq!(first, serde_json::json!(["Right"]), "{r}");
     let o = yomi(
         &[
             "--lang",
@@ -225,6 +225,7 @@ fn test_frames_explore_sequences_of_frame_arguments() {
     assert!(o.stdout.contains("--frames"), "{}", o.stdout);
 }
 
+// @spec: cli-test.frames.exclusive
 #[test]
 fn test_frames_reject_bad_combinations_and_arguments() {
     let path = steps("frames_bad");

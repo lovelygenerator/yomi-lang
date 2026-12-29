@@ -1,0 +1,30 @@
+pub struct Party {
+    members: list<str>,
+    pub limit: int,
+}
+
+pub struct Secret {
+    code: int,
+}
+
+pub fn party(limit: int) -> Party {
+    return Party { members: [], limit: limit }
+}
+
+pub fn secret() -> Secret {
+    return Secret { code: 7 }
+}
+
+impl Party {
+    pub fn join(&mut self, name: str) -> bool {
+        if self.members.len() >= self.limit {
+            return false
+        }
+        self.members.push(name)
+        return true
+    }
+
+    pub fn size(self) -> int {
+        return self.members.len()
+    }
+}

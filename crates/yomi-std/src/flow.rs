@@ -1,5 +1,7 @@
 //! The `flow` package: waiting in the flow (stop commands only; `spec/packages/flow.md`).
 
+use crate::prelude::*;
+
 use yomi_core::{CommandError, Package, PackageReg};
 
 /// The `flow` package. It has neither a state slice nor a persistent slice.
@@ -7,7 +9,8 @@ use yomi_core::{CommandError, Package, PackageReg};
 /// - `flow::wait(seconds: float)`: stops for `seconds` seconds. A negative value is a runtime error (it does not stop).
 /// - `flow::wait_input()`: stops until there is input.
 ///
-/// Measuring time and receiving input are the host's job.
+/// Measuring time and receiving input are the host's job. A host that counts waits in fixed steps uses
+/// [`yomi_core::StepRate`].
 pub struct Flow;
 
 impl Package for Flow {
@@ -28,10 +31,7 @@ impl Package for Flow {
                 Ok(())
             }
         })
-        .doc("seconds 秒、止まる（負の秒数は実行時エラー）")
         .param_names(&["seconds"]);
-        reg.stop::<(), ()>("flow::wait_input")
-            .doc("何かの入力があるまで止まる")
-            .param_names(&[]);
+        reg.stop::<(), ()>("flow::wait_input").param_names(&[]);
     }
 }

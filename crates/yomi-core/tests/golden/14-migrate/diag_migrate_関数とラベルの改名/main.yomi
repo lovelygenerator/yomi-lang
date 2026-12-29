@@ -1,0 +1,10 @@
+// @spec: migrate.rename-fn.old-name
+struct Pen { n: int }
+impl Pen { fn strike(k: int) -> int { return k } }
+fn recover(n: int) -> int { return n }
+label start {
+  end
+}
+label village {
+  return
+}

@@ -1,6 +1,6 @@
 [package]
 name = "yomi-derive"
-description = "Derive macro for yomi command argument and return types"
+description = "Derive macro for Yomi command argument and return types"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

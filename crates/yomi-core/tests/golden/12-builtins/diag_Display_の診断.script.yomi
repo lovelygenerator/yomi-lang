@@ -1,0 +1,31 @@
+// @spec: builtin-trait.display
+struct Money { gold: int }
+struct Plain { n: int }
+
+impl Display for int {
+    fn fmt(self) -> str {
+        return "x"
+    }
+}
+
+impl Display for Money {
+    fn fmt(self, other: int) -> str {
+        return "x"
+    }
+}
+
+impl Display for Plain {
+    fn fmt(self) -> int {
+        return 1
+    }
+}
+
+fn show<T: Display>(x: T) -> str {
+    return x.fmt()
+}
+
+label start {
+    let a = show(5)
+    let d: dyn Display = 3
+    let e = Plain { n: 1 }.to_string(1)
+}

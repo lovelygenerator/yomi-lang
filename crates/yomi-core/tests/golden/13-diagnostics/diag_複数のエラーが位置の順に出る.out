@@ -1,0 +1,8 @@
+2:13 unknown_type name="foo"
+4:3 unknown_label name="nowhere"
+5:11 unknown_name name="c"
+6:6 condition_not_bool found="int"
+7:5 unknown_command name="no::such"
+9:11 unterminated_string
+10:5 invalid_escape found="\\q"
+12:7 duplicate_name name="start"

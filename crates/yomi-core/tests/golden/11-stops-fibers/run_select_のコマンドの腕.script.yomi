@@ -1,0 +1,16 @@
+// @spec: select.command.guard
+label start {
+    let (tx, rx): (Sender<str>, Receiver<str>) = channel()
+    let who = "案内人"
+    select {
+        @ui::say("${who}を待つ") #wait => 待った
+        let _v = rx.recv() if who == "" => 来ない
+    }
+    tx.send("鐘")
+    select {
+        @ui::say("もう一度待つ") => 待った
+        let v = rx.recv() => {
+            if let Some(what) = v { ${what}が先に鳴った }
+        }
+    }
+}

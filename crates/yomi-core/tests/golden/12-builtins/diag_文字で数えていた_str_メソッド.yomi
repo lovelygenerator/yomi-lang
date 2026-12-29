@@ -1,0 +1,8 @@
+// @migrate: yes
+fn sizes(s: str) -> int {
+    let n = s.len()
+    let at = s.find("x").unwrap_or(0)
+    let back = s.rfind("x").unwrap_or(0)
+    let chars = s.chars().count()
+    return n + at + back + chars
+}

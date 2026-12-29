@@ -1,0 +1,5 @@
+3:5 unknown_module name="counte" suggestions=["counter"]
+4:5 unknown_module name="nothing"
+8:8 unexpected_package name="counter"
+9:11 unknown_module name="counte" suggestions=["counter"]
+10:11 unknown_name name="nowhere"

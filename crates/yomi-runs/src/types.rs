@@ -1,6 +1,7 @@
 use std::fmt;
 
-use yomi_core::LoadReport;
+use yomi_core::{FiberId, LoadReport};
+use yomi_std::event::Emitted;
 
 use crate::RunsError;
 
@@ -117,6 +118,9 @@ pub enum Wait {
     Host {
         /// The name of the command in the registry.
         command: String,
+        /// The evaluated arguments as a JSON array, in the form of `yomi_core::Value::to_json` (`"[]"` in an index written
+        /// before arguments were kept).
+        args: String,
     },
 }
 
@@ -131,12 +135,41 @@ impl Wait {
     }
 }
 
+/// What one flow of a run waits for (`spec/host/12-runs.md`). A script without `spawn` has only the main flow.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FiberWait {
+    /// The flow.
+    pub fiber: FiberId,
+    /// The stop point, as `module::label#id` (`None` for stop points without a stable ID and for choices).
+    pub key: Option<String>,
+    /// What it waits for.
+    pub wait: Wait,
+}
+
+impl FiberWait {
+    /// Makes a wait of the flow `fiber` with no key.
+    pub fn new(fiber: FiberId, wait: Wait) -> Self {
+        Self {
+            fiber,
+            key: None,
+            wait,
+        }
+    }
+
+    /// Sets [`FiberWait::key`].
+    pub fn with_key(mut self, key: Option<String>) -> Self {
+        self.key = key;
+        self
+    }
+}
+
 /// The state of a run.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunState {
-    /// Waiting.
-    Waiting(Wait),
+    /// Waiting: what each flow waits for, in the order they stopped (never empty).
+    Waiting(Vec<FiberWait>),
     /// Reached the end of the script.
     Ended,
     /// The save or the persistent data could not be loaded. The save is kept.
@@ -148,8 +181,8 @@ pub enum RunState {
     Failed {
         /// The error, as text.
         error: String,
-        /// The wait before the failure (`None` if it failed in `start`).
-        wait: Option<Wait>,
+        /// The waits before the failure (`None` if it failed in `start`).
+        wait: Option<Vec<FiberWait>>,
     },
 }
 
@@ -201,4 +234,22 @@ pub struct Step {
     pub state: RunState,
     /// The report of the load, when the run was loaded from its save.
     pub load_report: Option<LoadReport>,
+    /// The events the script handed over with `event::emit` while advancing, in order (also those before a failure;
+    /// empty when the load failed). `Runs` does not deliver them; the host does, for example with [`crate::Runs::deliver`].
+    pub emitted: Vec<Emitted>,
+}
+
+/// The result of [`crate::Runs::replay`]: whether running the current program with the answers of the journal stops at
+/// the same places.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replay {
+    /// The replay matched the whole journal.
+    pub same: bool,
+    /// The number (`n`) of the first entry that differed.
+    pub at: Option<u64>,
+    /// That entry of the journal (JSON, without `n` and `at`).
+    pub expected: Option<String>,
+    /// What the replay did there instead (JSON in the same form; `None` when the replay had nothing there).
+    pub actual: Option<String>,
 }

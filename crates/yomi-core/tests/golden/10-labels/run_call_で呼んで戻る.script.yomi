@@ -1,0 +1,12 @@
+// @spec: label.called-with-call call.no-args
+label start {
+  はじまり
+  call greet()
+  つづき
+  call greet()
+  おわり
+}
+
+label greet() {
+  こんにちは
+}

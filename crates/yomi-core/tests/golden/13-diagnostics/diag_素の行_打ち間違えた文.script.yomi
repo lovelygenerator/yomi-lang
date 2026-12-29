@@ -1,0 +1,22 @@
+save var gold: int = 0
+
+label start {
+    let n = 1
+    gold + = 1
+    n ++
+    retrun
+    retrun gold
+    jmup shop
+    edn
+    gold を数える
+    n 個のりんご
+    left the room
+    \gold + = 1
+    \retrun
+    end
+}
+
+label shop {
+    店に着いた
+    end
+}

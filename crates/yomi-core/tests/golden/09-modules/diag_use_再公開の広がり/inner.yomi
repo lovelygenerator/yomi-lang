@@ -1,0 +1,7 @@
+pub fn f() -> int {
+  return 1
+}
+
+pub fn g() -> int {
+  return 2
+}

@@ -29,9 +29,9 @@ pub(in crate::vm) fn value_of<'v>(
     globals: &'v [Value],
     host_vars: &'v [Value],
     t: &RefTarget,
-) -> &'v Value {
-    let root = value_of_root((fn_frames, cur), globals, host_vars, t.root);
-    follow(root, &t.steps, &t.idxs).expect("呼ぶ前に確かめた場所は、たどれる")
+) -> Result<&'v Value, VmErrorKind> {
+    let root = value_of_root((fn_frames, cur), globals, host_vars, t.root)?;
+    follow(root, &t.steps, &t.idxs)
 }
 
 /// The value of the variable a place starts from.
@@ -40,13 +40,14 @@ fn value_of_root<'v>(
     globals: &'v [Value],
     host_vars: &'v [Value],
     root: RefRoot,
-) -> &'v Value {
+) -> Result<&'v Value, Corrupt> {
     match root {
-        RefRoot::Frame(d, r) if d == fn_frames.len() => &cur[r as usize],
-        RefRoot::Frame(d, r) => &fn_frames[d].locals[r as usize],
-        RefRoot::Global(g) => &globals[g as usize],
-        RefRoot::Host(h) => &host_vars[h],
+        RefRoot::Frame(d, r) if d == fn_frames.len() => cur.get(r as usize),
+        RefRoot::Frame(d, r) => fn_frames.get(d).and_then(|f| f.locals.get(r as usize)),
+        RefRoot::Global(g) => globals.get(g as usize),
+        RefRoot::Host(h) => host_vars.get(h),
     }
+    .ok_or(Corrupt)
 }
 
 /// Follows a path from `cur` without changing anything (an index out of range or a missing key is an error).
@@ -58,10 +59,17 @@ pub(in crate::vm) fn follow<'v>(
     let mut it = idxs.iter();
     for step in steps {
         cur = match (step, cur) {
-            (PathStep::Field(i), Value::Struct(st) | Value::Tuple(st)) => &st.values()[*i as usize],
+            (PathStep::Field(i), Value::Struct(st) | Value::Tuple(st)) => {
+                st.values().get(*i as usize).ok_or(Corrupt)?
+            }
+            (PathStep::Payload(i), Value::Enum(e)) => e.args().get(*i as usize).ok_or(Corrupt)?,
+            (PathStep::Payload(_), Value::Option(o)) => o.get().ok_or(Corrupt)?,
+            (PathStep::Payload(_), Value::Result(r)) => match r.get() {
+                Ok(v) | Err(v) => v,
+            },
             (PathStep::Index, Value::List(items)) => {
                 let Some(Value::Int(k)) = it.next() else {
-                    unreachable!("添字は整数のはず")
+                    return Err(VmErrorKind::CorruptProgram);
                 };
                 let all = items.as_slice();
                 match usize::try_from(*k).ok().and_then(|k| all.get(k)) {
@@ -75,27 +83,22 @@ pub(in crate::vm) fn follow<'v>(
                 }
             }
             (PathStep::Key, Value::Map(entries)) => {
-                let key = it.next().expect("キーの数は、歩みの数と同じ");
+                let key = it.next().ok_or(Corrupt)?;
                 match entries.get(key) {
                     Some(v) => v,
                     None => return Err(VmErrorKind::KeyNotFound { key: key.to_text() }),
                 }
             }
-            (_, other) => unreachable!("たどれる値のはず: {other:?}"),
+            _ => return Err(VmErrorKind::CorruptProgram),
         };
     }
     Ok(cur)
 }
 
 impl Vm<'_> {
-    /// Records the place of a `PushRef`: `place`, then `steps` with the indices and keys taken from `idxs`. Checks that the
-    /// path can be followed.
-    pub(in crate::vm) fn push_ref(
-        &mut self,
-        place: PlaceRef,
-        steps: &[PathStep],
-        idxs: &mut [Value],
-    ) -> Result<(), VmErrorKind> {
+    /// The place, to add steps to.
+    #[inline(always)]
+    pub(in crate::vm) fn ref_target(&mut self, place: PlaceRef) -> Result<RefTarget, Corrupt> {
         let mut t = self.spare_refs.pop().unwrap_or_else(|| RefTarget {
             root: RefRoot::Global(0),
             steps: Vec::new(),
@@ -108,31 +111,49 @@ impl Vm<'_> {
             PlaceRef::Global(g) => RefRoot::Global(g),
             PlaceRef::Host(h) => RefRoot::Host(self.host_var_ids[h as usize]),
             PlaceRef::Ref(k) => {
-                let base = &self.refs[k as usize];
+                let base = self.refs.get(k as usize).ok_or(Corrupt)?;
                 t.steps.extend_from_slice(&base.steps);
                 t.idxs.extend(base.idxs.iter().cloned());
                 base.root
             }
         };
+        Ok(t)
+    }
+
+    /// Records the place of a `PushRef`: `place`, then `steps` with the indices and keys taken from `idxs`. Checks that the
+    /// path can be followed.
+    pub(in crate::vm) fn push_ref(
+        &mut self,
+        place: PlaceRef,
+        steps: &[PathStep],
+        idxs: &mut [Value],
+    ) -> Result<(), VmErrorKind> {
+        let mut t = self.ref_target(place)?;
         t.steps.extend_from_slice(steps);
         t.idxs
-            .extend(idxs.iter_mut().map(|v| std::mem::replace(v, Value::Unit)));
-        let checked = follow(
-            value_of_root(
-                (&self.fn_frames, &self.locals),
-                &self.globals,
-                &self.host_vars,
-                t.root,
-            ),
-            &t.steps,
-            &t.idxs,
+            .extend(idxs.iter_mut().map(|v| core::mem::replace(v, Value::Unit)));
+        let checked = value_of_root(
+            (&self.fn_frames, &self.locals),
+            &self.globals,
+            &self.host_vars,
+            t.root,
         )
+        .map_err(VmErrorKind::from)
+        .and_then(|root| follow(root, &t.steps, &t.idxs))
         .map(|_| ());
         match checked {
             Ok(()) => self.pending_refs.push(t),
             Err(_) => self.spare_refs.push(t),
         }
         checked
+    }
+
+    /// Drops the places after the first `keep`, keeping them for reuse.
+    #[inline(always)]
+    pub(in crate::vm) fn drop_refs(&mut self, keep: usize) {
+        while self.refs.len() > keep {
+            self.spare_refs.extend(self.refs.pop());
+        }
     }
 
     /// Keeps the places of a returned call for reuse.
@@ -144,13 +165,31 @@ impl Vm<'_> {
     }
 
     /// The variable the `k`-th `&mut` parameter's place starts from.
-    pub(in crate::vm) fn ref_root_mut(&mut self, k: u32) -> &mut Value {
-        match self.refs[k as usize].root {
-            RefRoot::Frame(d, r) if d == self.fn_frames.len() => &mut self.locals[r as usize],
-            RefRoot::Frame(d, r) => &mut self.fn_frames[d].locals[r as usize],
-            RefRoot::Global(g) => &mut self.globals[g as usize],
-            RefRoot::Host(h) => &mut self.host_vars[h],
+    pub(in crate::vm) fn ref_root_mut(&mut self, k: u32) -> Result<&mut Value, Corrupt> {
+        let root = self.refs.get(k as usize).ok_or(Corrupt)?.root;
+        self.root_mut(root)
+    }
+
+    /// The variable a place starts from.
+    pub(in crate::vm) fn root_mut(&mut self, root: RefRoot) -> Result<&mut Value, Corrupt> {
+        match root {
+            RefRoot::Frame(d, r) if d == self.fn_frames.len() => self.locals.get_mut(r as usize),
+            RefRoot::Frame(d, r) => self
+                .fn_frames
+                .get_mut(d)
+                .and_then(|f| f.locals.get_mut(r as usize)),
+            RefRoot::Global(g) => {
+                if self.program.globals[g as usize].persistent {
+                    self.persistent_rev += 1;
+                }
+                self.globals.get_mut(g as usize)
+            }
+            RefRoot::Host(h) => {
+                self.touch_host_var(h);
+                self.host_vars.get_mut(h)
+            }
         }
+        .ok_or(Corrupt)
     }
 
     /// Calls a command whose parameters `muts` rewrite places: puts the values of the recorded places in `args`, and after
@@ -162,23 +201,23 @@ impl Vm<'_> {
         muts: &[bool],
         cost: &crate::host::package::CostMeter,
     ) -> Result<Option<Value>, VmErrorKind> {
-        let targets = std::mem::take(&mut self.pending_refs);
+        let targets = core::mem::take(&mut self.pending_refs);
         let mut it = targets.iter();
         for (slot, _) in args.iter_mut().zip(muts).filter(|(_, m)| **m) {
-            let t = it.next().expect("&mut の引数ごとに場所がある");
+            let t = it.next().ok_or(Corrupt)?;
             *slot = value_of(
                 (&self.fn_frames, &self.locals),
                 &self.globals,
                 &self.host_vars,
                 t,
-            )
+            )?
             .clone();
         }
         let Some(Value::List(all)) = self.call_native(native, &args, cost)? else {
-            unreachable!("書き換える引数を持つコマンドは、戻り値と書き戻す値の list を返す")
+            return Err(VmErrorKind::CorruptProgram);
         };
         let mut all = all.into_vec().into_iter();
-        let ret = all.next().expect("戻り値がある");
+        let ret = all.next().ok_or(Corrupt)?;
         for (t, v) in targets.into_iter().zip(all) {
             self.refs.push(t);
             let k = (self.refs.len() - 1) as u32;

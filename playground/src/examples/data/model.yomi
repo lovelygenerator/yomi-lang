@@ -1,0 +1,10 @@
+// The types of the values. The tables and the maps of game.data.yomi only give the values. `Item` is the enum of the row
+// keys of a table
+use field::Field
+use game::Item
+
+pub struct Goods { pub name: str, pub price: int, pub note: str = "" }
+
+pub enum Tile { Wall, Floor, Chest(Item) }
+
+pub struct Room { pub title: str, pub field: Field<Tile> }

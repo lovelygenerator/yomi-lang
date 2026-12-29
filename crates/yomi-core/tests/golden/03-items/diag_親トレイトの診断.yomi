@@ -1,0 +1,26 @@
+// @spec: trait.super.missing
+trait A {
+    fn a(&self) -> int
+}
+trait B: A {
+    fn b(&self) -> int
+}
+trait C: D {
+    fn c(&self) -> int
+}
+trait D: C {
+    fn d(&self) -> int
+}
+struct X {}
+impl B for X {
+    fn b(&self) -> int { 1 }
+}
+trait Named2<T> {
+    fn name2(&self) -> T
+}
+trait Loud2<T>: Named2<T> {}
+struct OnlyStr
+impl Named2<str> for OnlyStr {
+    fn name2(&self) -> str { "s" }
+}
+impl Loud2<int> for OnlyStr {}

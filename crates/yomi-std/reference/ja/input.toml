@@ -1,0 +1,11 @@
+[commands."input::confirm"]
+doc = "はい・いいえを尋ねる。"
+examples = ['let sure = @input::confirm("剣を売りますか？")']
+
+[commands."input::integer"]
+doc = "`min` 以上 `max` 以下の整数を入力させる。`default` は範囲の中。"
+examples = ['let count = @input::integer("ポーションはいくつ？", 1, 1, 99)']
+
+[commands."input::text"]
+doc = "書記素 `max_len` 個までの文字列を入力させる。"
+examples = ['let name = @input::text("名前は？", "アン", 12)']

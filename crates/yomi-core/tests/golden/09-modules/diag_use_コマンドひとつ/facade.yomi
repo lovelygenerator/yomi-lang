@@ -1,0 +1,6 @@
+// @packages: probe
+use std::probe::get as hidden
+
+pub fn twice() -> int {
+  return hidden() * 2
+}

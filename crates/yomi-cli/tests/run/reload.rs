@@ -78,6 +78,7 @@ impl Live {
     }
 }
 
+// @spec: cli-run.reload.recompile cli-run.reload.success
 #[test]
 fn reload_command_swaps_in_the_edited_script_at_the_same_stop_point() {
     let (mut live, script) = Live::start("reload_cmd", &[], V1);
@@ -94,6 +95,7 @@ fn reload_command_swaps_in_the_edited_script_at_the_same_stop_point() {
     assert_eq!(live.finish(), 0);
 }
 
+// @spec: cli-run.reload.failure
 #[test]
 fn reload_command_keeps_running_the_old_script_when_the_new_one_does_not_compile() {
     let (mut live, script) = Live::start("reload_broken", &[], V1);
@@ -127,6 +129,7 @@ fn reload_command_resolves_by_rank_when_ids_are_gone() {
     assert_eq!(live.finish(), 0);
 }
 
+// @spec: cli-run.reload.watch
 #[test]
 fn watch_reloads_by_itself_while_waiting_for_input() {
     let (mut live, script) = Live::start("watch_auto_reload", &["--watch"], V1);

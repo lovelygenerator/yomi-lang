@@ -16,7 +16,7 @@ use yomi_bevy::{
     YomiRunner, YomiSet, YomiSetTexts, YomiTexts, YomiTextsApplied,
 };
 use yomi_core::{Identity, Sugar, Value, Vm, pending_stop};
-use yomi_std::{audio::Audio, image::Image};
+use yomi_present::{audio::Audio, image::Image};
 
 const FONT_FAMILIES: &str = "Yu Gothic, Meiryo, Hiragino Sans, Noto Sans CJK JP, sans-serif";
 const VISIBLE_LINES: usize = 8;
@@ -162,7 +162,7 @@ fn status_lines(vm: &Vm<'static>) -> Vec<String> {
     {
         out.push(String::new());
         out.push("依頼".to_string());
-        out.extend(lines.iter().map(Value::to_text));
+        out.extend(lines.iter().map(|v| v.to_text()));
     }
     out
 }
@@ -202,7 +202,7 @@ fn on_commands(
                 show_line(&mut screen, c.runner, format!("{}{}", speaker(who), text));
             }
             ("ui::choose", [Value::List(texts), _ids]) => {
-                let options = texts.iter().map(Value::to_text).collect();
+                let options = texts.iter().map(|v| v.to_text()).collect();
                 screen.waiting = Waiting::Choice(c.runner, options);
             }
             ("input::text", [prompt, Value::Str(default), _]) => {
@@ -253,12 +253,10 @@ fn show_line(screen: &mut Screen, runner: Entity, line: String) {
 }
 
 fn speaker(who: &Value) -> String {
-    match who {
-        Value::Option(Some(inner)) => match &**inner {
-            Value::Identity(identity) => identity.name.clone(),
-            other => other.to_text(),
-        },
-        _ => String::new(),
+    match who.as_option().and_then(|o| o.get()) {
+        Some(Value::Identity(identity)) => identity.name().to_string(),
+        Some(other) => other.to_text(),
+        None => String::new(),
     }
 }
 

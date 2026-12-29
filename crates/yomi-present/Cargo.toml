@@ -1,0 +1,29 @@
+[package]
+name = "yomi-present"
+description = "Packages for presenting scenes with the Yomi scripting language: audio, image and screen (state and cues that the host draws and plays at stop points)"
+version = "0.5.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["scripting", "dialogue", "scene", "embedded", "save"]
+categories = ["game-development"]
+
+[lints]
+workspace = true
+
+[dependencies]
+yomi-core = { workspace = true, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+
+[features]
+# 診断・エラーの文面（`package_texts`。`yomi_core::messages` に渡す）
+messages = ["yomi-core/messages"]
+# 命令・型の説明と記載例（`reference_texts`。`yomi_core::reference` に渡す）
+reference = ["messages", "yomi-core/reference"]
+
+[dev-dependencies]
+yomi-core = { workspace = true, features = ["compiler"] }
+yomi-std.workspace = true

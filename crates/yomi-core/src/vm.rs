@@ -5,15 +5,27 @@
     reason = "`VmErrorKind` は解放の処理を持つので、`ok_or` で先に作ると、成功するたびに作って捨てる（整数の演算ごとに解放の関数を呼ぶ）。失敗したときだけ作るよう、`ok_or_else` を使う"
 )]
 
+use crate::prelude::*;
+
 mod api;
+mod compiled;
+#[cfg(any(feature = "dev", feature = "repl"))]
 mod debug;
+pub(crate) mod fiber;
 pub use api::entry::{FnEntry, LabelEntry};
+#[cfg(feature = "repl")]
 pub(crate) mod repl;
 mod run;
 pub(crate) mod save;
+mod shared;
+mod skip;
+mod warnings;
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+pub use shared::{StopHistory, StopHistoryIter};
+pub(crate) use skip::{SKIP_CMD, SKIPPED};
+
+use alloc::collections::BTreeSet;
+use alloc::sync::Arc;
 
 use crate::diag::DiagArg;
 use crate::host::package::{Env, Package, SliceBox};
@@ -22,25 +34,34 @@ use crate::host::texts::TextTable;
 use crate::program::{
     Action, ArithOp, LabelCode, PathStep, PlaceRef, ProgRef, Program, RegOp, StopInfo, StopKind,
 };
-use crate::tools::source_map::{SourcePos, StopPosition};
+use crate::tooling::source_map::{SourcePos, StopPosition};
 use crate::value::{ListData, MapData, Ty, Value, finite_float};
 
-pub use crate::base::clock::Clock;
+pub use crate::base::clock::{Clock, Timestamp};
+pub use crate::base::host_data::HostData;
 pub use crate::base::interrupt::InterruptHandle;
+pub use crate::base::step_rate::StepRate;
+pub use crate::tooling::source_map::UnitKind;
 pub use api::config::*;
 pub use api::error::*;
 pub use api::inspect::CueRef;
+#[cfg(feature = "dev")]
 pub use debug::{
-    DebugHook, DebugYield, Debugger, FrameInfo, HookAction, LineEvent, PauseHandle, StepMode,
-    UnitKind,
+    DebugHook, DebugYield, Debugger, EnterEvent, FrameInfo, HookAction, LineEvent, PauseHandle,
+    StepMode,
 };
 
+pub use compiled::ProgramTooLarge;
+pub use fiber::{FiberEnd, FiberEvent, FiberFailure, FiberInfo, FiberState};
 pub use save::persistent::PersistentReport;
 pub use save::snapshot::{Snapshot, SnapshotLog};
-pub(crate) use save::{KeyParts, StateKey};
 pub use save::{
-    LoadError, LoadErrorKind, LoadReport, PendingStop, ReloadError, ResolvedBy, pending_stop,
+    DataKind, FiberLoad, LoadError, LoadErrorKind, LoadReport, PackageSchemaVersion, PendingStop,
+    ReloadError, ReplayFallback, ReplayResult, ResolvedBy, SaveHeader, pending_stop, pending_stops,
 };
+#[cfg(feature = "dev")]
+pub(crate) use save::{FiberNumbers, KeyParts, StateKey};
+pub use warnings::CommandWarning;
 
 pub use crate::base::rng::Rng;
 pub use api::types::*;
@@ -49,8 +70,64 @@ pub use api::types::*;
 /// body ([`Vm::refresh_current`]).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StopSrc {
-    pub args: Vec<Value>,
-    pub values: Vec<Vec<String>>,
+    pub args: Arc<[Value]>,
+    pub values: Arc<[Vec<String>]>,
+}
+
+/// Names the VM puts into history records, made once and shared by the records ([`StopRecord`]'s `label`, `key` and
+/// `command`), so recording a stop point makes no strings.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RecordNames {
+    /// `module::label` of each label (by index), made when first needed.
+    labels: Vec<Option<Shared<str>>>,
+    /// `module::label#id` of each stop point with a stable ID, by label and ordinal.
+    keys: crate::base::hash::HashMap<(usize, u32), Shared<str>>,
+    /// The name of each command (by [`CommandId`]).
+    commands: Vec<Option<Shared<str>>>,
+}
+
+impl RecordNames {
+    /// `module::label` of `label`.
+    fn label(&mut self, program: &Program, label: usize) -> Shared<str> {
+        if self.labels.len() <= label {
+            self.labels
+                .resize(program.labels.len().max(label + 1), None);
+        }
+        self.labels[label]
+            .get_or_insert_with(|| label_path(program, label).into())
+            .clone()
+    }
+
+    /// `module::label#id` of the `ordinal`-th stop point of `label`, whose stable ID is `id`.
+    fn key(&mut self, program: &Program, label: usize, ordinal: u32, id: &str) -> Shared<str> {
+        if let Some(k) = self.keys.get(&(label, ordinal))
+            && k.strip_suffix(id).is_some_and(|rest| rest.ends_with('#'))
+        {
+            return k.clone();
+        }
+        let path = self.label(program, label);
+        let k: Shared<str> = format!("{path}#{id}").into();
+        self.keys.insert((label, ordinal), k.clone());
+        k
+    }
+
+    /// The name of command `id` in `registry`.
+    fn command(&mut self, registry: &Registry, id: CommandId) -> Shared<str> {
+        let i = id.0 as usize;
+        if self.commands.len() <= i {
+            self.commands.resize(i + 1, None);
+        }
+        self.commands[i]
+            .get_or_insert_with(|| registry.command(id).name.as_str().into())
+            .clone()
+    }
+
+    /// Forgets the label names (the program changed).
+    #[cfg(feature = "repl")]
+    pub(crate) fn program_changed(&mut self) {
+        self.labels.clear();
+        self.keys.clear();
+    }
 }
 
 /// The VM's state: `Ready` (can run), `Stopped` (waiting for input at a stop point), `Ended` (finished), `Poisoned` (after
@@ -63,6 +140,7 @@ enum State {
         ordinal: u32,
     },
     /// Paused by the debug hook in the middle of a `run_debug`.
+    #[cfg(feature = "dev")]
     Paused,
     Ended,
     Poisoned,
@@ -74,8 +152,12 @@ enum Inner {
     Reached,
     /// One instruction was run in single-step mode (`Vm::dbg_single`).
     Stepped,
+    /// The running fiber waits in `join` or ended: another flow runs next.
+    Switch(fiber::Switch),
     /// The `fn` called by [`Vm::call_sync`] returned.
     SyncDone,
+    /// Only inside `exec`: a loop of a label goes on in its typed form.
+    Loop,
 }
 
 /// A frame of the call stack (the return point of the side that did `call`).
@@ -90,6 +172,8 @@ pub(crate) struct Frame {
     pub locals: Vec<Value>,
     /// Whether the caller was running the block of a label call (its locals belong to the frame two below).
     pub in_block: bool,
+    /// The number of the last fiber when the caller's label was entered (`Fibers::cur_from`).
+    pub from: u32,
 }
 
 /// A frame of a `fn` call (the caller's return point and state). `fn`s do not stop, so these are not in saves or
@@ -162,11 +246,22 @@ pub struct Vm<'a> {
     /// Empty arrays of local variables from returned `fn`s (reused by the next call to save allocating and freeing). Not
     /// part of the state.
     spare_locals: Vec<Vec<Value>>,
+    /// The registers and frames of the typed form of `fn`s (empty except while it runs). Not part of the state.
+    typed_stack: run::regexec::typedexec::TypedStack,
+    /// Where a loop of the running label jumped back and has no typed form (a hint, to not look again).
+    loop_miss: [usize; 4],
+    /// The loops of a label are run in their typed form by a caller of the running `exec_from`.
+    in_loops: bool,
+    /// The cost so far where a loop of a label goes on in its typed form. Not in `fibers.spent`, from which a `fn` run
+    /// inside an instruction counts.
+    loop_cost: u64,
     /// A working array to line up the indices and keys of `Mutate` (to avoid allocating per instruction). Not part of the
     /// state.
     scratch_idxs: Vec<Value>,
     /// The value removed by the last `pop` or `remove` (read by the `Taken` instruction right after it).
     taken: Value,
+    /// The error of a `fn` run to its end inside an instruction of typed code, on its way out.
+    nested_error: Option<Box<VmError>>,
     /// The places the `&mut` parameters of the running `fn` refer to (empty outside `fn`s).
     refs: Vec<run::refs::RefTarget>,
     /// The places recorded by `PushRef` for the next call (the call takes them).
@@ -184,8 +279,15 @@ pub struct Vm<'a> {
     sync_marks: Vec<usize>,
     /// The value returned by the innermost of those.
     sync_value: Option<Value>,
+    /// The depths of `fn_frames` of the frames kept for many calls of one `fn` (the comparison of a sort), innermost
+    /// last: their `return` leaves the frame in place for the next call.
+    kept_frames: Vec<usize>,
     /// The code and line of the instruction run last in a debug run. Not part of the state.
+    #[cfg(feature = "dev")]
     dbg_last: Option<debug::DbgKey>,
+    /// The label entered and not yet told to the hook of a debug run (`DebugHook::on_enter`). Not part of the state.
+    #[cfg(feature = "dev")]
+    dbg_entered: Option<usize>,
     /// The total size of values held in variables ([`VmConfig::max_total_bytes`]). Correct only when `total_valid` is true.
     total: usize,
     /// Whether `total` matches the current state of the variables (set to false after reading, restoring or writing from
@@ -195,11 +297,13 @@ pub struct Vm<'a> {
     state: State,
     current: Option<Yield>,
     /// Labels entered (`visited`). Included in saves and undone by rollback.
-    visited: BTreeSet<u32>,
+    visited: shared::LabelSet,
     /// `once` options chosen (label, stable ID). Included in saves and undone by rollback.
-    once_done: BTreeSet<(u32, String)>,
+    once_done: shared::OnceSet,
     /// Passed stop points (`module.label#id`; `seen`). Not included in saves.
     seen: BTreeSet<String>,
+    /// Goes up whenever persistent data may have changed (`Vm::persistent_revision`).
+    persistent_rev: u64,
     /// Passed stop points without a stable ID, as `(label, hash, nth)` (see `read_key`). Not included in saves.
     read: save::persistent::ReadSet,
     /// The stop point entered last (label, ordinal) and whether it had been passed before this entry (`Vm::is_read`).
@@ -215,11 +319,15 @@ pub struct Vm<'a> {
     /// The text table that replaces bodies ([`Vm::set_texts`]). Not included in saves.
     texts: Option<TextTable>,
     /// The original arguments and `${expr}` values of the current stop point. Held only while stopped.
-    cur_src: Option<StopSrc>,
-    /// The history of stop points (oldest first; accumulates up to twice the limit and then drops in bulk; the newest
-    /// `history_limit` entries are shown). Records are held in `Arc`s and shared with snapshots (records are not copied for
-    /// each snapshot).
-    history: Vec<Arc<StopRecord>>,
+    cur_src: Option<Arc<StopSrc>>,
+    /// Names for history records, made once.
+    names: RecordNames,
+    /// The history of stop points (accumulates up to twice the limit and then drops in bulk; the newest `history_limit`
+    /// entries are shown). A chain of records shared with snapshots (taking a snapshot copies no records).
+    history: shared::History,
+    /// The `#[history(local)]` labels left, for the snapshots taken inside them. Not included in saves.
+    leaves: save::snapshot::Leaves,
+    #[cfg(feature = "repl")]
     /// A number that identifies this VM (REPL's `attach` checks whether it is the same VM).
     uid: u64,
     /// How many times stop points were advanced or rewound (`resume`, `restore`). REPL's `apply` checks whether it is still
@@ -228,25 +336,52 @@ pub struct Vm<'a> {
     /// Held only by REPL copies: the indices of (the REPL module, the current module). Names in `seen` and `visited` written
     /// without a module are looked up in the current module when called from REPL module code.
     repl_cur: Option<(u32, u32)>,
+    /// The checkpoint and the inputs since then, for saves taken while local variables hold iterators. Undone by
+    /// rollback.
+    replay: save::replay::ReplayLog,
+    /// Whether the program has stop points or `call`s with live iterators, or lambdas capturing them (otherwise nothing is
+    /// recorded).
+    replay_on: bool,
+    /// Set while a load replays the recorded inputs (commands registered with `skip_on_replay` are not called).
+    replaying: bool,
+    /// Whether the program has lambdas capturing iterators (then each stop point checks that its function values can be
+    /// saved by name).
+    unnamed_fns: bool,
+    /// The fibers other than the flow in the fields above, and which flow those fields hold.
+    fibers: fiber::Fibers,
+    warnings: warnings::Warnings,
 }
 
+#[cfg(feature = "repl")]
 /// The number to assign to VMs.
-static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+pub(crate) static NEXT_UID: crate::base::counter::Counter = crate::base::counter::Counter::new();
 
 /// Follows one step of the path. `Index` and `Key` take one index or key from `idxs` (shared `list`s and `map`s are copied
 /// on the spot).
 fn step_into<'a>(
     cur: &'a mut Value,
     step: &PathStep,
-    idxs: &mut std::slice::Iter<'_, Value>,
+    idxs: &mut core::slice::Iter<'_, Value>,
 ) -> Result<&'a mut Value, VmErrorKind> {
     Ok(match (step, cur) {
         (PathStep::Field(i), Value::Struct(st) | Value::Tuple(st)) => {
-            Arc::make_mut(st).value_mut(*i as usize)
+            if *i as usize >= st.values().len() {
+                return Err(VmErrorKind::CorruptProgram);
+            }
+            Shared::make_mut(st).value_mut(*i as usize)
         }
+        (PathStep::Payload(i), Value::Enum(e)) => {
+            Shared::make_mut(e).arg_mut(*i as usize).ok_or(Corrupt)?
+        }
+        (PathStep::Payload(_), Value::Option(crate::value::OptionValue(Some(v)))) => {
+            Shared::make_mut(v)
+        }
+        (PathStep::Payload(_), Value::Result(r)) => match Shared::make_mut(&mut r.0) {
+            Ok(v) | Err(v) => v,
+        },
         (PathStep::Index, Value::List(items)) => {
             let Some(Value::Int(k)) = idxs.next() else {
-                unreachable!("添字は整数のはず")
+                return Err(VmErrorKind::CorruptProgram);
             };
             let len = items.len();
             match usize::try_from(*k).ok().and_then(|k| items.item_mut(k)) {
@@ -260,50 +395,22 @@ fn step_into<'a>(
             }
         }
         (PathStep::Key, Value::Map(entries)) => {
-            let key = idxs.next().expect("キーの数は、歩みの数と同じ");
+            let key = idxs.next().ok_or(Corrupt)?;
             match entries.slot(key) {
                 Some(i) => entries.value_mut(i),
                 None => return Err(VmErrorKind::KeyNotFound { key: key.to_text() }),
             }
         }
-        (_, other) => unreachable!("たどれる値のはず: {other:?}"),
+        _ => return Err(VmErrorKind::CorruptProgram),
     })
 }
 
 /// Makes a command's return value follow the rules of script values (`float` is finite, `-0.0` becomes `0.0`; the size
 /// limit of strings).
 fn normalize_result(v: Value, budget: &mut usize) -> Result<Value, VmErrorKind> {
-    Ok(match v {
-        Value::Float(x) => {
-            Value::Float(finite_float(x).ok_or_else(|| VmErrorKind::NonFiniteFloat)?)
-        }
-        Value::Str(s) => {
-            *budget = budget
-                .checked_sub(s.len())
-                .ok_or_else(|| VmErrorKind::ValueTooLarge)?;
-            Value::Str(s)
-        }
-        Value::List(items) => Value::List(
-            items
-                .into_iter()
-                .map(|v| normalize_result(v, budget))
-                .collect::<Result<_, _>>()?,
-        ),
-        Value::Map(entries) => Value::Map(MapData::from_pairs(
-            entries
-                .into_entries()
-                .into_iter()
-                .map(|(k, v)| Ok((normalize_result(k, budget)?, normalize_result(v, budget)?)))
-                .collect::<Result<_, VmErrorKind>>()?,
-        )),
-        Value::Option(Some(inner)) => {
-            Value::Option(Some(Box::new(normalize_result(*inner, budget)?)))
-        }
-        Value::Result(r) => Value::Result(Box::new(match *r {
-            Ok(v) => Ok(normalize_result(v, budget)?),
-            Err(v) => Err(normalize_result(v, budget)?),
-        })),
-        other => other,
+    v.normalized_within(budget).map_err(|e| match e {
+        crate::value::Unfit::NonFinite => VmErrorKind::NonFiniteFloat,
+        crate::value::Unfit::TooLarge => VmErrorKind::ValueTooLarge,
     })
 }
 
@@ -350,12 +457,18 @@ fn int_arith(op: ArithOp, a: i64, b: i64) -> Result<i64, VmErrorKind> {
     r.ok_or_else(|| VmErrorKind::IntegerOverflow)
 }
 
+/// `a % b` of `float`s (`b != 0.0`): the remainder with the sign of `a`, as Rust's `%` (`-0.0` is `0.0`).
+pub(crate) fn float_rem(a: f64, b: f64) -> f64 {
+    let r = libm::fmod(a, b);
+    if r == 0.0 { 0.0 } else { r }
+}
+
 /// Binary arithmetic (`int` with `int`, `float` with `float`).
 fn arith(op: ArithOp, a: Value, b: Value) -> Result<Value, VmErrorKind> {
     match (a, b) {
         (Value::Int(a), Value::Int(b)) => int_arith(op, a, b).map(Value::Int),
         (Value::Float(a), Value::Float(b)) => {
-            if op == ArithOp::Div && b == 0.0 {
+            if matches!(op, ArithOp::Div | ArithOp::Rem) && b == 0.0 {
                 return Err(VmErrorKind::DivisionByZero);
             }
             let r = match op {
@@ -363,7 +476,7 @@ fn arith(op: ArithOp, a: Value, b: Value) -> Result<Value, VmErrorKind> {
                 ArithOp::Sub => a - b,
                 ArithOp::Mul => a * b,
                 ArithOp::Div => a / b,
-                ArithOp::Rem => unreachable!("float の % はコンパイルできない"),
+                ArithOp::Rem => float_rem(a, b),
             };
             finite_float(r)
                 .map(Value::Float)
@@ -382,7 +495,7 @@ fn arith(op: ArithOp, a: Value, b: Value) -> Result<Value, VmErrorKind> {
             };
             r.map(Value::Fixed).ok_or(VmErrorKind::FixedOverflow)
         }
-        other => unreachable!("同じ型の数のはず: {other:?}"),
+        _ => Err(VmErrorKind::CorruptProgram),
     }
 }
 
@@ -427,7 +540,8 @@ fn read_key(program: &Program, label: usize, stop: usize) -> (u32, u64, u32) {
 
 /// The key of a passed stop point (`module.label#id`).
 fn seen_key(program: &Program, label: usize, id: &str) -> String {
-    format!("{}#{id}", label_path(program, label))
+    let path = label_path(program, label);
+    format!("{}#{id}", crate::program::written_label(&path))
 }
 
 /// The result of `resolve_ids` (lists of command, host variable and another set of indices).
@@ -480,7 +594,7 @@ impl Vm<'static> {
         cfg: VmConfig,
         bytes: &[u8],
     ) -> Result<(Self, LoadReport), LoadError> {
-        Self::load_inner(
+        Self::load_exact(
             ProgRef::Shared(program),
             RegRef::Shared(registry),
             cfg,
@@ -490,6 +604,12 @@ impl Vm<'static> {
 }
 
 impl<'a> Vm<'a> {
+    #[cfg(feature = "dev")]
+    /// How many random numbers were drawn on the way to this state (`random`, the named streams and package commands).
+    pub(crate) fn rng_draws(&self) -> u64 {
+        self.rng.draws()
+    }
+
     /// Creates a VM. It starts from the start label. If `cfg` has persistent data ([`VmConfig::persistent`]), the
     /// `persistent var`s and passed stop points are replaced with it (`PersistentData` if it cannot be read).
     pub fn new(
@@ -514,12 +634,16 @@ impl<'a> Vm<'a> {
         require_start: bool,
     ) -> Result<Self, VmError> {
         let persistent = match &cfg.persistent {
-            Some(bytes) => Some(save::persistent::parse(bytes).map_err(|e| VmError {
-                kind: VmErrorKind::PersistentData(e.kind),
-                module: None,
-                label: None,
-                line: None,
-            })?),
+            Some(bytes) => Some(
+                save::persistent::parse(bytes, program.schemas.persistent.as_ref()).map_err(
+                    |e| VmError {
+                        kind: VmErrorKind::PersistentData(e.kind),
+                        module: None,
+                        label: None,
+                        line: None,
+                    },
+                )?,
+            ),
             None => None,
         };
         let mut vm = Self::blank(program, registry, cfg)?;
@@ -563,6 +687,10 @@ impl<'a> Vm<'a> {
             Err(_) => {}
         }
         vm.visited.insert(idx as u32);
+        #[cfg(feature = "dev")]
+        {
+            vm.dbg_entered = Some(idx);
+        }
         Ok(vm)
     }
 
@@ -591,6 +719,8 @@ impl<'a> Vm<'a> {
         let states = entries.iter().map(|e| (e.new_state)()).collect();
         let cues = entries.iter().map(|e| (e.new_cues)()).collect();
         let persist = entries.iter().map(|e| (e.new_persistent)()).collect();
+        let replay_on = save::replay::needs_replay(&program);
+        let unnamed_fns = save::replay::unnamed_lambdas(&program);
         Ok(Self {
             program,
             registry,
@@ -603,6 +733,7 @@ impl<'a> Vm<'a> {
             host_var_ids,
             host_vars,
             cue_order: Vec::new(),
+            warnings: warnings::Warnings::default(),
             states,
             cues,
             persist,
@@ -615,8 +746,13 @@ impl<'a> Vm<'a> {
             frames: Vec::new(),
             fn_frames: Vec::new(),
             spare_locals: Vec::new(),
+            typed_stack: Default::default(),
+            loop_miss: [usize::MAX; 4],
+            in_loops: false,
+            loop_cost: 0,
             scratch_idxs: Vec::new(),
             taken: Value::Unit,
+            nested_error: None,
             refs: Vec::new(),
             pending_refs: Vec::new(),
             spare_refs: Vec::new(),
@@ -626,15 +762,20 @@ impl<'a> Vm<'a> {
             dbg_single: false,
             sync_marks: Vec::new(),
             sync_value: None,
+            kept_frames: Vec::new(),
+            #[cfg(feature = "dev")]
             dbg_last: None,
+            #[cfg(feature = "dev")]
+            dbg_entered: None,
             total: 0,
             total_valid: false,
             stack: Vec::new(),
             state: State::Ready,
             current: None,
-            visited: BTreeSet::new(),
-            once_done: BTreeSet::new(),
+            visited: Default::default(),
+            once_done: Default::default(),
             seen,
+            persistent_rev: 0,
             read: save::persistent::ReadSet::new(),
             entry: None,
             choice: ChoiceBuild::default(),
@@ -643,10 +784,18 @@ impl<'a> Vm<'a> {
             cap: Vec::new(),
             texts: None,
             cur_src: None,
-            history: Vec::new(),
-            uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            names: RecordNames::default(),
+            history: Default::default(),
+            leaves: Default::default(),
+            #[cfg(feature = "repl")]
+            uid: NEXT_UID.next(),
             generation: 0,
             repl_cur: None,
+            replay: save::replay::ReplayLog::default(),
+            replay_on,
+            replaying: false,
+            unnamed_fns,
+            fibers: fiber::Fibers::default(),
         })
     }
 
@@ -664,7 +813,14 @@ impl<'a> Vm<'a> {
         }
     }
 
+    /// The nearest call from outside the package sources and the hidden functions of `T::name`, going out through the
+    /// `fn` and label frames: its module, name and line.
+    fn outside_caller(&self) -> Option<(u32, &str, Option<u32>)> {
+        outside_caller(&self.program, &self.fn_frames, &self.frames, self.label)
+    }
+
     /// Returns a runtime error with the current position (module, label, line).
+    #[cold]
     fn err(&mut self, kind: VmErrorKind) -> VmError {
         let (module, label, line) = {
             let (mut module, mut name, lines) = self.cur_code();
@@ -675,14 +831,36 @@ impl<'a> Vm<'a> {
             };
             let at = code.last_run(self.pc);
             let line = lines.get(at).copied();
+            let mut line = line;
             // In the body of an expanded `fn`, the position is in that `fn` (as for a call)
             if let Some(site) = code.inline_at(at) {
                 let f = &self.program.fns[site.f as usize];
                 (module, name) = (f.module, f.name.as_str());
             }
+            // In a package's source or a hidden function of `T::name`, the position is the nearest call from outside it (as
+            // `ctx.caller()`)
+            let f = match code.inline_at(at) {
+                Some(site) => Some(site.f as usize),
+                None => self.cur_fn,
+            };
+            if self.program.is_hidden_code(f, module) {
+                let (own_module, own_name, _) = self.cur_code();
+                match code.inline_at(at) {
+                    // An expanded body has no frame: the call is in the code it was expanded into
+                    Some(site) if !self.program.is_hidden_code(self.cur_fn, own_module) => {
+                        (module, name) = (own_module, own_name);
+                        line = lines.get(site.call as usize).copied();
+                    }
+                    _ => {
+                        if let Some((m, n, l)) = self.outside_caller() {
+                            (module, name, line) = (m, n, l);
+                        }
+                    }
+                }
+            }
             (
                 self.program.modules[module as usize].clone(),
-                name.to_string(),
+                crate::program::written_label(name).to_string(),
                 line,
             )
         };
@@ -705,27 +883,74 @@ impl<'a> Vm<'a> {
         }
     }
 
-    /// Records the stop point just stopped at in the history. `y` is the notification before replacement (the original).
-    fn record_current(&mut self, y: &Yield, ordinal: u32) {
-        let Yield::Stop { command, args, id } = y else {
-            return;
-        };
-        let label = label_path(&self.program, self.label);
-        let key = id.as_ref().map(|id| format!("{label}#{id}"));
+    /// Records the stop point just stopped at in the history. `label` and `key` are its names, `src` its original arguments
+    /// and `${expr}` values (shared with the record).
+    fn record_current(
+        &mut self,
+        command: CommandId,
+        ordinal: u32,
+        label: Shared<str>,
+        key: Option<Shared<str>>,
+        src: &StopSrc,
+    ) {
         let stop = &self.program.labels[self.label].stops[ordinal as usize];
         let (kind, hash) = (stop.kind, stop.hash);
+        let command = self.names.command(&self.registry, command);
         let record = StopRecord {
             label,
             kind,
             key,
             hash,
             ordinal,
-            command: self.registry.command(*command).name.clone(),
-            args: args.clone(),
-            values: std::mem::take(&mut self.cap),
+            command,
+            args: src.args.clone(),
+            values: src.values.clone(),
             ret: None,
+            fiber: self.fibers.cur,
+            within: self.history_scope(),
         };
         self.record_stop(record);
+    }
+
+    /// The innermost `#[history(local)]` label the running flow is in, as the flow and the depth of its call stack. The
+    /// stop point of a `select` arm is one of the flow that waits in the `select`.
+    pub(crate) fn history_scope(&self) -> Option<(crate::FiberId, u32)> {
+        let innermost = |label: usize, frames: &[Frame]| {
+            let local = |l: usize| self.program.labels[l].local_history;
+            if local(label) {
+                return Some(frames.len() as u32);
+            }
+            let depth = frames.iter().rposition(|f| local(f.label))?;
+            Some(depth as u32)
+        };
+        if let Some(flow) = self.select_of_arm() {
+            return Some((flow.id, innermost(flow.label, &flow.frames)?));
+        }
+        Some((self.fibers.cur, innermost(self.label, &self.frames)?))
+    }
+
+    /// The running flow leaves its label: what a `#[history(local)]` label recorded leaves the history.
+    #[inline(never)]
+    pub(crate) fn leave_history(&mut self) {
+        if self.program.labels[self.label].local_history && !self.in_block {
+            self.leave_local_history();
+        }
+    }
+
+    // Apart, so that leaving any other label stays as cheap as the check
+    #[cold]
+    #[inline(never)]
+    fn leave_local_history(&mut self) {
+        let (fiber, depth) = (self.fibers.cur, self.frames.len() as u32);
+        self.history.leave(|f, d| f == fiber && d >= depth);
+        let fibers = &self.fibers;
+        self.leaves.leave(fiber, depth, |id| fibers.is_live(id));
+    }
+
+    /// Every flow leaves its labels (the script ends, or the host starts a label).
+    pub(crate) fn leave_all_history(&mut self) {
+        self.history.leave(|_, _| true);
+        self.leaves.leave_all();
     }
 
     /// Records a stop point in the history.
@@ -734,15 +959,10 @@ impl<'a> Vm<'a> {
         if limit == 0 {
             return;
         }
-        self.history.push(Arc::new(record));
-        // Removing one entry at a time from the front is slow, so drop in bulk when twice the limit is reached
-        if self.history.len() >= limit.saturating_mul(2) {
-            let drop = self.history.len() - limit;
-            self.history.drain(..drop);
-        }
+        self.history.push(Arc::new(record), limit);
     }
 
-    /// The token this VM watches for interrupts (`spec/host/01-execution.md`, 1.9a). Another thread can call
+    /// The token this VM watches for interrupts (`spec/host/01-execution/`, 1.9a). Another thread can call
     /// [`InterruptHandle::interrupt`] on it to stop a running `run`. It is the token in [`VmConfig::interrupt`] if one was
     /// given, otherwise one the VM made.
     pub fn interrupt_handle(&self) -> InterruptHandle {
@@ -752,12 +972,26 @@ impl<'a> Vm<'a> {
     /// Runs until the next stop point (or the end).
     pub fn run(&mut self) -> Result<Yield, VmError> {
         match self.state {
-            State::Stopped { .. } => return Err(self.misuse(VmErrorKind::AlreadyStopped)),
+            State::Stopped { .. } if !self.fibers.has_runnable() => {
+                return Err(self.misuse(VmErrorKind::AlreadyStopped));
+            }
+            State::Stopped { .. } => {
+                self.replay_host_wake();
+            }
             State::Ended => return Err(self.misuse(VmErrorKind::Ended)),
             State::Poisoned => return Err(self.misuse(VmErrorKind::Poisoned)),
-            State::Ready | State::Paused => {}
+            State::Ready => {}
+            #[cfg(feature = "dev")]
+            State::Paused => {}
         }
-        self.dbg_last = None;
+        #[cfg(feature = "dev")]
+        {
+            self.dbg_last = None;
+            self.dbg_entered = None;
+        }
+        if self.fresh {
+            self.replay_entry(self.label, &[], self.host_entry);
+        }
         self.fresh = false;
         if self.total_valid {
             debug_assert_eq!(
@@ -770,12 +1004,11 @@ impl<'a> Vm<'a> {
             self.total_valid = true;
         }
         self.clear_cues();
-        match self.exec(None)? {
-            Inner::Yield(y) => Ok(y),
-            Inner::Reached | Inner::Stepped | Inner::SyncDone => {
-                unreachable!("終点を指定していない")
-            }
-        }
+        self.fibers.spent = 0;
+        self.replay.ran = true;
+        let r = self.run_flows();
+        self.fibers.spent = 0;
+        r
     }
 
     /// Resumes a stop point with a return value.
@@ -787,10 +1020,23 @@ impl<'a> Vm<'a> {
         if !v.depth_within(crate::value::MAX_VALUE_DEPTH) {
             return Err(self.misuse(VmErrorKind::too_deep()));
         }
-        let Some(Yield::Stop { command, args, .. }) = &self.current else {
+        let Some(Yield::Stop {
+            command,
+            args,
+            type_arg,
+            ..
+        }) = &self.current
+        else {
             return Err(self.misuse(VmErrorKind::NotStopped));
         };
-        let expected = self.registry.command(*command).ret.clone();
+        if *command == SKIPPED {
+            return Err(self.misuse(VmErrorKind::NotStopped));
+        }
+        let decl = self.registry.command(*command);
+        let expected = match (type_arg, &decl.type_param) {
+            (Some(t), Some(p)) => decl.ret.put_params(&[(p.name.as_ref(), t.ty())]),
+            _ => decl.ret.clone(),
+        };
         let no_history = self.registry.command(*command).no_history;
         let v = match v {
             // `NaN` and `±∞`, which never appear as values, are not accepted. `-0.0` becomes `0.0`.
@@ -800,10 +1046,21 @@ impl<'a> Vm<'a> {
             },
             other => other,
         };
-        if !v.matches(&expected) {
+        let types = type_arg.as_ref().map_or(&[][..], |t| t.types());
+        if !v.matches_in(&expected, types) {
             return Err(self.misuse(VmErrorKind::BadInput {
                 found: Box::new(v.ty()),
                 expected: Box::new(expected),
+            }));
+        }
+        if let Some(b) = self
+            .registry
+            .range_break(decl.returns_range.map(|r| (decl.name.as_str(), r)), &v)
+        {
+            return Err(self.misuse(VmErrorKind::AnswerOutOfRange {
+                place: b.place,
+                value: b.value,
+                range: b.range.to_string(),
             }));
         }
         // Stop commands whose return values are validated (such as `input.*`): values that break the constraints are runtime
@@ -813,6 +1070,14 @@ impl<'a> Vm<'a> {
         {
             return Err(self.err(VmErrorKind::from(e)));
         }
+        let checkpoint = self.replay_before_resume();
+        let stop_hash = match self.state {
+            State::Stopped { ordinal } => {
+                self.program.labels[self.label].stops[ordinal as usize].hash
+            }
+            _ => 0,
+        };
+        let ret = v.clone();
         // Choice: convert the number in the given list into the number in the order written and push it (used by `JumpTable`)
         if let State::Stopped { ordinal } = self.state
             && let Some(info) = &self.program.labels[self.label].stops[ordinal as usize].choice
@@ -837,8 +1102,9 @@ impl<'a> Vm<'a> {
                 .options
                 .get(orig as usize)
                 .and_then(|o| o.id.as_deref())
+                && self.seen.insert(seen_key(&self.program, self.label, id))
             {
-                self.seen.insert(seen_key(&self.program, self.label, id));
+                self.persistent_rev += 1;
             }
             self.deliver(Value::Int(i64::from(orig)));
         }
@@ -849,17 +1115,19 @@ impl<'a> Vm<'a> {
         {
             self.deliver(v.clone());
         }
-        // Keep the return value in the history of the current stop point (the last entry)
+        // Keep the return value in the history of the current stop point (the last entry of its flow)
+        let fiber = self.fibers.cur;
         if v != Value::Unit
-            && let Some(last) = self.history.last_mut()
+            && let Some(last) = self.history.rfind_mut(|r| r.fiber == fiber)
         {
             // If shared with a snapshot, copy only this one entry before modifying it
             Arc::make_mut(last).ret = Some(v);
         }
-        // A stop command not kept in the history: its record was the last entry only while stopped
+        // A stop command not kept in the history: its record was there only while stopped
         if no_history && self.cfg.history_limit > 0 {
-            self.history.pop();
+            self.history.remove_newest(|r| r.fiber == fiber);
         }
+        self.replay_after_resume(checkpoint, stop_hash, ret);
         self.clear_cues();
         self.state = State::Ready;
         self.current = None;
@@ -878,15 +1146,29 @@ impl<'a> Vm<'a> {
     }
 
     /// Rebuilds the notification of a stop from the stopping instruction (at `stop.pc`, after running up to just before it).
+    /// The stop notification of the stop point `stop` with the arguments `args`. `cmd` indexes `cmd_ids`.
+    pub(crate) fn stop_yield(&self, cmd: u32, stop: &StopInfo, args: Vec<Value>) -> Yield {
+        Yield::Stop {
+            command: match cmd {
+                SKIP_CMD => SKIPPED,
+                _ => self.cmd_ids[cmd as usize],
+            },
+            args,
+            id: stop.id.clone(),
+            type_arg: stop
+                .type_arg
+                .as_deref()
+                .and_then(crate::value::TypeArg::from_bytes),
+            fiber: self.fibers.cur,
+        }
+    }
+
     fn rebuilt_yield(&mut self, code: &LabelCode, stop: &StopInfo) -> Rebuilt {
         match &code.reg.ops[stop.pc as usize] {
             RegOp::Stop { start, n, cmd, .. } => {
                 let at = *start as usize;
-                Rebuilt::Yield(Yield::Stop {
-                    command: self.cmd_ids[*cmd as usize],
-                    args: self.locals[at..at + *n as usize].to_vec(),
-                    id: stop.id.clone(),
-                })
+                let args = self.locals[at..at + *n as usize].to_vec();
+                Rebuilt::Yield(self.stop_yield(*cmd, stop, args))
             }
             RegOp::ChoiceStop { cmd, .. } if !self.choice.orig.is_empty() => {
                 Rebuilt::Yield(self.choice_yield(*cmd))
@@ -899,6 +1181,10 @@ impl<'a> Vm<'a> {
     /// Empties the cues of all packages. Called at the start of `run` and `resume`, and right after loading or restoring.
     pub(crate) fn clear_cues(&mut self) {
         self.cue_order.clear();
+        self.warnings.clear();
+        self.fibers.cancelled.clear();
+        self.fibers.failed.clear();
+        self.fibers.events.clear();
         for (e, cues) in self.registry.package_entries().iter().zip(&mut self.cues) {
             if cues.len() > 0 {
                 *cues = (e.new_cues)();
@@ -915,6 +1201,8 @@ impl<'a> Vm<'a> {
                 Value::List(self.choice.ids.clone().into()),
             ],
             id: None,
+            type_arg: None,
+            fiber: self.fibers.cur,
         }
     }
 
@@ -933,27 +1221,63 @@ impl<'a> Vm<'a> {
         let Some((target, id)) = text.split_once('#') else {
             return false;
         };
-        let key = if target.contains(crate::base::ident::PATH_SEP) {
-            text.to_string()
+        if target.contains(crate::base::ident::PATH_SEP) {
+            self.seen.contains(text)
         } else {
-            seen_key_in(&self.program, self.name_module(), target, id)
-        };
-        self.seen.contains(&key)
+            self.seen
+                .contains(&seen_key_in(&self.program, self.name_module(), target, id))
+        }
     }
 
     /// `visited("label")` / `visited("module::label")`.
     fn has_visited(&self, text: &str) -> bool {
         let (module, label) = match crate::base::ident::split_last(text) {
-            Some((m, l)) => (m.to_string(), l),
+            Some((m, l)) => (m, l),
             None => (
-                self.program.modules[self.name_module() as usize].clone(),
+                self.program.modules[self.name_module() as usize].as_str(),
                 text,
             ),
         };
-        save::find_label(&self.program, &module, label)
+        save::find_label(&self.program, module, label)
             .is_some_and(|i| self.visited.contains(&(i as u32)))
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+/// The nearest call from outside the package sources and the hidden functions of `T::name`, going out through the `fn`
+/// frames and then the label frames: its module, name and line.
+pub(in crate::vm) fn outside_caller<'p>(
+    program: &'p Program,
+    fn_frames: &[FnFrame],
+    frames: &[Frame],
+    label: usize,
+) -> Option<(u32, &'p str, Option<u32>)> {
+    let at = |lines: &[u32], ret_pc: usize| lines.get(ret_pc.saturating_sub(1)).copied();
+    for fr in fn_frames.iter().rev() {
+        let (module, name, lines) = match fr.caller {
+            Some(f) => {
+                let c = &program.fns[f];
+                (c.module, c.name.as_str(), c.lines.as_slice())
+            }
+            None => {
+                let c = &program.labels[label];
+                (c.module, c.name.as_str(), c.lines.as_slice())
+            }
+        };
+        if !program.is_hidden_code(fr.caller, module) {
+            return Some((module, name, at(lines, fr.ret_pc)));
+        }
+        if fr.caller.is_none() {
+            break;
+        }
+    }
+    for f in frames.iter().rev() {
+        let c = &program.labels[f.label];
+        if !program.is_package_module(c.module) {
+            return Some((c.module, c.name.as_str(), at(&c.lines, f.ret_pc)));
+        }
+    }
+    None
+}

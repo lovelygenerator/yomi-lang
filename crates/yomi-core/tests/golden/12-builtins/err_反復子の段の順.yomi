@@ -1,0 +1,6 @@
+// @spec: iter.lazy-and-terminal
+label start {
+  let xs = [1, 0, 2]
+  // Each element goes through every stage before the next is made: the error is at the second element
+  let ys = xs.iter().map(|x| 10 / x).any(|q| q > 50)
+}

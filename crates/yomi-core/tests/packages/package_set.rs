@@ -15,6 +15,7 @@ pub(super) fn shape(reg: &Registry) -> (Vec<String>, Vec<(String, Kind)>) {
     )
 }
 
+// @spec: package.set
 #[test]
 fn package_set_registers_dependencies_first_even_if_written_later() {
     let mut reg = host_registry();
@@ -46,6 +47,7 @@ fn package_set_dependencies_may_be_already_registered() {
     assert_eq!(reg.packages().count(), 2);
 }
 
+// @spec: ctx.missing-dependency
 #[test]
 fn package_set_keeps_registry_when_dependency_is_missing() {
     let mut reg = host_registry();
@@ -64,6 +66,7 @@ fn package_set_keeps_registry_when_dependency_is_missing() {
     reg.package_set(&packages![Cued, Counter, Mirror]).unwrap();
 }
 
+// @spec: ctx.no-cycles
 #[test]
 fn package_set_rejects_dependency_cycles_including_self_and_keeps_registry() {
     let mut reg = host_registry();

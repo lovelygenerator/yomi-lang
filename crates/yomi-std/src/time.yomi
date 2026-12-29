@@ -1,0 +1,29 @@
+use std::time
+
+fn ord(n: int) -> Ordering {
+    if n < 0 {
+        return Ordering::Less
+    }
+    if n > 0 {
+        return Ordering::Greater
+    }
+    return Ordering::Equal
+}
+
+impl Ord for time::Date {
+    fn cmp(self, other: time::Date) -> Ordering {
+        return ord(time::cmp_dates(self, other))
+    }
+}
+
+impl Ord for time::DateTime {
+    fn cmp(self, other: time::DateTime) -> Ordering {
+        return ord(time::cmp_datetimes(self, other))
+    }
+}
+
+impl Ord for time::Duration {
+    fn cmp(self, other: time::Duration) -> Ordering {
+        return ord(time::cmp_durations(self, other))
+    }
+}

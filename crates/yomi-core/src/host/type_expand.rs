@@ -1,6 +1,8 @@
 //! Expansion of declared type names in type strings.
 
-use std::collections::HashMap;
+use crate::prelude::*;
+
+use crate::base::hash::HashMap;
 
 use crate::value::MAX_TYPE_DEPTH;
 

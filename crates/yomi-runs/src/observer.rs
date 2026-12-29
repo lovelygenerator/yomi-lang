@@ -43,7 +43,7 @@ pub struct StepStart<'a> {
     pub kind: StepKind,
     /// [`RunMeta::trace`], the context the observer keeps for the run (`None` for a new run).
     pub trace: Option<&'a str>,
-    /// The wait it is resumed from (`None` for a new run).
+    /// The wait it is resumed from (`None` for a new run; the first of them when several flows are resumed together).
     pub wait: Option<&'a Wait>,
     /// How long it has waited: now minus [`RunMeta::saved_at`] by the clock of `Runs` (zero if the clock went back;
     /// `None` for a new run).

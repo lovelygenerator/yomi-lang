@@ -1,0 +1,36 @@
+// @spec: stable-id.call
+label start() -> Option<int> {
+  はじまり
+  call greet("朝") #morning
+  let n = call price(3) #price
+  let m = call find(n)? #find
+  call twice() #twice {
+    くりかえし
+  }
+  match call price(m) #again {
+    60 => {
+      六十
+    }
+    _ => {
+      ほか
+    }
+  }
+  return call find(1) #last
+}
+
+label greet(when: str) {
+  ${when}のあいさつ
+}
+
+label price(n: int) -> int {
+  return n * 10
+}
+
+label find(n: int) -> Option<int> {
+  return Some(n / 5)
+}
+
+label twice() yields {
+  yield
+  yield
+}

@@ -1,0 +1,22 @@
+// @spec: embed.head-line embed.body-and-end script-embed.lines script-embed.no-feature-needed script-embed.stops
+// @choose: 0
+identity 案内人 = "案内人"
+
+script {
+    label start {
+        案内人「ようこそ、${name()}」 #hello
+        choice {
+            「話を聞く」 once #listen => 案内人「この先に村がある」
+            「立ち去る」 #leave => end
+        }
+        jump farewell
+    }
+
+    label farewell {
+        「またどうぞ」
+    }
+}
+
+fn name() -> str {
+    "旅の人"
+}

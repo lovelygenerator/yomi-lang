@@ -1,0 +1,9 @@
+// @spec: number.suffix fixed.literal
+label start {
+    let a = 0x1fx
+    let b = 140737488355328fx
+    let c = 1.5f
+    let d: float = 1.5fx
+    let e = 1.5fx + 1.5
+    end
+}

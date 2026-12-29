@@ -1,6 +1,39 @@
 # サンプル
 
-yomi の台本で書いた、通しのサンプルと、負荷用の台本です。`yomi` コマンドは、リポジトリのルートで `cargo build`（性能を見るときは `cargo build --release`）して作ります（`target/debug/yomi`・`target/release/yomi`）。
+Yomi の台本で書いた、通しのサンプルと、負荷用の台本です。`yomi` コマンドは、リポジトリのルートで `cargo build`（性能を見るときは `cargo build --release`）して作ります（`target/debug/yomi`・`target/release/yomi`）。
+
+## core
+
+Yomi 本体（コア言語の `名前.yomi`）の書き方を、題材ごとに短く見せるサンプルです。各ディレクトリの `main.yomi` が起動ファイルで、`expected.txt` が `yomi run` の出力です（yomi-cli のテストで確かめます）。
+
+| ディレクトリ | 内容 |
+| --- | --- |
+| `core/modules` | モジュール（ファイル名がモジュール名）・`pub` の宣言とフィールド・トレイトの `use`・委譲（`impl … by self.フィールド`） |
+| `core/generics` | トレイトと型引数の制約・`dyn` の `list`・演算子のトレイト（`Add`） |
+| `core/errors` | `Result` と `?`・`enum` のエラー・`let … else`・`Option` |
+| `core/consts` | `const` と `const fn`（定数の式はコンパイルのときに計算する）・構造体の定数 |
+
+```
+cargo run -p yomi-cli -- run examples/core/modules/main.yomi
+```
+
+## game_dev
+
+ゲーム制作の流れ（約 150 行）です。企画・絵・音・コード・組み上げ・自動の確認・遊んで判断・公開を、役割ごとのエージェントへの依頼（`agent::task`）と人の判断（`event::wait`）でつなぎます。遊んだ報告は判断特化のエージェント（`judge::triage`）が確信度つきで仕分け、確かに遊べない不具合なら人に見せる前に直し、確信度が低ければ人が決めます。絵・音・コードは `spawn` で並べて依頼します。依頼と確認は宣言ファイルのホストのコマンドなので、Rust を書かずに検査・探索・契約の確認ができ、`yomi runs` で保存先に置いて、エージェントと人が同じタスク板から答えられます。
+
+| ファイル | 内容 |
+| --- | --- |
+| `game_dev/game_dev.script.yomi` | 台本DSL |
+| `game_dev/game_dev.decls.json` | 宣言ファイル。`agent::task`（役割・目的・入力の成果物 → 報告）・`judge::triage`（報告 → 重さ・確信度・理由）・`ci::check`（遊べる版 → 結果） |
+| `game_dev/game_dev.contract.yomi` | 契約。直しの回数の上限・確認を通った版だけを公開すること・公開と行き詰まりに着けること・確信度の高い答えと低い答え（`yomi verify`） |
+
+```
+yomi runs start --script examples/game_dev/game_dev.script.yomi --decls examples/game_dev/game_dev.decls.json --store data --id game-1
+yomi runs list --script examples/game_dev/game_dev.script.yomi --decls examples/game_dev/game_dev.decls.json --store data
+yomi verify examples/game_dev/game_dev.script.yomi --decls examples/game_dev/game_dev.decls.json --max-states 3000
+```
+
+`yomi verify` は、`--max-states` を付けないと 100000 の状態まで探索するので、この例では debug ビルドで数分かかります。
 
 ## approval
 
@@ -8,12 +41,14 @@ yomi の台本で書いた、通しのサンプルと、負荷用の台本です
 
 | ファイル | 内容 |
 | --- | --- |
-| `approval/approval.script.yomi` | 台本 |
+| `approval/approval.script.yomi` | 台本DSL |
+| `approval/approval.contract.yomi` | 契約。金額が負にならないこと・書いてよい変数・試すイベント（`yomi verify`） |
 | `../crates/yomi-std/examples/approval.rs` | ホスト（Rust）。承認待ちで保存し、イベントが届いたらロードして再開する |
 | `../crates/yomi-runs/examples/approval_runs.rs` | ホスト（Rust）。複数の申請を `yomi-runs` でディレクトリに保存し、別のプロセスで開き直して、承認と期限切れで再開する |
 
 ```
 printf 'submitted {"amount":120000}\napproved\n' | yomi run examples/approval/approval.script.yomi --auto
+yomi verify examples/approval/approval.script.yomi
 cargo run -p yomi-std --example approval
 cargo run -p yomi-runs --example approval_runs
 ```
@@ -24,7 +59,7 @@ cargo run -p yomi-runs --example approval_runs
 
 | ファイル | 内容 |
 | --- | --- |
-| `ticket/ticket.script.yomi` | 台本 |
+| `ticket/ticket.script.yomi` | 台本DSL |
 | `../crates/yomi-std/tests/ticket_example.rs` | テスト。小さなホストが、待つたびにイベントか期限切れを返して、台本の動きを確かめる |
 
 ```
@@ -38,7 +73,7 @@ AI エージェントの手順（約 70 行・1 モジュール）です。利�
 
 | ファイル | 内容 |
 | --- | --- |
-| `agent/agent.script.yomi` | 台本 |
+| `agent/agent.script.yomi` | 台本DSL |
 | `../crates/yomi-std/examples/agent.rs` | ホスト（Rust）。決まった答えを返す偽物の LLM で、オフラインで動く。見張りのスレッドが、止まらない実行を中断する（`InterruptHandle`）。承認を待つあいだは保存し、ロードして再開する |
 | `../crates/yomi-std/tests/agent_example.rs` | テスト。承認・拒否・期限切れと、見張りによる中断を確かめる |
 
@@ -69,7 +104,7 @@ yomi run examples/mini-game/main.script.yomi --seed 7
 
 広場の「受付で依頼を確かめる」は、回れる回数を使いません。達成した依頼の報酬（お金と相棒の信頼度）は、ここで受け取ります。
 
-停止点（本文の 1 行ごと）で止まります。Enter で次へ進み、選択肢は番号を入力します。`:save <ファイル>`・`:load <ファイル>`・`:back`・`:vars`・`:texts <表|off>`・`:repl`（REPL に入る。下の「試し打ち」）・`:quit` が使えます。`--seed` を省くと、起動した時刻から乱数の種を作ります。
+停止点（本文の 1 行ごと）で止まります。Enter で次へ進み、選択肢は番号を入力します。`:save <ファイル>`・`:load <ファイル>`・`:back [数]`・`:vars`・`:texts <表|off>`・`:repl`（REPL に入る。下の「試し打ち」）・`:quit` が使えます。`--seed` を省くと、起動した時刻から乱数の種を作ります。
 
 エンディングの記録（`persistent var`）と通過済みの停止点は、`--persistent` で指定したファイルに残ります。続けて遊ぶと、2 周目の始めの文が変わり、条件が合えば 4 つ目のエンディングが見られます。
 
@@ -152,7 +187,7 @@ yomi run examples/mini-game/main.script.yomi --seed 7 --auto < examples/mini-gam
 
 - 答えの行は、番号（`2`）でも ID（`#archery`）でもよく、混ぜられます。`input.*` の停止点の答えは、これまでどおりの 1 行です（入力が尽きたら、既定値）。
 - 一覧にない ID・選択の答えにならない入力（範囲外の番号・数でない文字列・空行）・選択の前に入力が尽きたときは、続けずに、標準エラーにメッセージを出して、終了コード 1 で終わります（先の答えがずれて、気づかないまま進むのを防ぎます）。`--auto` なしでは、これまでどおり、番号を求め直します。
-- `:save <ファイル>`・`:load <ファイル>`・`:back`・`:texts <表|off>`・`:vars`・`:repl`・`:quit` は、入力を読む停止点（選択と `input.*`）で使えます。
+- `:save <ファイル>`・`:load <ファイル>`・`:back [数]`・`:texts <表|off>`・`:vars`・`:repl`・`:quit` は、入力を読む停止点（選択と `input.*`）で使えます。
 
 `playthroughs/` の `.auto` は、`--auto` の標準入力です（`.answers` と違い、本文のための空行は要りません）。`# `（`#` と空白）で始まる行はコメントで、テストが除いてから渡します（`#ID` の行は、`#` のすぐ後ろが空白でないので、コメントではありません）。
 
@@ -216,6 +251,15 @@ BLESS=1 cargo test -p yomi-cli --test mini_game
 git diff examples/mini-game/playthroughs
 ```
 
+## embedded
+
+組み込み機器（Cortex-M4F）で、標準ライブラリなし（`no_std` + `alloc`）で台本を動かす例です。PC でコンパイルしたプログラムをコンパイラなしの VM で読み、標準パッケージを使い、セーブから再開します。QEMU で動かします。手順と、フラッシュ・ヒープの大きさの目安は [embedded/README.md](embedded/README.md) にあります。
+
+```
+cd examples/embedded
+cargo run --release
+```
+
 ## bench
 
 性能の目安を見るための、負荷用の台本です。1 本ごとにディレクトリを分けています（`yomi run` は、起動ファイルと同じディレクトリの `.yomi` をすべてモジュールとして読むため）。
@@ -223,6 +267,8 @@ git diff examples/mini-game/playthroughs
 | ディレクトリ | 内容 | 出力 |
 | --- | --- | --- |
 | `loop_int` | 10 万回のループで整数の計算 | `結果: 45580` |
+| `loop_fn` | `loop_int` と同じ計算を `fn` の中のループでする（数だけの `fn`） | `結果: 45580` |
+| `fn_value` | 関数の値を受け取る `fn`（探索・合計）と、`Option` の `map`・`and_then` を、`fn` の中のループで 1,000 回ずつ使う | `結果: 33994084` |
 | `list_update` | 要素数 1 万の `list` への追加・全要素の更新・合計 | `要素数: 10000、合計: 100000000` |
 | `map_update` | 要素数 1 万の `map` への追加・更新・削除・合計 | `要素数: 9000、合計: 135009000` |
 | `list_scale` | 要素数 4 万の `list` への追加・添字読み・`len`・全要素の更新・合計（要素数にほぼ線形） | `要素数: 40000、読み: 2399980000、合計: 1600000000` |
@@ -234,13 +280,14 @@ git diff examples/mini-game/playthroughs
 | `str_copy` | 10 万文字の `str` を、ローカル変数へ 2 万回代入する | `結果: 20000、100000 文字` |
 | `struct_copy` | 10 万文字の `str` を持つ `struct` を、`fn` の引数に 2 万回渡す | `結果: 80000` |
 | `label_call` | 引数 2 つ・ローカル変数 3 つのラベルを、`call` で 10 万回呼ぶ | `結果: 10000300000` |
-| `list_hof` | 要素数 2 万の `list` に、ラムダ式つきの `map`・`filter`・`fold`・`sort_by` を 20 回 | `結果: 3003727310` |
+| `list_hof` | 要素数 2 万の `list` に、ラムダ式つきの `map`・`filter`・`fold`・`sort_by_key` を 20 回 | `結果: 3003727310` |
 | `list_hof_loop` | `list_hof` と同じ計算を `for` で書いたもの（比べる基準） | `結果: 3003727310` |
 | `list_chain` | 要素数 2 万の `list` に、`map`・`filter` の連鎖（1 つのループに融合する形）を 20 回 | `結果: 3004928260` |
 | `list_chain_more` | 要素数 2 万の `list` に、`filter_map`・`flat_map`・`take_while`・`skip_while` を含む連鎖と、`position`・`partition`・`group_by` で終わる連鎖を 20 回 | `結果: 1152083345` |
 | `move_last_use` | `fn` に `list` を渡して足して返すのを 2 万回（最後の使用で値を移す形） | `要素数: 20000` |
 | `game_loop` | ゲームのループに近い負荷：`struct` の物 200 個を 60 フレーム、純粋な `fn` と `map` で動かし、全部の組の当たり判定をする | `当たり: 3323、先頭: 348,290` |
 | `struct_make` | ゲームのルールを純粋な `fn` で書く形：状態の `struct` と物 200 個の `struct` を作り直す `fn` を 1,000 回呼ぶ | `ティック: 1000、先頭: 420,170` |
+| `struct_mixed` | 物 200 個を `fn` で作り直し、別の `fn` で全部の組を要素ごと読み、ラベルでも 1 つずつ読むのを 60 フレーム | `合計: 10749` |
 | `struct_mut` | `struct_make` と同じ計算を、書き換える引数（`&mut`）で状態をその場で書き換える形で書く | `ティック: 1000、先頭: 420,170` |
 | `enum_events` | ルールがイベントを `enum` で返す形：物 200 個を動かし、イベントの `list` と新しい状態を返す `fn` を 1,000 回呼ぶ | `移動: 200000、跳ね返り: 405、近い: 4012` |
 | `collide_struct` | 当たり判定の総当たり：`struct` の `list` を添字とフィールドで読む（200 体の組を 20 回） | `当たり: 300` |
@@ -252,12 +299,13 @@ cargo build --release
 time ./target/release/yomi run examples/bench/loop_int/main.script.yomi < /dev/null
 ```
 
-全部をまとめて、何回か測った最小と中央値を出すには、`tools/bench.sh` を使います（release でビルドしてから測る）。変更の前後を比べるときは、前のバイナリを `YOMI` で指定します。
+全部をまとめて測るには、`tools/bench` のベンチマークを使います。時間は criterion、命令の数は gungraun（Valgrind と `gungraun-runner` が要る）で数えます。変更の前後を比べるときは、criterion の基準を保存して比べます。
 
 ```
-tools/bench.sh                       # 全部を 5 回ずつ
-tools/bench.sh -n 10 stops           # 回数と台本を指定する
-YOMI=/tmp/yomi-before tools/bench.sh  # 別の yomi で測る
+cargo bench --manifest-path tools/bench/Cargo.toml --bench time                              # 時間
+cargo bench --manifest-path tools/bench/Cargo.toml --bench time -- --save-baseline before    # 変更の前を保存する
+cargo bench --manifest-path tools/bench/Cargo.toml --bench time -- --baseline before         # 変更の後を比べる
+tools/bench/count.sh                                                                          # 命令の数（tools/bench/baseline.txt と比べる）
 ```
 
 テストで、16 本をまとめて動かし、結果が決まった値になることと、かかった時間（標準エラー）を見られます。時間は、合否に使いません。

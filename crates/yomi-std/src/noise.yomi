@@ -1,0 +1,86 @@
+use std::noise
+
+pub trait Coord {
+    fn noise1(x: Self, seed: int) -> Self
+    fn noise2(x: Self, y: Self, seed: int) -> Self
+    fn noise3(x: Self, y: Self, z: Self, seed: int) -> Self
+    fn sum1(x: Self, octaves: int, lacunarity: Self, gain: Self, seed: int) -> Self
+    fn sum2(x: Self, y: Self, octaves: int, lacunarity: Self, gain: Self, seed: int) -> Self
+    fn sum3(x: Self, y: Self, z: Self, octaves: int, lacunarity: Self, gain: Self, seed: int) -> Self
+}
+
+impl Coord for float {
+    fn noise1(x: float, seed: int) -> float {
+        return noise::perlin_float(x, seed)
+    }
+
+    fn noise2(x: float, y: float, seed: int) -> float {
+        return noise::perlin2_float(x, y, seed)
+    }
+
+    fn noise3(x: float, y: float, z: float, seed: int) -> float {
+        return noise::perlin3_float(x, y, z, seed)
+    }
+
+    fn sum1(x: float, octaves: int, lacunarity: float, gain: float, seed: int) -> float {
+        return noise::fbm_float(x, octaves, lacunarity, gain, seed)
+    }
+
+    fn sum2(x: float, y: float, octaves: int, lacunarity: float, gain: float, seed: int) -> float {
+        return noise::fbm2_float(x, y, octaves, lacunarity, gain, seed)
+    }
+
+    fn sum3(x: float, y: float, z: float, octaves: int, lacunarity: float, gain: float, seed: int) -> float {
+        return noise::fbm3_float(x, y, z, octaves, lacunarity, gain, seed)
+    }
+}
+
+impl Coord for fixed {
+    fn noise1(x: fixed, seed: int) -> fixed {
+        return noise::perlin_fixed(x, seed)
+    }
+
+    fn noise2(x: fixed, y: fixed, seed: int) -> fixed {
+        return noise::perlin2_fixed(x, y, seed)
+    }
+
+    fn noise3(x: fixed, y: fixed, z: fixed, seed: int) -> fixed {
+        return noise::perlin3_fixed(x, y, z, seed)
+    }
+
+    fn sum1(x: fixed, octaves: int, lacunarity: fixed, gain: fixed, seed: int) -> fixed {
+        return noise::fbm_fixed(x, octaves, lacunarity, gain, seed)
+    }
+
+    fn sum2(x: fixed, y: fixed, octaves: int, lacunarity: fixed, gain: fixed, seed: int) -> fixed {
+        return noise::fbm2_fixed(x, y, octaves, lacunarity, gain, seed)
+    }
+
+    fn sum3(x: fixed, y: fixed, z: fixed, octaves: int, lacunarity: fixed, gain: fixed, seed: int) -> fixed {
+        return noise::fbm3_fixed(x, y, z, octaves, lacunarity, gain, seed)
+    }
+}
+
+pub fn perlin<T: Coord = float>(x: T, seed: int = 0) -> T {
+    return T::noise1(x, seed)
+}
+
+pub fn perlin2<T: Coord = float>(x: T, y: T, seed: int = 0) -> T {
+    return T::noise2(x, y, seed)
+}
+
+pub fn perlin3<T: Coord = float>(x: T, y: T, z: T, seed: int = 0) -> T {
+    return T::noise3(x, y, z, seed)
+}
+
+pub fn fbm<T: Coord = float>(x: T, octaves: int = 4, lacunarity: T = 2.0, gain: T = 0.5, seed: int = 0) -> T {
+    return T::sum1(x, octaves, lacunarity, gain, seed)
+}
+
+pub fn fbm2<T: Coord = float>(x: T, y: T, octaves: int = 4, lacunarity: T = 2.0, gain: T = 0.5, seed: int = 0) -> T {
+    return T::sum2(x, y, octaves, lacunarity, gain, seed)
+}
+
+pub fn fbm3<T: Coord = float>(x: T, y: T, z: T, octaves: int = 4, lacunarity: T = 2.0, gain: T = 0.5, seed: int = 0) -> T {
+    return T::sum3(x, y, z, octaves, lacunarity, gain, seed)
+}

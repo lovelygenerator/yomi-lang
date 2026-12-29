@@ -1,0 +1,13 @@
+// メソッドの外の self.x は、モジュールの名前なら self::x を案内する
+save var score: int = 0
+fn helper() -> int { 1 }
+fn f() -> int {
+  let a = self.score
+  self.score = 3
+  let b = self.helper()
+  let c = self.nothing
+  return a + b
+}
+label start {
+  let d = self.score
+}

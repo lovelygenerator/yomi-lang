@@ -1,0 +1,18 @@
+use present::image
+use std::input
+
+// 出していない絵を動かしても、台本は止まりません。警告を残して、次の行へ進みます。
+// 「いいえ」を選ぶと、出力に警告が出ます。「品質」の画面では、警告の出る道筋が見つかります
+label start {
+    let come = @input::confirm("案内人を呼びますか？")
+    if come {
+        image::show("left", "guide", 0.2, 0.5)
+        @ui::say("案内人が来た")
+    } else {
+        @ui::say("だれも来なかった")
+    }
+
+    // 「いいえ」のとき、枠 "left" は空です。if come { … } で囲むと、警告は出ません
+    image::move("left", 0.5, 0.5)
+    @ui::say("一歩すすんだ")
+}

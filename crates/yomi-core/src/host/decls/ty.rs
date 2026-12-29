@@ -72,11 +72,23 @@ pub(super) fn ty_rec(
     }
     if tokens.get(*pos) == Some(&Tok::Open) {
         *pos += 1;
+        if tokens.get(*pos) == Some(&Tok::Close) {
+            *pos += 1;
+            return Ok(Ty::Unit);
+        }
         let mut elems = Vec::new();
+        let mut comma = false;
         loop {
             elems.push(ty_rec(tokens, pos, kinds, depth + 1, path, text)?);
             match tokens.get(*pos) {
-                Some(Tok::Comma) => *pos += 1,
+                Some(Tok::Comma) => {
+                    *pos += 1;
+                    comma = true;
+                    if tokens.get(*pos) == Some(&Tok::Close) {
+                        *pos += 1;
+                        break;
+                    }
+                }
                 Some(Tok::Close) => {
                     *pos += 1;
                     break;
@@ -84,10 +96,14 @@ pub(super) fn ty_rec(
                 _ => return Err(bad()),
             }
         }
-        if !(crate::value::MIN_TUPLE..=crate::value::MAX_TUPLE).contains(&elems.len()) {
+        // `(T)` is not a tuple; types are written as `Ty::name` writes them
+        if elems.len() == 1 && !comma {
             return Err(bad());
         }
-        return Ok(Ty::Tuple(elems));
+        if elems.len() > crate::value::MAX_TUPLE {
+            return Err(bad());
+        }
+        return Ok(Ty::Tuple(elems.into()));
     }
     let Some(Tok::Word(w)) = tokens.get(*pos) else {
         return Err(bad());
@@ -119,25 +135,45 @@ pub(super) fn ty_rec(
         "float" => Ty::Float,
         "fixed" => Ty::Fixed,
         "bool" => Ty::Bool,
+        "char" => Ty::Char,
         "str" => Ty::Str,
         "Identity" => Ty::Identity,
-        "list" => Ty::List(Box::new(args(pos, 1)?.remove(0))),
-        "Option" => Ty::Option(Box::new(args(pos, 1)?.remove(0))),
+        "list" => Ty::list(args(pos, 1)?.remove(0)),
+        "Option" => Ty::option(args(pos, 1)?.remove(0)),
         "Result" => {
             let mut a = args(pos, 2)?;
             let e = a.remove(1);
-            Ty::Result(Box::new(a.remove(0)), Box::new(e))
+            Ty::result(a.remove(0), e)
         }
         "map" => {
             let mut a = args(pos, 2)?;
             let v = a.remove(1);
             let k = a.remove(0);
-            Ty::Map(Box::new(k), Box::new(v))
+            Ty::map(k, v)
         }
-        name => match kinds.get(name) {
-            Some(true) => Ty::Struct(name.to_string(), Vec::new()),
-            Some(false) => Ty::Enum(name.to_string(), Vec::new()),
-            None => return Err(bad()),
-        },
+        name => {
+            let is_struct = *kinds.get(name).ok_or_else(bad)?;
+            // Types declared by a package's source can take type arguments
+            let mut targs = Vec::new();
+            if tokens.get(*pos) == Some(&Tok::Lt) {
+                *pos += 1;
+                loop {
+                    targs.push(ty_rec(tokens, pos, kinds, depth + 1, path, text)?);
+                    match tokens.get(*pos) {
+                        Some(Tok::Comma) => *pos += 1,
+                        Some(Tok::Gt) => {
+                            *pos += 1;
+                            break;
+                        }
+                        _ => return Err(bad()),
+                    }
+                }
+            }
+            if is_struct {
+                Ty::Struct(name.into(), targs.into())
+            } else {
+                Ty::Enum(name.into(), targs.into())
+            }
+        }
     })
 }

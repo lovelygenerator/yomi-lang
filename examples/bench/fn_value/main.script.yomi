@@ -1,0 +1,52 @@
+// 負荷用: 関数の値を受け取る fn・Option の map と and_then を、fn の中のループで使う。
+struct Item { price: int, count: int, weight: float }
+
+save var result: int = 0
+
+fn search(from: int, to: int, ok: fn(int) -> bool) -> int {
+    let mut lo = from
+    let mut hi = to
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if ok(mid) {
+            hi = mid
+        } else {
+            lo = mid + 1
+        }
+    }
+    return lo
+}
+
+fn total(items: list<Item>, value: fn(Item) -> int) -> int {
+    let mut sum = 0
+    for item in items {
+        sum += value(item)
+    }
+    return sum
+}
+
+fn discounted(price: int, rate: int) -> Option<int> {
+    return if rate > 0 { Some(price * (100 - rate) / 100) } else { None }
+}
+
+fn all(rounds: int) -> int {
+    let mut items: list<Item> = []
+    for i in 0..100 {
+        items.push(Item { price: i * 7 % 90 + 10, count: i % 5, weight: to_float(i % 9) })
+    }
+    let mut acc = 0
+    for r in 0..rounds {
+        acc += search(0, 1000, |n| n * n >= r * 100)
+        acc += total(items, |item| if item.weight > 4.0 { item.price * item.count } else { r })
+        acc += discounted(r + 100, r % 4)
+            .map(|p| p + r)
+            .and_then(|p| if p % 3 == 0 { None } else { Some(p * 2) })
+            .unwrap_or(1)
+    }
+    return acc
+}
+
+label start {
+    result = all(1000)
+    結果: ${result}
+}

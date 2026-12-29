@@ -1,0 +1,13 @@
+// Moves a circle down by the seconds of each frame, from a random x (for the recording tests).
+use sketch::gfx
+use std::color
+use sketch::frame
+
+label start {
+  let x = random_float() * 100.0
+  let mut y = 0.0
+  loop {
+    let { dt } = @frame::next([gfx::circle(x, y, 5, gfx::fill(color::gray(1)))])
+    y += dt
+  }
+}

@@ -49,10 +49,12 @@ fn run(lang: &str, script: &str, extra: &[&str], stdin: &str) -> Output {
 mod assign_ids;
 mod auto;
 mod basic;
+mod build;
 mod dap_cmd;
 mod debug_cmd;
 mod decls;
 mod event;
+mod log;
 mod multi_module;
 mod persistence;
 mod reload;
@@ -60,6 +62,7 @@ mod sketch;
 mod start_args;
 mod test_cmd;
 mod texts;
+mod ui;
 
 use decls::*;
 use texts::*;

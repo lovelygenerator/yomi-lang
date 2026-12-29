@@ -5,6 +5,7 @@ use super::*;
 /// The output when answering the 3 choices of `choices.script.yomi` with IDs (`--auto`).
 pub(super) const AUTO_CHOICES_OUT: &str = "案内人「どうする？」\n「ひとりごと」\n1: 「話す」 #talk\n2: 「調べる」 #look\n話した\n続き\n案内人「どうする？」\n「ひとりごと」\n1: 「話す」 #talk\n2: 「調べる」 #look\n3: 「帰る」 #leave\n調べた\n続き\n案内人「どうする？」\n「ひとりごと」\n1: 「話す」 #talk\n2: 「帰る」 #leave\nさようなら\n（おわり）\n";
 
+// @spec: cli-run.auto.choice-ids cli-run.auto.no-input-stops
 #[test]
 fn auto_skips_bodies_and_answers_choices_by_stable_id() {
     let o = run(
@@ -49,6 +50,7 @@ fn auto_shows_option_ids_and_none_for_options_without_ids() {
     );
 }
 
+// @spec: cli-run.auto.bad-answer
 #[test]
 fn auto_exits_1_on_id_not_in_list() {
     let o = run(
@@ -78,6 +80,7 @@ fn auto_exits_1_on_id_not_in_list() {
     );
 }
 
+// @spec: cli-run.auto.bad-answer
 #[test]
 fn auto_exits_1_on_input_that_is_not_an_answer() {
     for bad in ["0\n", "9\n", "abc\n", "\n"] {
@@ -120,6 +123,7 @@ fn auto_exits_1_when_input_ends_before_choice() {
     assert!(o.stdout.contains("返事した"));
 }
 
+// @spec: texts-cli.run-auto
 #[test]
 fn auto_skips_input_for_flow_waits_and_reads_input_stop_points() {
     let o = run("ja", "std_flow.script.yomi", &["--auto"], "");
@@ -141,6 +145,7 @@ fn auto_skips_input_for_flow_waits_and_reads_input_stop_points() {
     assert_eq!(o.code, 0, "{}", o.stderr);
 }
 
+// @spec: cli-run.auto.interactive-commands
 #[test]
 fn auto_allows_interactive_commands() {
     let dir = scratch("auto-commands");
@@ -167,6 +172,30 @@ fn auto_allows_interactive_commands() {
     assert_eq!(o.stdout.matches("調べた").count(), 1, "{}", o.stdout);
 }
 
+// @spec: cli-run.auto.back
+#[test]
+fn auto_back_goes_to_the_previous_choice() {
+    // Plain lines advance by themselves, so :back goes back over them to the choice before (回数 is 1 there, not 2)
+    let o = run(
+        "ja",
+        "choices.script.yomi",
+        &["--auto"],
+        "#talk\n#talk\n:back\n:vars\n#leave\n",
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stdout.contains("回数 = 1") && !o.stdout.contains("回数 = 2"),
+        "{}",
+        o.stdout
+    );
+    assert!(
+        o.stdout.ends_with("さようなら\n（おわり）\n"),
+        "{}",
+        o.stdout
+    );
+}
+
+// @spec: texts-cli.show-ids
 #[test]
 fn show_ids_shows_ids_without_auto_and_accepts_ids() {
     // The display changes (with IDs). Answers can be numbers or IDs

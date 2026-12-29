@@ -1,0 +1,2558 @@
+# Descriptions of the built-in methods (English).
+
+[methods."int::abs"]
+doc = "The absolute value."
+examples = ['''
+let hp: int = -7
+let d = hp.abs()
+''']
+
+[methods."int::min"]
+doc = "The smaller of the two."
+examples = ['''
+let a: int = -7
+let low = a.min(0)
+''']
+
+[methods."int::max"]
+doc = "The larger of the two."
+examples = ['''
+let a: int = -7
+let high = a.max(0)
+''']
+
+[methods."int::clamp"]
+doc = "The value kept between `lo` and `hi` (inclusive). `lo > hi` is the runtime error `invalid_clamp_range`."
+examples = ['''
+let hp: int = -7
+let shown = hp.clamp(0, 100)
+''']
+
+[methods."int::lerp"]
+doc = "Linear interpolation `a + (b - a) * x` (`x` may be outside 0 to 1). The exact result is rounded to the nearest value (halves away from zero). `x` is a `float`, or a `fixed` (`Lerp<fixed>`: the exact value without going through `float`). A result out of range is `integer_overflow`."
+examples = ['''
+let a: int = 0
+let mid = a.lerp(10, 0.5)
+let quarter = a.lerp(10, 0.25fx)
+''']
+
+[methods."float::abs"]
+doc = "The absolute value."
+examples = ['''
+let hp: float = -2.5
+let d = hp.abs()
+''']
+
+[methods."float::min"]
+doc = "The smaller of the two."
+examples = ['''
+let a: float = -2.5
+let low = a.min(0.0)
+''']
+
+[methods."float::max"]
+doc = "The larger of the two."
+examples = ['''
+let a: float = -2.5
+let high = a.max(0.0)
+''']
+
+[methods."float::clamp"]
+doc = "The value kept between `lo` and `hi` (inclusive). `lo > hi` is the runtime error `invalid_clamp_range`."
+examples = ['''
+let hp: float = -2.5
+let shown = hp.clamp(0.0, 100.0)
+''']
+
+[methods."float::lerp"]
+doc = "Linear interpolation `a + (b - a) * x` (`x` may be outside 0 to 1)."
+examples = ['''
+let a: float = 0.0
+let mid = a.lerp(10.0, 0.5)
+''']
+
+[methods."fixed::abs"]
+doc = "The absolute value."
+examples = ['''
+let hp: fixed = -2.5
+let d = hp.abs()
+''']
+
+[methods."fixed::min"]
+doc = "The smaller of the two."
+examples = ['''
+let a: fixed = -2.5
+let low = a.min(0.0)
+''']
+
+[methods."fixed::max"]
+doc = "The larger of the two."
+examples = ['''
+let a: fixed = -2.5
+let high = a.max(0.0)
+''']
+
+[methods."fixed::clamp"]
+doc = "The value kept between `lo` and `hi` (inclusive). `lo > hi` is the runtime error `invalid_clamp_range`."
+examples = ['''
+let hp: fixed = -2.5
+let shown = hp.clamp(0.0, 100.0)
+''']
+
+[methods."fixed::lerp"]
+doc = "Linear interpolation `a + (b - a) * x` (`x` may be outside 0 to 1). The exact result is rounded to the nearest value (halves away from zero). `x` is a `float`, or a `fixed` (`Lerp<fixed>`: the exact value without going through `float`). A result out of range is `fixed_overflow`."
+examples = ['''
+let a: fixed = 0.0
+let mid = a.lerp(10.0, 0.5)
+let quarter = a.lerp(10.0, 0.25fx)
+''']
+
+[methods."int::signum"]
+doc = "`-1` if negative, `0` if zero, `1` if positive."
+examples = ['''
+let v: int = -3
+let s = v.signum()
+''']
+
+[methods."fixed::signum"]
+doc = "`-1` if negative, `0` if zero, `1` if positive."
+examples = ['''
+let v: fixed = -3.0
+let s = v.signum()
+''']
+
+[methods."int::pow"]
+doc = "`x` to the power `exp` (`0.pow(0)` is `1`). A negative `exp` is `negative_exponent`; a result out of range is `integer_overflow`."
+examples = ['''
+let area = 3.pow(2)
+''']
+
+[methods."int::wrapping_add"]
+doc = "Addition that wraps around in 64-bit two's complement instead of failing."
+examples = ['''
+let h = 12345.wrapping_add(678)
+''']
+
+[methods."int::wrapping_sub"]
+doc = "Subtraction that wraps around in 64-bit two's complement."
+examples = ['''
+let h = 5.wrapping_sub(9)
+''']
+
+[methods."int::wrapping_mul"]
+doc = "Multiplication that wraps around in 64-bit two's complement."
+examples = ['''
+let h = 31.wrapping_mul(17)
+''']
+
+[methods."int::checked_add"]
+doc = "Addition, or `None` when the result is out of range."
+examples = ['''
+let gold = 100
+let next = gold.checked_add(50).unwrap_or(gold)
+''']
+
+[methods."int::checked_sub"]
+doc = "Subtraction, or `None` when the result is out of range."
+examples = ['''
+let left = 10.checked_sub(3)
+''']
+
+[methods."int::checked_mul"]
+doc = "Multiplication, or `None` when the result is out of range."
+examples = ['''
+let total = 250.checked_mul(4)
+''']
+
+[methods."int::checked_div"]
+doc = "`/`, or `None` when `y` is 0 or the result is out of range."
+examples = ['''
+let each = 100.checked_div(0).unwrap_or(0)
+''']
+
+[methods."int::checked_rem"]
+doc = "`%`, or `None` when `y` is 0 or the result is out of range."
+examples = ['''
+let r = 17.checked_rem(5)
+''']
+
+[methods."int::checked_pow"]
+doc = "`pow`, or `None` when the result is out of range. A negative `exp` is `negative_exponent`."
+examples = ['''
+let big = 10.checked_pow(30)
+''']
+
+[methods."int::saturating_add"]
+doc = "Addition that stops at the largest or smallest `int`."
+examples = ['''
+let score = 9000.saturating_add(500)
+''']
+
+[methods."int::saturating_sub"]
+doc = "Subtraction that stops at the largest or smallest `int`."
+examples = ['''
+let hp = 3.saturating_sub(10)
+''']
+
+[methods."int::saturating_mul"]
+doc = "Multiplication that stops at the largest or smallest `int`."
+examples = ['''
+let dmg = 40.saturating_mul(3)
+''']
+
+[methods."int::saturating_pow"]
+doc = "`pow` that stops at the largest or smallest `int`. A negative `exp` is `negative_exponent`."
+examples = ['''
+let xp = 2.saturating_pow(70)
+''']
+
+[methods."int::div_euclid"]
+doc = "Euclidean division (`(-7).div_euclid(3)` is `-3`). `y == 0` is `division_by_zero`."
+examples = ['''
+let row = (-7).div_euclid(3)
+''']
+
+[methods."int::rem_euclid"]
+doc = "Euclidean remainder, always from 0 up to `y.abs()` (`(-7).rem_euclid(3)` is `2`). `y == 0` is `division_by_zero`."
+examples = ['''
+let dir = (-1).rem_euclid(4)
+''']
+
+[methods."int::count_ones"]
+doc = "The number of 1 bits (in 64-bit two's complement)."
+examples = ['''
+let flags = 0b1011
+let n = flags.count_ones()
+''']
+
+[methods."int::leading_zeros"]
+doc = "The number of 0 bits from the top (`64` for `0`)."
+examples = ['''
+let z = 1.leading_zeros()
+''']
+
+[methods."int::trailing_zeros"]
+doc = "The number of 0 bits from the bottom (`64` for `0`)."
+examples = ['''
+let z = 8.trailing_zeros()
+''']
+
+[methods."int::rotate_left"]
+doc = "Rotates the 64 bits left by `n` (modulo 64). A negative `n` is `invalid_shift`."
+examples = ['''
+let r = 1.rotate_left(3)
+''']
+
+[methods."int::rotate_right"]
+doc = "Rotates the 64 bits right by `n` (modulo 64). A negative `n` is `invalid_shift`."
+examples = ['''
+let r = 8.rotate_right(3)
+''']
+
+[methods."int::wrapping_shl"]
+doc = "`<<` using only the low 6 bits of `n` (no error)."
+examples = ['''
+let s = 1.wrapping_shl(65)
+''']
+
+[methods."int::wrapping_shr"]
+doc = "`>>` using only the low 6 bits of `n` (no error)."
+examples = ['''
+let s = 256.wrapping_shr(68)
+''']
+
+[methods."int::unsigned_shr"]
+doc = "Right shift that fills the top with 0 (`(-1).unsigned_shr(60)` is `15`). `n` outside 0 to 63 is `invalid_shift`."
+examples = ['''
+let low = (-1).unsigned_shr(60)
+''']
+
+[methods."float::floor"]
+doc = "Rounds down to an `int`."
+examples = ['''
+let x: float = 2.5
+let cell = x.floor()
+''']
+
+[methods."float::ceil"]
+doc = "Rounds up to an `int`."
+examples = ['''
+let x: float = 2.5
+let pages = x.ceil()
+''']
+
+[methods."float::round"]
+doc = "Rounds to the nearest `int` (halves away from zero: `2.5` is `3`)."
+examples = ['''
+let x: float = 2.5
+let shown = x.round()
+''']
+
+[methods."float::trunc"]
+doc = "Rounds toward zero to an `int` (`-2.5` is `-2`)."
+examples = ['''
+let x: float = -2.5
+let whole = x.trunc()
+''']
+
+[methods."float::fract"]
+doc = "The fractional part `x - x.trunc()` (same sign as `x`)."
+examples = ['''
+let x: float = 2.5
+let part = x.fract()
+''']
+
+[methods."float::sqrt"]
+doc = "The square root. A negative number is `negative_sqrt`."
+examples = ['''
+let d2: float = 9.0
+let d = d2.sqrt()
+''']
+
+[methods."float::sin"]
+doc = "The sine (radians)."
+examples = ['''
+let a: float = 0.5
+let y = a.sin()
+''']
+
+[methods."float::cos"]
+doc = "The cosine (radians)."
+examples = ['''
+let a: float = 0.5
+let x = a.cos()
+''']
+
+[methods."float::atan2"]
+doc = "The angle of the point (x, y) in radians, from -π to π (the receiver is `y`)."
+examples = ['''
+let dy: float = 1.0
+let angle = dy.atan2(2.0)
+''']
+
+[methods."fixed::floor"]
+doc = "Rounds down to an `int`."
+examples = ['''
+let x: fixed = 2.5
+let cell = x.floor()
+''']
+
+[methods."fixed::ceil"]
+doc = "Rounds up to an `int`."
+examples = ['''
+let x: fixed = 2.5
+let pages = x.ceil()
+''']
+
+[methods."fixed::round"]
+doc = "Rounds to the nearest `int` (halves away from zero: `2.5` is `3`)."
+examples = ['''
+let x: fixed = 2.5
+let shown = x.round()
+''']
+
+[methods."fixed::trunc"]
+doc = "Rounds toward zero to an `int` (`-2.5` is `-2`)."
+examples = ['''
+let x: fixed = -2.5
+let whole = x.trunc()
+''']
+
+[methods."fixed::fract"]
+doc = "The fractional part `x - x.trunc()` (same sign as `x`)."
+examples = ['''
+let x: fixed = 2.5
+let part = x.fract()
+''']
+
+[methods."fixed::sqrt"]
+doc = "The square root. A negative number is `negative_sqrt`. Rounded down to a `fixed`."
+examples = ['''
+let d2: fixed = 9.0
+let d = d2.sqrt()
+''']
+
+[methods."fixed::sin"]
+doc = "The sine (radians)."
+examples = ['''
+let a: fixed = 0.5
+let y = a.sin()
+''']
+
+[methods."fixed::cos"]
+doc = "The cosine (radians)."
+examples = ['''
+let a: fixed = 0.5
+let x = a.cos()
+''']
+
+[methods."fixed::atan2"]
+doc = "The angle of the point (x, y) in radians, from -π to π (the receiver is `y`)."
+examples = ['''
+let dy: fixed = 1.0
+let angle = dy.atan2(2.0)
+''']
+
+[methods."fixed::tan"]
+doc = "The tangent (radians). Computed on `float` and rounded to the nearest `fixed`; a result out of range is `fixed_overflow`."
+examples = ['''
+let a: fixed = 0.3
+let t = a.tan()
+''']
+
+[methods."fixed::asin"]
+doc = "The arcsine in radians. Outside -1 to 1 is `fixed_overflow`."
+examples = ['''
+let s: fixed = 0.5
+let a = s.asin()
+''']
+
+[methods."fixed::acos"]
+doc = "The arccosine in radians. Outside -1 to 1 is `fixed_overflow`."
+examples = ['''
+let c: fixed = 0.5
+let a = c.acos()
+''']
+
+[methods."fixed::atan"]
+doc = "The arctangent in radians."
+examples = ['''
+let t: fixed = 1.0
+let a = t.atan()
+''']
+
+[methods."fixed::exp"]
+doc = "e to the power of `x`. A result out of range is `fixed_overflow`."
+examples = ['''
+let x: fixed = 1.0
+let e = x.exp()
+''']
+
+[methods."fixed::ln"]
+doc = "The natural logarithm. 0 or less is `fixed_overflow`."
+examples = ['''
+let x: fixed = 2.0
+let l = x.ln()
+''']
+
+[methods."fixed::log2"]
+doc = "The logarithm to base 2. 0 or less is `fixed_overflow`."
+examples = ['''
+let x: fixed = 8.0
+let l = x.log2()
+''']
+
+[methods."fixed::log10"]
+doc = "The logarithm to base 10. 0 or less is `fixed_overflow`."
+examples = ['''
+let x: fixed = 100.0
+let l = x.log10()
+''']
+
+[methods."fixed::log"]
+doc = "The logarithm to `base`. A result that is not a number is `fixed_overflow`."
+examples = ['''
+let x: fixed = 81.0
+let l = x.log(3.0)
+''']
+
+[methods."fixed::cbrt"]
+doc = "The cube root."
+examples = ['''
+let x: fixed = 8.0
+let r = x.cbrt()
+''']
+
+[methods."fixed::powi"]
+doc = "`x` to the power of the integer `n`. A result out of range is `fixed_overflow`."
+examples = ['''
+let side: fixed = 1.5
+let area = side.powi(2)
+''']
+
+[methods."fixed::hypot"]
+doc = "The distance from the origin to the point (x, y), computed exactly on the integers inside and rounded down. Small and large values keep their precision, unlike `(x * x + y * y).sqrt()`."
+examples = ['''
+let dx: fixed = 3.0
+let dist = dx.hypot(4.0)
+''']
+
+[methods."fixed::to_radians"]
+doc = "Degrees to radians."
+examples = ['''
+let deg: fixed = 90.0
+let rad = deg.to_radians()
+''']
+
+[methods."fixed::to_degrees"]
+doc = "Radians to degrees."
+examples = ['''
+let rad: fixed = 1.0
+let deg = rad.to_degrees()
+''']
+
+[methods."fixed::remap"]
+doc = "Maps `x` from the range `from_lo` to `from_hi` onto `to_lo` to `to_hi`, computed exactly and rounded toward zero. `from_lo == from_hi` is `empty_remap_range`."
+examples = ['''
+let hp: fixed = 30.0
+let bar = hp.remap(0.0, 120.0, 0.0, 1.0)
+''']
+
+[methods."fixed::checked_add"]
+doc = "Addition, or `None` when the result is out of range."
+examples = ['''
+let x: fixed = 1.5
+let y = x.checked_add(2.0).unwrap_or(x)
+''']
+
+[methods."fixed::checked_sub"]
+doc = "Subtraction, or `None` when the result is out of range."
+examples = ['''
+let x: fixed = 1.5
+let y = x.checked_sub(2.0)
+''']
+
+[methods."fixed::checked_mul"]
+doc = "Multiplication (rounded toward zero, as `*`), or `None` when the result is out of range."
+examples = ['''
+let x: fixed = 1.5
+let y = x.checked_mul(2.0)
+''']
+
+[methods."fixed::checked_div"]
+doc = "Division (rounded toward zero, as `/`), or `None` when `y` is 0 or the result is out of range."
+examples = ['''
+let x: fixed = 1.5
+let y = x.checked_div(0.0)
+''']
+
+[methods."fixed::checked_rem"]
+doc = "The remainder (the sign of `x`), or `None` when `y` is 0."
+examples = ['''
+let x: fixed = 7.5
+let r = x.checked_rem(2.0)
+''']
+
+[methods."fixed::saturating_add"]
+doc = "Addition that stops at `fixed::MAX` or `fixed::MIN` instead of overflowing."
+examples = ['''
+let hp: fixed = 3.5
+let more = hp.saturating_add(1.25)
+''']
+
+[methods."fixed::saturating_sub"]
+doc = "Subtraction that stops at `fixed::MAX` or `fixed::MIN` instead of overflowing."
+examples = ['''
+let hp: fixed = 3.5
+let left = hp.saturating_sub(1.25)
+''']
+
+[methods."fixed::saturating_mul"]
+doc = "Multiplication (rounded toward zero) that stops at `fixed::MAX` or `fixed::MIN` instead of overflowing."
+examples = ['''
+let v: fixed = 3.5
+let w = v.saturating_mul(2.0)
+''']
+
+[methods."fixed::wrapping_add"]
+doc = "Addition that wraps around on overflow (the integers inside wrap as 64-bit integers)."
+examples = ['''
+let x: fixed = 1.5
+let y = x.wrapping_add(2.0)
+''']
+
+[methods."fixed::wrapping_sub"]
+doc = "Subtraction that wraps around on overflow."
+examples = ['''
+let x: fixed = 1.5
+let y = x.wrapping_sub(2.0)
+''']
+
+[methods."fixed::wrapping_mul"]
+doc = "Multiplication (rounded toward zero) that keeps the low 64 bits of the integer inside on overflow."
+examples = ['''
+let x: fixed = 1.5
+let y = x.wrapping_mul(2.0)
+''']
+
+[methods."fixed::div_euclid"]
+doc = "Euclidean division: the integer `q` with `x == q * y + x.rem_euclid(y)`, as a `fixed`. `y == 0` is `division_by_zero`."
+examples = ['''
+let x: fixed = -7.5
+let q = x.div_euclid(2.0)
+''']
+
+[methods."fixed::rem_euclid"]
+doc = "The remainder of Euclidean division (0 or more, less than `y.abs()`). `y == 0` is `division_by_zero`."
+examples = ['''
+let x: fixed = -7.5
+let r = x.rem_euclid(2.0)
+''']
+
+[methods."fixed::to_bits"]
+doc = "The integer inside (the value times 65536). `fixed::from_bits(n)` makes a `fixed` from it."
+examples = ['''
+let x: fixed = 1.5
+let n = x.to_bits()
+''']
+
+[methods."fixed::round_to_bits"]
+doc = "Rounds to a step of 2^-n (`n` bits below the point; halves away from zero). `n` of 16 or more is the value itself; a negative `n` is `invalid_shift`."
+examples = ['''
+let x: fixed = 1.3
+let q = x.round_to_bits(2)
+''']
+
+[methods."float::powf"]
+doc = "`x` to the power `exp`. A result that is not finite is `non_finite_float`."
+examples = ['''
+let curve = 0.5.powf(2.2)
+''']
+
+[methods."float::powi"]
+doc = "`x` to the power of the integer `n`. A result that is not finite is `non_finite_float`."
+examples = ['''
+let area = 1.5.powi(2)
+''']
+
+[methods."float::tan"]
+doc = "The tangent (radians)."
+examples = ['''
+let t = 0.3.tan()
+''']
+
+[methods."float::asin"]
+doc = "The arcsine. Outside -1 to 1 is `non_finite_float`."
+examples = ['''
+let a = 0.5.asin()
+''']
+
+[methods."float::acos"]
+doc = "The arccosine. Outside -1 to 1 is `non_finite_float`."
+examples = ['''
+let a = 0.5.acos()
+''']
+
+[methods."float::atan"]
+doc = "The arctangent."
+examples = ['''
+let a = 1.0.atan()
+''']
+
+[methods."float::exp"]
+doc = "e to the power `x`."
+examples = ['''
+let growth = 0.1.exp()
+''']
+
+[methods."float::ln"]
+doc = "The natural logarithm. 0 or below is `non_finite_float`."
+examples = ['''
+let l = 10.0.ln()
+''']
+
+[methods."float::log2"]
+doc = "The base-2 logarithm. 0 or below is `non_finite_float`."
+examples = ['''
+let bits = 256.0.log2()
+''']
+
+[methods."float::log10"]
+doc = "The base-10 logarithm. 0 or below is `non_finite_float`."
+examples = ['''
+let digits = 1000.0.log10()
+''']
+
+[methods."float::log"]
+doc = "The logarithm to `base`."
+examples = ['''
+let l = 81.0.log(3.0)
+''']
+
+[methods."float::cbrt"]
+doc = "The cube root (negative numbers too: `(-8.0).cbrt()` is `-2.0`)."
+examples = ['''
+let side = 27.0.cbrt()
+''']
+
+[methods."float::hypot"]
+doc = "The distance from the origin to the point (x, y)."
+examples = ['''
+let dist = 3.0.hypot(4.0)
+''']
+
+[methods."float::to_radians"]
+doc = "Degrees to radians."
+examples = ['''
+let r = 90.0.to_radians()
+''']
+
+[methods."float::to_degrees"]
+doc = "Radians to degrees."
+examples = ['''
+let d = 1.0.to_degrees()
+''']
+
+[methods."float::remap"]
+doc = "Maps `x` from the range `from_lo` to `from_hi` onto `to_lo` to `to_hi`. `from_lo == from_hi` is `empty_remap_range`."
+examples = ['''
+let hp = 30.0
+let bar = hp.remap(0.0, 120.0, 0.0, 1.0)
+''']
+
+[methods."str::len"]
+doc = "The length in UTF-8 bytes, as in Rust (`\"あ\".len()` is 3). `s.graphemes().count()` counts the visible characters."
+examples = ['''
+let n = "ポーション".len()
+''']
+
+[methods."str::is_empty"]
+doc = "Whether the string is empty."
+examples = ['''
+let name = ""
+let blank = name.is_empty()
+''']
+
+[methods."str::contains"]
+doc = "Whether `x` is in the string."
+examples = ['''
+let ok = "sword of fire".contains("fire")
+''']
+
+[methods."str::starts_with"]
+doc = "Whether the string starts with `x`."
+examples = ['''
+let ok = "quest_01".starts_with("quest_")
+''']
+
+[methods."str::ends_with"]
+doc = "Whether the string ends with `x`."
+examples = ['''
+let ok = "map.png".ends_with(".png")
+''']
+
+[methods."str::find"]
+doc = "The byte position where `x` first appears (a character boundary, as in Rust), or `None`. Slice with it: `s[..i]`, `s[i..]`. `x` can also be a function of a `char` (`s.find(|c| c.is_ascii_digit())`). `text::find` gives the position in characters."
+examples = ['''
+let at = "a-b-c".find("-")
+''']
+
+[methods."str::parse"]
+doc = "Reads the string as an `int`, `float`, `fixed` or `bool`, chosen by the type expected where it goes. `Err(())` if it cannot be read."
+examples = ['''
+let n: int = "42".parse().unwrap_or(0)
+let r: Result<float, ()> = "1.5".parse()
+''']
+
+[methods."str::rfind"]
+doc = "The byte position where `x` last appears, or `None`."
+examples = ['''
+let at = "a-b-c".rfind("-")
+''']
+
+[methods."str::is_char_boundary"]
+doc = "Whether the byte position `i` is a character boundary (`0` and `s.len()` are; a negative or larger `i` is not), as in Rust."
+examples = ['''
+let ok = "あい".is_char_boundary(3)
+''']
+
+[methods."str::get"]
+doc = "The part in the range `r` (`a..b`, `a..`, `..b`, …), or `None` when the range is outside the string or not on character boundaries, as in Rust."
+examples = ['''
+let head = "hello".get(..3)
+''']
+
+[methods."str::char_indices"]
+doc = "The characters (`char`) with their byte positions, as an `Iter<(int, char)>` (as in Rust)."
+examples = ['''
+let pairs = "aい".char_indices().collect::<list<(int, char)>>()
+''']
+
+[methods."str::split_at"]
+doc = "The parts before and after the byte position `i`. `str_index` when `i` is outside `0..=s.len()` or inside a character (as in Rust)."
+examples = ['''
+let (key, rest) = "ab=c".split_at(2)
+''']
+
+[methods."str::trim"]
+doc = "Removes white space (including full-width spaces) from both ends."
+examples = ['''
+let name = "  勇者 ".trim()
+''']
+
+[methods."str::trim_start"]
+doc = "Removes white space from the start."
+examples = ['''
+let s = "  go".trim_start()
+''']
+
+[methods."str::trim_end"]
+doc = "Removes white space from the end."
+examples = ['''
+let s = "go  ".trim_end()
+''']
+
+[methods."str::split"]
+doc = "Splits at each `sep`. An empty `sep` is `empty_pattern`."
+examples = ['''
+let parts = "herb,potion,key".split(",")
+''']
+
+[methods."str::splitn"]
+doc = "Splits at `sep` into at most `n` parts (the last one is the rest)."
+examples = ['''
+let parts = "give:herb:3".splitn(2, ":")
+''']
+
+[methods."str::split_whitespace"]
+doc = "Splits at runs of white space, without empty parts."
+examples = ['''
+let words = "open  the door".split_whitespace()
+''']
+
+[methods."str::lines"]
+doc = "The lines, split at `\\n` or `\\r\\n` (without the separators)."
+examples = ['''
+let rows = "a\nb".lines()
+''']
+
+[methods."str::strip_prefix"]
+doc = "The rest after removing `x` from the start once, or `None` when it does not start with `x`."
+examples = ['''
+let id = "item_sword".strip_prefix("item_")
+''']
+
+[methods."str::strip_suffix"]
+doc = "The rest after removing `x` from the end once, or `None`."
+examples = ['''
+let base = "map.png".strip_suffix(".png")
+''']
+
+[methods."str::replace"]
+doc = "Replaces every `from` with `to`. An empty `from` is `empty_pattern`."
+examples = ['''
+let s = "Hello, NAME".replace("NAME", "Alex")
+''']
+
+[methods."str::repeat"]
+doc = "The string repeated `n` times. A negative `n` is `invalid_count`."
+examples = ['''
+let bar = "■".repeat(5)
+''']
+
+[methods."str::to_ascii_uppercase"]
+doc = "Makes ASCII letters upper case."
+examples = ['''
+let code = "abc".to_ascii_uppercase()
+''']
+
+[methods."str::to_ascii_lowercase"]
+doc = "Makes ASCII letters lower case."
+examples = ['''
+let key = "OK".to_ascii_lowercase()
+''']
+
+[methods."str::to_uppercase"]
+doc = "Makes letters upper case (Unicode; one letter can become several, as `ß` becomes `SS`)."
+examples = ['''
+let title = "straße".to_uppercase()
+''']
+
+[methods."str::to_lowercase"]
+doc = "Makes letters lower case (Unicode)."
+examples = ['''
+let key = "ÀB".to_lowercase()
+''']
+
+[methods."str::chars"]
+doc = "An iterator over the characters (Unicode scalar values, `char`). For visible characters, use `graphemes()`."
+examples = ['''
+let n = "はい".chars().count()
+''']
+
+[methods."str::push_str"]
+doc = "Adds `x` at the end (changes the string). To build a string in a loop, use this rather than `s = \"${s}${x}\"`."
+examples = ['''
+let mut log = "start"
+log.push_str(", found a key")
+''']
+
+[methods."list::len"]
+doc = "The number of elements."
+examples = ['''
+let n = [1, 2, 3].len()
+''']
+
+[methods."list::is_empty"]
+doc = "Whether the list is empty."
+examples = ['''
+let bag: list<str> = []
+let none = bag.is_empty()
+''']
+
+[methods."list::contains"]
+doc = "Whether `x` is an element."
+examples = ['''
+let has_key = ["herb", "key"].contains("key")
+''']
+
+[methods."list::map"]
+doc = "A new list of `f` applied to each element."
+examples = ['''
+let doubled = [1, 2, 3].map(|x| x * 2)
+''']
+
+[methods."list::filter"]
+doc = "A new list of the elements for which `f` is true."
+examples = ['''
+let even = [1, 2, 3, 4].filter(|x| x % 2 == 0)
+''']
+
+[methods."list::any"]
+doc = "Whether `f` is true for some element (false when empty)."
+examples = ['''
+let danger = [10, 0, 5].any(|hp| hp == 0)
+''']
+
+[methods."list::all"]
+doc = "Whether `f` is true for every element (true when empty)."
+examples = ['''
+let alive = [10, 3].all(|hp| hp > 0)
+''']
+
+[methods."list::find"]
+doc = "The first element for which `f` is true. When the receiver is a variable (or another place), it is advanced past the elements used."
+examples = ['''
+let big = [3, 8, 12].find(|x| x > 5)
+''']
+
+[methods."list::count"]
+doc = "The number of elements for which `f` is true."
+examples = ['''
+let n = [1, 5, 9].count(|x| x > 2)
+''']
+
+[methods."list::fold"]
+doc = "Starts from `init` and applies `f(acc, element)` to each element in order."
+examples = ['''
+let total = [1, 2, 3].fold(0, |acc, x| acc + x)
+''']
+
+[methods."list::sorted_by"]
+doc = "A new list sorted by the comparing function `f` (stable; `Equal` keeps the order). The list itself is unchanged."
+examples = ['''
+let by_len = ["Alexa", "Bo"].sorted_by(|a, b| a.len().cmp(b.len()))
+''']
+
+[methods."list::sorted_by_key"]
+doc = "A new list sorted by the key `f` returns (stable). The list itself is unchanged."
+examples = ['''
+let names = ["Bo", "Alexa", "Cy"].sorted_by_key(|s| s.len())
+''']
+
+[methods."list::sort_by"]
+doc = "Sorts the list in place by the comparing function `f` (stable; `Equal` keeps the order; changes the list)."
+examples = ['''
+let mut names = ["Alexa", "Bo"]
+names.sort_by(|a, b| a.len().cmp(b.len()))
+''']
+
+[methods."list::sort_by_key"]
+doc = "Sorts the list in place by the key `f` returns (stable; changes the list)."
+examples = ['''
+let mut names = ["Bo", "Alexa", "Cy"]
+names.sort_by_key(|s| s.len())
+''']
+
+[methods."list::min_by"]
+doc = "The smallest element by the comparing function `f` (the first one on ties)."
+examples = ['''
+let short = ["Bo", "Alexa"].min_by(|a, b| a.len().cmp(b.len()))
+''']
+
+[methods."list::min_by_key"]
+doc = "The element with the smallest key (the first one on ties)."
+examples = ['''
+let short = ["Bo", "Alexa"].min_by_key(|s| s.len())
+''']
+
+[methods."list::max_by"]
+doc = "The largest element by the comparing function `f` (the last one on ties)."
+examples = ['''
+let long = ["Bo", "Alexa"].max_by(|a, b| a.len().cmp(b.len()))
+''']
+
+[methods."list::max_by_key"]
+doc = "The element with the largest key (the last one on ties)."
+examples = ['''
+let long = ["Bo", "Alexa"].max_by_key(|s| s.len())
+''']
+
+[methods."list::reduce"]
+doc = "Combines the elements with `f` from the first (`None` when empty)."
+examples = ['''
+let total = [1, 2, 3].reduce(|a, b| a + b)
+''']
+
+[methods."list::scan"]
+doc = "The running values of `f` from `init`, one per element (`init` is not included)."
+examples = ['''
+let sums = [1, 2, 3].scan(0, |acc, x| acc + x)
+''']
+
+[methods."list::position"]
+doc = "The index of the first element for which `f` is true."
+examples = ['''
+let i = [4, 7, 9].position(|x| x == 7)
+''']
+
+[methods."list::partition"]
+doc = "The elements for which `f` is true, and the others (both in order)."
+examples = ['''
+let (low, high) = [1, 8, 3, 9].partition(|x| x < 5)
+''']
+
+[methods."list::group_by"]
+doc = "The elements grouped by the key `f` returns (keys in the order they first appear)."
+examples = ['''
+let groups = [1, 2, 3, 4].group_by(|x| x % 2)
+''']
+
+[methods."list::flat_map"]
+doc = "The lists `f` returns, joined in order."
+examples = ['''
+let pairs = [1, 2].flat_map(|x| [x, x * 10])
+''']
+
+[methods."list::filter_map"]
+doc = "The values `y` of the elements for which `f` returns `Some(y)`."
+examples = ['''
+let ids = ["item_a", "x", "item_b"].filter_map(|s| s.strip_prefix("item_"))
+''']
+
+[methods."list::take_while"]
+doc = "The elements from the start while `f` is true."
+examples = ['''
+let head = [1, 2, 9, 3].take_while(|x| x < 5)
+''']
+
+[methods."list::skip_while"]
+doc = "The rest after the elements from the start while `f` is true."
+examples = ['''
+let rest = [1, 2, 9, 3].skip_while(|x| x < 5)
+''']
+
+[methods."list::sorted"]
+doc = "A new list in ascending order (stable). The elements must be `Ord`. The list itself is unchanged."
+examples = ['''
+let ranked = [3, 1, 2].sorted()
+''']
+
+[methods."list::reversed"]
+doc = "A new list in reverse order. The list itself is unchanged."
+examples = ['''
+let back = [1, 2, 3].reversed()
+''']
+
+[methods."list::sort"]
+doc = "Sorts the list in place in ascending order (stable; changes the list). The elements must be `Ord`."
+examples = ['''
+let mut scores = [3, 1, 2]
+scores.sort()
+''']
+
+[methods."list::sort_unstable"]
+doc = "The same as `sort` (the order of equal elements is kept here too)."
+examples = ['''
+let mut scores = [3, 1, 2]
+scores.sort_unstable()
+''']
+
+[methods."list::reverse"]
+doc = "Reverses the list in place (changes the list)."
+examples = ['''
+let mut turns = [1, 2, 3]
+turns.reverse()
+''']
+
+[methods."list::sum"]
+doc = "The sum of `int`, `float` or `fixed` elements (0 when empty)."
+examples = ['''
+let total = [10, 20, 30].sum()
+''']
+
+[methods."list::product"]
+doc = "The product of `int`, `float` or `fixed` elements (1 when empty)."
+examples = ['''
+let p = [2, 3, 4].product()
+''']
+
+[methods."list::min"]
+doc = "The smallest element (`None` when empty)."
+examples = ['''
+let lowest = [5, 2, 8].min()
+''']
+
+[methods."list::max"]
+doc = "The largest element (the last one on ties; `None` when empty)."
+examples = ['''
+let highest = [5, 2, 8].max()
+''']
+
+[methods."list::choose"]
+doc = "One element picked at random (`None` when empty)."
+examples = ['''
+let line = ["Hi!", "Hello!"].choose()
+''']
+
+[methods."list::first"]
+doc = "The first element (`None` when empty)."
+examples = ['''
+let head = [7, 8].first()
+''']
+
+[methods."list::last"]
+doc = "The last element (`None` when empty)."
+examples = ['''
+let tail = [7, 8].last()
+''']
+
+[methods."list::get"]
+doc = "The element at `i`, or `None` when `i` is out of range. With a range (`xs.get(1..3)`), the part as an `Option<list<T>>`."
+examples = ['''
+let second = ["a", "b"].get(1)
+''']
+
+[methods."list::enumerate"]
+doc = "Pairs of index and element."
+examples = ['''
+let numbered = ["herb", "key"].enumerate()
+''']
+
+[methods."list::zip"]
+doc = "Pairs of elements at the same position (as long as the shorter list)."
+examples = ['''
+let pairs = ["herb", "key"].zip([3, 1])
+''']
+
+[methods."list::unzip"]
+doc = "Splits a list of pairs into the first and the second elements."
+examples = ['''
+let (names, counts) = [("herb", 3), ("key", 1)].unzip()
+''']
+
+[methods."list::take"]
+doc = "The first `n` elements. A negative `n` is `invalid_count`."
+examples = ['''
+let top = [9, 7, 5, 3].take(2)
+''']
+
+[methods."list::skip"]
+doc = "The rest after the first `n` elements."
+examples = ['''
+let rest = [9, 7, 5, 3].skip(2)
+''']
+
+[methods."list::chunks"]
+doc = "The elements in groups of `n` from the start (the last may be shorter)."
+examples = ['''
+let rows = [1, 2, 3, 4, 5].chunks(2)
+''']
+
+[methods."list::windows"]
+doc = "Every run of `n` consecutive elements."
+examples = ['''
+let steps = [1, 2, 3].windows(2)
+''']
+
+[methods."list::flatten"]
+doc = "Joins a list of lists (or takes the values out of a list of `Option`s)."
+examples = ['''
+let all = [[1, 2], [3]].flatten()
+''']
+
+[methods."list::unique"]
+doc = "The elements without duplicates (the first one of each value stays)."
+examples = ['''
+let kinds = ["slime", "bat", "slime"].unique()
+''']
+
+[methods."list::dedup"]
+doc = "Merges runs of equal neighbors into one, in place (changes the list)."
+examples = ['''
+let mut runs = [1, 1, 2, 2, 1]
+runs.dedup()
+''']
+
+[methods."list::swap_remove"]
+doc = "Removes and returns the element at `i`, putting the last element in its place (changes the list; fast, but the order changes)."
+examples = ['''
+let mut xs = [1, 2, 3]
+let first = xs.swap_remove(0)
+''']
+
+[methods."list::drain"]
+doc = "Removes and returns the elements in a range (changes the list). The ends of the range can be left out (`..`, `a..`, `..b`)."
+examples = ['''
+let mut xs = [1, 2, 3, 4]
+let front = xs.drain(..2)
+''']
+
+[methods."list::split_off"]
+doc = "Removes and returns the elements from `i` to the end (changes the list)."
+examples = ['''
+let mut xs = [1, 2, 3]
+let tail = xs.split_off(1)
+''']
+
+[methods."list::join"]
+doc = "Joins a `list<str>` with `sep` between the elements."
+examples = ['''
+let text = ["herb", "key"].join(", ")
+''']
+
+[methods."list::join_next"]
+doc = "Waits for the first of the fibers to end, removes it from the list and returns its result (`None` when empty). `hs` is a `mut` local variable."
+examples = ['''
+label job(n: int) -> int { return n }
+
+label start {
+    let a = spawn job(1)
+    let b = spawn job(2)
+    let mut jobs = [a, b]
+    let mut total = 0
+    while let Some(r) = jobs.join_next() {
+        if let Ok(n) = r { total += n }
+    }
+    end
+}
+''']
+
+[methods."list::rotate_left"]
+doc = "A new list with the first `n` elements moved to the end."
+examples = ['''
+let turn = [1, 2, 3].rotate_left(1)
+''']
+
+[methods."list::rotate_right"]
+doc = "A new list with the last `n` elements moved to the front."
+examples = ['''
+let turn = [1, 2, 3].rotate_right(1)
+''']
+
+[methods."list::concat"]
+doc = "A `list<list<T>>` joined into one list, or a `list<str>` joined into one `str`."
+examples = ['''
+let all = [[1, 2], [3]].concat()
+let name = ["宿", "屋"].concat()
+''']
+
+[methods."list::split_at"]
+doc = "The elements before `i` and the rest, as a tuple. `i` past the end is `index_out_of_range`."
+examples = ['''
+let (head, rest) = [1, 2, 3].split_at(1)
+''']
+
+[methods."list::binary_search"]
+doc = "In a sorted list, `Ok(i)` of an element equal to `x`, or `Err(i)` where `x` would go to keep it sorted."
+examples = ['''
+let at = [1, 3, 5].binary_search(3)
+''']
+
+[methods."list::push"]
+doc = "Adds `x` at the end (changes the list)."
+examples = ['''
+let mut bag = ["herb"]
+bag.push("key")
+''']
+
+[methods."list::insert"]
+doc = "Inserts `x` at `i`, moving the rest back. `i` out of 0 to `len` is `IndexOutOfRange`."
+examples = ['''
+let mut queue = ["b"]
+queue.insert(0, "a")
+''']
+
+[methods."list::remove"]
+doc = "Removes the element at `i` and returns it."
+examples = ['''
+let mut bag = ["herb", "key"]
+let used = bag.remove(0)
+''']
+
+[methods."list::pop"]
+doc = "Removes the last element and returns it (`None` when empty)."
+examples = ['''
+let mut stack = [1, 2]
+let top = stack.pop()
+''']
+
+[methods."list::extend"]
+doc = "Adds the elements of `ys` at the end."
+examples = ['''
+let mut bag = ["herb"]
+bag.extend(["key", "map"])
+''']
+
+[methods."list::retain"]
+doc = "Keeps only the elements for which `f` is true."
+examples = ['''
+let mut hps = [3, 0, 5]
+hps.retain(|hp| hp > 0)
+''']
+
+[methods."list::truncate"]
+doc = "Keeps only the first `n` elements."
+examples = ['''
+let mut log = [1, 2, 3, 4]
+log.truncate(2)
+''']
+
+[methods."list::swap"]
+doc = "Swaps the elements at `i` and `j`."
+examples = ['''
+let mut party = ["Alex", "Bo"]
+party.swap(0, 1)
+''']
+
+[methods."list::clear"]
+doc = "Removes every element."
+examples = ['''
+let mut log = [1, 2]
+log.clear()
+''']
+
+[methods."list::shuffle"]
+doc = "Shuffles the elements at random."
+examples = ['''
+let mut deck = [1, 2, 3, 4]
+deck.shuffle()
+''']
+
+[methods."list::iter"]
+doc = "An iterator over the elements (lazy; see `Iter`)."
+examples = ['''
+let firsts = [5, 6, 7, 8].iter().step_by(2).collect()
+''']
+
+[methods."map::len"]
+doc = "The number of entries."
+examples = ['''
+let n = map { "herb": 3 }.len()
+''']
+
+[methods."map::is_empty"]
+doc = "Whether the map is empty."
+examples = ['''
+let stock: map<str, int> = map {}
+let none = stock.is_empty()
+''']
+
+[methods."map::contains_key"]
+doc = "Whether the map has the key `k`."
+examples = ['''
+let bag = map { "herb": 3 }
+let ok = bag.contains_key("herb")
+''']
+
+[methods."map::get"]
+doc = "The value of `k`, or `None`."
+examples = ['''
+let bag = map { "herb": 3 }
+let n = bag.get("key").unwrap_or(0)
+''']
+
+[methods."map::keys"]
+doc = "The keys, in insertion order."
+examples = ['''
+let names = map { "herb": 3, "key": 1 }.keys()
+''']
+
+[methods."map::values"]
+doc = "The values, in insertion order."
+examples = ['''
+let total = map { "herb": 3, "key": 1 }.values().sum()
+''']
+
+[methods."map::entries"]
+doc = "The pairs of key and value, in insertion order."
+examples = ['''
+let pairs = map { "herb": 3 }.entries()
+''']
+
+[methods."map::insert"]
+doc = "Puts `v` under the key `k` and returns the old value (`None` when absent: the entry goes at the end; otherwise it keeps its place)."
+examples = ['''
+let mut bag = map { "herb": 3 }
+let old = bag.insert("herb", 5)
+''']
+
+[methods."map::remove"]
+doc = "Removes the key `k` and returns its value (`None` when absent)."
+examples = ['''
+let mut bag = map { "herb": 3 }
+let old = bag.remove("herb")
+''']
+
+[methods."map::clear"]
+doc = "Removes every entry."
+examples = ['''
+let mut bag = map { "herb": 3 }
+bag.clear()
+''']
+
+[methods."map::retain"]
+doc = "Keeps only the entries for which `f` is true."
+examples = ['''
+let mut bag = map { "herb": 3, "key": 0 }
+bag.retain(|k, v| v > 0)
+''']
+
+[methods."map::iter"]
+doc = "An iterator over the pairs of key and value."
+examples = ['''
+let n = map { "herb": 3 }.iter().count()
+''']
+
+[methods."Option::is_some"]
+doc = "Whether there is a value."
+examples = ['''
+let o = Some(3)
+let yes = o.is_some()
+''']
+
+[methods."Option::is_none"]
+doc = "Whether there is no value."
+examples = ['''
+let o: Option<int> = None
+let yes = o.is_none()
+''']
+
+[methods."Option::unwrap_or"]
+doc = "The value, or `d` when there is none (`d` is always evaluated)."
+examples = ['''
+let o: Option<int> = None
+let n = o.unwrap_or(0)
+''']
+
+[methods."Option::or"]
+doc = "`o` when it has a value, otherwise `p`."
+examples = ['''
+let o: Option<int> = None
+let n = o.or(Some(1))
+''']
+
+[methods."Option::map"]
+doc = "`Some(f(value))`, or `None`."
+examples = ['''
+let o = Some(3)
+let d = o.map(|x| x * 2)
+''']
+
+[methods."Option::and_then"]
+doc = "`f(value)`, or `None`."
+examples = ['''
+let o = Some("item_key")
+let id = o.and_then(|s| s.strip_prefix("item_"))
+''']
+
+[methods."Option::filter"]
+doc = "`o` when it has a value and `f(value)` is true, otherwise `None`."
+examples = ['''
+let o = Some(3)
+let big = o.filter(|x| x > 5)
+''']
+
+[methods."Option::ok_or"]
+doc = "`Ok(value)`, or `Err(e)`."
+examples = ['''
+let o = Some(3)
+let r = o.ok_or("missing")
+''']
+
+[methods."Option::unwrap_or_default"]
+doc = "The value, or the default value of `T` (`Default`) when there is none."
+examples = ['''
+let o: Option<int> = None
+let n = o.unwrap_or_default()
+''']
+
+[methods."Option::unwrap_or_else"]
+doc = "The value, or `f()` when there is none."
+examples = ['''
+let o: Option<int> = None
+let n = o.unwrap_or_else(|| 10)
+''']
+
+[methods."Option::or_else"]
+doc = "`o` when it has a value, otherwise `f()`."
+examples = ['''
+let o: Option<int> = None
+let n = o.or_else(|| Some(1))
+''']
+
+[methods."Option::map_or"]
+doc = "`f(value)`, or `d` when there is none."
+examples = ['''
+let o = Some(3)
+let doubled = o.map_or(0, |x| x * 2)
+''']
+
+[methods."Option::is_some_and"]
+doc = "Whether there is a value and `f(value)` is true."
+examples = ['''
+let o = Some(3)
+let low = o.is_some_and(|x| x < 5)
+''']
+
+[methods."Option::zip"]
+doc = "`Some((a, b))` when both have values, otherwise `None`."
+examples = ['''
+let both = Some(1).zip(Some("a"))
+''']
+
+[methods."Option::xor"]
+doc = "The one that has a value when exactly one has, otherwise `None`."
+examples = ['''
+let o: Option<int> = None
+let one = o.xor(Some(2))
+''']
+
+[methods."Option::take"]
+doc = "Returns the value and leaves `None` in its place (changes the receiver)."
+examples = ['''
+let mut slot = Some(3)
+let item = slot.take()
+''']
+
+[methods."Option::replace"]
+doc = "Returns the value and puts `Some(x)` in its place (changes the receiver)."
+examples = ['''
+let mut slot = Some(3)
+let old = slot.replace(5)
+''']
+
+[methods."Result::is_ok"]
+doc = "Whether it is a success."
+examples = ['''
+let r: Result<int, str> = Ok(1)
+let yes = r.is_ok()
+''']
+
+[methods."Result::is_err"]
+doc = "Whether it is a failure."
+examples = ['''
+let r: Result<int, str> = Err("no")
+let yes = r.is_err()
+''']
+
+[methods."Result::unwrap_or"]
+doc = "The success value, or `d` (always evaluated)."
+examples = ['''
+let r: Result<int, str> = Err("no")
+let n = r.unwrap_or(0)
+''']
+
+[methods."Result::map"]
+doc = "`Ok(f(value))` on success, the failure as it is otherwise."
+examples = ['''
+let r: Result<int, str> = Ok(2)
+let d = r.map(|x| x * 2)
+''']
+
+[methods."Result::map_err"]
+doc = "`Err(f(error))` on failure, the success as it is otherwise."
+examples = ['''
+let r: Result<int, str> = Err("no")
+let e = r.map_err(|m| m.len())
+''']
+
+[methods."Result::and_then"]
+doc = "`f(value)` on success, the failure as it is otherwise."
+examples = ['''
+let r: Result<int, str> = Ok(2)
+let sum = r.and_then(|x| r.map(|y| x + y))
+''']
+
+[methods."Result::ok"]
+doc = "`Some(value)` on success, `None` on failure."
+examples = ['''
+let r: Result<int, str> = Ok(1)
+let o = r.ok()
+''']
+
+[methods."Result::err"]
+doc = "`Some(error)` on failure, `None` on success."
+examples = ['''
+let r: Result<int, str> = Err("no")
+let e = r.err()
+''']
+
+[methods."Result::unwrap_or_default"]
+doc = "The value on success, or the default value of `T` (`Default`) on failure."
+examples = ['''
+let n: int = "x".parse().unwrap_or_default()
+''']
+
+[methods."Result::unwrap_or_else"]
+doc = "The success value, or `f(error)`."
+examples = ['''
+let r: Result<int, str> = Err("no")
+let n = r.unwrap_or_else(|m| m.len())
+''']
+
+[methods."Result::is_ok_and"]
+doc = "Whether it is a success and `f(value)` is true."
+examples = ['''
+let r: Result<int, str> = Ok(3)
+let good = r.is_ok_and(|x| x > 1)
+''']
+
+[methods."Iter::map"]
+doc = "Applies `f` to each element (lazily)."
+examples = ['''
+let sq = (1..4).iter().map(|x| x * x).collect()
+''']
+
+[methods."Iter::filter"]
+doc = "Only the elements for which `f` is true."
+examples = ['''
+let odd = (0..10).iter().filter(|x| x % 2 == 1).collect()
+''']
+
+[methods."Iter::filter_map"]
+doc = "The values `y` for which `f` returns `Some(y)`."
+examples = ['''
+let ns = (0..5).iter().filter_map(|x| if x > 2 { Some(x) } else { None }).collect()
+''']
+
+[methods."Iter::flat_map"]
+doc = "The results of `f` (lists or iterators), joined in order."
+examples = ['''
+let xs = (1..3).iter().flat_map(|x| [x, x]).collect()
+''']
+
+[methods."Iter::take"]
+doc = "The first `n` elements."
+examples = ['''
+let first = (0..100).iter().take(3).collect()
+''']
+
+[methods."Iter::skip"]
+doc = "The rest after the first `n` elements."
+examples = ['''
+let rest = (0..5).iter().skip(2).collect()
+''']
+
+[methods."Iter::take_while"]
+doc = "The elements from the start while `f` is true."
+examples = ['''
+let low = (0..10).iter().take_while(|x| x < 3).collect()
+''']
+
+[methods."Iter::skip_while"]
+doc = "The rest after the elements from the start while `f` is true."
+examples = ['''
+let high = (0..10).iter().skip_while(|x| x < 7).collect()
+''']
+
+[methods."Iter::enumerate"]
+doc = "Pairs with the index from 0."
+examples = ['''
+let rows = ["a", "b"].iter().enumerate().collect()
+''']
+
+[methods."Iter::zip"]
+doc = "Pairs of elements at the same position (ends with the shorter one). `other` may be a list or a range."
+examples = ['''
+let pairs = (1..4).iter().zip(["a", "b", "c"]).collect()
+''']
+
+[methods."Iter::chain"]
+doc = "The elements of `other` after those of the receiver."
+examples = ['''
+let all = (0..2).iter().chain([10, 11]).collect()
+''']
+
+[methods."Iter::step_by"]
+doc = "Every `n`-th element from the first."
+examples = ['''
+let evens = (0..10).iter().step_by(2).collect()
+''']
+
+[methods."Iter::rev"]
+doc = "The remaining elements in reverse order."
+examples = ['''
+let backwards = "abc".chars().rev().collect()
+''']
+
+[methods."Iter::collect"]
+doc = "Collects the elements into a `list` (or a `map` when that type is expected and the elements are pairs)."
+examples = ['''
+let xs = (0..3).iter().collect()
+''']
+
+[methods."Iter::count"]
+doc = "The number of elements."
+examples = ['''
+let n = (0..10).iter().filter(|x| x > 4).count()
+''']
+
+[methods."Iter::sum"]
+doc = "The sum (as for `list`)."
+examples = ['''
+let total = (1..=10).iter().sum()
+''']
+
+[methods."Iter::product"]
+doc = "The product (as for `list`)."
+examples = ['''
+let f = (1..=5).iter().product()
+''']
+
+[methods."Iter::min"]
+doc = "The smallest element."
+examples = ['''
+let low = [4, 2, 9].iter().min()
+''']
+
+[methods."Iter::max"]
+doc = "The largest element (the last one on ties)."
+examples = ['''
+let high = [4, 2, 9].iter().max()
+''']
+
+[methods."Iter::min_by"]
+doc = "The smallest element by the comparing function `f`."
+examples = ['''
+let short = ["Bo", "Alexa"].iter().min_by(|a, b| a.len().cmp(b.len()))
+''']
+
+[methods."Iter::min_by_key"]
+doc = "The element with the smallest key."
+examples = ['''
+let short = ["Bo", "Alexa"].iter().min_by_key(|s| s.len())
+''']
+
+[methods."Iter::max_by"]
+doc = "The largest element by the comparing function `f` (the last one on ties)."
+examples = ['''
+let long = ["Bo", "Alexa"].iter().max_by(|a, b| a.len().cmp(b.len()))
+''']
+
+[methods."Iter::max_by_key"]
+doc = "The element with the largest key (the last one on ties)."
+examples = ['''
+let long = ["Bo", "Alexa"].iter().max_by_key(|s| s.len())
+''']
+
+[methods."Iter::reduce"]
+doc = "As `list`'s `reduce`."
+examples = ['''
+let total = [1, 2, 3].iter().reduce(|a, b| a + b)
+''']
+
+[methods."Iter::scan"]
+doc = "The running values of `f` from `init` (lazy)."
+examples = ['''
+let sums = [1, 2, 3].iter().scan(0, |acc, x| acc + x).collect()
+''']
+
+[methods."Iter::fold"]
+doc = "As `list`'s `fold`."
+examples = ['''
+let total = (1..4).iter().fold(0, |acc, x| acc + x)
+''']
+
+[methods."Iter::any"]
+doc = "Whether `f` is true for some element (stops at the first). When the receiver is a variable (or another place), it is advanced past the elements used."
+examples = ['''
+let found = (0..100).iter().any(|x| x * x > 50)
+''']
+
+[methods."Iter::all"]
+doc = "Whether `f` is true for every element (stops at the first false). When the receiver is a variable (or another place), it is advanced past the elements used."
+examples = ['''
+let ok = (1..5).iter().all(|x| x > 0)
+''']
+
+[methods."Iter::find"]
+doc = "The first element for which `f` is true."
+examples = ['''
+let first = (1..100).iter().find(|x| x % 7 == 0)
+''']
+
+[methods."Iter::position"]
+doc = "The position of the first element for which `f` is true. When the receiver is a variable (or another place), it is advanced past the elements used."
+examples = ['''
+let at = [5, 8, 2].iter().position(|x| x == 8)
+''']
+
+[methods."Iter::first"]
+doc = "The first element."
+examples = ['''
+let head = (3..9).iter().first()
+''']
+
+[methods."Iter::last"]
+doc = "The last element."
+examples = ['''
+let tail = (3..9).iter().last()
+''']
+
+[methods."Iter::nth"]
+doc = "The element at index `n`, counted from 0 (`None` when there are not that many; a negative `n` is an error). When the receiver is a variable (or another place), it is advanced past the elements used."
+examples = ['''
+let third = ["a", "b", "c", "d"].iter().nth(2)
+''']
+
+[methods."Iter::next"]
+doc = "The next element, or `None` at the end. When the receiver is a variable (or another place), it is advanced by one, so a loop can take the elements one by one."
+examples = ['''
+let mut it = [1, 2, 3].iter()
+let a = it.next()
+let b = it.next()
+''']
+
+[methods."Fiber::join"]
+doc = "Waits until the fiber ends: `Some(value)` with the value its label returned, or `None` when it was cancelled. Written only where a stop point can be (a whole statement, or the whole right-hand side of `let` or `=`)."
+examples = ['''
+label countdown(secs: int) -> bool {
+  return secs > 0
+}
+
+label start {
+  let timer = spawn countdown(30)
+  let finished = timer.join()
+}
+''']
+
+[methods."Fiber::cancel"]
+doc = "Cancels the fiber: its waiting stop point or `join` is dropped, and `join` gives `None`. Does nothing for a fiber that is done."
+examples = ['''
+label patrol() {
+  let mut steps = 0
+  loop {
+    steps += 1
+  }
+}
+
+label start {
+  let guard = spawn patrol()
+  guard.cancel()
+}
+''']
+
+[methods."Fiber::is_done"]
+doc = "Whether the fiber ended or was cancelled."
+examples = ['''
+label patrol() {
+  let steps = 1
+}
+
+label start {
+  let guard = spawn patrol()
+  let done = guard.is_done()
+}
+''']
+
+[methods."Sender::send"]
+doc = "Puts a value at the end of the channel, waiting for space when a bounded channel is full (written only where a stop point can be). Sending on a closed channel is a runtime error (`channel_closed`)."
+examples = ['''
+label start {
+  let (orders, kitchen): (Sender<str>, Receiver<str>) = channel()
+  orders.send("soup")
+}
+''']
+
+[methods."Sender::try_send"]
+doc = "Puts a value at the end of the channel without waiting: returns `true` on success or `false` when a bounded channel is full. Sending on a closed channel is a runtime error (`channel_closed`). Allowed in `fn` and `defer`."
+examples = ['''
+label start {
+  let (orders, _kitchen): (Sender<str>, Receiver<str>) = channel(1)
+  let ok = orders.try_send("soup")
+}
+''']
+
+[methods."Sender::subscribe"]
+doc = "Returns a new subscriber `Receiver<T>` for a `broadcast` channel. Calling it on a regular `channel` is a runtime error (`not_broadcast_channel`)."
+examples = ['''
+label start {
+  let (tx, _rx1): (Sender<str>, Receiver<str>) = broadcast()
+  let _rx2 = tx.subscribe()
+}
+''']
+
+[methods."Sender::capacity"]
+doc = "Returns `Some(capacity)` for a bounded channel, or `None` for an unbounded channel."
+examples = ['''
+label start {
+  let (tx, _rx): (Sender<int>, Receiver<int>) = channel(4)
+  let cap = tx.capacity()
+}
+''']
+
+[methods."Sender::is_full"]
+doc = "Whether a bounded channel is full (always `false` for unbounded and `broadcast` channels)."
+examples = ['''
+label start {
+  let (tx, _rx): (Sender<int>, Receiver<int>) = channel(1)
+  let full = tx.is_full()
+}
+''']
+
+[methods."Sender::close"]
+doc = "Closes the channel (and all subscribers for a `broadcast` channel): the values already in it can still be received, and then `recv` gives `None`. Closing it again does nothing. A channel closes only by `close`."
+examples = ['''
+label start {
+  let (orders, kitchen): (Sender<str>, Receiver<str>) = channel()
+  orders.close()
+}
+''']
+
+[methods."Sender::is_closed"]
+doc = "Whether the channel was closed."
+examples = ['''
+label start {
+  let (orders, kitchen): (Sender<str>, Receiver<str>) = channel()
+  let closed = orders.is_closed()
+}
+''']
+
+[methods."Receiver::recv"]
+doc = "Takes the oldest value: `Some(value)`, waiting for one while the channel is empty, or `None` once the channel is closed and empty. Written only where a stop point can be (a whole statement, or the whole right-hand side of `let` or `=`)."
+examples = ['''
+label cook(kitchen: Receiver<str>) {
+  let order = kitchen.recv()
+}
+
+label start {
+  let (orders, kitchen): (Sender<str>, Receiver<str>) = channel()
+  spawn cook(kitchen)
+  orders.send("soup")
+}
+''']
+
+[methods."Receiver::try_recv"]
+doc = "Takes the oldest value without waiting: `None` when the channel is empty."
+examples = ['''
+label start {
+  let (orders, kitchen): (Sender<str>, Receiver<str>) = channel()
+  let next = kitchen.try_recv()
+}
+''']
+
+[methods."Receiver::capacity"]
+doc = "Returns `Some(capacity)` for a bounded channel, or `None` for an unbounded channel."
+examples = ['''
+label start {
+  let (_tx, rx): (Sender<int>, Receiver<int>) = channel(4)
+  let cap = rx.capacity()
+}
+''']
+
+[methods."Receiver::is_full"]
+doc = "Whether a bounded channel is full (always `false` for unbounded channels)."
+examples = ['''
+label start {
+  let (_tx, rx): (Sender<int>, Receiver<int>) = channel(1)
+  let full = rx.is_full()
+}
+''']
+
+[methods."Receiver::len"]
+doc = "The number of values in the channel."
+examples = ['''
+label start {
+  let (orders, kitchen): (Sender<str>, Receiver<str>) = channel()
+  let waiting = kitchen.len()
+}
+''']
+
+[methods."Receiver::is_empty"]
+doc = "Whether the channel holds no values."
+examples = ['''
+label start {
+  let (orders, kitchen): (Sender<str>, Receiver<str>) = channel()
+  let idle = kitchen.is_empty()
+}
+''']
+
+[methods."Receiver::is_closed"]
+doc = "Whether the channel was closed (values may still be in it)."
+examples = ['''
+label start {
+  let (orders, kitchen): (Sender<str>, Receiver<str>) = channel()
+  let closed = kitchen.is_closed()
+}
+''']
+
+[methods."Receiver::lagged"]
+doc = "Total number of oldest values dropped due to overflow on a bounded `broadcast` channel (`0` otherwise)."
+examples = ['''
+label start {
+  let (tx, rx): (Sender<int>, Receiver<int>) = broadcast(1)
+  tx.send(1)
+  tx.send(2)
+  let dropped = rx.lagged()
+}
+''']
+
+[methods."Range::contains"]
+doc = "Whether `start <= x && x < end` (`..=` includes `end`)."
+examples = ['''
+let r = 0..10
+let inside = r.contains(5)
+''']
+
+[methods."Range::len"]
+doc = "The number of elements (0 when empty)."
+examples = ['''
+let r = 0..10
+let n = r.len()
+''']
+
+[methods."Range::is_empty"]
+doc = "Whether the range is empty."
+examples = ['''
+let r = 5..5
+let none = r.is_empty()
+''']
+
+[methods."Range::iter"]
+doc = "An iterator from `start` upward by 1."
+examples = ['''
+let xs = (0..3).iter().collect()
+''']
+
+[methods."Range::rev"]
+doc = "An iterator from `end - 1` downward by 1."
+examples = ['''
+let countdown = (1..=3).rev().collect()
+''']
+
+[methods."Range::map"]
+doc = "Applies `f` to each element (lazily, as an iterator)."
+examples = ['''
+let sq = (1..4).map(|x| x * x).collect()
+''']
+
+[methods."Range::filter"]
+doc = "Only the elements for which `f` is true."
+examples = ['''
+let odd = (0..10).filter(|x| x % 2 == 1).collect()
+''']
+
+[methods."Range::filter_map"]
+doc = "The values `y` for which `f` returns `Some(y)`."
+examples = ['''
+let ns = (0..5).filter_map(|x| if x > 2 { Some(x) } else { None }).collect()
+''']
+
+[methods."Range::flat_map"]
+doc = "The results of `f` (lists or iterators), joined in order."
+examples = ['''
+let xs = (1..3).flat_map(|x| [x, x]).collect()
+''']
+
+[methods."Range::take"]
+doc = "The first `n` elements."
+examples = ['''
+let first = (0..100).take(3).collect()
+''']
+
+[methods."Range::skip"]
+doc = "The rest after the first `n` elements."
+examples = ['''
+let rest = (0..5).skip(2).collect()
+''']
+
+[methods."Range::take_while"]
+doc = "The elements from the start while `f` is true."
+examples = ['''
+let low = (0..10).take_while(|x| x < 3).collect()
+''']
+
+[methods."Range::skip_while"]
+doc = "The rest after the elements from the start while `f` is true."
+examples = ['''
+let high = (0..10).skip_while(|x| x < 7).collect()
+''']
+
+[methods."Range::enumerate"]
+doc = "Pairs with the index from 0."
+examples = ['''
+let r = 0..10
+let v = r.enumerate().collect()
+''']
+
+[methods."Range::zip"]
+doc = "Pairs of elements at the same position (ends with the shorter one). `other` may be a list or a range."
+examples = ['''
+let pairs = (1..4).zip(["a", "b", "c"]).collect()
+''']
+
+[methods."Range::chain"]
+doc = "The elements of `other` after those of the receiver."
+examples = ['''
+let all = (0..2).chain([10, 11]).collect()
+''']
+
+[methods."Range::step_by"]
+doc = "Every `n`-th element from the first."
+examples = ['''
+let evens = (0..10).step_by(2).collect()
+''']
+
+[methods."Range::collect"]
+doc = "Collects the elements into a `list` (or a `map` when that type is expected and the elements are pairs)."
+examples = ['''
+let xs = (0..3).collect()
+''']
+
+[methods."Range::count"]
+doc = "The number of elements."
+examples = ['''
+let n = (0..10).filter(|x| x > 4).count()
+''']
+
+[methods."Range::sum"]
+doc = "The sum (as for `list`)."
+examples = ['''
+let total = (1..=10).sum()
+''']
+
+[methods."Range::product"]
+doc = "The product (as for `list`)."
+examples = ['''
+let f = (1..=5).product()
+''']
+
+[methods."Range::min"]
+doc = "The smallest element."
+examples = ['''
+let r = 0..10
+let v = r.min()
+''']
+
+[methods."Range::max"]
+doc = "The largest element (the last one on ties)."
+examples = ['''
+let r = 0..10
+let v = r.max()
+''']
+
+[methods."Range::min_by"]
+doc = "The smallest element by the comparing function `f`."
+examples = ['''
+let r = 0..10
+let v = r.min_by(|a, b| b.cmp(a))
+''']
+
+[methods."Range::min_by_key"]
+doc = "The element with the smallest key."
+examples = ['''
+let r = 0..10
+let v = r.min_by_key(|x| 10 - x)
+''']
+
+[methods."Range::max_by"]
+doc = "The largest element by the comparing function `f` (the last one on ties)."
+examples = ['''
+let r = 0..10
+let v = r.max_by(|a, b| (a % 4).cmp(b % 4))
+''']
+
+[methods."Range::max_by_key"]
+doc = "The element with the largest key (the last one on ties)."
+examples = ['''
+let r = 0..10
+let v = r.max_by_key(|x| x % 4)
+''']
+
+[methods."Range::reduce"]
+doc = "As `list`'s `reduce`."
+examples = ['''
+let r = 1..5
+let v = r.reduce(|a, b| a * b)
+''']
+
+[methods."Range::scan"]
+doc = "The running values of `f` from `init` (lazy)."
+examples = ['''
+let r = 1..5
+let v = r.scan(0, |acc, x| acc + x).collect()
+''']
+
+[methods."Range::fold"]
+doc = "As `list`'s `fold`."
+examples = ['''
+let total = (1..4).fold(0, |acc, x| acc + x)
+''']
+
+[methods."Range::any"]
+doc = "Whether `f` is true for some element (stops at the first)."
+examples = ['''
+let found = (0..100).any(|x| x * x > 50)
+''']
+
+[methods."Range::all"]
+doc = "Whether `f` is true for every element."
+examples = ['''
+let ok = (1..5).all(|x| x > 0)
+''']
+
+[methods."Range::find"]
+doc = "The first element for which `f` is true."
+examples = ['''
+let first = (1..100).find(|x| x % 7 == 0)
+''']
+
+[methods."Range::position"]
+doc = "The position of the first element for which `f` is true."
+examples = ['''
+let r = 0..10
+let v = r.position(|x| x == 4)
+''']
+
+[methods."Range::first"]
+doc = "The first element."
+examples = ['''
+let head = (3..9).first()
+''']
+
+[methods."Range::last"]
+doc = "The last element."
+examples = ['''
+let tail = (3..9).last()
+''']
+
+[methods."Range::nth"]
+doc = "The element at index `n`, counted from 0 (`None` when there are not that many). The range is not changed."
+examples = ['''
+let x = (10..20).nth(3)
+''']
+
+[methods."int::cmp"]
+doc = "Compares with `y` in the order of sorting: `Ordering::Less`, `Equal` or `Greater`."
+examples = ['''
+let o = 3.cmp(5)
+''']
+
+[methods."float::cmp"]
+doc = "Compares with `y` in the order of sorting: `Ordering::Less`, `Equal` or `Greater`."
+examples = ['''
+let o = 1.5.cmp(0.5)
+''']
+
+[methods."fixed::cmp"]
+doc = "Compares with `y` in the order of sorting: `Ordering::Less`, `Equal` or `Greater`."
+examples = ['''
+let a: fixed = 1.5
+let o = a.cmp(2.0)
+''']
+
+[methods."str::cmp"]
+doc = "Compares with `y` in the order of sorting: `Ordering::Less`, `Equal` or `Greater`."
+examples = ['''
+let o = "apple".cmp("banana")
+''']
+
+[methods."bool::cmp"]
+doc = "Compares with `y` in the order of sorting: `Ordering::Less`, `Equal` or `Greater`."
+examples = ['''
+let o = false.cmp(true)
+''']
+
+[methods."str::graphemes"]
+doc = "An iterator over the visible characters (grapheme clusters): `\"👍🏽\"` is one. `chars()` gives the Unicode scalar values instead."
+examples = ['''
+let n = "はい".graphemes().count()
+''']
+
+[methods."str::push"]
+doc = "Adds the character `c` at the end (changes the string)."
+examples = ['''
+let mut s = "ab"
+s.push('c')
+''']
+
+[methods."char::is_alphabetic"]
+doc = "Whether the character is alphabetic (Unicode `Alphabetic`; kana and kanji are too)."
+examples = ['''
+let ok = 'あ'.is_alphabetic()
+''']
+
+[methods."char::is_numeric"]
+doc = "Whether the character is numeric (Unicode `Nd`, `Nl` or `No`; `'５'` and `'Ⅳ'` are too)."
+examples = ['''
+let ok = '7'.is_numeric()
+''']
+
+[methods."char::is_alphanumeric"]
+doc = "Whether the character is alphabetic or numeric."
+examples = ['''
+let ok = 'a'.is_alphanumeric()
+''']
+
+[methods."char::is_whitespace"]
+doc = "Whether the character is white space (Unicode `White_Space`, including the ideographic space)."
+examples = ['''
+let ok = ' '.is_whitespace()
+''']
+
+[methods."char::is_uppercase"]
+doc = "Whether the character is uppercase (Unicode `Uppercase`)."
+examples = ['''
+let ok = 'A'.is_uppercase()
+''']
+
+[methods."char::is_lowercase"]
+doc = "Whether the character is lowercase (Unicode `Lowercase`)."
+examples = ['''
+let ok = 'a'.is_lowercase()
+''']
+
+[methods."char::is_control"]
+doc = "Whether the character is a control character (Unicode `Cc`)."
+examples = ['''
+let ok = '\n'.is_control()
+''']
+
+[methods."char::is_ascii"]
+doc = "Whether the character is in the ASCII range (`'\\0'..='\\u{7f}'`)."
+examples = ['''
+let ok = 'a'.is_ascii()
+''']
+
+[methods."char::is_ascii_alphabetic"]
+doc = "Whether the character is `'A'..='Z'` or `'a'..='z'`."
+examples = ['''
+let ok = 'q'.is_ascii_alphabetic()
+''']
+
+[methods."char::is_ascii_digit"]
+doc = "Whether the character is `'0'..='9'`."
+examples = ['''
+let ok = '3'.is_ascii_digit()
+''']
+
+[methods."char::is_ascii_alphanumeric"]
+doc = "Whether the character is an ASCII letter or digit."
+examples = ['''
+let ok = 'z'.is_ascii_alphanumeric()
+''']
+
+[methods."char::is_ascii_whitespace"]
+doc = "Whether the character is an ASCII space, tab, line feed, form feed or carriage return."
+examples = ['''
+let ok = '\t'.is_ascii_whitespace()
+''']
+
+[methods."char::is_ascii_uppercase"]
+doc = "Whether the character is `'A'..='Z'`."
+examples = ['''
+let ok = 'Q'.is_ascii_uppercase()
+''']
+
+[methods."char::is_ascii_lowercase"]
+doc = "Whether the character is `'a'..='z'`."
+examples = ['''
+let ok = 'q'.is_ascii_lowercase()
+''']
+
+[methods."char::is_ascii_punctuation"]
+doc = "Whether the character is ASCII punctuation (such as `!`, `,`, `/`)."
+examples = ['''
+let ok = '!'.is_ascii_punctuation()
+''']
+
+[methods."char::is_ascii_hexdigit"]
+doc = "Whether the character is `'0'..='9'`, `'a'..='f'` or `'A'..='F'`."
+examples = ['''
+let ok = 'f'.is_ascii_hexdigit()
+''']
+
+[methods."char::is_ascii_graphic"]
+doc = "Whether the character is a visible ASCII character (`'!'..='~'`)."
+examples = ['''
+let ok = '~'.is_ascii_graphic()
+''']
+
+[methods."char::is_ascii_control"]
+doc = "Whether the character is an ASCII control character."
+examples = ['''
+let ok = '\u{7f}'.is_ascii_control()
+''']
+
+[methods."char::is_digit"]
+doc = "Whether the character is a digit in base `radix` (2 to 36; other values are a runtime error `invalid_radix`)."
+examples = ['''
+let ok = 'f'.is_digit(16)
+''']
+
+[methods."char::to_digit"]
+doc = "The value of the character as a digit in base `radix` (2 to 36; other values are a runtime error `invalid_radix`), or `None` when it is not one."
+examples = ['''
+let n = '7'.to_digit(10)
+''']
+
+[methods."char::to_ascii_uppercase"]
+doc = "The character with `'a'..='z'` changed to uppercase; other characters stay as they are."
+examples = ['''
+let c = 'q'.to_ascii_uppercase()
+''']
+
+[methods."char::to_ascii_lowercase"]
+doc = "The character with `'A'..='Z'` changed to lowercase; other characters stay as they are."
+examples = ['''
+let c = 'Q'.to_ascii_lowercase()
+''']
+
+[methods."char::to_uppercase"]
+doc = "The uppercase form, as an iterator because some characters become more than one (`'ß'` becomes `\"SS\"`). Collect it into a `str`."
+examples = ['''
+let s: str = 'ß'.to_uppercase().collect()
+''']
+
+[methods."char::to_lowercase"]
+doc = "The lowercase form, as an iterator because some characters become more than one. Collect it into a `str`."
+examples = ['''
+let s: str = 'Ä'.to_lowercase().collect()
+''']
+
+[methods."char::eq_ignore_ascii_case"]
+doc = "Whether the two characters are equal when ASCII letters are compared without case."
+examples = ['''
+let same = 'a'.eq_ignore_ascii_case('A')
+''']
+
+[methods."char::len_utf8"]
+doc = "The number of bytes the character takes in UTF-8 (1 to 4)."
+examples = ['''
+let n = 'あ'.len_utf8()
+''']
+
+[methods."char::len_utf16"]
+doc = "The number of UTF-16 code units the character takes (1 or 2)."
+examples = ['''
+let n = '😀'.len_utf16()
+''']
+
+[methods."char::min"]
+doc = "The smaller of the character and `y` (by code point)."
+examples = ['''
+let c = 'b'.min('a')
+''']
+
+[methods."char::max"]
+doc = "The larger of the character and `y` (by code point)."
+examples = ['''
+let c = 'b'.max('a')
+''']
+
+[methods."char::clamp"]
+doc = "The character limited to `lo..=hi` (by code point)."
+examples = ['''
+let c = '~'.clamp('a', 'z')
+''']
+
+[methods."char::cmp"]
+doc = "Compares with `y` by code point: `Ordering::Less`, `Equal` or `Greater`."
+examples = ['''
+let o = 'a'.cmp('b')
+''']
+
+[methods."Ordering::reverse"]
+doc = "Swaps `Less` and `Greater`."
+examples = ['''
+let o = 1.cmp(2).reverse()
+''']
+
+[methods."Ordering::then"]
+doc = "This ordering, or `o` when this one is `Equal` (for comparing by a second key)."
+examples = ['''
+let o = 1.cmp(1).then("a".cmp("b"))
+''']
+
+[methods."Ordering::is_eq"]
+doc = "Whether it is `Equal`."
+examples = ['''
+let same = 2.cmp(2).is_eq()
+''']
+
+[methods."Ordering::is_ne"]
+doc = "Whether it is not `Equal`."
+examples = ['''
+let differ = 1.cmp(2).is_ne()
+''']
+
+[methods."Ordering::is_lt"]
+doc = "Whether it is `Less`."
+examples = ['''
+let lt = 1.cmp(2).is_lt()
+''']
+
+[methods."Ordering::is_gt"]
+doc = "Whether it is `Greater`."
+examples = ['''
+let gt = 2.cmp(1).is_gt()
+''']
+
+[methods."Ordering::is_le"]
+doc = "Whether it is `Less` or `Equal`."
+examples = ['''
+let le = 1.cmp(2).is_le()
+''']
+
+[methods."Ordering::is_ge"]
+doc = "Whether it is `Greater` or `Equal`."
+examples = ['''
+let ge = 2.cmp(2).is_ge()
+''']
+
+[methods."fixed::powf"]
+doc = "`x` to the power of `exp`, computed as a `float` and rounded to the nearest `fixed`. A result that is not a number or out of range is `fixed_overflow`."
+examples = ['''
+let base = 2.0fx
+let grown = base.powf(1.5fx)
+''']
+
+[methods."fixed::pow"]
+doc = "`x` to the power of the integer `exp`, by integers only: from the highest bit of `exp`, `v = v * v`, then `v = v * x` if the bit is set (each `*` rounds toward zero, as the operator). A negative `exp` is `negative_exponent`; a product out of range is `fixed_overflow`."
+examples = ['''
+let area = 1.5fx.pow(2)
+''']
+
+[methods."fixed::checked_pow"]
+doc = "`pow`, or `None` if out of range. A negative `exp` is `negative_exponent`."
+examples = ['''
+let big = 1000.0fx.checked_pow(5)
+''']
+
+[methods."fixed::saturating_pow"]
+doc = "`pow`, stopping at the largest or smallest value when out of range (the smallest when `x` is negative and `exp` odd). A negative `exp` is `negative_exponent`."
+examples = ['''
+let big = 1000.0fx.saturating_pow(5)
+''']
+
+[methods."int::move_towards"]
+doc = "The value moved toward `target` by at most `max_delta`: `target` if it is that close, `x` if `max_delta` is 0 or less. The result is between `x` and `target`, so it never overflows."
+examples = ['''
+let hp: int = 40
+let shown = hp.move_towards(100, 3)
+''']
+
+[methods."float::move_towards"]
+doc = "The value moved toward `target` by at most `max_delta` (by additions, subtractions and comparisons only): `target` if it is that close, `x` if `max_delta` is 0 or less."
+examples = ['''
+let zoom = 1.0
+let next = zoom.move_towards(2.0, 0.1)
+''']
+
+[methods."fixed::move_towards"]
+doc = "The value moved toward `target` by at most `max_delta` (exactly, by integers): `target` if it is that close, `x` if `max_delta` is 0 or less. The result is between `x` and `target`, so it never overflows."
+examples = ['''
+let x = 0.0fx
+let next = x.move_towards(10.0fx, 0.5fx)
+''']

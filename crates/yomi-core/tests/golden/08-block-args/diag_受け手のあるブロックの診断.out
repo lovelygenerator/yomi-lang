@@ -1,0 +1,8 @@
+38:17 arg_count name="main::Pen::get" expected=1 found=2
+42:17 unknown_name name="x"
+46:26 assign_in_lambda name="<receiver>"
+49:18 arg_count name="|…|" expected=2 found=3
+49:26 cannot_infer_type
+50:9 unknown_function name="step"
+52:18 arg_type_mismatch name="take" arg="f" expected="fn(main::Pen)" found="fn(&mut main::Pen)"
+55:17 arg_count name="get" expected=1 found=0

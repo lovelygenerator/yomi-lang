@@ -1,0 +1,13 @@
+停止 ui::say("102")
+停止 ui::say("1")
+停止 ui::say("-1")
+停止 ui::say("3")
+停止 ui::say("3")
+停止 ui::say("4")
+停止 ui::say("b1")
+停止 ui::say("ab1")
+停止 ui::say("a!")
+停止 ui::say("a")
+停止 ui::say("P { x: 9, y: 2 }")
+停止 ui::say("b1")
+終了

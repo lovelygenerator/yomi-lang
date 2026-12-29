@@ -2,7 +2,7 @@
 save var total: int = 0
 
 label start {
-    let i = 0
+    let mut i = 0
     while i < 20000 {
         行 ${i}
         total += i

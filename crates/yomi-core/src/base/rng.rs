@@ -3,26 +3,40 @@
 //!
 //! The OS random source is not used. It is made from a seed (`VmConfig::seed`), and the state is included in saves.
 
+use crate::prelude::*;
+
 use rand_core::{Rng as _, SeedableRng};
 use rand_xoshiro::Xoshiro256PlusPlus;
 
 /// xoshiro256++. A random generator with serializable state, used by `random` in scripts and by package commands
 /// ([`Ctx::rng`](crate::Ctx::rng)).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Rng {
     inner: Xoshiro256PlusPlus,
+    /// Not part of the state (not saved, not compared): lets the explorer tell whether a script drew at all.
+    draws: u64,
 }
 
+impl PartialEq for Rng {
+    fn eq(&self, other: &Self) -> bool {
+        self.inner == other.inner
+    }
+}
+
+impl Eq for Rng {}
+
 impl Rng {
-    /// Makes one from a seed (the state is made with splitmix64). The same seed gives the same sequence.
-    pub(crate) fn from_seed(seed: u64) -> Self {
+    /// Makes one from a seed (the state is made with splitmix64). The same seed gives the same sequence, which is that of
+    /// the main stream of a VM with this [`VmConfig::seed`](crate::VmConfig::seed).
+    pub fn from_seed(seed: u64) -> Self {
         Self {
             inner: Xoshiro256PlusPlus::seed_from_u64(seed),
+            draws: 0,
         }
     }
 
-    /// Makes one from a saved state. An all-zero state is rejected, because its sequence would be all zeros.
-    pub(crate) fn from_state(s: [u64; 4]) -> Option<Self> {
+    /// Makes one from a state ([`Rng::state`]). An all-zero state is rejected, because its sequence would be all zeros.
+    pub fn from_state(s: [u64; 4]) -> Option<Self> {
         if s == [0; 4] {
             return None;
         }
@@ -32,19 +46,21 @@ impl Rng {
         }
         Some(Self {
             inner: Xoshiro256PlusPlus::from_seed(bytes),
+            draws: 0,
         })
     }
 
-    /// The state (put into saves).
-    pub(crate) fn state(&self) -> [u64; 4] {
+    /// The state, which [`Rng::from_state`] turns back into a generator that continues the same sequence.
+    pub fn state(&self) -> [u64; 4] {
         let bytes = self.inner.state();
-        std::array::from_fn(|i| {
+        core::array::from_fn(|i| {
             u64::from_le_bytes(bytes[i * 8..i * 8 + 8].try_into().expect("8 バイトずつ"))
         })
     }
 
     /// The next 64 bits.
     pub fn next_u64(&mut self) -> u64 {
+        self.draws += 1;
         self.inner.next_u64()
     }
 
@@ -100,7 +116,7 @@ pub(crate) struct RngSet {
     /// Named streams are made from this when first used, so it is saved too (a stream made after loading must not depend
     /// on the seed of the loading VM).
     seed: u64,
-    streams: std::collections::BTreeMap<Box<str>, Rng>,
+    streams: alloc::collections::BTreeMap<Box<str>, Rng>,
 }
 
 impl RngSet {
@@ -108,7 +124,7 @@ impl RngSet {
         Self {
             main: Rng::from_seed(seed),
             seed,
-            streams: std::collections::BTreeMap::new(),
+            streams: alloc::collections::BTreeMap::new(),
         }
     }
 
@@ -122,7 +138,7 @@ impl RngSet {
         if streams.len() > MAX_STREAMS {
             return None;
         }
-        let mut map = std::collections::BTreeMap::new();
+        let mut map = alloc::collections::BTreeMap::new();
         for (name, state) in streams {
             if !valid_stream_name(name)
                 || map
@@ -141,6 +157,14 @@ impl RngSet {
 
     pub(crate) fn seed(&self) -> u64 {
         self.seed
+    }
+
+    #[cfg(feature = "dev")]
+    /// How many times the generators were drawn from since they were made (copies carry the count).
+    pub(crate) fn draws(&self) -> u64 {
+        self.streams
+            .values()
+            .fold(self.main.draws, |n, r| n.saturating_add(r.draws))
     }
 
     /// The states of the named streams, in name order.
@@ -185,6 +209,29 @@ fn stream_key(name: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // @spec: rand.prng
+    #[test]
+    fn the_sequence_is_xoshiro256_plus_plus_seeded_by_splitmix64_and_mapped_by_multiplication() {
+        // Worked out by hand from the published algorithms, so a change of the generator or of the mapping shows here
+        let mut r = Rng::from_seed(1);
+        assert_eq!(
+            r.state(),
+            [
+                0x910a_2dec_8902_5cc1,
+                0xbeeb_8da1_658e_ec67,
+                0xf893_a2ee_fb32_555e,
+                0x71c1_8690_ee42_c90b
+            ]
+        );
+        assert_eq!(r.next_u64(), 0xcfc5_d07f_6f03_c29b);
+        assert_eq!(r.next_u64(), 0xbf42_4132_963f_e08d);
+        assert_eq!(r.next_u64(), 0x19a3_7d57_57aa_f520);
+
+        let mut r = Rng::from_seed(1);
+        let dice: Vec<i64> = (0..8).map(|_| r.range_inclusive(1, 6)).collect();
+        assert_eq!(dice, [5, 5, 1, 5, 2, 4, 6, 4]);
+    }
 
     #[test]
     fn same_seed_returns_same_sequence_and_different_seed_different_one() {

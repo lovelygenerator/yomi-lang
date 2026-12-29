@@ -4,6 +4,8 @@
 //! The core does not interpret the contents of slices. It only carries a version and bytes (`postcard`) per package;
 //! restoring is done by the functions captured at registration (`PackageEntry`).
 
+use crate::prelude::*;
+
 use crate::host::package::SliceBox;
 use crate::vm::save::SavedSlice;
 use crate::vm::{LoadError, LoadErrorKind, Vm};

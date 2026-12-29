@@ -1,0 +1,7 @@
+4:9 invalid_break_value reason="for"
+7:9 invalid_break_value reason="while"
+10:9 invalid_break_value reason="stmt"
+13:9 invalid_break_value reason="missing"
+15:13 invalid_break_value reason="none"
+20:15 type_mismatch expected="int" found="str"
+27:9 not_allowed_in_value_block what="plain"

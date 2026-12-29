@@ -1,0 +1,56 @@
+// `await` of other languages: what to write instead depends on what is waited for
+struct Post { h: Fiber<int>, rx: Receiver<int> }
+
+label work(n: int) -> Option<int> {
+    @game::pause()
+    return Some(n)
+}
+
+fn calc(n: int) -> int { n }
+
+label start() -> Option<int> {
+    let h = spawn calm()
+    let (tx, rx): (Sender<int>, Receiver<int>) = channel()
+    let hs = [h]
+    let p = Post { h, rx }
+    await h
+    let a = await h
+    let b = await hs[0]
+    let b2 = await h?
+    await h?
+    await p.rx
+    let c = await rx
+    let c2 = await rx?
+    while let Some(v) = await rx { tx.close() }
+    match await h { _ => {} }
+    let d = h.await
+    h.await
+    let d2 = h.await?
+    h.await?
+    let d3 = p.rx.await
+    h.await()
+    let e = await work(1)
+    await work(1)
+    let e2 = await main::work(1)
+    let e3 = work(1).await
+    let e4 = await call work(1)
+    let e5 = await spawn work(1)
+    await spawn work(1)
+    await call work(1)
+    let f = await calc(1)
+    await calc(1)
+    let f2 = calc(1).await
+    await game::pause()
+    await @game::pause()
+    let g = await h.join()
+    await rx.recv()
+    let g2 = rx.recv().await
+    let i = 1 + await h
+    let j = await nothing
+    return None
+}
+
+label calm() -> int {
+    let await = 1
+    return await + 1
+}

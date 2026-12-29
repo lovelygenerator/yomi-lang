@@ -1,0 +1,3 @@
+停止 ui::say("薬草個 true true")
+停止 ui::say("袋枚 false false")
+終了

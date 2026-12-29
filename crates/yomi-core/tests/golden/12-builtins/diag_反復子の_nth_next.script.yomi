@@ -1,0 +1,12 @@
+// @spec: iter.fn-args
+label start {
+    let xs = [1, 2, 3]
+    let a = xs.iter().nth("1")
+    let b = xs.iter().nth()
+    let r = 0..3
+    let c = r.next()
+    let d: int = xs.iter().nth(0)
+    let it = xs.iter()
+    let e = it.next(1)
+    let f = |x: int| it.next()
+}

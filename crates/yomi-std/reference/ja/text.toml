@@ -1,0 +1,114 @@
+[commands."text::contains"]
+doc = "非推奨：`s.contains(part)` と書く。文字列に `part` が含まれるか。"
+
+
+[commands."text::ends_with"]
+doc = "非推奨：`s.ends_with(suffix)` と書く。文字列が `suffix` で終わるか。"
+
+
+[commands."text::fill"]
+doc = "`template` の `{名前}` を `values[名前]` で置き換える。値はどの型でもよく、`${}` と同じ文字になる。`{{`・`}}` は波かっこ。"
+examples = ['let s = text::fill("{who}は薬草を{n}個見つけた", map { "who": "リン", "n": "3" })', 'let s = text::fill("残り{hp}", map { "hp": 12 })']
+
+[commands."text::find"]
+doc = "`part` が最初に現れる位置（見た目の文字、書記素クラスタで数える）。なければ `None`。`s.find(part)` はバイトで数える。"
+
+
+[commands."text::format_fixed"]
+doc = "`fixed` の数を、小数点以下 `digits` 桁に四捨五入して書く。整数部は `sep` で区切る。"
+
+
+[commands."text::format_float"]
+doc = "小数を、小数点以下 `digits` 桁に四捨五入して書く。整数部は `sep` で区切る。"
+
+
+[commands."text::format_int"]
+doc = "整数を、右から `group` 桁ごとに `sep` で区切って書く。"
+
+
+[commands."text::join"]
+doc = "非推奨：`parts.join(sep)` と書く。`parts` を `sep` でつなぐ。"
+
+
+[commands."text::len"]
+doc = "見た目の文字（書記素クラスタ）の数。`s.len()` はバイトの数。"
+
+
+[commands."text::lower"]
+doc = "非推奨：`s.to_ascii_lowercase()` と書く。ASCII の英字だけを小文字にする。"
+
+
+[commands."text::pad_left"]
+doc = "書記素 `width` 個になるまで、左に `fill` をくり返して埋める。"
+
+
+[commands."text::pad_right"]
+doc = "書記素 `width` 個になるまで、右に `fill` をくり返して埋める。"
+
+
+[commands."text::repeat"]
+doc = "非推奨：`s.repeat(n)` と書く。`s` を `n` 回くり返す。`n` が負、または結果が大きすぎるなら実行時エラー。"
+
+
+[commands."text::replace"]
+doc = "非推奨：`s.replace(from, to)` と書く。`from` の一致をすべて `to` に置き換える。`from` が空なら実行時エラー。"
+
+
+[commands."text::rfind"]
+doc = "`part` が最後に現れる位置（見た目の文字、書記素クラスタで数える）。なければ `None`。`s.rfind(part)` はバイトで数える。"
+
+
+[commands."text::slice"]
+doc = "書記素の位置 `start` から `to` の手前までを取り出す。範囲の外は実行時エラー。"
+
+
+[commands."text::split"]
+doc = "非推奨：`s.split(sep)` と書く。`sep` で区切って list にする。`sep` が空なら実行時エラー。"
+
+
+[commands."text::starts_with"]
+doc = "非推奨：`s.starts_with(prefix)` と書く。文字列が `prefix` で始まるか。"
+
+
+[commands."text::to_float"]
+doc = "文字列を小数として読む（10 進の小数・指数の形）。読めない、または有限でなければ `None`。"
+
+
+[commands."text::to_fullwidth"]
+doc = "ASCII の英数字・記号・空白を全角の形にする。"
+examples = ['let s = text::to_fullwidth("HP 10") // "ＨＰ　１０"']
+
+[commands."text::to_halfwidth"]
+doc = "全角の英数字・記号・空白を ASCII にする。"
+examples = ['let s = text::to_halfwidth("ＨＰ　１０") // "HP 10"']
+
+[commands."text::to_hiragana"]
+doc = "カタカナをひらがなにする（ほかの文字はそのまま）。"
+examples = ['let s = text::to_hiragana("ユウシャ") // "ゆうしゃ"']
+
+[commands."text::to_int"]
+doc = "文字列を整数として読む（符号と ASCII の数字だけ）。読めなければ `None`。"
+
+
+[commands."text::to_katakana"]
+doc = "ひらがなをカタカナにする（ほかの文字はそのまま）。"
+examples = ['let s = text::to_katakana("ゆうしゃ") // "ユウシャ"']
+
+[commands."text::trim"]
+doc = "非推奨：`s.trim()` と書く。文字列の前後の空白を取り除く。"
+
+
+[commands."text::truncate"]
+doc = "文字列を表示幅 `width` に収まるように切り、切ったときは末尾に `ellipsis` を付ける。"
+examples = ['let s = text::truncate("光の剣と闇の盾", 8) // "光の剣…"']
+
+[commands."text::upper"]
+doc = "非推奨：`s.to_ascii_uppercase()` と書く。ASCII の英字だけを大文字にする。"
+
+[commands."text::width"]
+doc = "表示幅。全角の文字（かな・漢字など）は 2、ほかは 1、結合文字は 0。"
+examples = ['let w = text::width("HPは10") // 6']
+
+[commands."text::wrap"]
+doc = "表示幅 `width` で折り返した行の一覧（禁則処理つき）。"
+examples = ['let lines = text::wrap("宿屋に薬草を3つ届けてください。", 12)']

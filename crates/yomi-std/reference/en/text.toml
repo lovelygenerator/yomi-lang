@@ -1,0 +1,137 @@
+[commands."text::contains"]
+doc = "Deprecated: write `s.contains(part)`. Whether `part` appears in the string."
+examples = ['let found = "Sword of Light".contains("Light")']
+
+
+[commands."text::ends_with"]
+doc = "Deprecated: write `s.ends_with(suffix)`. Whether the string ends with `suffix`."
+examples = ['let is_save = "slot1.sav".ends_with(".sav")']
+
+
+[commands."text::fill"]
+doc = "Replaces each `{name}` in `template` with `values[name]`. The values may be of any type and are written as `${}` writes them. `{{` and `}}` are braces."
+examples = ['let s = text::fill("{who} found {n} herbs", map { "who": "Rin", "n": "3" })', 'let s = text::fill("{hp} HP left", map { "hp": 12 })']
+
+[commands."text::find"]
+doc = "The position where `part` first appears, counted in characters as they appear (grapheme clusters), or `None`. `s.find(part)` counts in bytes."
+examples = ['let at = text::find("ポーションと薬草", "薬草") // Some(6)']
+
+
+[commands."text::format_fixed"]
+doc = "Writes a `fixed` number rounded to `digits` places after the point, with `sep` between groups of the integer part."
+examples = ['''
+let s = text::format_fixed(fixed::PI, 2) // "3.14"
+''']
+
+
+[commands."text::format_float"]
+doc = "Writes a number rounded to `digits` places after the point, with `sep` between groups of the integer part."
+examples = ['let s = text::format_float(1234.567, 1, ",") // "1,234.6"']
+
+
+[commands."text::format_int"]
+doc = "Writes an integer with `sep` between every `group` digits from the right."
+examples = ['let gold = text::format_int(1234567) // "1,234,567"']
+
+
+[commands."text::join"]
+doc = "Deprecated: write `parts.join(sep)`. Joins `parts` with `sep`."
+examples = ['let party = ["Ann", "Bob", "Cy"].join(", ")']
+
+
+[commands."text::len"]
+doc = "The number of characters as they appear (grapheme clusters). `s.len()` counts bytes."
+examples = ['let n = text::len("ポーション") // 5']
+
+
+[commands."text::lower"]
+doc = "Deprecated: write `s.to_ascii_lowercase()`. Makes only ASCII letters lowercase."
+examples = ['let key = "QUEST_01".to_ascii_lowercase()']
+
+
+[commands."text::pad_left"]
+doc = "Fills the left with `fill` repeated until the string is `width` graphemes long."
+examples = ['let hp = text::pad_left("7", 3, "0") // "007"']
+
+
+[commands."text::pad_right"]
+doc = "Fills the right with `fill` repeated until the string is `width` graphemes long."
+examples = ['let name = text::pad_right("Ann", 6) // "Ann   "']
+
+
+[commands."text::repeat"]
+doc = "Deprecated: write `s.repeat(n)`. Repeats `s` `n` times. A negative `n` or a result that is too large is a runtime error."
+examples = ['let bar = "■".repeat(5)']
+
+
+[commands."text::replace"]
+doc = "Deprecated: write `s.replace(from, to)`. Replaces every match of `from` with `to`. An empty `from` is a runtime error."
+examples = ['let line = "Hello, {name}!".replace("{name}", "Ann")']
+
+
+[commands."text::rfind"]
+doc = "The position where `part` last appears, counted in characters as they appear (grapheme clusters), or `None`. `s.rfind(part)` counts in bytes."
+examples = ['let at = text::rfind("あ・い・う", "・") // Some(3)']
+
+
+[commands."text::slice"]
+doc = "Takes the graphemes from position `start` up to (not including) `to`. A position out of range is a runtime error."
+examples = ['let head = text::slice("adventure", 0, 3) // "adv"']
+
+
+[commands."text::split"]
+doc = "Deprecated: write `s.split(sep)`. Splits at each `sep` into a list. An empty `sep` is a runtime error."
+examples = ['let items = "herb,potion,key".split(",")']
+
+
+[commands."text::starts_with"]
+doc = "Deprecated: write `s.starts_with(prefix)`. Whether the string starts with `prefix`."
+examples = ['let is_boss = "boss_dragon".starts_with("boss_")']
+
+
+[commands."text::to_float"]
+doc = "Reads the string as a decimal number (decimal or exponent form). `None` if it cannot be read or is not finite."
+examples = ['let rate = text::to_float("0.25").unwrap_or(0.0)']
+
+
+[commands."text::to_fullwidth"]
+doc = "Printable ASCII and the space to their full-width forms."
+examples = ['let s = text::to_fullwidth("HP 10") // "ＨＰ　１０"']
+
+[commands."text::to_halfwidth"]
+doc = "Full-width ASCII forms and the ideographic space to ASCII."
+examples = ['let s = text::to_halfwidth("ＨＰ　１０") // "HP 10"']
+
+[commands."text::to_hiragana"]
+doc = "Katakana to hiragana (other characters stay)."
+examples = ['let s = text::to_hiragana("ユウシャ") // "ゆうしゃ"']
+
+[commands."text::to_int"]
+doc = "Reads the string as an integer (a sign and ASCII digits only). `None` if it cannot be read."
+examples = ['let level = text::to_int("12").unwrap_or(1)']
+
+
+[commands."text::to_katakana"]
+doc = "Hiragana to katakana (other characters stay)."
+examples = ['let s = text::to_katakana("ゆうしゃ") // "ユウシャ"']
+
+[commands."text::trim"]
+doc = "Deprecated: write `s.trim()`. Removes white space at both ends of the string."
+examples = ['let name = "  Ann  ".trim()']
+
+
+[commands."text::truncate"]
+doc = "Cuts the string to the display width `width`, ending with `ellipsis` when it was cut."
+examples = ['let s = text::truncate("Sword of Light", 8) // "Sword o…"']
+
+[commands."text::upper"]
+doc = "Deprecated: write `s.to_ascii_uppercase()`. Makes only ASCII letters uppercase."
+examples = ['let code = "east".to_ascii_uppercase()']
+
+[commands."text::width"]
+doc = "The display width: wide characters (such as kana and kanji) count 2, others 1, combining marks 0."
+examples = ['let w = text::width("HPは10") // 6']
+
+[commands."text::wrap"]
+doc = "The lines of the string folded at the display width `width`, keeping Japanese line-breaking rules."
+examples = ['let lines = text::wrap("Bring three herbs to the inn.", 12)']

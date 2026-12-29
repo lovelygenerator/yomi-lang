@@ -1,0 +1,53 @@
+// @spec: block-arg.name-brace block-arg.receiver-brace
+// `( )` can be omitted when a block argument is the only argument
+struct Point { x: int, y: int }
+
+fn wrap(items: list<int>) -> list<int> {
+    return items
+}
+
+fn twice(f: fn(int) -> int) -> int {
+    return f(f(1))
+}
+
+fn show(xs: list<int>) {
+}
+
+fn build() -> list<int> {
+    let x = 3
+    let y = 4
+    let one_line = wrap { 1; 2 }
+    let lines = wrap {
+        x
+        y
+        ..one_line
+    }
+    let empty = wrap {}
+    let named = wrap { x }
+    let p = Point { x, y }
+    let q = Point {
+        x
+        y
+    }
+    let r = Point {
+        x: 10,
+        y: 20,
+    }
+    let doubled = [1, 2].map { v => v * 2 }
+    return wrap {
+        ..lines
+        ..empty
+        ..named
+        p.x + q.y + r.x
+        twice { v => v + 10 }
+        ..doubled
+    }
+}
+
+label start {
+    @ui::say("${build()}")
+    show {
+        1
+        2
+    }
+}

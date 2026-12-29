@@ -1,0 +1,90 @@
+// パズル：ライツアウト。マスをクリックすると、そのマスと上下左右が反転する。全部消せたらクリア。R で新しい盤。
+use sketch::gfx
+use sketch::frame
+use std::color
+
+const N: int = 5
+const CELL: float = 40.0
+const LEFT: float = 60.0
+const TOP: float = 20.0
+
+fn toggle(board: list<bool>, col: int, row: int) -> list<bool> {
+    let mut b = board
+    for (dc, dr) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+        let c = col + dc
+        let r = row + dr
+        if c >= 0 && c < N && r >= 0 && r < N {
+            b[r * N + c] = !b[r * N + c]
+        }
+    }
+    b
+}
+
+// Scrambling with real moves keeps the board solvable.
+fn scramble(moves: int) -> list<bool> {
+    let mut b = []
+    for _ in 0..N * N { b.push(false) }
+    for _ in 0..moves {
+        b = toggle(b, random(0, N - 1), random(0, N - 1))
+    }
+    b
+}
+
+fn cell_at(p: gfx::Point) -> Option<(int, int)> {
+    let col = to_int((p.x - LEFT) / CELL)
+    let row = to_int((p.y - TOP) / CELL)
+    if p.x < LEFT || p.y < TOP || col >= N || row >= N { None } else { Some((col, row)) }
+}
+
+fn solved(board: list<bool>) -> bool {
+    !board.any(|on| on)
+}
+
+fn draw(board: list<bool>, moves: int) -> list<gfx::Shape> {
+    gfx::scene() {
+        clear(color::hex("#1b1b2a"))
+        for i in 0..N * N {
+            let x = LEFT + to_float(i % N) * CELL
+            let y = TOP + to_float(i / N) * CELL
+            let c = if board[i] { color::hex("#ffd166") } else { color::hex("#30304a") }
+            rect(x + 2.0, y + 2.0, CELL - 4.0, CELL - 4.0, fill(c))
+        }
+        let msg = if solved(board) { "クリア！ ${moves} 手（R で次へ）" } else { "${moves} 手" }
+        text(msg, 160.0, 232.0, 14.0, anchor: gfx::Anchor::Bottom)
+    }
+}
+
+#[test]
+fn toggle_flips_the_cell_and_its_neighbors() {
+    let mut empty = []
+    for _ in 0..N * N { empty.push(false) }
+    let b = toggle(empty, 0, 0)
+    assert(b[0] && b[1] && b[N])
+    assert_eq(b.filter(|on| on).len(), 3, "角は 3 マス")
+    assert(solved(toggle(b, 0, 0)))
+}
+
+#[test]
+fn clicks_outside_the_board_hit_no_cell() {
+    assert_eq(cell_at(gfx::pt(LEFT + 1.0, TOP + 1.0)), Some((0, 0)))
+    assert_eq(cell_at(gfx::pt(LEFT - 1.0, TOP + 1.0)), None)
+    assert_eq(cell_at(gfx::pt(LEFT + CELL * 5.0 + 1.0, TOP)), None)
+}
+
+label start {
+    @frame::size(320, 240)
+    let mut board = scramble(6)
+    let mut moves = 0
+    loop {
+        let { input } = @frame::next(draw(board, moves))
+        if input.keys_pressed.contains("KeyR") {
+            board = scramble(6)
+            moves = 0
+        } else if !solved(board) && input.mouse_pressed.contains("left") {
+            if let Some(p) = input.mouse && let Some((c, r)) = cell_at(p) {
+                board = toggle(board, c, r)
+                moves += 1
+            }
+        }
+    }
+}

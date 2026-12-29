@@ -1,0 +1,5 @@
+6:24 type_mismatch expected="Identity" found="int"
+7:24 not_constant
+11:15 unknown_field name="nope" type="Identity"
+12:21 type_mismatch expected="Identity" found="str"
+15:10 arg_count name="Identity" expected=0 found=1

@@ -5,6 +5,8 @@
 //! can name only declared metrics: any other name is a compile error. The recorded values are cues, which the host hands
 //! to OpenTelemetry or elsewhere.
 
+use crate::prelude::*;
+
 use yomi_core::{
     CommandError, Ctx, Cues, IntoValue, Package, PackageReg, Registry, RegistryError, YomiMap,
     YomiType,
@@ -16,6 +18,7 @@ pub const MAX_MEASUREMENTS: usize = 1024;
 /// The value of an attribute (`metrics::Attr`).
 #[derive(Debug, Clone, PartialEq, YomiType)]
 #[yomi(namespace = "metrics")]
+#[non_exhaustive]
 pub enum Attr {
     /// A string.
     Str(String),
@@ -61,6 +64,7 @@ impl MetricKind {
 
 /// A value a script recorded.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Measurement {
     /// The kind of the metric.
     pub kind: MetricKind,
@@ -72,8 +76,21 @@ pub struct Measurement {
     pub attrs: Vec<(String, Attr)>,
 }
 
+impl Measurement {
+    /// A value `value` of the metric `name` of `kind`, with no attributes.
+    pub fn new(kind: MetricKind, name: impl Into<String>, value: f64) -> Measurement {
+        Measurement {
+            kind,
+            name: name.into(),
+            value,
+            attrs: Vec::new(),
+        }
+    }
+}
+
 /// The cues of `metrics`: the values recorded since the last `run`/`resume` (never saved).
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct MetricsCues {
     /// The values, in the order they were recorded.
     pub measurements: Vec<Measurement>,
@@ -89,6 +106,7 @@ impl Cues for MetricsCues {
 
 /// A metric the host declares ([`declare`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MetricDecl {
     /// The kind.
     pub kind: MetricKind,
@@ -104,6 +122,7 @@ pub struct MetricDecl {
 
 /// An attribute of a declared metric.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AttributeDecl {
     /// The name.
     pub name: String,
@@ -195,8 +214,8 @@ pub enum DeclareError {
     Registry(RegistryError),
 }
 
-impl std::fmt::Display for DeclareError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for DeclareError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             DeclareError::InvalidName(n) => write!(f, "invalid metric name: {n}"),
             DeclareError::DuplicateName(n) => write!(f, "metric declared twice: {n}"),
@@ -206,7 +225,7 @@ impl std::fmt::Display for DeclareError {
     }
 }
 
-impl std::error::Error for DeclareError {}
+impl core::error::Error for DeclareError {}
 
 impl From<RegistryError> for DeclareError {
     fn from(e: RegistryError) -> Self {
@@ -298,15 +317,11 @@ impl Package for Metrics {
                 record(ctx, MetricKind::Counter, name, value as f64, attrs)
             },
         )
-        .doc("カウンタに値を足す（0 以上）")
         .param_names(&["name", "value", "attrs"])
         .defaults(&[("value", 1i64.into_value()), no_attrs()])
         .allowed_values("name")
         .allowed_keys("attrs", "name");
-        for (kind, doc) in [
-            (MetricKind::Histogram, "ヒストグラムに値を 1 つ記録する"),
-            (MetricKind::Gauge, "ゲージの今の値を置く"),
-        ] {
+        for kind in [(MetricKind::Histogram), (MetricKind::Gauge)] {
             reg.effect(
                 kind.command(),
                 move |ctx: &mut Ctx<Metrics>,
@@ -322,7 +337,6 @@ impl Package for Metrics {
                     record(ctx, kind, name, value, attrs)
                 },
             )
-            .doc(doc)
             .param_names(&["name", "value", "attrs"])
             .defaults(&[no_attrs()])
             .allowed_values("name")

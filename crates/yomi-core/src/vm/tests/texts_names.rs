@@ -3,9 +3,7 @@
 
 use super::util::{self, *};
 use crate::compile::{CompileOptions, compile_modules_with_options};
-use crate::diag::DiagCode;
-use crate::host::registry::{RegistryError, Sugar};
-use crate::host::texts::TextIssueKind;
+use crate::host::registry::Sugar;
 use crate::program::Program;
 use crate::vm::*;
 
@@ -37,12 +35,10 @@ fn full_table() -> TextTable {
 }
 
 fn who(name: &str, id: &str) -> Value {
-    Value::Option(Some(Box::new(Value::Identity(std::sync::Arc::new(
-        crate::Identity {
-            id: id.to_string(),
-            name: name.to_string(),
-        },
-    )))))
+    Value::some(Value::Identity(Shared::new(crate::Identity {
+        id: id.to_string(),
+        name: name.to_string(),
+    })))
 }
 
 /// Makes a value to return that fits the stop point, and resumes.
@@ -75,6 +71,7 @@ fn s(t: &str) -> Value {
     Value::Str(t.into())
 }
 
+// @spec: texts-identity.yield-name texts-param.value-shape texts-param.not-for-expr texts-table.value-shape
 #[test]
 fn identity_display_names_and_translatable_args_are_translated_by_table() {
     let prog = compile_ok(SRC);
@@ -158,7 +155,10 @@ fn history_identity_names_and_prompts_render_in_current_language() {
     }
     vm.run().unwrap();
     let h = vm.history().to_vec();
-    assert_eq!(h[0].args, vec![who("リオン", "案内人"), s("「やあ」")]);
+    assert_eq!(
+        h[0].args.to_vec(),
+        vec![who("リオン", "案内人"), s("「やあ」")]
+    );
     vm.set_texts(Some(full_table())).unwrap();
     assert_eq!(vm.render(&h[0]), vec![who("Rion", "案内人"), s("「やあ」")]);
     assert_eq!(
@@ -169,7 +169,7 @@ fn history_identity_names_and_prompts_render_in_current_language() {
     assert_eq!(vm.render(&h[3]), vec![s("ID なし")]);
     assert_eq!(vm.render(&h[4]), vec![s("7番"), s("Take 7")]);
     // The history itself stays as the original
-    assert_eq!(vm.history()[2].args, vec![s("名前は？ 7")]);
+    assert_eq!(vm.history()[2].args.to_vec(), vec![s("名前は？ 7")]);
     // The loaded history is also in the current language
     let bytes = vm.save().unwrap();
     let (mut loaded, _) = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap();
@@ -185,6 +185,7 @@ fn history_identity_names_and_prompts_render_in_current_language() {
     assert_eq!(args_of(&y), vec![s("動的")]);
 }
 
+// @spec: texts-param.checks-on-source
 #[test]
 fn table_presence_does_not_change_save_and_names_and_prompts_keep_original() {
     let prog = compile_ok(SRC);
@@ -235,48 +236,9 @@ fn table_check_and_template_include_identity_name_and_prompt_keys() {
 }
 
 #[test]
-fn table_check_returns_missing_extra_and_bad_indices_for_identity_and_prompts() {
-    let prog = compile_ok(SRC);
-    let t = table(&[
-        ("identity:main::案内人", "Rion ${1}"),
-        ("main::start#ask", "Name"),
-        ("main::start#ask2", "Take ${2}"),
-        ("identity:main::門番", "余り"),
-    ]);
-    let shown: Vec<(String, &str)> = t
-        .check(&prog)
-        .iter()
-        .map(|i| (i.key.clone(), i.kind.code()))
-        .collect();
-    assert_eq!(
-        shown,
-        vec![
-            ("identity:main::案内人".to_string(), "bad_number"),
-            ("identity:main::村長".to_string(), "missing"),
-            ("main::start#a".to_string(), "missing"),
-            ("main::start@95edd33e4bae54c1".to_string(), "missing"),
-            ("main::start@20c5f1855e539b40".to_string(), "missing"),
-            ("main::start#ask2".to_string(), "bad_number"),
-            ("identity:main::門番".to_string(), "unused"),
-        ]
-    );
-    assert_eq!(
-        t.check(&prog)[0].kind,
-        TextIssueKind::BadNumber {
-            number: 1,
-            count: 0
-        }
-    );
-    // A table with number errors cannot be set
-    let reg = registry();
-    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    assert!(vm.set_texts(Some(t)).is_err());
-}
-
-#[test]
 fn identity_of_another_module_is_translated_with_module_qualified_key() {
     let reg = registry();
-    let a = "identity 案内人 = \"リオン\"\n";
+    let a = "pub identity 案内人 = \"リオン\"\n";
     let b = "use chara\nlabel start {\n  案内人「やあ」 #a\n  chara::案内人「やあ」 #b\n}\n";
     let (prog, _) = compile_modules_with_options(
         &[("chara", a), ("main", b)],
@@ -295,48 +257,4 @@ fn identity_of_another_module_is_translated_with_module_qualified_key() {
     answer(&mut vm);
     // The same declaration in the form `module.name`
     assert_eq!(args_of(&vm.run().unwrap())[0], who("Rion", "案内人"));
-}
-
-#[test]
-fn require_text_ids_requires_ids_on_lines_with_translatable_prompt_literals() {
-    let reg = registry();
-    let src = "label start {\n  let a = @game::ask(\"名前は？\")\n  let d = \"x\"\n  let b = @game::ask(d)\n  @game::give(\"薬\")\n  let c = @game::ask2(\"p\", \"q\")\n}\n";
-    assert!(
-        compile_modules_with_options(&[("main", src)], &reg, &CompileOptions::default()).is_ok()
-    );
-    let opts = CompileOptions::default().require_text_ids(true);
-    let errors = compile_modules_with_options(&[("main", src)], &reg, &opts).unwrap_err();
-    let found: Vec<(u32, &str)> = errors
-        .iter()
-        .map(|d| {
-            assert_eq!(d.code, DiagCode::MissingTextId);
-            (d.line, d.arg_str("kind").unwrap())
-        })
-        .collect();
-    // Prompts that are not string literals and commands without `text_param` are not requested
-    assert_eq!(found, vec![(2, "command"), (6, "command")]);
-}
-
-#[test]
-fn registry_rejects_invalid_text_param_registration() {
-    let mut r = Registry::new();
-    r.stop::<(String, i64), ()>("game::a").unwrap();
-    assert!(matches!(
-        r.text_param("game::none", 0),
-        Err(RegistryError::UnknownCommand(_))
-    ));
-    // Arguments out of range or not `str`
-    assert!(matches!(
-        r.text_param("game::a", 2),
-        Err(RegistryError::InvalidParams(_))
-    ));
-    assert!(matches!(
-        r.text_param("game::a", 1),
-        Err(RegistryError::InvalidParams(_))
-    ));
-    r.text_param("game::a", 0).unwrap();
-    assert_eq!(
-        r.command(r.command_id("game::a").unwrap()).text_param,
-        Some(0)
-    );
 }

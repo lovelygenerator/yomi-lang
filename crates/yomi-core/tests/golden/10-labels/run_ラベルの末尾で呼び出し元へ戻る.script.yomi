@@ -1,0 +1,10 @@
+// @spec: label-end.called
+label start {
+  call a()
+  call a()
+  おわり
+}
+
+label a() {
+  a
+}

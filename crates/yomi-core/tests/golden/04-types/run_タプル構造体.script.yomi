@@ -1,0 +1,31 @@
+// @spec: tuple-struct.decl tuple-struct.value tuple-struct.pattern
+struct Id(int)
+struct Pt(float, float)
+struct Wrap<T>(T)
+struct Secret(int, str)
+
+fn next(id: Id) -> Id {
+    return Id(id.0 + 1)
+}
+
+fn norm(p: Pt) -> float {
+    return match p {
+        Pt(x, y) if y == 0.0 => x,
+        Pt(x, y) => x + y,
+    }
+}
+
+label start {
+    let a = Id(1)
+    let b = next(a)
+    let Id(raw) = b
+    let p = Pt(1.5, 2.0)
+    let w = Wrap("箱")
+    let s = Secret(3, "鍵")
+    let ids = [Id(1), Id(2)]
+    ${a} ${b.0} ${raw} ${p} ${norm(p)} ${w.0} ${s} ${ids}
+    match b {
+        Id(2) => 二
+        _ => 他
+    }
+}

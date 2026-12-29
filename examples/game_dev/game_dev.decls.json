@@ -1,0 +1,153 @@
+{
+  "format": "yomi-decls",
+  "version": 3,
+  "packages": [],
+  "commands": [
+    {
+      "name": "agent::task",
+      "kind": "stop",
+      "params": [
+        {
+          "name": "role",
+          "type": "agent::Role"
+        },
+        {
+          "name": "goal",
+          "type": "str"
+        },
+        {
+          "name": "inputs",
+          "type": "list<str>"
+        }
+      ],
+      "returns": "agent::Report",
+      "doc": "役割 role のエージェントに、inputs（成果物のパス）を読んで goal を果たすよう頼み、報告を待つ"
+    },
+    {
+      "name": "ci::check",
+      "kind": "stop",
+      "params": [
+        {
+          "name": "build",
+          "type": "str"
+        }
+      ],
+      "returns": "ci::Result",
+      "doc": "build（成果物のパス）を自動で確かめ（ビルド・テスト・yomi verify）、結果を待つ"
+    },
+    {
+      "name": "judge::triage",
+      "kind": "stop",
+      "params": [
+        {
+          "name": "report",
+          "type": "str"
+        }
+      ],
+      "returns": "judge::Triage",
+      "doc": "判断特化のエージェントに report（遊んだ報告）を読ませ、不具合の重さを確信度と理由つきで答えさせる"
+    }
+  ],
+  "variables": [],
+  "types": [
+    {
+      "name": "agent::Role",
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Artist",
+          "fields": []
+        },
+        {
+          "name": "Planner",
+          "fields": []
+        },
+        {
+          "name": "Programmer",
+          "fields": []
+        },
+        {
+          "name": "Sound",
+          "fields": []
+        },
+        {
+          "name": "Tester",
+          "fields": []
+        }
+      ]
+    },
+    {
+      "name": "agent::Report",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "done",
+          "type": "bool"
+        },
+        {
+          "name": "summary",
+          "type": "str"
+        },
+        {
+          "name": "artifacts",
+          "type": "list<str>"
+        }
+      ]
+    },
+    {
+      "name": "ci::Result",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "passed",
+          "type": "bool"
+        },
+        {
+          "name": "log",
+          "type": "str"
+        }
+      ]
+    },
+    {
+      "name": "judge::Severity",
+      "kind": "enum",
+      "variants": [
+        {
+          "name": "Blocker",
+          "fields": []
+        },
+        {
+          "name": "Minor",
+          "fields": []
+        },
+        {
+          "name": "Fine",
+          "fields": []
+        }
+      ]
+    },
+    {
+      "name": "judge::Triage",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "severity",
+          "type": "judge::Severity"
+        },
+        {
+          "name": "confidence",
+          "type": "int",
+          "range": {
+            "min": 0,
+            "max": 100
+          }
+        },
+        {
+          "name": "reason",
+          "type": "str"
+        }
+      ]
+    }
+  ],
+  "operators": []
+}

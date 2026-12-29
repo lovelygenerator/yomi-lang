@@ -1,0 +1,14 @@
+// @spec: script-embed.block-comments script-embed.indent
+script {
+label start {
+            深い字下げの行
+  浅い行 /* 本文のまま */
+        /* ここは
+  コメント */
+終わりの行 ${two()}
+ }
+}
+
+fn two() -> int {
+    1 /* コア言語のコメント */ + 1
+}

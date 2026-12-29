@@ -1,0 +1,22 @@
+label guard(name: str) {
+    loop {
+        ${name} は見張っている
+    }
+}
+
+label countdown(n: int) -> int {
+    for i in 0..n {
+        残り ${n - i}
+    }
+    return n * 10
+}
+
+label start {
+    let g = spawn guard("門番")
+    let c = spawn countdown(2)
+    話しかける
+    let r = c.join()
+    結果 ${r.unwrap_or(0)} ${c.is_done()} ${g.is_done()}
+    g.cancel()
+    取り消した ${g.is_done()}
+}

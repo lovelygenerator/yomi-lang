@@ -1,0 +1,7 @@
+停止 ui::say("1 2 32")
+停止 ui::say("123")
+停止 ui::say("7 1 2")
+停止 ui::say("7 14 true 16")
+停止 ui::say("ch1 の hi")
+停止 ui::say("ch1 の start")
+終了

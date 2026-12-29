@@ -1,6 +1,8 @@
 //! The answers tried by the exploration for the standard packages (`spec/host/08-test.md`, 8.4).
 
-use yomi_core::{ExploreConfig, Registry, Value, Yield, explore};
+use yomi_core::tools::explore::ExploreConfig;
+use yomi_core::tools::explore::explore;
+use yomi_core::{Registry, Value, Yield};
 use yomi_std::event::Outcome;
 
 fn registry() -> Registry {
@@ -44,6 +46,7 @@ fn s(text: &str) -> Value {
     Value::Str(text.into())
 }
 
+// @spec: std-answers.per-name
 #[test]
 fn input_text_tries_the_default_empty_and_the_longest() {
     let asked =
@@ -67,6 +70,7 @@ fn input_integer_tries_the_default_min_and_max() {
     );
 }
 
+// @spec: std-answers.per-name
 #[test]
 fn input_confirm_tries_both() {
     let asked = candidates("use std::input\nlabel start {\n  @input::confirm(\"よい？\")\n}\n");
@@ -93,6 +97,7 @@ fn event_wait_tries_each_name_and_the_time_out_only_when_timed() {
     assert_eq!(untimed, [vec![arrived("a")]]);
 }
 
+// @spec: std-answers.host-commands std-answers.registry
 #[test]
 fn other_commands_get_no_candidates() {
     let reg = registry();
@@ -103,6 +108,7 @@ fn other_commands_get_no_candidates() {
     assert_eq!(yomi_std::test_answers(&reg, &Yield::End), None);
 }
 
+// @spec: explore-answers.std
 #[test]
 fn explore_runs_every_branch_of_an_input_script() {
     let reg = registry();
@@ -170,4 +176,11 @@ fn compile_script(
     registry: &yomi_core::Registry,
 ) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
     compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
+}
+
+// @spec: std-answers.unit
+#[test]
+fn a_command_that_returns_unit_has_no_candidates_and_is_passed() {
+    let asked = candidates("use std::flow\nlabel start {\n  @flow::wait(1.0)\n  おわり\n}\n");
+    assert!(asked.is_empty(), "{asked:?}");
 }

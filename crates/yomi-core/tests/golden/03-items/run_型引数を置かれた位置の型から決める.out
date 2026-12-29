@@ -1,0 +1,2 @@
+停止 ui::say("0 2.0 [None, Some(1), None] 10")
+終了

@@ -1,0 +1,45 @@
+// @spec: value-block.diverging-arm
+fn values(o: Option<int>) -> int {
+    let a = match o { Some(_) => return 1, None => return 2 }
+    let b = if true { return "x" } else { 3 }
+    let c = if true { return } else { 3 }
+    let d = if true { break } else { 3 }
+    let e = match o { Some(n) => n, None => end }
+    let f = match o { Some(n) => n, None => jump start }
+    let g = 'a: {
+        let x = if true { break } else { 1 }
+        x
+    }
+    return a + b + c + d + e + f + g
+}
+
+fn forever(o: Option<int>) -> int {
+    while true {
+        let x = match o { Some(n) => n, None => break }
+    }
+}
+
+fn row(xs: list<int>) -> list<int> { return xs }
+
+label start {
+    defer {
+        let z = if true { end } else { 2 }
+    }
+    let n = 1 + row() {
+        let q = if true { end } else { 2 }
+        q
+    }.len()
+    call side() {
+        let z = if true { return } else { 2 }
+        let y = if true { end } else { 2 }
+        ${z} ${y}
+    }
+    let q = if true { return 1 } else { 2 }
+    let u = if true { return } else { "s" }
+    ${u + 1} ${n} ${q}
+    end
+}
+
+label side() yields() {
+    yield
+}

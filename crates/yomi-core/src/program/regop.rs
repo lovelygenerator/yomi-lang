@@ -8,7 +8,7 @@ pub(crate) type Reg = u16;
 /// A register-based instruction. Values are passed through registers (`Reg`). Variable-length data is held as indices
 /// into the tables of [`RegCode`]. The place for return values and resume values is the `dst` of the instruction that
 /// is returned to (`Call`, `CallFn`, `Stop`, `ChoiceStop`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum RegOp {
     Int {
         dst: Reg,
@@ -33,6 +33,8 @@ pub(crate) enum RegOp {
     Take {
         dst: Reg,
         src: Reg,
+        /// False for a parameter that is not counted (`FnCode::fixed`).
+        counted: bool,
     },
     /// Copies into a local variable (the size is counted).
     Set {
@@ -527,7 +529,8 @@ pub(crate) enum RegOp {
         list: Reg,
         kind: u8,
     },
-    /// The first element of `list` with the least (or greatest, if `max`) key in `keys`, as an `Option`.
+    /// The element of `list` with the least key in `keys` (the first of equal keys; the greatest and the last, if `max`), as
+    /// an `Option`.
     ListExtreme {
         dst: Reg,
         list: Reg,
@@ -535,10 +538,28 @@ pub(crate) enum RegOp {
         max: bool,
     },
     /// A method of a number type. `args[0]` is the receiver; only the first `1 + parameters` registers are used.
+    /// A method that makes or uses an iterator: the receiver and the arguments are `args` (unused ones are `0`).
+    Iter {
+        op: crate::base::ops::IterOp,
+        dst: Reg,
+        args: [Reg; 3],
+    },
+    /// `x.cmp(y)` or a method of `Ordering`: the receiver is `args[0]`, the argument (if any) `args[1]`.
+    Ord {
+        op: crate::base::ops::OrdOp,
+        dst: Reg,
+        args: [Reg; 2],
+    },
     Num {
         op: crate::value::numeric::NumMethod,
         dst: Reg,
         args: [Reg; 5],
+    },
+    /// A method of `str`. `args[0]` is the receiver; only the first `1 + parameters` registers are used.
+    Str {
+        op: crate::value::strops::StrMethod,
+        dst: Reg,
+        args: [Reg; 3],
     },
     /// Whether `key` is strictly less (or greater, if `greater`) than `best`, ordered as `ListSortBy` orders keys.
     KeyBetter {
@@ -593,6 +614,15 @@ pub(crate) enum RegOp {
         list: Reg,
         idx: Reg,
         var: Reg,
+        end: u32,
+    },
+    /// The next element of a `for` over an iterator: `it` holds what is left of it, `idx` counts the elements, and `key`
+    /// (unless it is `var`) receives the index. Moves to `end` when finished.
+    ForIter {
+        it: Reg,
+        idx: Reg,
+        var: Reg,
+        key: Reg,
         end: u32,
     },
     /// Same as `ForNext`, and also puts the index in `key` (`for i, x in xs`).
@@ -735,6 +765,13 @@ pub(crate) enum RegOp {
         site: u32,
         src: Option<Reg>,
     },
+    /// An operator on values whose types were type parameters (`Program::op_dispatch`, then the built-in operators).
+    CallOp {
+        dst: Reg,
+        start: Reg,
+        n: u16,
+        op: u8,
+    },
     /// Calls the `fn` of the trait method `slot` chosen by the kind of the first argument (`Program::trait_dispatch`).
     CallTrait {
         dst: Reg,
@@ -748,6 +785,106 @@ pub(crate) enum RegOp {
         callee: Reg,
         start: Reg,
         n: u16,
+    },
+    /// Calls a label value (`callee`), as `Call` calls a label. Its entry in `LabelCode::calls` is found by the position.
+    CallLabelValue {
+        dst: Reg,
+        callee: Reg,
+        start: Reg,
+        n: u16,
+    },
+    /// Starts the label of a label value (`callee`) in a new fiber, as `Spawn`.
+    SpawnValue {
+        dst: Reg,
+        callee: Reg,
+        start: Reg,
+        n: u16,
+    },
+    /// Starts `label` in a new fiber with the `n` registers from `start` as its arguments, and puts the handle into `dst`.
+    Spawn {
+        dst: Reg,
+        start: Reg,
+        n: u16,
+        label: u32,
+    },
+    /// Waits until the fiber whose handle is in `src` ends, then puts its result (`Option`) into `dst`. `site` is its entry
+    /// in `LabelCode::calls`.
+    Join {
+        dst: Reg,
+        src: Reg,
+        site: u32,
+    },
+    /// Waits until one of the `n` handles (fibers or receivers) from `start` is ready, or selects `else` (`index = n`) when
+    /// `has_else` is true. Writes the chosen index (`int`) into `dst_idx` and the result (`Option`, or `()`) into `dst_val`.
+    /// `site` is its entry in `LabelCode::calls`.
+    Select {
+        dst_idx: Reg,
+        dst_val: Reg,
+        start: Reg,
+        n: u16,
+        has_else: bool,
+        site: u32,
+    },
+    /// Pushes a new fiber scope onto the current flow.
+    ScopeEnter,
+    /// Pops the innermost fiber scope and cancels its unfinished fibers (reverse order).
+    ScopeExit,
+    /// Makes a new channel and puts the tuple `(Sender<T>, Receiver<T>)` into `dst`.
+    ChannelNew {
+        dst: Reg,
+        cap: Option<Reg>,
+        broadcast: bool,
+        ty: Box<crate::value::Ty>,
+    },
+    /// Sends `value` on the channel in `src`, waiting if a bounded channel is full. `site` is its entry in
+    /// `LabelCode::calls`.
+    ChannelSend {
+        dst: Reg,
+        src: Reg,
+        value: Reg,
+        site: u32,
+    },
+    /// Stops with the runtime error of `todo()` (the message is the `str` in `src`, if any).
+    Todo {
+        src: Option<Reg>,
+    },
+    /// Stops with the runtime error of a failed `assert`.
+    AssertFail(Box<AssertSite>),
+    /// Puts whether contracts are checked (`VmConfig::contracts`) into `dst`.
+    ContractsOn {
+        dst: Reg,
+    },
+    /// Stops with the runtime error of a broken contract (the values are the elements of the tuple in `src`, if any).
+    ContractFail {
+        kind: ContractKind,
+        info: Box<ContractInfo>,
+        src: Option<Reg>,
+    },
+    /// A method of the channel handle in `src` (`arg` is the value of `try_send`; the same as `src` for the others). The
+    /// result goes into `dst` (`()` for `close`).
+    ChannelOp {
+        dst: Reg,
+        src: Reg,
+        arg: Reg,
+        op: ChanOp,
+    },
+    /// Cancels the fiber whose handle is in `src`.
+    FiberCancel {
+        src: Reg,
+    },
+    /// `Fiber::current()`, or `Fiber::parent()` when `parent`.
+    FiberSelf {
+        dst: Reg,
+        parent: bool,
+    },
+    /// Makes `Ok(v)` in `r` `Ok(())`.
+    DropOk {
+        r: Reg,
+    },
+    /// Whether the fiber whose handle is in `src` has ended or been cancelled.
+    FiberDone {
+        dst: Reg,
+        src: Reg,
     },
     /// Makes a function value. The `n` registers from `start` are the captured values.
     MakeFn {
@@ -782,6 +919,8 @@ pub(crate) enum RegOp {
         src: Reg,
         table: Idx<Vec<u32>>,
     },
+    /// The end of the pads of one frame of a flow that was cancelled or failed: goes on with the pads of the frame below, or ends the flow.
+    DeferEnd,
     /// The end of REPL input. For expression input, keeps its value (`src`).
     ReplDone {
         src: Option<Reg>,
@@ -790,13 +929,14 @@ pub(crate) enum RegOp {
 }
 
 /// The register-based code of one label or `fn`.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct RegCode {
     pub ops: Vec<RegOp>,
     /// The number of registers (local variables and temporaries).
     pub regs: u32,
     /// The number of local variables (registers after these are temporaries).
     pub vars: u32,
+    #[serde(with = "super::bytes::const_pool")]
     pub consts: Pool<Value>,
     pub paths: Pool<Box<[u32]>>,
     pub orders: Pool<Vec<u32>>,
@@ -805,10 +945,76 @@ pub(crate) struct RegCode {
     pub tables: Pool<Vec<u32>>,
     /// The bodies of `fn`s expanded at the end of the code, in the order of their instructions.
     pub inlines: Vec<InlineSite>,
+    /// Where each `defer` is in effect, and the code that runs it when its flow is cancelled or fails (in the order
+    /// written); then the ranges where a body has begun to run, with the code of the next `defer`.
+    pub defers: Vec<DeferRange>,
+    /// Of a label with loops: where statements and the bodies of loops start, with the temporaries that are free there.
+    pub frees: Vec<FreeAt>,
+    /// Of a label: its loops may run in the typed form ([`crate::program::typed::Loops`]).
+    #[serde(skip)]
+    pub typed_loops: LoopFlag,
+}
+
+/// Whether a loop of a label may run in the typed form: set when the program is made, and cleared when the typed form
+/// of the label is made and has none. Only a hint that saves looking for that form each time a loop jumps back, so that
+/// programs that share the label may differ.
+#[derive(Debug, Default)]
+pub(crate) struct LoopFlag(core::sync::atomic::AtomicBool);
+
+impl LoopFlag {
+    #[inline(always)]
+    pub(crate) fn get(&self) -> bool {
+        self.0.load(core::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set(&self, on: bool) {
+        self.0.store(on, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Clone for LoopFlag {
+    fn clone(&self) -> Self {
+        let flag = Self::default();
+        flag.set(self.get());
+        flag
+    }
+}
+
+impl PartialEq for LoopFlag {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// The temporaries from the register `free` on hold nothing that is read from the instruction `pc` on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct FreeAt {
+    pub pc: u32,
+    pub free: Reg,
+}
+
+/// A `defer`: in effect for a frame whose position `pc` (the instruction it goes on from) has
+/// `start < pc <= end`. Its pad runs its body, then the pad of the `defer` in effect around it, or `DeferEnd`.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DeferRange {
+    pub start: u32,
+    pub end: u32,
+    pub pad: u32,
+}
+
+impl RegCode {
+    /// The pad to run for a frame at `pc` when its flow is cancelled or fails: that of the innermost `defer` in effect there.
+    pub(crate) fn defer_pad(&self, pc: usize) -> Option<usize> {
+        self.defers
+            .iter()
+            .filter(|d| (d.start as usize) < pc && pc <= d.end as usize)
+            .max_by_key(|d| d.start)
+            .map(|d| d.pad as usize)
+    }
 }
 
 /// The body of a `fn` expanded into the code of its caller (`RegOp::InlineCall`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct InlineSite {
     /// The position of the `InlineCall`.
     pub call: u32,
@@ -858,4 +1064,58 @@ impl RegCode {
             .first()
             .map_or(self.ops.len(), |s| s.start as usize)
     }
+}
+
+/// The methods of `Sender<T>` and `Receiver<T>` that do not wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum ChanOp {
+    /// `tx.try_send(v)`.
+    TrySend,
+    /// `tx.subscribe()`.
+    Subscribe,
+    /// `tx.capacity()` and `rx.capacity()`.
+    Capacity,
+    /// `tx.is_full()` and `rx.is_full()`.
+    IsFull,
+    /// `tx.close()`.
+    Close,
+    /// `tx.is_closed()` and `rx.is_closed()`.
+    IsClosed,
+    /// `rx.try_recv()`.
+    TryRecv,
+    /// `rx.len()`.
+    Len,
+    /// `rx.is_empty()`.
+    IsEmpty,
+    /// `rx.lagged()`.
+    Lagged,
+}
+
+/// What [`RegOp::AssertFail`] reports: the check as written, the tuple of the two values of `assert_eq` and `assert_ne`,
+/// and the `str` of the message.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct AssertSite {
+    pub condition: Box<str>,
+    pub values: Option<Reg>,
+    pub message: Option<Reg>,
+}
+
+/// The kind of a contract attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum ContractKind {
+    Requires,
+    Ensures,
+    Invariant,
+}
+
+/// What the runtime error of a broken contract shows.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ContractInfo {
+    /// The path of the `fn`, method or label (the module for `#![invariant]`).
+    pub name: String,
+    pub condition: String,
+    pub line: u32,
+    pub col: u32,
+    /// The names of the values shown, in the order of the tuple.
+    pub names: Vec<String>,
 }
