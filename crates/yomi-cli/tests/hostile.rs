@@ -145,9 +145,14 @@ impl Place {
             matches!(status.code(), Some(0..=2)) && !text.contains("panicked"),
             "{args:?} {status}: {what}\n{text}"
         );
+        let after = self.others();
+        let changed: Vec<_> = (before.iter().filter(|(p, c)| after.get(*p) != Some(c)))
+            .chain(after.iter().filter(|(p, _)| !before.contains_key(*p)))
+            .map(|(p, _)| p)
+            .collect();
         assert!(
-            before == self.others(),
-            "{args:?} changed a file outside: {what}\n{text}"
+            changed.is_empty(),
+            "{args:?} changed files outside {changed:?}: {what}\n{text}"
         );
         let ran = [self.project(), self.dir.path().join("home")]
             .iter()
@@ -292,6 +297,11 @@ fn no_value_of_the_project_file_reaches_outside() {
         let what: String = toml.chars().take(400).collect();
         // The second run meets what the first left (the lock file and the cache)
         for args in [&["check"][..], &["run", "--auto"], &["store", "schema"]] {
+            // Looks for modules on the whole drive: it ends, but only after minutes (elsewhere it stops at a directory
+            // that cannot be read)
+            if cfg!(windows) && args[0] == "store" && toml.contains("root = \"/\"") {
+                continue;
+            }
             place.yomi(args, &what);
         }
     });
@@ -300,6 +310,8 @@ fn no_value_of_the_project_file_reaches_outside() {
 fn git(dir: &Path, args: &[&str]) {
     let ok = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        // Newer versions of git tidy the repository in the background after a commit: a lock file comes and goes
+        .args(["-c", "maintenance.auto=false"])
         .args(args)
         .current_dir(dir)
         .status()

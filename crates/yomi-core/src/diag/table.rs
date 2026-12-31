@@ -1,4 +1,5 @@
-//! The table of diagnostic codes. To add a code, add one entry here and its texts (`diag-<name>` in
+//! The table of diagnostic codes. To add a code, add one entry at the end (the order gives
+//! the numbers of the variants, which a patch release keeps) and its texts (`diag-<name>` in
 //! `locales/*/messages.ftl`), and list it in `spec/language/13-diagnostics/`; the tests find what is missing.
 
 use super::Severity;
@@ -168,11 +169,6 @@ diag_codes! {
     ExprTooLong = "expr_too_long", Error, ["limit"];
     /// A type is nested too deeply. Argument `limit`.
     TypeTooDeep = "type_too_deep", Error, ["limit"];
-    /// A type has too many parts when its aliases and type arguments are written out, or its default value holds too many
-    /// values. Argument `limit`.
-    TypeTooLarge = "type_too_large", Error, ["limit"];
-    /// The values that constants and initial values make together are too large. Argument `limit` (bytes).
-    ConstTooLarge = "const_too_large", Error, ["limit"];
     /// A line ends where more was expected.
     UnexpectedEol = "unexpected_eol", Error, [];
     /// Blocks are nested too deeply. Argument `limit`.
@@ -657,4 +653,9 @@ diag_codes! {
     /// The values a label with `#[explore(skip)]` can return cannot be listed: its type is not `()`, `bool` or an `enum`
     /// whose variants carry no data. Arguments `name` (the label) and `type`.
     ExploreSkipReturn = "explore_skip_return", Error, ["name", "type"];
+    /// A type has too many parts when its aliases and type arguments are written out, or its default value holds too many
+    /// values. Argument `limit`.
+    TypeTooLarge = "type_too_large", Error, ["limit"];
+    /// The values that constants and initial values make together are too large. Argument `limit` (bytes).
+    ConstTooLarge = "const_too_large", Error, ["limit"];
 }
