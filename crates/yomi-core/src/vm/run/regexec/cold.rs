@@ -115,7 +115,7 @@ impl Vm<'_> {
                 ty,
                 variant,
             } => self.op_make_enum(at, *dst, *start, *n, *ty, *variant),
-            RegOp::MakeMap { dst, start, n } => self.op_make_map(*dst, *start, *n),
+            RegOp::MakeMap { dst, start, n } => self.op_make_map(m, *dst, *start, *n),
             RegOp::MapGet { dst, map, key } => self.op_map_get(m, at, *dst, *map, *key),
             RegOp::MapHas { dst, map, key } => self.op_map_has(m, at, *dst, *map, *key),
             RegOp::MapKeys { dst, map } | RegOp::MapValues { dst, map } => {
@@ -127,7 +127,7 @@ impl Vm<'_> {
             }
             RegOp::Num { op, dst, args } => self.op_num(*op, *dst, args),
             RegOp::Str { op, dst, args } => self.op_str(m, *op, *dst, args),
-            RegOp::Ord { op, dst, args } => self.op_ord(at, *op, *dst, *args),
+            RegOp::Ord { op, dst, args } => self.op_ord(m, at, *op, *dst, *args),
             RegOp::Iter { op, dst, args } => self.op_iter(m, at, *op, *dst, *args),
             RegOp::ForIter {
                 it,

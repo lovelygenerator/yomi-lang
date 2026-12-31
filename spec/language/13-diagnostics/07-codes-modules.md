@@ -41,7 +41,7 @@
 | `select_else_with_command` | なし | エラー | [11.6](../11-stops-fibers/06-select.md) | 停止型コマンドの腕がある `select` に `else` 腕を書いた |
 | `spawn_yields_label` | `name` | エラー | [11.4](../11-stops-fibers/04-fibers.md) | ブロックを受け取るラベルを `spawn` した |
 | `label_not_value` | `name` | エラー | [10.6](../10-labels.md#106-ラベルの値) | ブロックを受け取るラベルを値として使った |
-| `wait_in_expression` | `what`（`join`・`join_next`・`recv`） | エラー | [11.4](../11-stops-fibers/04-fibers.md) | 式の途中の `join`・`join_next`・`recv`（書ける位置は 11.4 の「待ちの書き方」） |
+| `wait_in_expression` | `what`（`join`・`join_next`・`recv`） | エラー | [11.4](../11-stops-fibers/04-fibers.md) | 式の途中の `join`・`join_next`・`recv`（書ける位置は [11.4](../11-stops-fibers/04-fibers.md) の「待ちの書き方」） |
 | `deprecated_builtin` | `name`（書いた関数の名前）、`new`（代わりに書くもの） | 警告 | [12.8](../12-builtins/08-functions.md) | 警告。非推奨の組み込みの関数・メソッドを呼んだ（`range(a, b)` は `a..b`、`map` の `has` は `contains_key`、キーを返す関数を渡した `sort_by`・`min_by`・`max_by` は `sort_by_key`・`min_by_key`・`max_by_key`） |
 | `deprecated_syntax` | `what`（`pub_super`・`pub_self`・`pub_in`・`scope`・`spawn_block`・`broadcast`・`subscribe`・`lagged`・`select_send`・`select_guard`） | 警告 | [9.5](../09-modules/05-visibility.md)、[11.4](../11-stops-fibers/04-fibers.md)、[11.5](../11-stops-fibers/05-channels.md)、[11.6](../11-stops-fibers/06-select.md) | 警告。非推奨の書き方（1.0 の前になくなる）を使った。文面で代わりの書き方を示す |
 | `deprecated_item` | `name`（項目のパス）、`since`・`note`（書いたときだけ） | 警告 | [3.9](../03-items/09-attributes.md) | 警告。`#[deprecated]` を付けた項目を使った |

@@ -1,0 +1,49 @@
+// @spec: value.type-size value.default-size const.total-size
+type T0 = (int, int)
+type T1 = (T0, T0)
+type T2 = (T1, T1)
+type T3 = (T2, T2)
+type T4 = (T3, T3)
+type T5 = (T4, T4)
+type T6 = (T5, T5)
+type T7 = (T6, T6)
+struct S0 { a: int }
+struct S1 { a: S0, b: S0 }
+struct S2 { a: S1, b: S1 }
+struct S3 { a: S2, b: S2 }
+struct S4 { a: S3, b: S3 }
+struct S5 { a: S4, b: S4 }
+struct S6 { a: S5, b: S5 }
+struct S7 { a: S6, b: S6 }
+struct S8 { a: S7, b: S7 }
+struct S9 { a: S8, b: S8 }
+struct S10 { a: S9, b: S9 }
+struct S11 { a: S10, b: S10 }
+struct S12 { a: S11, b: S11 }
+const C0: str = "0123456789abcdef"
+const C1: str = "${C0}${C0}"
+const C2: str = "${C1}${C1}"
+const C3: str = "${C2}${C2}"
+const C4: str = "${C3}${C3}"
+const C5: str = "${C4}${C4}"
+const C6: str = "${C5}${C5}"
+const C7: str = "${C6}${C6}"
+const C8: str = "${C7}${C7}"
+const C9: str = "${C8}${C8}"
+const C10: str = "${C9}${C9}"
+const C11: str = "${C10}${C10}"
+const C12: str = "${C11}${C11}"
+const C13: str = "${C12}${C12}"
+const C14: str = "${C13}${C13}"
+const C15: str = "${C14}${C14}"
+const C16: str = "${C15}${C15}"
+const C17: str = "${C16}${C16}"
+const C18: str = "${C17}${C17}"
+const C19: str = "${C18}${C18}"
+const C20: str = "${C19}${C19}"
+const C21: str = "${C20}${C20}"
+const C22: str = "${C21}${C21}"
+
+label start {
+  end
+}

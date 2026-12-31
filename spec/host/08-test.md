@@ -1,6 +1,6 @@
 # 8. 分岐の探索
 
-この章は、台本の分岐を自動で巡る**探索**のコア API を定める。この章の API は、yomi-core の feature `dev`（既定では無効）で使え、`yomi_core::tools::explore` にある（不安定。[21 章](21-stability.md)）。探索は、選択と入力の答えをすべて試して、終わりに着く経路・エラーになる経路・着かない停止点を見つける。CLI の `yomi test`（host/06-cli/ の 6.17）は、この API と、経路ごとの表示を保存して比べる golden で作る。この章の Rust のコードは、形を示すためのもので、型の細部は rustdoc を正とする。
+この章は、台本の分岐を自動で巡る**探索**のコア API を定める。この章の API は、yomi-core の feature `dev`（既定では無効）で使え、`yomi_core::tools::explore` にある（不安定。[21 章](21-stability.md)）。探索は、選択と入力の答えをすべて試して、終わりに着く経路・エラーになる経路・着かない停止点を見つける。CLI の `yomi test`（[6.17](06-cli/17-test.md)）は、この API と、経路ごとの表示を保存して比べる golden で作る。この章の Rust のコードは、形を示すためのもので、型の細部は rustdoc を正とする。
 
 ## 8.1 探索の API
 
@@ -35,15 +35,15 @@ enum Orders { All, Stopped }                         // #[non_exhaustive]。既�
 
 - 種ごとに、`Vm::new` で開始ラベルから探索する。`Vm::new` が失敗したとき（開始ラベルがないなど）は、`Err`。`seeds` が空なら、既定の種 1 つとみなす。 <!-- rule: explore.per-seed -->
 - 種が 2 つ以上のとき、最初の種の探索で台本が一度も乱数を引かなかったら（`random`・名前つきの乱数の流れ・パッケージの `Ctx::rng` のどれも）、残りの種は同じ状態になるので探索せず、その数を報告の `seeds_skipped` に入れる。 <!-- rule: explore.unused-seeds -->
-- `start_args` が空でなければ、開始ラベルを持たない VM を作り、`vm.start` のラベルを、`start_label`（host/01-execution/ の 1.4b）でその引数を渡して始めた状態から探索する。`start_label` が失敗したとき（引数の誤りなど）は、`Err`。 <!-- rule: explore.start-args -->
-- 本流でない流れが実行時エラーで終わった経路（`Vm::failed_fibers`。host/01-execution/ の 1.4）は、台本が続けられても、そのエラーの経路として報告する。 <!-- rule: explore.fiber-failures -->
-- コマンドの警告（`Vm::command_warnings`。host/01-execution/ の 1.4）が出た経路は、報告の `warnings` に入れ、その先の探索を続ける。 <!-- rule: explore.command-warnings -->
+- `start_args` が空でなければ、開始ラベルを持たない VM を作り、`vm.start` のラベルを、`start_label`（[1.4b](01-execution/04-run-resume.md#14b-待機中ラベルを始めるラベルへ移るfn-を呼ぶ)）でその引数を渡して始めた状態から探索する。`start_label` が失敗したとき（引数の誤りなど）は、`Err`。 <!-- rule: explore.start-args -->
+- 本流でない流れが実行時エラーで終わった経路（`Vm::failed_fibers`。[1.4](01-execution/04-run-resume.md#14-run-と-resume-の規則)）は、台本が続けられても、そのエラーの経路として報告する。 <!-- rule: explore.fiber-failures -->
+- コマンドの警告（`Vm::command_warnings`。[1.4](01-execution/04-run-resume.md#14-run-と-resume-の規則)）が出た経路は、報告の `warnings` に入れ、その先の探索を続ける。 <!-- rule: explore.command-warnings -->
 - ラベルの末尾（`Yield::Returned`）は、台本の終わり（`Yield::End`）と同じに扱う（`frames` が 0 のとき）。 <!-- rule: explore.returned -->
-- `start_save` があれば、開始ラベルから始める代わりに、そのセーブを `Vm::load`（`vm` の設定で。host/04-save/ の 4.6）でロードした状態から探索する。種は既定の 1 つだけを使い（`seeds` は使わない）、`start_args`・`frames` は使わない。ロードした VM が停止点で止まっていれば（`resolved_by` が `LabelStart` でなければ）、その停止点を最初の状態にし、止まっていなければ、`run` から始める。ロードに失敗したときは、`Err`（`SnapshotMismatch`）。ロードの報告がほしいホストは、先に `Vm::load` を呼んで確かめる。 <!-- rule: explore.start-save -->
+- `start_save` があれば、開始ラベルから始める代わりに、そのセーブを `Vm::load`（`vm` の設定で。[4.6](04-save/06-load.md)）でロードした状態から探索する。種は既定の 1 つだけを使い（`seeds` は使わない）、`start_args`・`frames` は使わない。ロードした VM が停止点で止まっていれば（`resolved_by` が `LabelStart` でなければ）、その停止点を最初の状態にし、止まっていなければ、`run` から始める。ロードに失敗したときは、`Err`（`SnapshotMismatch`）。ロードの報告がほしいホストは、先に `Vm::load` を呼んで確かめる。 <!-- rule: explore.start-save -->
 
 ### 毎フレーム始めるラベル（`frames`）
 
-ホストが待機中の VM でラベルを繰り返し始める使い方（host/01-execution/ の 1.4b、host/10-bevy/03-runner.md の `every_frame`）を探索する。
+ホストが待機中の VM でラベルを繰り返し始める使い方（[1.4b](01-execution/04-run-resume.md#14b-待機中ラベルを始めるラベルへ移るfn-を呼ぶ)、[host/10-bevy/03-runner.md](10-bevy/03-runner.md) の `every_frame`）を探索する。
 
 - `frames` が 1 以上なら、開始ラベルを持たない VM を作り、`vm.start` のラベルを**フレームのラベル**とする（`start_args` は使わない）。 <!-- rule: explore-frames.start -->
 - 待機中の状態（作った直後と、`Yield::Returned` のあと）では、始めたフレームの数が `frames` より少なければ、`frame_args` の候補を、順に 1 つずつ試す。候補ごとに、その引数で `start_label` を呼び、止まる所まで進める（`frame_args` が空なら、引数なしの 1 通り）。`frames` 回目のフレームのラベルの末尾は、経路の終わりとする。 <!-- rule: explore-frames.idle-state -->
@@ -65,9 +65,9 @@ enum Orders { All, Stopped }                         // #[non_exhaustive]。既�
 | 選択の糖衣につないだコマンドを、直接呼んだもの | `answers` が返した値。`None` か空なら、第 1 引数の一覧のすべての番号 |
 | そのほか | `answers` が返した値（返した順）。重なりは除く |
 
-- 候補が 1 つもない停止点は、**答えられない停止点**として報告し（8.2）、その先は探索しない。ホストが答えに失敗したとき（保存先を読めないなど）は、`stuck_reason` が返す文を、報告の `reason` に入れる（既定は `None`）。 <!-- rule: explore-answers.unanswered -->
+- 候補が 1 つもない停止点は、**答えられない停止点**として報告し（[8.2](#82-報告)）、その先は探索しない。ホストが答えに失敗したとき（保存先を読めないなど）は、`stuck_reason` が返す文を、報告の `reason` に入れる（既定は `None`）。 <!-- rule: explore-answers.unanswered -->
 - 候補を `resume` したときのエラー（型が合わない値・戻り値の検査の失敗）は、実行時エラーと同じく、エラーの経路として報告する。 <!-- rule: explore-answers.resume-error -->
-- 標準パッケージのコマンドの候補は、`yomi_std::test_answers`（8.4）が返す。ホストは、自分のコマンドの候補を足した関数を渡す。 <!-- rule: explore-answers.std -->
+- 標準パッケージのコマンドの候補は、`yomi_std::test_answers`（[8.4](#84-標準パッケージの答え)）が返す。ホストは、自分のコマンドの候補を足した関数を渡す。 <!-- rule: explore-answers.std -->
 - `literals(program)` は、プログラム（パッケージを含む）のコードに書いた整数・小数・文字列のリテラルを返す（`Literals { ints, floats, strs }`。整数と小数は小さい順、文字列は短い順。重なりは除く。コンパイルのときに計算した定数式は、計算した値で入る：`4 + 30` は `34`）。候補を作るのに使う（[22.4](22-contract.md#224-答えの候補)）。 <!-- rule: explore-answers.literals -->
 
 ### 中へ入らないラベル（`#[explore(skip)]`）
@@ -75,7 +75,7 @@ enum Orders { All, Stopped }                         // #[non_exhaustive]。既�
 - `#[explore(skip)]` のラベル（[language の 3.12](../language/03-items/12-label-attributes.md)）に入ると、本体の代わりに、そのラベルの入り口に 1 つだけある停止点で止まったものとして扱う。候補は、戻り値の候補（同じ節の表）で、答えた値がラベルの戻り値になる。`answers`・`answered`・`inspect` は、この停止点では呼ばない。`watched_labels` のラベルなら、入ったときの検査（下）はする。 <!-- rule: explore-skip-api.treated-as-stop -->
 - この停止点も状態に数える。同じ状態でまた入ったら、その先は探索しない。 <!-- rule: explore-skip-api.state -->
 - 待っている停止点の中に、これがあれば、ほかの停止点より先に答える（`Orders` によらない）。 <!-- rule: explore-skip-api.first -->
-- 段（8.2 の `Step`）の `stop` はラベルの名前（`モジュール::ラベル`）、`command` は空、`kind` は `Command`、`answer` は戻り値。経路の名前（8.3）は、候補が 2 つ以上なら `r` と候補の番号（1 から）を足す。 <!-- rule: explore-skip-api.step-name -->
+- 段（[8.2](#82-報告) の `Step`）の `stop` はラベルの名前（`モジュール::ラベル`）、`command` は空、`kind` は `Command`、`answer` は戻り値。経路の名前（[8.3](#83-経路)）は、候補が 2 つ以上なら `r` と候補の番号（1 から）を足す。 <!-- rule: explore-skip-api.step-name -->
 - `vm.start` のラベルと、`start_save` でロードしたときに中にいるラベルには、中へ入る。 <!-- rule: explore-skip-api.start-label -->
 - `skip_labels(program)` は、ホストが探索の経路を自分で再生するときに使う：`#[explore(skip)]` のラベルの本体を、この停止点に置き換えたプログラムを返す。`skipped(vm)` は、今の停止点がこれなら、ラベルの名前と候補を返す。答えは `resume_skipped(vm, 値)` で渡す（`Vm::resume` は使えない）。 <!-- rule: explore-skip-api.skip-labels -->
 
@@ -113,10 +113,10 @@ struct Violation { rule: usize, message: String }   // Violation::new(rule, mess
 ```
 
 - `inspect` は、`run` が止まるたびに呼ぶ：停止点に着いたとき（`Stop`）・待機中の状態に着いたとき（`Idle`。`frames` のとき）・終わりに着いたとき（`End`）。同じ状態に着いたときも呼ぶ。答えの `answers` のあと、その状態の `world` を読む前に呼ぶ。 <!-- rule: explore-inspect.when -->
-- `Some` を返すと、その状態を**破れた状態**として報告し（8.2 の `violations`）、その先を探索しない。終わりで破れたときは、その経路を `paths` に入れない。 <!-- rule: explore-inspect.violation -->
+- `Some` を返すと、その状態を**破れた状態**として報告し（[8.2](#82-報告) の `violations`）、その先を探索しない。終わりで破れたときは、その経路を `paths` に入れない。 <!-- rule: explore-inspect.violation -->
 - 同じ `rule` が同じ停止点（終わりはまとめて 1 つ）で破れたときは、最初の 1 つだけを報告する。幅優先なので、報告の経路は最短である。 <!-- rule: explore-inspect.dedup -->
 - `stop_on_violation` が真なら、最初の破れた状態で探索の全体をやめ、報告の `halted` を立てる。 <!-- rule: explore-inspect.stop-on-violation -->
-- `vm` は、`Vm::evaluate_module`（host/09-debug.md の 9.10）で式を評価できる。 <!-- rule: explore-inspect.evaluate -->
+- `vm` は、`Vm::evaluate_module`（[9.10](09-debug.md#910-式の評価)）で式を評価できる。 <!-- rule: explore-inspect.evaluate -->
 - `inspect` は、世界を変えてよい（経路の記録を世界に持つため）。変えた世界が、その状態の世界になる。 <!-- rule: explore-inspect.world -->
 - `world_key` は、世界のうち、状態の比べに使うバイト列を返す（既定は `world`）。同じバイト列なら、`world` が違っても、その先の答えと検査は同じでなければならない。流れの番号を世界に持つホストが、番号を除いて返すために使う。 <!-- rule: explore-inspect.world-key -->
 - 種ごとの探索は、`explore_with` を呼んだときのホストの世界から始める（種の初めに `set_world` で戻す）。 <!-- rule: explore-inspect.world-per-seed -->
@@ -135,11 +135,11 @@ struct Violation { rule: usize, message: String }   // Violation::new(rule, mess
 
 ### 状態と打ち切り
 
-- 停止点に着くたびに、**状態**を比べる。状態は、スナップショット（host/01-execution/ の 1.8）の内容から履歴を除いたものに、`persistent var` と通過済みの停止点を加えたもの。乱数の状態を含む。`flow::wait` で待つ流れの残りの秒数と、`Orders::Stopped` のときは流れが止まった順も含む（`Orders::All` では、順は結果を変えないので含めない）。 <!-- rule: explore-state.compare -->
+- 停止点に着くたびに、**状態**を比べる。状態は、スナップショット（[1.8](01-execution/08-save.md)）の内容から履歴を除いたものに、`persistent var` と通過済みの停止点を加えたもの。乱数の状態を含む。`flow::wait` で待つ流れの残りの秒数と、`Orders::Stopped` のときは流れが止まった順も含む（`Orders::All` では、順は結果を変えないので含めない）。 <!-- rule: explore-state.compare -->
 - 流れとチャネルの番号（`FiberId` など）は、大小の順だけを比べ、値は比べない（番号は、`spawn` と `channel()` のたびに増える。台本からは読めないので、結果を変えない）。繰り返しのたびに流れを作る台本も、同じ状態に戻る。 <!-- rule: explore-state.numbers -->
 - 報告の経路の `fiber` は、その経路を先頭から実行したときに付く番号である（番号だけが違う状態に着いた経路も、自分の番号で書く）。 <!-- rule: explore-state.path-numbers -->
-- ただし、台本が読めない記録は、比べに含めない。プログラムが組み込み関数 `visited`（language/11-stops-fibers/）を使わないときは、入ったラベルの記録を、`seen` を使わないときは、通過済みの停止点を、比べから外す（VM の中の記録は、そのまま進む）。 <!-- rule: explore-state.unreadable-excluded -->
-- すでに着いた状態に着いたときは、その先を探索しない（経路の扱いは 8.3）。 <!-- rule: explore-state.visited -->
+- ただし、台本が読めない記録は、比べに含めない。プログラムが組み込み関数 `visited`（[language/11-stops-fibers/](../language/11-stops-fibers/README.md)）を使わないときは、入ったラベルの記録を、`seen` を使わないときは、通過済みの停止点を、比べから外す（VM の中の記録は、そのまま進む）。 <!-- rule: explore-state.unreadable-excluded -->
+- すでに着いた状態に着いたときは、その先を探索しない（経路の扱いは [8.3](#83-経路)）。 <!-- rule: explore-state.visited -->
 - 状態の数が `max_states` に達したら、探索をやめ、報告の `truncated` を立てる。 <!-- rule: explore-state.max-states -->
 - `max_depth` が 1 以上なら、開始から `max_depth` 個の答えで着いた状態から先を探索せず、報告の `depth_limited` を立てる。 <!-- rule: explore-state.max-depth -->
 - 1 回の `run` は、`VmConfig::max_cost_per_run` の上限を受ける。超えたときは、エラーの経路（`cost_limit_exceeded`）として報告する。 <!-- rule: explore-state.cost -->
@@ -238,7 +238,7 @@ struct GraphEdge  { from: usize, to: usize, step: Step }
 - 経路は、開始から終わり（`Yield::End`）までの答えの列である。 <!-- rule: explore-paths.path -->
 - 各状態から終わりへの**続き**は、最も短いもの（同じ長さなら、候補の順で先のもの）である。終わりに着く続きがない状態へ向かう候補は、経路に入れない（そこから先のエラーなどは、`errors` と `unanswered` で報告している）。 <!-- rule: explore-paths.continuation -->
 - `paths` は、終わりに着く続きのある状態から出るどの候補も、少なくとも 1 つの経路が通るように選ぶ。経路は、開始からその候補までの最短の道、その候補、終わりまでの続き、である。経路の数を少なくするため、あとに見つけた候補から順に選び、すでに選んだ経路が通った候補は、選ばない。結果は、候補を見つけた順に並べる。 <!-- rule: explore-paths.cover -->
-- **経路の名前**：経路の中の選択の答えを、選んだ選択肢の安定 ID（なければ `c` と、一覧の 1 始まりの番号）で表し、フレームの開始を `f` と候補の 1 始まりの番号で表して、`-` でつなぐ。中へ入らなかったラベル（8.1）の戻り値は、候補が 2 つ以上なら `r` と候補の 1 始まりの番号で表す。どれもなければ `main`。
+- **経路の名前**：経路の中の選択の答えを、選んだ選択肢の安定 ID（なければ `c` と、一覧の 1 始まりの番号）で表し、フレームの開始を `f` と候補の 1 始まりの番号で表して、`-` でつなぐ。中へ入らなかったラベル（[8.1](#81-探索の-api)）の戻り値は、候補が 2 つ以上なら `r` と候補の 1 始まりの番号で表す。どれもなければ `main`。
   - `seeds` が 2 つ以上なら、先頭に `s<種>-` を付ける。 <!-- rule: explore-paths.name.seed -->
   - 同じ名前が重なれば、探索の順で、2 つめから `~2`・`~3` … を付ける。 <!-- rule: explore-paths.name.duplicate -->
   - 200 文字を超えるときは、先頭の 180 文字に、`~` と、名前全体の FNV-1a（64 ビット）の 16 桁の 16 進数（小文字）を続ける。 <!-- rule: explore-paths.name.long -->
@@ -255,10 +255,10 @@ fn test_answers(registry: &Registry, stop: &Yield) -> Option<Vec<Value>>;   // y
 | `input::text` | `default`、空の文字列、`a` を `max_len` 個並べた文字列（`max_len` が 100000 を超えるときは、100000 個） |
 | `input::integer` | `default`、`min`、`max` |
 | `input::confirm` | `true`、`false` |
-| `event::wait` | `names` の順に、名前ごとに `Arrived(名前, データ)`。データは、`--event`（6.17）で名前に指定したもの（指定の順）。指定がなければ空の文字列 1 つ。`timeout` が `Some` なら、最後に `TimedOut` |
+| `event::wait` | `names` の順に、名前ごとに `Arrived(名前, データ)`。データは、`--event`（[6.17](06-cli/17-test.md)）で名前に指定したもの（指定の順）。指定がなければ空の文字列 1 つ。`timeout` が `Some` なら、最後に `TimedOut` |
 | そのほか | `None` |
 
 - コマンドの名前を調べるため、登録表を受け取る。 <!-- rule: std-answers.registry -->
 - 名前ごとのデータは、`test_answers_with_events(registry, stop, events)`（`events` は `(名前, データ)` の組の並び）で渡す。`test_answers` は、`events` が空のときと同じ。その停止点の `names` にない名前の指定は使わない。名前に指定があるとき、空のデータの候補は含めない（空も試すなら `名前=` と指定する）。 <!-- rule: std-answers.per-name -->
-- 戻り値が `()` のコマンド（`flow::wait` など）は、8.1 のとおり、コアが答える。 <!-- rule: std-answers.unit -->
+- 戻り値が `()` のコマンド（`flow::wait` など）は、[8.1](#81-探索の-api) のとおり、コアが答える。 <!-- rule: std-answers.unit -->
 - ホストのコマンドの候補には、`yomi_core::tools::explore::answers_by_type(registry, ty)` を使える。戻り値の型が `bool` なら両方の値、データを持たないヴァリアントだけの `enum` ならすべてのヴァリアント、そのほかは `None`。 <!-- rule: std-answers.host-commands -->

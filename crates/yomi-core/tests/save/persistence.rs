@@ -390,7 +390,7 @@ fn load_report_includes_type_changed_locals_of_call_stack_frames() {
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     advance(&mut vm);
     let bytes = vm.save().unwrap();
-    let new = "label start {\n  let a = true\n  call f()\n}\nlabel f {\n  あ #p\n}\n";
+    let new = "label start {\n  let a = true\n  call f()\n  い ${a} #q\n}\nlabel f {\n  あ #p\n}\n";
     let prog2 = compile_ok(new);
     let (_, report) = Vm::load(
         &prog2,
@@ -876,7 +876,7 @@ fn save_format_version_is_41_and_magic_is_yoms() {
     advance(&mut vm);
     let bytes = vm.save().unwrap();
     assert_eq!(&bytes[..4], b"YOMS");
-    assert_eq!(&bytes[4..8], [41, 0, 0, 0]);
+    assert_eq!(&bytes[4..8], [41, 0, 0, 1]);
     let p = vm.save_persistent().unwrap();
     assert_eq!(&p[..4], b"YOMP");
     assert_eq!(&p[4..8], [16, 0, 0, 0]);
@@ -955,7 +955,7 @@ fn the_header_can_be_read_without_loading() {
     let h = SaveHeader::read(&save[..32]).unwrap();
     assert_eq!(h.kind, DataKind::Save);
     assert_eq!(h.format_version, 41);
-    assert_eq!((h.flags, h.revision), (0, 0));
+    assert_eq!((h.flags, h.revision), (0, 1));
     assert_eq!(h.schema_hash, prog.save_schema_hash());
     assert_eq!(
         36 + h.schema_len as usize + h.payload_len as usize,

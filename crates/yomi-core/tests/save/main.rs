@@ -12,6 +12,7 @@ mod migrate_codes;
 mod migrate_rules;
 mod migrate_structure;
 mod migrate_types;
+mod needed_locals;
 mod package_migrations;
 mod pending_stop;
 mod persistence;

@@ -33,11 +33,11 @@ let compiled = project.lints.apply_result(compiled, Some(&loaded));
 
 ## 24.3 規則
 
-- **補足**：問題は、コード（6.22・6.23 のコード）と引数で返す。文面は持たない。
+- **補足**：問題は、コード（[6.22](06-cli/22-project.md)・[6.23](06-cli/23-dependencies.md) のコード）と引数で返す。文面は持たない。
 - **補足**：プロセス全体で覚えるものを持たず、標準出力・標準エラーに出力しない。
 - ファイルに書くのは `deps::resolve` と `deps::vendor` だけである。`resolve` は、`yomi.lock` と、取った git の依存（`$YOMI_HOME`）を書く。`Options::read_only` なら `yomi.lock` を書かず、`Options::offline` ならネットワークを使わない。 <!-- rule: resolver-api.writes -->
 - `modules::collect`・`collect_dir` は、ルートのパッケージのファイルだけを集める。依存のモジュールは、`Loaded::extend` で足す。 <!-- rule: resolver-api.collect-root-only -->
-- `Lints::apply`・`apply_result` に依存（`Loaded`）を渡すと、依存のモジュールの警告を落とす（6.23）。 <!-- rule: resolver-api.dependency-warnings -->
+- `Lints::apply`・`apply_result` に依存（`Loaded`）を渡すと、依存のモジュールの警告を落とす（[6.23](06-cli/23-dependencies.md)）。 <!-- rule: resolver-api.dependency-warnings -->
 
 ## 関連
 

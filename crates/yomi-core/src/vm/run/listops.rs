@@ -3,6 +3,7 @@
 use crate::value::OptionValue;
 
 use crate::base::ops::{ListOp, NumKind};
+use crate::vm::run::regexec::list_cost;
 use crate::vm::*;
 
 /// `s[a..b]` and `s[a..]` of a `str`: the bytes from `a` to before `b` (as in Rust). A position outside the string or
@@ -43,7 +44,7 @@ pub(in crate::vm) fn apply(
             .iter()
             .map(|(k, v)| Value::tuple(vec![k.clone(), v.clone()]))
             .collect();
-        return Ok((Value::List(pairs), m.len() as u64 / 16));
+        return Ok((Value::List(pairs), made_cost(m.len())));
     }
     if let Some((start, end)) = range_bounds(a) {
         let v = match op {
@@ -101,24 +102,26 @@ pub(in crate::vm) fn apply(
             let i = usize::try_from(count_arg(b)?).ok();
             return Ok((opt(i.and_then(|i| xs.at(i))), 0));
         }
-        ListOp::Enumerate => list(
-            xs.as_slice()
+        ListOp::Enumerate => {
+            let pairs = xs
+                .as_slice()
                 .iter()
                 .enumerate()
                 .map(|(i, x)| Value::tuple(vec![Value::Int(i as i64), x.clone()]))
-                .collect(),
-        ),
+                .collect();
+            return Ok((list(pairs), made_cost(xs.len())));
+        }
         ListOp::Zip => {
             let Value::List(ys) = b else {
                 return Err(VmErrorKind::CorruptProgram);
             };
-            list(
-                xs.as_slice()
-                    .iter()
-                    .zip(ys.as_slice().iter())
-                    .map(|(x, y)| Value::tuple(vec![x.clone(), y.clone()]))
-                    .collect(),
-            )
+            let pairs = xs
+                .as_slice()
+                .iter()
+                .zip(ys.as_slice().iter())
+                .map(|(x, y)| Value::tuple(vec![x.clone(), y.clone()]))
+                .collect();
+            return Ok((list(pairs), cost.max(made_cost(xs.len().min(ys.len())))));
         }
         ListOp::Unzip => {
             let (mut l, mut r) = (Vec::with_capacity(xs.len()), Vec::with_capacity(xs.len()));
@@ -156,7 +159,8 @@ pub(in crate::vm) fn apply(
             } else {
                 xs.as_slice().windows(n).map(|c| list(c.to_vec())).collect()
             };
-            let cost = cost + parts.len() as u64 * n.min(xs.len()) as u64 / 16;
+            let copied = parts.len() as u64 * n.min(xs.len()) as u64 / 16;
+            let cost = cost + copied + made_cost(parts.len());
             return Ok((list(parts), cost));
         }
         ListOp::Flatten => {
@@ -191,7 +195,7 @@ pub(in crate::vm) fn apply(
                     out.push(x.clone());
                 }
             }
-            list(out)
+            return Ok((list(out), list_cost(xs)));
         }
         ListOp::Partition => {
             let Value::List(flags) = b else {
@@ -223,9 +227,9 @@ pub(in crate::vm) fn apply(
                     }
                 }
             }
-            Value::Map(MapData::from_pairs(
-                groups.into_iter().map(|(k, g)| (k, list(g))).collect(),
-            ))
+            let groups = groups.into_iter().map(|(k, g)| (k, list(g))).collect();
+            let cost = cost.max(list_cost(keys));
+            return Ok((Value::Map(MapData::from_pairs(groups)), cost));
         }
         ListOp::Join => {
             let Value::Str(sep) = b else {
@@ -307,6 +311,12 @@ pub(in crate::vm) fn range_bounds(v: &Value) -> Option<(i64, i64)> {
         },
         _ => None,
     }
+}
+
+/// The cost of making `n` values that hold others (the pairs of `zip`, the `list`s of `chunks`): ÷ 4, since each takes the
+/// time of several elements copied.
+pub(in crate::vm::run) fn made_cost(n: usize) -> u64 {
+    n as u64 / 4
 }
 
 fn part_cost(n: i64) -> u64 {

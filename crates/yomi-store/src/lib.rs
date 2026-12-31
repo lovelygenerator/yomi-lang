@@ -39,6 +39,7 @@
 //! With the feature `reference`, `reference_texts()` gives the descriptions (English and Japanese) and examples of every
 //! command and type of the package, for `yomi_core::reference::Reference`.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 
 mod convert;

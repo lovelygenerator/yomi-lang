@@ -153,8 +153,9 @@ fn save_with_mismatched_frame_locals_drops_call_stack_and_returns_to_label_start
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     next_text(&mut vm).unwrap();
     let bytes = vm.save().unwrap();
-    // The caller's local variables increased
-    let edited = compile_ok(&src.replace("  let k = 5\n", "  let j = 1\n  let k = 5\n"));
+    // The caller reads a new local variable after the call
+    let more = src.replace("  let k = 5\n", "  let j = 1\n  let k = 5\n");
+    let edited = compile_ok(&more.replace("${k}", "${k + j}"));
     let (vm2, report) = Vm::load(
         &edited,
         &reg,

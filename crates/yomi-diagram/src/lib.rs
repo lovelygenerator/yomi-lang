@@ -9,6 +9,7 @@
 //! Text is measured with the widths of Noto Sans JP ([`NotoSansJp`]) and the SVG names that font, so the
 //! result does not depend on fonts installed on the machine.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};

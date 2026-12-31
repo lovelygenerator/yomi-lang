@@ -24,7 +24,7 @@ label pick_up(chests: list<list<int>>) {
 
 ### `for`
 
-- `for x in 式 { … }` は、`list<T>` の要素を、先頭から順に `x`（`T` 型）に入れて、本体を繰り返す。回すのは、ループを始めたときの**コピー**で、本体で元のリストを変えても、回数と要素は変わらない。`x` は本体の中のローカル変数で、本体の外からは見えない。式が `list`・`map`・`Range`・`Iter<T>`（[6.6](../06-expressions/06-ranges.md)）でなければ、`type_mismatch`。`map<K, V>` は、挿入順に `(K, V)` の組を回す（`m.entries()` と同じ組を、ループを始めたときに作る。Rust と同じく `for (k, v) in m`・`for (k, v) in &m` と書ける。[3.1](../03-items/01-functions.md) の「読むだけの参照の形」）。`break`・`continue`・`return` は、`while` と同じ。ループの途中でもセーブ・ロードでき、続きから回る（host/04-save/ の 4.6）。 <!-- rule: for.list -->
+- `for x in 式 { … }` は、`list<T>` の要素を、先頭から順に `x`（`T` 型）に入れて、本体を繰り返す。回すのは、ループを始めたときの**コピー**で、本体で元のリストを変えても、回数と要素は変わらない。`x` は本体の中のローカル変数で、本体の外からは見えない。式が `list`・`map`・`Range`・`Iter<T>`（[6.6](../06-expressions/06-ranges.md)）でなければ、`type_mismatch`。`map<K, V>` は、挿入順に `(K, V)` の組を回す（`m.entries()` と同じ組を、ループを始めたときに作る。Rust と同じく `for (k, v) in m`・`for (k, v) in &m` と書ける。[3.1](../03-items/01-functions.md) の「読むだけの参照の形」）。`break`・`continue`・`return` は、`while` と同じ。ループの途中でもセーブ・ロードでき、続きから回る（[host の 4.6](../../host/04-save/06-load.md)）。 <!-- rule: for.list -->
 - ループの変数の位置（変数 1 つの `x`、2 つの `i, x` の `x`、`k, v` の `v`）には、タプルのパターン（[7.1](../07-patterns.md) の `tuple_pat`）を書ける。`for (a, b) in ps` は、要素 `(A, B)` を `a`・`b` に分けて回す（`for i, (a, b) in ps`・`for k, (a, b) in m` も同じ）。添字 `i`・キー `k` の位置には書けない（`unexpected_token`）。かっこなしの `for k, v in m` は、`map` のキーと値の 2 変数で、タプルの分解ではない（`for (k, v) in m` と同じに回る）。 <!-- rule: for.tuple-pattern -->
 - `for i, x in 式 { … }` は、`list<T>` を、添字 `i`（`int`。0 から）と要素 `x`（`T`）で回す。`for k, v in 式 { … }` は、`map<K, V>` を、挿入順に、キー `k`（`K`）と値 `v`（`V`）で回す。どちらも、回すのはループを始めたときのコピーで、変数 1 つの `for` と同じ規則に従う（本体での変更は反復に影響しない、セーブ・ロードできる）。2 つの名前が同じなら、`duplicate_name`。`list`・`map` 以外なら、`type_mismatch`。 <!-- rule: for.index -->
 - ループの変数（`for` と `each`。変数 1 つでも 2 つでも）の名前 `_` は、**捨てる名前**で、値を受け取らない。何度書いてもよく（`for _, _ in m`）、本体からは参照できない（`unknown_name`）。キーだけを回すときは `for k, _ in m`、値だけなら `for _, v in m` と書く（`m.keys()` と違い、一覧を作らない）。 <!-- rule: for.discard -->
@@ -44,7 +44,7 @@ label pick_up(chests: list<list<int>>) {
 - **ループのラベル**：`'名前:` を `while`・`for`・`loop` の前に付けると（`'outer: for x in xs {`）、`break '名前`・`continue '名前` で、そのループを抜ける・次の繰り返しへ進む（間のループもすべて抜ける）。台本の `label`（[10.1](../10-labels.md#101-ラベル)）とは別のもの。
   - ラベルの名前は、そのループの本体の中だけで見える。囲むループにない名前は、エラー（`unknown_loop_label`。引数 `name`、`suggestions`）。囲むループと同じ名前を付けると `duplicate_name`。ラムダ式・`fn` の本体からは、外のループのラベルを指せない（`unknown_loop_label`）。 <!-- rule: loop-label.scope -->
   - `each`（`for` の糖衣）にはラベルを付けられない（`unexpected_token`）。 <!-- rule: loop-label.not-on-each -->
-- 1 回の `run` の仕事の量（命令と、大きさに応じた加算）には、上限がある（`while` の繰り返しも数える。host/01-execution/ の 1.9）。終わらないループは、実行時エラー（`CostLimitExceeded`）で止まる。 <!-- rule: loop.work-limit -->
+- 1 回の `run` の仕事の量（命令と、大きさに応じた加算）には、上限がある（`while` の繰り返しも数える。[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）。終わらないループは、実行時エラー（`CostLimitExceeded`）で止まる。 <!-- rule: loop.work-limit -->
 
 ### 診断
 
@@ -52,7 +52,7 @@ label pick_up(chests: list<list<int>>) {
 
 | コード | 重大度 | 意味 |
 | --- | --- | --- |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`invalid_break_value`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 値を持って抜けられないループを `break 値` で抜けた、式の `loop` を値なしの `break` で抜けた、または式の `loop` を抜ける `break` がない |
 | [`lost_update`](../13-diagnostics/05-codes.md) | 警告 | 場所から写した名前への、後で読まれない書き込み |
 | [`mut_ref_conflict`](../13-diagnostics/05-codes.md) | エラー | 先頭の `&mut` の場所と重なる場所を、本体で書き換えた（`what` は `head`） |

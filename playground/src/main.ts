@@ -642,8 +642,9 @@ async function hotReload() {
     update = await send<Update>(s, "reload", project());
   } catch (e) {
     if (e instanceof Restarted) return;
-    const { code, message } = (e as WorkerFailure).failure ?? e;
-    return out(`${TEXTS[lang].reloadFailed} ${code === "position_lost" ? TEXTS[lang].positionLost : message}`, "error");
+    const { code, message, locals } = (e as WorkerFailure).failure ?? e;
+    const lost = locals?.length ? `${TEXTS[lang].positionLost} (${locals.join(", ")})` : TEXTS[lang].positionLost;
+    return out(`${TEXTS[lang].reloadFailed} ${code === "position_lost" ? lost : message}`, "error");
   }
   // Without warnings (an empty list counts), the scripts did not compile: the editor shows the errors
   if (!update?.warnings) return;

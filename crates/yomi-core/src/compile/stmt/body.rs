@@ -1,5 +1,6 @@
 //! Compilation: generating code for the bodies of labels and functions.
 
+use crate::base::ops::SiteLocals;
 use crate::compile::*;
 
 impl Compiler<'_> {
@@ -179,6 +180,7 @@ impl Compiler<'_> {
             None => Vec::new(),
         };
         stmts.extend(self.block(body));
+        let held = core::mem::take(&mut self.ctx().live.held);
         let fn_live = self.fn_live_check();
         if !self.repl_is_input_label(&l.name) {
             self.record_unused_variables();
@@ -254,10 +256,22 @@ impl Compiler<'_> {
             line: l.pos.line,
         };
         let mut code = self.lower_body(&body, l.pos);
+        let live = match code.stops.is_empty() && code.calls.is_empty() {
+            true => Default::default(),
+            false => crate::backend::live_at_stops(&body),
+        };
+        let site_locals = |seq: u32| {
+            let mut needed = live.get(&seq).cloned().unwrap_or_default();
+            // A frame without what `#[ensures]` compares goes on without checking it
+            needed.retain(|&x| !crate::program::for_contract(&ctx.locals[x as usize].name));
+            SiteLocals::new(held.get(&seq).map_or(&[][..], |v| v), &needed)
+        };
         for st in &mut code.stops {
+            st.locals = site_locals(st.fn_seq);
             st.fn_live = st.fn_live || fn_live.contains(&st.fn_seq);
         }
         for c in &mut code.calls {
+            c.locals = site_locals(c.fn_seq);
             c.fn_live = fn_live.contains(&c.fn_seq);
         }
         (ctx, code, falls)

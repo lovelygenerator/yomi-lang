@@ -273,6 +273,7 @@ impl RegGen<'_> {
                     line,
                     fn_live: false,
                     fn_seq: sel.fn_seq,
+                    locals: Default::default(),
                     value: None,
                 });
                 let mut ends = Vec::new();
@@ -345,7 +346,7 @@ impl RegGen<'_> {
             StmtKind::End => {
                 self.emit(RegOp::End, line);
             }
-            StmtKind::Yield { args, hash } => {
+            StmtKind::Yield { args, hash, fn_seq } => {
                 let start = self.block_of(args);
                 let site = self.out.calls.len() as u32;
                 let pc = self.emit(
@@ -363,7 +364,8 @@ impl RegGen<'_> {
                     target: crate::program::YIELD_SITE,
                     line,
                     fn_live: false,
-                    fn_seq: 0,
+                    fn_seq: *fn_seq,
+                    locals: Default::default(),
                     value: None,
                 });
             }
@@ -728,6 +730,7 @@ impl RegGen<'_> {
             line,
             fn_live: false,
             fn_seq,
+            locals: Default::default(),
             value,
         });
         d

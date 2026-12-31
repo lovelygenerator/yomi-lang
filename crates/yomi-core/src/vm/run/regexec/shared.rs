@@ -33,6 +33,7 @@ impl Vm<'_> {
             }
         {
             let key = take_value(&mut self.locals[at]);
+            note_keys(core::slice::from_ref(&key));
             let mut operand = Some(take_value(&mut self.locals[at + 1]));
             let result = match self.mutate_one(place, *step, *action, &key, &mut operand) {
                 Some(r) => r,
@@ -49,6 +50,7 @@ impl Vm<'_> {
         // Take them out without building an array (`idxs` is not allocated when there are no indices)
         let mut idxs = core::mem::take(&mut self.scratch_idxs);
         idxs.extend(self.locals[at..at + n_idx].iter_mut().map(take_value));
+        note_keys(&idxs);
         // Plain branches rather than closures, which the optimizer may leave as calls in this large function
         let operand = if n_ops > 0 {
             Some(take_value(&mut self.locals[at + n_idx + n_ops - 1]))
@@ -70,7 +72,7 @@ impl Vm<'_> {
         Ok((crate::value::take_copied() / 16, result))
     }
 
-    /// Runs [`RegOp::PushRef`].
+    /// Runs [`RegOp::PushRef`]. Returns the cost of following the path.
     #[inline(never)]
     pub(super) fn push_ref_op(
         &mut self,
@@ -78,16 +80,17 @@ impl Vm<'_> {
         place: PlaceRef,
         plan: Idx<(Vec<PathStep>, Action)>,
         start: Reg,
-    ) -> Result<(), VmErrorKind> {
+    ) -> Result<u64, VmErrorKind> {
         let (path, _) = &code.plans[plan];
         let at = start as usize;
         let n = crate::vm::run::mutate::index_count(path);
         let mut idxs = core::mem::take(&mut self.ref_idxs);
         idxs.extend(self.locals[at..at + n].iter_mut().map(take_value));
+        let cost = keys_cost(&idxs) + self.place_cost(place);
         let result = self.push_ref(place, path, &mut idxs);
         idxs.clear();
         self.ref_idxs = idxs;
-        result
+        result.map(|()| cost)
     }
 
     /// Runs [`RegOp::InlineCall`], and returns the number of registers that hold variables ([`Vm::vars_of`]).

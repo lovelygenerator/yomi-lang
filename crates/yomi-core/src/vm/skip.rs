@@ -73,6 +73,7 @@ impl LabelCode {
                 fn_args: true,
                 fn_live: false,
                 fn_seq: 0,
+                locals: Default::default(),
             }],
             calls: Vec::new(),
             local_history: false,

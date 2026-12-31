@@ -17,7 +17,7 @@ cargo install yomi-cli
 yomi version
 ```
 
-Without Rust, take a prebuilt binary (from 0.5.0 on) from the [Releases](https://github.com/lovelygenerator/yomi-lang/releases) and put it on your PATH.
+Without Rust, take a prebuilt binary (from 0.5.1 on) from the [Releases](https://github.com/lovelygenerator/yomi-lang/releases) and put it on your PATH.
 
 ## Make a project and run it
 

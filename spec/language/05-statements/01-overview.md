@@ -73,7 +73,7 @@ defer_stmt   = "defer" ( statement | block ) ;   (* 下の「defer」。statemen
 | [`destructure_not_struct`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `let { … } = 式` の右辺が `struct` でない |
 | [`else_without_if`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `if` のない `else` |
 | [`invalid_count`](../13-diagnostics/08-runtime-codes.md) | エラー | メソッドに、使えない数を渡した |
-| [`invalid_let_condition`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 条件の `let` を、条件の一番外の `&&` の項でない所（`( )` の中・` |
+| [`invalid_let_condition`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 条件の `let` を、条件の一番外の `&&` の項でない所（`( )` の中・`||` の項・式の途中）に書いた |
 | [`key_not_found`](../13-diagnostics/08-runtime-codes.md) | エラー | `map` にないキーを、添字で読んだか更新した |
 | [`let_else_not_diverging`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `let … else` の `else` に、抜けない経路がある |
 | [`not_allowed_in_defer`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `defer` の本体に書けない文（止まる・待つ・呼ぶ・本体の外へ抜ける文、`?`、入れ子の `defer`） |

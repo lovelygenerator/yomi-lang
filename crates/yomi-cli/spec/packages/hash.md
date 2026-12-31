@@ -6,16 +6,29 @@
 
 状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。問い合わせ型で、同じ値なら同じ結果を返す。`use std::hash` のあと、`hash::of(state)` のように呼ぶ。
 
+## 例
+
+```yomi
+use std::hash
+
+struct World { tick: int, players: list<Player> }
+struct Player { name: str, x: fixed, y: fixed }
+
+fn checksum(w: World) -> int {
+    return hash::of(w)
+}
+```
+
 ## 関数
 
 | 関数 | 戻り値 | 意味 |
 | --- | --- | --- |
 | `of<T: Serializable>(value: T)` | `int` | `value` の下の「バイト列」の FNV-1a（64 ビット。初期値 `0xcbf29ce484222325`、素数 `0x100000001b3`）を、2 の補数で `int` にしたもの |
 
-- 手順は、Yomi の版・環境によらず同じ。同じ値なら、どの機械でも同じハッシュになる（`float` の値そのものが機械によって違いうることは、host/01-execution/ の 1.7）。手順を変えるときは、別の名前の関数を足す。 <!-- rule: pkg-hash.stable -->
+- 手順は、Yomi の版・環境によらず同じ。同じ値なら、どの機械でも同じハッシュになる（`float` の値そのものが機械によって違いうることは、[host の 1.7](../host/01-execution/07-determinism.md#17-決定性)）。手順を変えるときは、別の名前の関数を足す。 <!-- rule: pkg-hash.stable -->
 - `==` で等しい組み込みの値は、同じハッシュになる（`map` は、挿入の順によらない）。利用者の `impl Eq`（[language の 3.6](../language/03-items/06-traits.md)）は見ず、中身で計算する。 <!-- rule: pkg-hash.equal-values -->
 - 型の名前・フィールドの名前もバイト列に入る。型やフィールドの名前を変えると、ハッシュも変わる。 <!-- rule: pkg-hash.type-names -->
-- コストは、`charge_by_size` の印を持ち、値の大きさに応じて `run` の仕事の量に足す（host/02-registry.md の 2.4）。 <!-- rule: pkg-hash.cost -->
+- コストは、`charge_by_size` の印を持ち、値の大きさに応じて `run` の仕事の量に足す（[host の 2.4](../host/02-registry.md#24-登録の書き方)）。 <!-- rule: pkg-hash.cost -->
 
 ## バイト列
 
@@ -40,16 +53,3 @@
 | `()` | `0x0f` |
 
 - 型の名前は、セーブに書く名前と同じ（モジュールの名前を `::` でつないだもの。`geom::FxVec2`）。 <!-- rule: pkg-hash.saved-type-name -->
-
-## 例
-
-```yomi
-use std::hash
-
-struct World { tick: int, players: list<Player> }
-struct Player { name: str, x: fixed, y: fixed }
-
-fn checksum(w: World) -> int {
-    return hash::of(w)
-}
-```

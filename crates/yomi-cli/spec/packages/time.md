@@ -4,6 +4,8 @@
 
 日付・日時・時間の長さの計算と、ISO 8601（RFC 3339）の読み書き。関数は、すべて、問い合わせ型コマンド（副作用・乱数・状態の変更なし）。`use std::time` のあと、`time::date(2026, 12, 9)` か、UFCS で `d.add_days(7)` のように呼ぶ。
 
+## 例
+
 ```yomi
 use std::time
 
@@ -113,7 +115,7 @@ fn next_billing(now: time::DateTime) -> time::DateTime {
 
 ## 演算子
 
-ホストが登録する演算子（host/02-registry.md の 2.4）。`use` は要らない。
+ホストが登録する演算子（[host の 2.4](../host/02-registry.md#24-登録の書き方)）。`use` は要らない。
 
 | 式 | 左辺 | 右辺 | 結果 | 意味 |
 | --- | --- | --- | --- | --- |
@@ -130,7 +132,7 @@ fn next_billing(now: time::DateTime) -> time::DateTime {
 
 ## エラーコード
 
-コードの扱いは、math.md の「エラーコード」と同じ。
+コードの扱いは、[math.md](math.md) の「エラーコード」と同じ。
 
 | コード | 引数 | 意味 |
 | --- | --- | --- |

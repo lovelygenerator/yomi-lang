@@ -69,6 +69,21 @@ fn int_and_fixed_round_the_exact_value_half_away_from_zero() {
     assert_eq!(shown(&src), ["13 -3 4611686018427387904 1.100006103515625"]);
 }
 
+#[test]
+fn a_half_on_the_way_toward_zero_rounds_the_sum_and_not_the_distance() {
+    let src = concat!(
+        "label start {\n",
+        "    @game::show(\"${3.lerp(0, 0.5)} ${3.lerp(2, 0.5)} ${(-3).lerp(0, 0.5)} ${3.lerp(-4, 0.5)}\")\n",
+        "    @game::show(\"${3.lerp(0, 0.5fx)} ${3.lerp(2, 0.5fx)} ${(-3).lerp(0, 0.5fx)} ${3.lerp(-4, 0.5fx)}\")\n",
+        "    let a = fixed::from_bits(3)\n",
+        "    let b = fixed::from_bits(0)\n",
+        "    @game::show(\"${a.lerp(b, 0.5).to_bits()} ${a.lerp(b, 0.5fx).to_bits()}\")\n",
+        "}\n",
+    );
+    // 1.5, 2.5, -1.5 and -0.5
+    assert_eq!(shown(src), ["2 3 -2 -1", "2 3 -2 -1", "2 2"]);
+}
+
 // @spec: constraint.lerp builtin-trait.lerp
 #[test]
 fn a_type_parameter_with_lerp_calls_the_numbers_and_the_impls() {

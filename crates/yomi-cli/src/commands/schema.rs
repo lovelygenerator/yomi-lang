@@ -104,8 +104,8 @@ pub fn freeze<O: Write, E: Write>(
             }
         };
     }
-    let result =
-        std::fs::create_dir_all(root.join("schema")).and_then(|()| std::fs::write(&path, &text));
+    let result = std::fs::create_dir_all(root.join("schema"))
+        .and_then(|()| yomi_resolver::files::write_new(&path, text.as_bytes()));
     if let Err(e) = result {
         args.set("reason", e.to_string());
         return fail(loc, err, &shown, "schema-write-error", Some(&args));
@@ -192,7 +192,7 @@ pub fn extract<O: Write, E: Write>(
             if path.exists() {
                 return fail(loc, err, &shown, "schema-extract-exists", Some(&args));
             }
-            match std::fs::write(path, &text) {
+            match yomi_resolver::files::write_new(path, text.as_bytes()) {
                 Ok(()) => {
                     let _ = writeln!(out, "{shown}");
                     0
@@ -281,7 +281,7 @@ pub fn migrate_init<O: Write, E: Write>(
         text.push('\n');
     }
     text.push_str(&template);
-    if let Err(e) = std::fs::write(&path, text) {
+    if let Err(e) = yomi_resolver::files::replace(&path, text.as_bytes()) {
         let mut a = FluentArgs::new();
         a.set("path", shown.clone());
         a.set("reason", e.to_string());

@@ -68,7 +68,7 @@ field_init     = any_name ":" expression | identifier ;   (* 後者は省略形�
 | [`name_not_callable`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 関数でない名前を `名前(…)` の形で呼んだ（引数のないバリアントに `( )` を付けたときも） |
 | [`type_mismatch`](../13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |
 | [`unexpected_token`](../13-diagnostics/05-codes.md) | エラー | 思いがけない字句 |
-| [`unknown_field`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `struct`・バリアントに無いフィールド（読み出し・代入・リテラル・パターン |
+| [`unknown_field`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `struct`・バリアントに無いフィールド（読み出し・代入・リテラル・パターン。[6.1](../06-expressions/01-overview.md)、[6.2](../06-expressions/02-literals.md)） |
 | [`unknown_name`](../13-diagnostics/05-codes.md) | エラー | 宣言されていない変数の名前 |
 | [`unknown_variant`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `enum` に無いバリアント |
 

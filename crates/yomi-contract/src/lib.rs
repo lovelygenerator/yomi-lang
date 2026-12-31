@@ -46,6 +46,8 @@
 //! The specification is `spec/dsl/contract/` (the contract files) and `spec/host/22-contract.md` (the API) in the
 //! repository. The API is unstable while the version is 0.x.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 mod auto;
 mod check;
 pub mod editor;

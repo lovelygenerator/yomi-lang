@@ -8,7 +8,7 @@
 
 ## 規則
 
-- `math` の `RULES_VERSION`（host/03-packages.md の 3.1）は 4。版が違うセーブを読むと、`LoadReport::changed_rules` に `math` が出る。 <!-- rule: pkg-math.rules-version -->
+- `math` の `RULES_VERSION`（[host の 3.1](../host/03-packages.md#31-パッケージ)）は 4。版が違うセーブを読むと、`LoadReport::changed_rules` に `math` が出る。 <!-- rule: pkg-math.rules-version -->
 - 状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。 <!-- rule: pkg-math.stateless -->
 
 ## 旧い関数

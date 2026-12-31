@@ -4,9 +4,40 @@
 
 文字列の操作。`fill` のほかは、問い合わせ型コマンド（`fill` は、パッケージのソースの `fn`。下の「コスト」）。`use std::text` のあと、`text::len(s)` のように呼ぶ。パッケージ名は、`str`（型名で予約語）を避けて `text` とする。状態スライス・永続スライスは、持たない。よく使う操作（長さ・含むか・区切る・置き換えるなど）は、`str` の組み込みのメソッド（[language の 6.1](../language/06-expressions/01-overview.md)）で書く（同じ働きの関数は非推奨。下の「関数」）。ただし、`str` のメソッドの長さと位置は Rust と同じくバイトで数えるので、見た目の文字（書記素クラスタ）で数える `len`・`find`・`rfind`・`slice` は非推奨にしない。
 
-- **定数式**：`text::repeat`（旧い名前）を除く関数は、定数の問い合わせ型（host/02-registry.md の 2.4）で、`const` の右辺などの定数式と `const fn` の本体でも呼べる（[language の 3.2](../language/03-items/02-constants.md)）。 <!-- rule: pkg-text.const-expr -->
+## 例
 
-## 「文字」の数え方
+```
+use std::text
+
+label start {
+  ${text::pad_left("7", 3, "0")}
+  ${text::slice("あいうえお", 1, 3)}
+  ${text::format_int(1234567)}
+  ${text::to_int("42")}
+}
+```
+
+表示は、順に `007`・`いう`・`1,234,567`・`Some(42)`。
+
+`use std::text` のあとは、第 1 引数を前に出した、メソッドの形でも呼べる（[language の 6.1](../language/06-expressions/01-overview.md)）。次の 2 つは同じ意味になる。
+
+```
+use std::text
+
+label start {
+  let name = "ゆみ"
+  ${text::pad_left(name, 4, "・")}
+  ${name.pad_left(4, "・")}
+}
+```
+
+表示は、どちらも `・・ゆみ`。
+
+## 規則
+
+- **定数式**：`text::repeat`（旧い名前）を除く関数は、定数の問い合わせ型（[host の 2.4](../host/02-registry.md#24-登録の書き方)）で、`const` の右辺などの定数式と `const fn` の本体でも呼べる（[language の 3.2](../language/03-items/02-constants.md)）。 <!-- rule: pkg-text.const-expr -->
+
+### 「文字」の数え方
 
 1 文字は、**書記素クラスタ**（見た目の 1 文字。異体字・結合文字・ZWJ の絵文字・国旗を、1 文字とする）。
 
@@ -23,7 +54,7 @@
 - **持たないもの**：初声・中声・終声の字母（ハングルの U+1100 台）の並び（現代の合成済みの音節は、1 文字）
 - ZWJ の次が、絵文字の範囲の外の記号のとき（その記号は別の 1 文字になり、つながりとは見ない）。前の文字が絵文字でなくても、ZWJ の次が範囲の中の文字なら、つなげて数える <!-- rule: pkg-text.grapheme.not-covered.zwj-symbol -->
 
-数え方の版は、`yomi_std::text::GRAPHEME_RULES_VERSION`（今は 1）で表す。数え方を直すときは、この値を上げる。セーブの形式の版数（`Package::VERSION` など）とは関係しない。`text` の `RULES_VERSION`（host/03-packages.md の 3.1。今は 2）は、数え方を含む `text` 全体の結果の規則の版で、数え方の版とは別に持つ。数え方を直したときと、ほかの規則（`trim` の空白・`upper`・`lower` の対象・`find` の位置の決め方など）を直したときに上げ、セーブに記録される。版が違うセーブを読むと、`LoadReport::changed_rules` に `text` が出る。
+数え方の版は、`yomi_std::text::GRAPHEME_RULES_VERSION`（今は 1）で表す。数え方を直すときは、この値を上げる。セーブの形式の版数（`Package::VERSION` など）とは関係しない。`text` の `RULES_VERSION`（[host の 3.1](../host/03-packages.md#31-パッケージ)。今は 2）は、数え方を含む `text` 全体の結果の規則の版で、数え方の版とは別に持つ。数え方を直したときと、ほかの規則（`trim` の空白・`upper`・`lower` の対象・`find` の位置の決め方など）を直したときに上げ、セーブに記録される。版が違うセーブを読むと、`LoadReport::changed_rules` に `text` が出る。
 
 ## 関数
 
@@ -117,18 +148,6 @@
 - `slice` は、`0 <= start <= to <= len(s)` でなければならない。書記素クラスタの境目でだけ切る。`start == to` なら `""`。 <!-- rule: pkg-text.slice -->
 - `find` が返すのは、最初の一致を含む書記素クラスタの位置（`rfind` は、最後の一致を含むクラスタの位置）。一致がクラスタの途中から始まるとき（たとえば、`e` に結合文字がついた 1 文字の、`e` の部分）は、そのクラスタの位置を返す。 <!-- rule: pkg-text.find -->
 
-### ホスト（Rust）から使う関数
-
-`yomi-std` の `text` モジュールは、上と同じ数え方を、Rust の関数としても公開する。ホストが、台本の `len`・`slice`・`find` の位置を、表示の位置やバイト位置に直すときに使う。
-
-| 関数 | 戻り値 | 意味 |
-| --- | --- | --- |
-| `grapheme_count(s: &str)` | `usize` | 書記素クラスタの数（`len` と同じ値） |
-| `grapheme_offsets(s: &str)` | `Vec<usize>` | 各クラスタの先頭のバイト位置と、最後に `s.len()`。長さは「数 + 1」。`[i]` が台本の位置 `i` に当たる（空の文字列では `[0]`） |
-| `graphemes(s: &str)` | `impl Iterator<Item = &str>` | クラスタを先頭から順に返す。連結すると `s` に戻る |
-
-数え方を直すと（`GRAPHEME_RULES_VERSION` が上がると）、これらの結果も変わる。ホストは、この定数で数え方の版を確かめられる。
-
 ### 実行時エラー
 
 次の場合は、実行時エラー（コードは、末尾の「エラーコード」）。
@@ -147,38 +166,21 @@
 
 結果の大きさの上限は、16 MiB（UTF-8 のバイト数。コアの `max_value_bytes` の既定と同じ）。`replace`・`join`・`repeat`・`pad_*` は、結果を作る前に大きさを見積もって断るので、巨大な `n`・`width` でも、メモリを使い切らない。`repeat` は、`s` が空なら、`n` がどれだけ大きくても `""`。`pad_*` は、`width` が `len(s)` 以下なら、`s` をそのまま返す（`fill` の検査は、先に行う）。
 
-### 例
-
-```
-use std::text
-
-label start {
-  ${text::pad_left("7", 3, "0")}
-  ${text::slice("あいうえお", 1, 3)}
-  ${text::format_int(1234567)}
-  ${text::to_int("42")}
-}
-```
-
-表示は、順に `007`・`いう`・`1,234,567`・`Some(42)`。
-
-`use std::text` のあとは、第 1 引数を前に出した、メソッドの形でも呼べる（[language の 6.1](../language/06-expressions/01-overview.md)）。次の 2 つは同じ意味になる。
-
-```
-use std::text
-
-label start {
-  let name = "ゆみ"
-  ${text::pad_left(name, 4, "・")}
-  ${name.pad_left(4, "・")}
-}
-```
-
-表示は、どちらも `・・ゆみ`。
-
 ## コスト
 
-すべての関数（`len`・`to_int`・`to_float`・`contains`・`starts_with`・`ends_with`・`trim`・`replace`・`split`・`join`・`slice`・`find`・`rfind`・`repeat`・`pad_left`・`pad_right`・`upper`・`lower`・`format_int`・`format_float`・`format_fixed`・`width`・`wrap`・`truncate`・`to_katakana`・`to_hiragana`・`to_halfwidth`・`to_fullwidth`）は、`charge_by_size` の印を持ち、引数と結果の大きさに応じたコスト（文字列のバイト数 ÷ 16 と、`list` の要素の数 ÷ 16 の合計）を、`run` の仕事の量に足す（host/01-execution/ の 1.9、host/02-registry.md の 2.4）。`fill` は、パッケージのソース（host/03-packages.md の 3.1a）の `fn` で、値を `${}` で文字にしたあと、同じ印を持つ内部のコマンドで置き換える。コストは、その `fn` の命令と、内部のコマンドの大きさの分。
+すべての関数（`len`・`to_int`・`to_float`・`contains`・`starts_with`・`ends_with`・`trim`・`replace`・`split`・`join`・`slice`・`find`・`rfind`・`repeat`・`pad_left`・`pad_right`・`upper`・`lower`・`format_int`・`format_float`・`format_fixed`・`width`・`wrap`・`truncate`・`to_katakana`・`to_hiragana`・`to_halfwidth`・`to_fullwidth`）は、`charge_by_size` の印を持ち、引数と結果の大きさに応じたコスト（文字列のバイト数 ÷ 16 と、`list` の要素の数 ÷ 16 の合計）を、`run` の仕事の量に足す（[host の 1.9](../host/01-execution/09-limits.md#19-実行の上限)、[host の 2.4](../host/02-registry.md#24-登録の書き方)）。`fill` は、パッケージのソース（[host の 3.1a](../host/03-packages.md#31a-パッケージのソース)）の `fn` で、値を `${}` で文字にしたあと、同じ印を持つ内部のコマンドで置き換える。コストは、その `fn` の命令と、内部のコマンドの大きさの分。
+
+## ホスト（Rust）
+
+`yomi-std` の `text` モジュールは、上と同じ数え方を、Rust の関数としても公開する。ホストが、台本の `len`・`slice`・`find` の位置を、表示の位置やバイト位置に直すときに使う。
+
+| 関数 | 戻り値 | 意味 |
+| --- | --- | --- |
+| `grapheme_count(s: &str)` | `usize` | 書記素クラスタの数（`len` と同じ値） |
+| `grapheme_offsets(s: &str)` | `Vec<usize>` | 各クラスタの先頭のバイト位置と、最後に `s.len()`。長さは「数 + 1」。`[i]` が台本の位置 `i` に当たる（空の文字列では `[0]`） |
+| `graphemes(s: &str)` | `impl Iterator<Item = &str>` | クラスタを先頭から順に返す。連結すると `s` に戻る |
+
+数え方を直すと（`GRAPHEME_RULES_VERSION` が上がると）、これらの結果も変わる。ホストは、この定数で数え方の版を確かめられる。
 
 ## エラーコード
 

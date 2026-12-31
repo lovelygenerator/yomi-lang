@@ -51,7 +51,7 @@ let target = match find_target(foes) {
 - **複数行の値のブロック**は、`{` で行を終える（`if 条件 {`・`} else {`・`パターン => {`）。閉じの `}` は行頭に書き、そのあとに `else …`・`,`・式の続きを書ける。中の各行は、ブロックの中と同じく文として読み、最後の項目（最も外側の段で始まる最後の行）を、値の式か抜ける文として読む。最後の項目がほかの文（代入など）なら `value_block_without_value`。最後の項目の行は、`let …;` を前に置いてもよい（1 行の値のブロックと同じ）。 <!-- rule: value-block.multi-line -->
 - 式の `match` を複数行で書くときは、`match 式 {` で行を終え、アームを 1 行ずつ（`,` で区切って 1 行に並べてもよい）書く。 <!-- rule: match-expr.multi-line -->
 - **ラムダ式の値のブロック**では、ラムダ式の引数（書き換える引数を除く）と、捕捉した変数（[6.4](04-lambdas.md)）に代入できない（`assign_in_lambda`。引数 `name`。メソッドの文・複合代入も同じ）。値のブロックの `let` で宣言した変数には代入できる。 <!-- rule: value-block.lambda -->
-- REPL の入力（host/07-repl/ の 7.5）でも、台本のファイルと同じに、複数行の値のブロックを書ける。 <!-- rule: value-block.repl -->
+- REPL の入力（[host の 7.5](../../host/07-repl/05-multiline.md)）でも、台本のファイルと同じに、複数行の値のブロックを書ける。 <!-- rule: value-block.repl -->
 
 ### 式の loop
 
@@ -121,12 +121,12 @@ let found = 'search: {
 | [`assign_in_lambda`](../13-diagnostics/06-codes-types-exprs.md) | エラー | ラムダ式の値のブロックで、引数（書き換える引数を除く）か捕捉した変数に代入・更新した |
 | [`if_without_else`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 式の `if` に `else` がない |
 | [`invalid_break_value`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 値を持って抜けられないループを `break 値` で抜けた、式の `loop` を値なしの `break` で抜けた、または式の `loop` を抜ける `break` がない |
-| [`not_allowed_in_fn`](../13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド |
+| [`not_allowed_in_fn`](../13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド。[3.1](../03-items/01-functions.md)・[11.4](../11-stops-fibers/04-fibers.md)） |
 | [`not_allowed_in_value_block`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 値のブロックに、停止点になる文・`spawn`・`join`・`recv`・`defer` を書いた |
 | [`type_mismatch`](../13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |
 | [`unexpected_token`](../13-diagnostics/05-codes.md) | エラー | 思いがけない字句 |
 | [`unlabeled_break_in_block`](../13-diagnostics/06-codes-types-exprs.md) | エラー | ラベルつきのブロックの中に、ラベルのない `break`・`continue`、またはそのブロックのラベルの `continue` を書いた（`what` は `break`・`continue`） |
-| [`unused_block_value`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 関数のブロック・`fn` の本体・ブロック式で、最後でない項目に式を書いた（末尾の式でない式の行 |
+| [`unused_block_value`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 関数のブロック・`fn` の本体・ブロック式で、最後でない項目に式を書いた（末尾の式でない式の行。[3.1](../03-items/01-functions.md)） |
 | [`value_block_without_value`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 値のブロックの最後が式でも抜ける文でもない、または `if`・`match` の式のすべての分岐が抜ける |
 
 ### Rust との違い

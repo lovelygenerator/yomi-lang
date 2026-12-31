@@ -158,6 +158,7 @@ impl<'a> Compiler<'a> {
             migrate_expr: false,
             const_stack: Vec::new(),
             const_quiet: false,
+            const_bytes_left: crate::compile::decl::const_eval::MAX_CONST_BYTES,
             const_trace: None,
             value_depth: 0,
             join_at: None,

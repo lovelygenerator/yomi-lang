@@ -5,8 +5,8 @@
 //! - A `rust` block is a verbatim excerpt of a host example (`crates/yomi-std/examples/approval.rs`,
 //!   `crates/yomi-runs/examples/approval_runs.rs`, or
 //!   `crates/yomi-bevy/examples/bouncing.rs` for the sketch chapter, `crates/yomi-store/examples/shop.rs` for the store
-//!   chapter, or `crates/yomi-std/examples/cancel_fiber.rs` for the deadlock chapter); indentation and blank lines at the ends are
-//!   ignored.
+//!   chapter, or `crates/yomi-std/examples/cancel_fiber.rs` for the deadlock chapter, or
+//!   `examples/embedded/src/main.rs` for the microcontroller chapter); indentation and blank lines at the ends are ignored.
 //! - A link to another chapter (relative to the chapter's directory) points at a file that exists.
 //! - Every `yomi-… = "…"` dependency written in the guide, the repository's README and the crates' READMEs names the
 //!   version of that crate (see [`documented_dependency_versions_match_the_workspace`]).
@@ -162,6 +162,7 @@ fn rust_blocks_are_excerpts_of_the_host_example() {
         "crates/yomi-bevy/examples/bouncing.rs",
         "crates/yomi-store/examples/shop.rs",
         "crates/yomi-std/examples/cancel_fiber.rs",
+        "examples/embedded/src/main.rs",
     ]
     .iter()
     .map(|p| normalized(&std::fs::read_to_string(root().join(p)).unwrap()))

@@ -46,9 +46,14 @@ impl HofSlots {
     }
 }
 
-/// The statements of the body of a higher-order method.
-pub(super) fn hof_stmts(ir: &mut Ir, hof: Hof, s: &HofSlots, callee: Callee) -> Vec<StmtId> {
-    let line = 0;
+/// The statements of the body of a higher-order method, at `line`.
+pub(super) fn hof_stmts(
+    ir: &mut Ir,
+    hof: Hof,
+    s: &HofSlots,
+    callee: Callee,
+    line: u32,
+) -> Vec<StmtId> {
     let (out, list, idx, x, f) = (s.out, s.list, s.idx, s.x, s.f);
     let var = |ir: &mut Ir, slot: u32| ir.expr(ExprKind::Var(PlaceRef::Local(slot)), line);
     let konst = |ir: &mut Ir, v: Value| ir.expr(ExprKind::Const(v), line);
@@ -560,7 +565,7 @@ impl Compiler<'_> {
         }
         let s = HofSlots::new(hof, 1);
         let mut ir = Ir::default();
-        let stmts = hof_stmts(&mut ir, hof, &s, Callee::Value);
+        let stmts = hof_stmts(&mut ir, hof, &s, Callee::Value, 0);
         let mut names: Vec<&str> = vec!["xs"];
         if hof == Hof::Fold {
             names.push("acc");
@@ -674,7 +679,7 @@ impl Compiler<'_> {
             let id = self.node(ExprKind::MapField { list: ids[0], path }, line);
             return (bt, id);
         }
-        let stmts = hof_stmts(&mut ctx.ir, hof, &s, Callee::Inline(body));
+        let stmts = hof_stmts(&mut ctx.ir, hof, &s, Callee::Inline(body), line);
         let elem = &hints[hints.len() - 1];
         let result = hof_result(hof, elem, hints, bt.as_ref());
         let nlocals = ctx.locals.len() as u32;

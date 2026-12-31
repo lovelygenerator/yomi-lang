@@ -3,12 +3,8 @@
 use super::*;
 
 impl Vm<'_> {
-    /// The fibers whose handles some flow holds.
-    pub(in crate::vm) fn held_handles(&self) -> BTreeSet<FiberId> {
-        self.held().fibers
-    }
-
-    /// The handles some flow holds, also inside the values waiting in channels.
+    /// The handles some flow holds, also inside the values waiting in channels and those returned by the fibers held. Not
+    /// complete while an instruction runs `fn`s of its own ([`Self::holds_hidden`]).
     pub(in crate::vm) fn held(&self) -> Held {
         let mut held = Held::default();
         let mut scan = |vs: &[Value]| {
@@ -17,12 +13,20 @@ impl Vm<'_> {
             }
         };
         scan(&self.locals);
+        scan(&self.stack);
+        scan(&self.yielded);
+        if let Some((_, args)) = &self.fibers.entering {
+            scan(args);
+        }
         for (h, v) in self.program.global_holds.iter().zip(&self.globals) {
             if h.handles {
                 scan(core::slice::from_ref(v));
             }
         }
         for f in &self.frames {
+            scan(&f.locals);
+        }
+        for f in &self.fn_frames {
             scan(&f.locals);
         }
         if let Some(r) = &self.fibers.cur_root {
@@ -85,11 +89,27 @@ impl Vm<'_> {
                 collect_handles(v, &mut held);
             }
         }
+        // A fiber may return handles, also of other ended ones
+        let mut todo: Vec<FiberId> = held.fibers.iter().copied().collect();
+        while let Some(id) = todo.pop() {
+            if let Some(End::Returned(v)) = self.fibers.ends.get(&id) {
+                let mut inner = Held::default();
+                collect_handles(v, &mut inner);
+                held.looked += inner.looked;
+                held.channels.append(&mut inner.channels);
+                held.senders.append(&mut inner.senders);
+                todo.extend(inner.fibers.into_iter().filter(|f| held.fibers.insert(*f)));
+            }
+        }
         held
+    }
+
+    /// Whether values may be held where [`Self::held`] does not see them: an instruction (such as `map`) runs a `fn`.
+    pub(super) fn holds_hidden(&self) -> bool {
+        !self.sync_marks.is_empty() || !self.kept_frames.is_empty()
     }
 }
 
-/// Adds the numbers of the fiber handles in `v` to `out`.
 /// The handles found in values.
 #[derive(Debug, Default)]
 pub(in crate::vm) struct Held {
@@ -98,11 +118,22 @@ pub(in crate::vm) struct Held {
     pub channels: BTreeSet<ChannelId>,
     /// The channels with a sending handle held, or a flow waiting to send.
     pub senders: BTreeSet<ChannelId>,
+    /// How many values were looked at.
+    looked: usize,
 }
 
+impl Held {
+    /// The work of finding them.
+    pub(super) fn work(&self) -> usize {
+        self.looked / 2 + (self.fibers.len() + self.channels.len() + self.senders.len()) * 8
+    }
+}
+
+/// Adds the handles in `v` to `out`.
 pub(super) fn collect_handles(v: &Value, out: &mut Held) {
     let mut todo = vec![v];
     while let Some(v) = todo.pop() {
+        out.looked += 1;
         match v {
             Value::Fiber(id) => {
                 out.fibers.insert(*id);

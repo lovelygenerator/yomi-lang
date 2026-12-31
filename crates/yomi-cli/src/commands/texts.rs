@@ -242,7 +242,7 @@ pub fn update<O: Write, E: Write>(
     if dry_run || unchanged {
         return 0;
     }
-    match std::fs::write(table_path, text) {
+    match yomi_resolver::files::replace(table_path, text.as_bytes()) {
         Ok(()) => 0,
         Err(e) => {
             let shown = crate::modules::shown(table_path);

@@ -370,7 +370,7 @@ label start {
 
 `loop { … }` は、`break` で抜けるまで繰り返します。`'名前:` をループの前に付けると、`break '名前`・`continue '名前` で外側のループを抜けたり、次へ進んだりできます。値を受ける位置に書いた `loop` は式になり、`break 値` で値を返します（`let i = loop { … break i … }`。中に停止点は書けません）。
 
-`xs.iter()`・`(0..10).iter()` は、遅延の反復子 `Iter<T>` を作ります。`map`・`filter`・`take` などは要素を作らずに段をつなぎ、`collect`・`sum`・`count`・`find` などや `for` で、初めて 1 つずつ流れます。途中で止める `take`・`find` と組み合わせると、要らない要素を計算しません。変数に入れた反復子は、Rust と同じく `it.next()`・`it.nth(n)` で進められ、`while let Some(x) = it.next() { … }` で 1 つずつ取り出せます（`find`・`any` なども、使った要素の後ろまで進めます）。反復子は `save var` に入れられません。`list` のメソッドは、今までどおりその場で `list` を作ります。
+`xs.iter()`・`(0..10).iter()` は、遅延の反復子 `Iter<T>` を作ります。`map`・`filter`・`take` などは要素を作らずに段をつなぎ、`collect`・`sum`・`count`・`find` などや `for` で、初めて 1 つずつ流れます。途中で止める `take`・`find` と組み合わせると、要らない要素を計算しません。変数に入れた反復子は、Rust と同じく `it.next()`・`it.nth(n)` で進められ、`while let Some(x) = it.next() { … }` で 1 つずつ取り出せます（`find`・`any` なども、使った要素の後ろまで進めます）。反復子は `save var` に入れられません。重ねられる手順は 64 段までなので、ループの中で `it = it.chain(…)` のように重ね続けず、`list` に足します（[07 安全に動かす](07-running-safely.md)）。`list` のメソッドは、今までどおりその場で `list` を作ります。
 
 ```yomi script
 label start {

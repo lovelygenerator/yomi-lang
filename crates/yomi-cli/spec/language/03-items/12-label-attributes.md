@@ -1,6 +1,6 @@
 ## 3.12 ラベルの属性（`#[history(local)]`・`#[explore(skip)]`）
 
-ラベルの扱いを、道具とホストに伝える属性である。どちらも、会話の途中で開く小さなゲームのように、停止点を何度も通るラベルに付ける。`#[history(local)]` を付けたラベルの中で通った停止点は、ラベルを抜けると履歴から消える。`#[explore(skip)]` を付けたラベルには、分岐の探索（host/08-test.md）が中へ入らず、戻り値の候補を順に試す。ふつうの実行の進み方は、どちらを付けても変わらない。
+ラベルの扱いを、道具とホストに伝える属性である。どちらも、会話の途中で開く小さなゲームのように、停止点を何度も通るラベルに付ける。`#[history(local)]` を付けたラベルの中で通った停止点は、ラベルを抜けると履歴から消える。`#[explore(skip)]` を付けたラベルには、分岐の探索（[host/08-test.md](../../host/08-test.md)）が中へ入らず、戻り値の候補を順に試す。ふつうの実行の進み方は、どちらを付けても変わらない。
 
 ```yomi
 use std::log
@@ -44,12 +44,12 @@ label_attr = "history" "(" "local" ")" | "explore" "(" "skip" ")" ;
 
 ### `#[history(local)]` の規則
 
-- ラベルにいる間（そこから `call` した先のラベルを含む）に通った停止点は、ふつうに履歴（host/04-save/ の 4.3）に残る。ラベルを抜けたときに、その記録を履歴から取り除く。 <!-- rule: history-local.dropped-on-leave -->
+- ラベルにいる間（そこから `call` した先のラベルを含む）に通った停止点は、ふつうに履歴（[host の 4.3](../../host/04-save/03-body.md)）に残る。ラベルを抜けたときに、その記録を履歴から取り除く。 <!-- rule: history-local.dropped-on-leave -->
 - 抜けるのは、`return` か末尾で戻るとき、`jump` でほかのラベルへ移るとき、流れが終わるとき（取り消し・実行時エラーを含む）、台本が `end` で終わるとき、ホストがほかのラベルを始めるとき。もう一度入れば、新しく数え直す。 <!-- rule: history-local.leaving -->
 - 入れ子のときは、内側のラベルを抜けると、内側の記録だけが消える。 <!-- rule: history-local.nested -->
 - `select`（[11.4](../11-stops-fibers/04-fibers.md)）の腕の停止点は、その `select` を書いた流れのものとして扱う。ラベルの中で `spawn` した流れの停止点は、対象にしない（その流れの履歴として残る）。 <!-- rule: history-local.select-arms -->
 - 履歴が上限の件数に達したら、`#[history(local)]` のラベルの中の記録を、古いものから先に捨てる。それがなければ、最も古い記録を捨てる。いま通った停止点の記録は、いつも残す。そのため、中で何度止まっても、入る前の記録は、上限に達したときの 1 件のほかは消えない。 <!-- rule: history-local.limit -->
-- ホストが戻るために積むスナップショット（host/04-save/ の [4.7](../../host/04-save/07-rollback.md) の `SnapshotLog`）も、同じ決まりで捨てる。 <!-- rule: history-local.snapshots -->
+- ホストが戻るために積むスナップショット（[host/04-save/](../../host/04-save/README.md) の [4.7](../../host/04-save/07-rollback.md) の `SnapshotLog`）も、同じ決まりで捨てる。 <!-- rule: history-local.snapshots -->
 
 ### `#[explore(skip)]` の規則
 
@@ -86,5 +86,5 @@ label_attr = "history" "(" "local" ")" | "explore" "(" "skip" ")" ;
 
 - 属性の書き方：[3.9](09-attributes.md)
 - ラベル：[10 章](../10-labels.md)
-- 履歴：host/04-save/ の 4.3
-- 探索：host/08-test.md、`yomi test`（host/06-cli/ の 6.17）
+- 履歴：[host の 4.3](../../host/04-save/03-body.md)
+- 探索：[host/08-test.md](../../host/08-test.md)、`yomi test`（[host の 6.17](../../host/06-cli/17-test.md)）

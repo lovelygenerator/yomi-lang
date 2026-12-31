@@ -18,8 +18,12 @@ mod held;
 mod host;
 mod schedule;
 
-/// How many ended fibers are kept before those whose handles are no longer held are forgotten.
+/// How many ended fibers (or channels) are kept before those whose handles are no longer held are forgotten.
 const ENDS_KEPT: usize = 1024;
+
+/// What a channel counts for in the total size of the variables, besides the values waiting in it (a handle counts for
+/// 8 bytes only).
+pub(in crate::vm) const CHANNEL_BYTES: usize = 128;
 
 /// The execution or wait state of a live fiber, as observed by the host (`Vm::fiber_state`).
 #[non_exhaustive]
@@ -92,6 +96,13 @@ pub(crate) struct Channel {
     pub lagged: u64,
 }
 
+impl Channel {
+    /// What it counts for in the total size of the variables.
+    pub(in crate::vm) fn bytes(&self) -> usize {
+        CHANNEL_BYTES + self.queue.iter().map(Value::approx_bytes).sum::<usize>()
+    }
+}
+
 /// The label and arguments a fiber was started with (it is started again from them when its position cannot be restored on
 /// load).
 #[derive(Debug, Clone, PartialEq)]
@@ -144,6 +155,16 @@ pub(crate) enum End {
     Cancelled,
     /// By a runtime error of this code.
     Failed(Shared<str>),
+}
+
+impl End {
+    /// What it counts for in the total size of the variables.
+    pub(in crate::vm) fn bytes(&self) -> usize {
+        match self {
+            End::Returned(v) => v.approx_bytes(),
+            End::Cancelled | End::Failed(_) => 0,
+        }
+    }
 }
 
 /// A fiber that a runtime error ended ([`Vm::failed_fibers`]).
@@ -233,6 +254,15 @@ pub(crate) struct Fibers {
     pub seq: u64,
     /// The cost spent by the flows of the current `run`.
     pub spent: u64,
+    /// The cost of the work done here on several flows, channels or handles, added at the next instruction (not saved).
+    pub owed: u64,
+    /// How many ended fibers and channels to keep before looking again for those that no value holds: twice what the
+    /// last look left, so that the looks stay in proportion to what is made (not saved).
+    pub ends_kept: usize,
+    /// The size of the values in `ends`. They count against the limit of the total size only when a fiber ends, once
+    /// those that no value holds are forgotten.
+    pub ends_bytes: usize,
+    pub channels_kept: usize,
     /// The time the host says each stop point has waited (`Vm::set_waited`), by fiber with the `seq` of its stop: an entry
     /// counts only while that fiber waits at that stop.
     pub waited: Vec<(FiberId, u64, core::time::Duration)>,
@@ -414,7 +444,43 @@ impl Fibers {
 
     /// Whether any parked flow is ready to run.
     pub(crate) fn has_runnable(&self) -> bool {
-        self.next_runnable().is_some()
+        self.find_runnable().is_some()
+    }
+
+    /// Adds the cost of `n` steps of work to what the next instruction pays.
+    pub(in crate::vm) fn owe(&mut self, n: usize) {
+        self.owed = self.owed.saturating_add(n as u64);
+    }
+
+    /// The work of finding out whether each of `n` fibers ended.
+    fn done_work(&self, n: usize) -> usize {
+        n.saturating_mul(1 + self.parked.len() / 16)
+    }
+
+    /// The work of finding out whether a flow that waits so can run.
+    fn wait_work(&self, wait: &Wait) -> usize {
+        match wait {
+            Wait::Joining(_) => self.done_work(1),
+            Wait::Selecting(items) => items.iter().map(|w| self.item_work(w)).sum(),
+            Wait::Ready | Wait::Stopped { .. } | Wait::Receiving(_) | Wait::Sending { .. } => 1,
+        }
+    }
+
+    fn item_work(&self, w: &SelectWait) -> usize {
+        match w {
+            SelectWait::Join(_) => self.done_work(1),
+            SelectWait::JoinNext(ts) => self.done_work(ts.len()),
+            _ => 1,
+        }
+    }
+
+    /// The parked flow to run next, at the cost of the flows looked at.
+    fn next_runnable(&mut self) -> Option<usize> {
+        let found = self.find_runnable();
+        let looked = found.map_or(self.parked.len(), |i| i + 1);
+        let work = (self.parked[..looked].iter()).map(|f| self.wait_work(&f.wait));
+        self.owe(work.sum());
+        found
     }
 
     /// `recv` on channel `c` that can go on: the oldest value, or `None` when it is closed and empty (a channel that is
@@ -431,7 +497,7 @@ impl Fibers {
     }
 
     /// The parked flow to run next: the runnable one with the smallest number.
-    fn next_runnable(&self) -> Option<usize> {
+    fn find_runnable(&self) -> Option<usize> {
         if let Some(i) =
             (self.leaving.iter().rev()).find_map(|id| self.parked.iter().position(|f| f.id == *id))
         {
@@ -515,7 +581,10 @@ impl Vm<'_> {
             }
             let val = match w {
                 SelectWait::Command(t) => match self.fibers.ends.remove(&t) {
-                    Some(End::Returned(v)) => v,
+                    Some(End::Returned(v)) => {
+                        self.fibers.ends_bytes -= v.approx_bytes();
+                        v
+                    }
                     _ => {
                         let errors = &mut self.fibers.arm_errors;
                         let error = errors.iter().position(|(f, _)| *f == t);
@@ -640,7 +709,8 @@ impl Vm<'_> {
             if self.fibers.parked.iter().any(|f| f.id == id) {
                 // It only calls a command, so it has no `defer` to run
                 let _ = self.cancel_family(id);
-                self.fibers.ends.remove(&id);
+                let end = self.fibers.ends.remove(&id);
+                self.fibers.ends_bytes -= end.map_or(0, |e| e.bytes());
             }
         }
     }
@@ -673,6 +743,7 @@ impl Vm<'_> {
         label: u32,
         (start, n): (u32, u16),
     ) -> Result<Value, VmErrorKind> {
+        self.forget_old_ends();
         let at = start as usize;
         let args: Vec<Value> = (0..n as usize)
             .map(|i| core::mem::replace(&mut self.locals[at + i], Value::Unit))
@@ -690,9 +761,6 @@ impl Vm<'_> {
         let limit = self.cfg.max_fibers;
         if self.fibers.parked.len() + 2 > limit as usize {
             return Err(VmErrorKind::TooManyFibers { limit });
-        }
-        if self.fibers.ends.len() >= ENDS_KEPT {
-            self.forget_ends();
         }
         let target = label as usize;
         let code = &program.labels[target];
@@ -790,6 +858,7 @@ impl Vm<'_> {
         (start, n): (u32, u16),
         has_else: bool,
     ) -> Result<Result<(i64, Value), Wait>, VmErrorKind> {
+        self.forget_old_ends();
         let at = start as usize;
         let mut items = Vec::with_capacity(n as usize);
         let mut self_join = false;
@@ -806,6 +875,7 @@ impl Vm<'_> {
                 }
                 Value::Receiver(c) => items.push(SelectWait::Recv(c)),
                 Value::List(l) => {
+                    self.fibers.owe(self.fibers.done_work(l.as_slice().len()));
                     let ids = (l.as_slice().iter())
                         .map(|v| match v {
                             Value::Fiber(id) => Some(*id),
@@ -1008,6 +1078,7 @@ impl Vm<'_> {
     pub(in crate::vm) fn forget_flows(&mut self) {
         self.fibers.parked.clear();
         self.fibers.ends.clear();
+        self.fibers.ends_bytes = 0;
         self.fibers.back_to.clear();
         self.fibers.leaving.clear();
         self.fibers.vacant = false;
@@ -1031,11 +1102,39 @@ impl Vm<'_> {
         None
     }
 
+    /// `MemoryLimitExceeded` when the values returned by the ended fibers whose handles are still held take the total
+    /// size over its limit.
+    fn check_ends_bytes(&mut self) -> Result<(), VmError> {
+        let Some(max) = self.cfg.max_total_bytes else {
+            return Ok(());
+        };
+        if self.fibers.ends_bytes + self.total <= max {
+            return Ok(());
+        }
+        self.forget_ends();
+        if self.fibers.ends_bytes + self.total <= max {
+            return Ok(());
+        }
+        Err(self.err(VmErrorKind::MemoryLimitExceeded))
+    }
+
+    /// Forgets the ended fibers whose handles no flow holds any more, once enough ended. Call it before taking values out
+    /// of the variables: only what they hold is kept.
+    fn forget_old_ends(&mut self) {
+        if self.fibers.ends.len() >= self.fibers.ends_kept.max(ENDS_KEPT) {
+            self.forget_ends();
+        }
+    }
+
     /// Forgets the ended fibers whose handles no flow holds any more.
     fn forget_ends(&mut self) {
-        let held = self.held_handles();
+        let held = self.held();
+        self.fibers.owe(held.work() + self.fibers.ends.len() * 4);
         // A cancelled flow still running its `defer`s is live
         let parked = &self.fibers.parked;
-        (self.fibers.ends).retain(|id, _| held.contains(id) || parked.iter().any(|f| f.id == *id));
+        (self.fibers.ends)
+            .retain(|id, _| held.fibers.contains(id) || parked.iter().any(|f| f.id == *id));
+        self.fibers.ends_kept = self.fibers.ends.len() * 2;
+        self.fibers.ends_bytes = self.fibers.ends.values().map(End::bytes).sum();
     }
 }

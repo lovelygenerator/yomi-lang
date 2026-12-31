@@ -43,7 +43,7 @@ pub fn build<E: Write>(
     let written = program
         .to_bytes(&reg)
         .map_err(std::io::Error::other)
-        .and_then(|bytes| write_replacing(output, &bytes));
+        .and_then(|bytes| yomi_resolver::files::output(output, &bytes));
     if let Err(e) = written {
         let shown = modules::shown(output);
         let mut args = FluentArgs::new();
@@ -57,16 +57,6 @@ pub fn build<E: Write>(
         return 1;
     }
     0
-}
-
-/// Writes to a temporary file next to `path` and renames it to `path`.
-fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
 }
 
 /// Whether the file starts with the magic of a compiled program (`false` if it cannot be read).

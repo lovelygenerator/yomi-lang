@@ -469,6 +469,7 @@ impl Compiler<'_> {
             fn_args: fn_args || self.stmt_rewrites(),
             fn_live: fn_args,
             fn_seq,
+            locals: Default::default(),
         };
         Some(ChoiceState {
             ignored: matches!(binding, Binding::Ignored),
@@ -646,6 +647,7 @@ impl Compiler<'_> {
             fn_args: fn_args || self.stmt_rewrites(),
             fn_live: fn_args,
             fn_seq,
+            locals: Default::default(),
         };
         let stop = Stop {
             cmd,

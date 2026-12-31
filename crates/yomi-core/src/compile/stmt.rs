@@ -680,7 +680,13 @@ impl Compiler<'_> {
         }
         let written_args = crate::syntax::canon::args(args);
         let hash = crate::program::fnv1a(&[b"yield", written_args.as_bytes()]);
-        self.push_stmt(out, StmtKind::Yield { args: ids, hash }, pos.line);
+        let (_, fn_seq) = self.fn_stop(pos);
+        let kind = StmtKind::Yield {
+            args: ids,
+            hash,
+            fn_seq,
+        };
+        self.push_stmt(out, kind, pos.line);
     }
 
     /// Whether the body of a `fn` is being compiled now.

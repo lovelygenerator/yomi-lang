@@ -108,7 +108,7 @@ impl<'a> Vm<'a> {
                 .fibers
                 .channels
                 .values()
-                .map(|c| c.queue.iter().map(Value::approx_bytes).sum::<usize>())
+                .map(crate::vm::fiber::Channel::bytes)
                 .sum::<usize>()
     }
 
@@ -193,6 +193,7 @@ impl<'a> Vm<'a> {
             if let Some(g) = root
                 && self.program.global_holds[g as usize].fns
             {
+                crate::value::note_copy(v.approx_bytes() / 8);
                 self.check_no_lambda(g, v)?;
             }
         }
@@ -205,6 +206,7 @@ impl<'a> Vm<'a> {
                 core::mem::take(&mut self.ref_idxs),
             );
             let t = &self.refs[k as usize];
+            crate::vm::run::regexec::note_keys(&t.idxs);
             full_path.extend_from_slice(&t.steps);
             full_path.extend_from_slice(path);
             full_idxs.extend(t.idxs.iter().cloned());
@@ -311,6 +313,7 @@ impl<'a> Vm<'a> {
                     if 24 + items.content_bytes() + grow > max {
                         return Err(VmErrorKind::ValueTooLarge);
                     }
+                    note_moved(len - at);
                     items.insert(at, item);
                     (0, grow)
                 }
@@ -322,6 +325,7 @@ impl<'a> Vm<'a> {
                         let len = items.len();
                         match usize::try_from(k).ok().filter(|&k| k < len) {
                             Some(k) => {
+                                note_moved(len - k);
                                 let v = items.remove(k);
                                 let shrink = v.approx_bytes();
                                 taken = v;
@@ -337,7 +341,9 @@ impl<'a> Vm<'a> {
                     }
                     Value::Map(entries) => {
                         // A missing key does nothing
-                        match entries.slot(&operand.ok_or(Corrupt)?) {
+                        let key = operand.ok_or(Corrupt)?;
+                        crate::vm::run::regexec::note_keys(core::slice::from_ref(&key));
+                        match entries.slot(&key) {
                             Some(i) => {
                                 let (k, v) = entries.remove_at(i);
                                 let shrink = k.approx_bytes() + v.approx_bytes();
@@ -366,6 +372,7 @@ impl<'a> Vm<'a> {
                     let Value::List(items) = cur else {
                         return Err(VmErrorKind::CorruptProgram);
                     };
+                    crate::value::note_copy(items.len());
                     // Fisher–Yates (from the back, swap with a position in 0..=i). The size does not change
                     for i in (1..items.len()).rev() {
                         let j = rng.range_inclusive(0, i as i64) as usize;
@@ -393,6 +400,7 @@ impl<'a> Vm<'a> {
                     if 24 + items.content_bytes() + grow > max {
                         return Err(VmErrorKind::ValueTooLarge);
                     }
+                    crate::value::note_copy(more.len());
                     for x in more.as_slice() {
                         items.push(x.clone());
                     }
@@ -584,6 +592,11 @@ pub(in crate::vm) fn index_count(path: &[PathStep]) -> usize {
         .count()
 }
 
+/// Records that `n` elements are moved to another position, a quarter of the work of copying them.
+fn note_moved(n: usize) {
+    crate::value::note_copy(n / 4);
+}
+
 /// Assigns to a place and returns the change in size `(decrease, increase)`.
 fn set_in(slot: &mut Value, v: Value, max: usize) -> Result<(usize, usize), VmErrorKind> {
     let grow = v.approx_bytes();
@@ -640,6 +653,8 @@ fn take_out(
         .ok()
         .filter(|&l| l <= hi_at)
         .ok_or_else(|| bad(lo))?;
+    crate::value::note_copy(hi_at - lo_at);
+    note_moved(len - hi_at);
     let out = items.drain(lo_at, hi_at);
     let shrink = out.content_bytes();
     Ok((Value::List(out), shrink))

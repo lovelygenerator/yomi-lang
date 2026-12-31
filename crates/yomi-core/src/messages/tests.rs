@@ -604,6 +604,12 @@ fn all_load_errors_have_text_in_en_and_ja() {
             let text = m.load_error_kind(kind);
             assert!(!text.contains("{$"), "{lang:?}: 引数が残っている: {text}");
         }
+        assert!(m.has_own("load-position_lost-locals"));
+        let mut e = crate::LoadError::new(LoadErrorKind::PositionLost("main::shop".into()));
+        assert_eq!(m.load_error(&e), m.load_error_kind(&e.kind));
+        e.locals = vec!["main::shop::a".into(), "main::shop::b".into()];
+        let text = m.load_error(&e);
+        assert!(text.contains("main::shop::a, main::shop::b"), "{text}");
     }
 }
 

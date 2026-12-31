@@ -80,10 +80,10 @@ fn_type_param = [ "&" [ "mut" ] ] type ;   (* `&T` は `T` と同じ（3.1）。
 | [`expr_too_long`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 式の項が多すぎる（連鎖が長すぎる） |
 | [`fixed_literal_out_of_range`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `fixed` として読むリテラルが、`fixed` の範囲の外 |
 | [`fixed_overflow`](../13-diagnostics/08-runtime-codes.md) | エラー | `fixed` の演算の結果が `fixed` の範囲に収まらない |
-| [`int_literal_not_exact`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `float` として扱う整数リテラルの絶対値が 2^53 を超える（`float` で正確に表せない |
+| [`int_literal_not_exact`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `float` として扱う整数リテラルの絶対値が 2^53 を超える（`float` で正確に表せない。[4.1](../04-types/01-overview.md)） |
 | [`invalid_map_key`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `map` のキーにできない型 |
 | [`invalid_tuple`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 要素が 13 個以上のタプル（型・式・パターン） |
-| [`recursive_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 既定値を作るのに自分自身が要る型の宣言（`struct A { a: A }` など |
+| [`recursive_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 既定値を作るのに自分自身が要る型の宣言（`struct A { a: A }` など。`list`・`map`・`Option` を通す再帰と、`enum` の最初でないバリアントの再帰は許す） |
 | [`repeated_tuple_index`](../13-diagnostics/06-codes-types-exprs.md) | 警告 | 1 つの本体の中で、同じ変数に `.番号` を 3 か所以上使った（3 か所目） |
 | [`too_deep`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 式の入れ子が深すぎる |
 | [`tuple_index_out_of_range`](../13-diagnostics/06-codes-types-exprs.md) | エラー | タプルの要素の番号が範囲の外 |

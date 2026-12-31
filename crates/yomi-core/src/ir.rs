@@ -484,6 +484,8 @@ pub(crate) enum StmtKind {
     Yield {
         args: Vec<ExprId>,
         hash: u64,
+        /// The number given by the liveness check of function values (`CallSite::fn_seq`).
+        fn_seq: u32,
     },
 }
 

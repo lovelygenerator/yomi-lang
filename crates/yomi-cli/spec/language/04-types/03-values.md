@@ -15,14 +15,16 @@ fn copied() -> int {
 
 - `list<T>`・`map<K, V>`・`Option<T>` と、利用者が宣言した `struct`・`enum` は、**値**である。変数への代入・引数・戻り値・フィールドへの代入は、中身ごとのコピーで、コピーしたあとの更新は元に影響しない。`==` と `!=` は、同じ型どうしを、中身で比べる（`list` は要素の順に、`map` は同じキーが同じ値を持つか（挿入順は見ない）、`struct` はすべてのフィールド、`enum` はバリアントと引数、`Identity` は `id` と `name`）。`<` などの大小の比較は、`impl Ord` した型だけが持つ（[6.1](../06-expressions/01-overview.md)、[3.6](../03-items/06-traits.md)）。 <!-- rule: value.semantics -->
 - 空の `[]` と `None` は、型を持たない。変数の型注釈・代入先・フィールドの型・コマンドとラベルの引数の型・`==` `!=` の反対側の型・同じ `list` のリテラルのほかの要素の型（[4.4](04-generics.md) の「型引数」）から決まるときだけ書ける。型注釈のない `let` の右辺に書いたときは、後の行の使い方からも決まる（[5.2](../05-statements/02-let.md) の「後の使い方で決まる型」）。決まらないときは、エラー（`cannot_infer_type`）。 <!-- rule: value.empty-needs-type -->
-- ホストが登録した `struct`・`enum`（host/02-registry.md の 2.5）も、同じ規則で使える。型の名前は `名前空間::型名`（`use 名前空間` して、`game::Chara { … }`・`game::Mood::Angry(2)`・型注釈 `game::Chara`）で、モジュールの型と名前がぶつかることはない。 <!-- rule: value.host-types -->
+- ホストが登録した `struct`・`enum`（[host の 2.5](../../host/02-registry.md#25-rust-の型と-yomi-の型の対応)）も、同じ規則で使える。型の名前は `名前空間::型名`（`use 名前空間` して、`game::Chara { … }`・`game::Mood::Angry(2)`・型注釈 `game::Chara`）で、モジュールの型と名前がぶつかることはない。 <!-- rule: value.host-types -->
 - `struct` と `enum` は、モジュールの最上位にだけ宣言できる（[3.4](../03-items/04-structs-enums.md)）。型の名前は、モジュールの名前を付けた `モジュール::型名` で区別する（ほかのモジュールの型は、`モジュール名::型名` と書く）。同じモジュールの中で、型の名前は、変数・ラベルの名前と重ならない。重なるとエラー（`duplicate_name`）。 <!-- rule: value.decl-top-level -->
 
 ### 再帰型と入れ子の上限
 
 - 型は、自分自身を（ほかの型を通して相互にも）含んでよい（**再帰型**。`enum Tree { Leaf, Node(list<Tree>) }`）。ただし、**既定値が作れる**こと：`struct` は全部のフィールドの既定値、`enum` は最初のバリアントの引数の既定値を作り、`list`・`map`・`Option` は中身によらず空・`None` になり、`Result<T, E>` は `Ok`（`T` の既定値）になる。この手順が自分自身に戻る型（`struct A { a: A }`、最初のバリアントが自分自身を直に持つ `enum E { Node(E), Leaf }`）は、エラー（`recursive_type`）。 <!-- rule: value.recursive-types -->
 - 型の入れ子（`list<list<…>>` と、フィールドや引数に入る型）は 32 段までで、超えるとエラー（`type_too_deep`）。型の名前をたどって数え、たどっている途中の型に戻ったところで止める（再帰の部分は 1 段と数える）。 <!-- rule: value.type-nesting -->
-- **値の入れ子**は 64 段まで（スカラーは 1 段、`list`・`map`・`Option`・`struct`・`enum`・関数の値は、中の最も深い値 + 1 段）。再帰型・関数の値（捕捉した値を持つ）を含む型の値を作る・要素を足す・フィールドや要素へ代入するときに検査し、超えると実行時エラー（`ValueTooDeep`。名前は `value_too_deep`、引数 `limit`）。代入と追加は、入れる場所までの段数を足して数える。ホストから入る値も同じ上限を持つ（host/01-execution/ の 1.9）。 <!-- rule: value.nesting -->
+- 型の大きさは 256 個まで（`list<(int, str)>` は、`list`・タプル・`int`・`str` の 4 個）。別名と型引数は、入れたあとの形で数え、フィールドの型は数えない。式の型にも同じ上限がある。型引数を入れたフィールドの型が上限を超える型も、宣言できない。超えると、エラー（`type_too_large`）。いちばん大きいタプルを要素にした、いちばん大きいタプル（157 個）が入るように決めた数である。 <!-- rule: value.type-size -->
+- `struct`・`enum` の既定値の大きさは、値 4,096 個まで。`struct` は 1 + フィールドの既定値の個数の合計、`enum` は 1 + 最初のバリアントの引数の既定値の個数の合計で、`list`・`map`・`Option`・数・文字列などは 1 個と数える。超える型の宣言は、エラー（`type_too_large`）。 <!-- rule: value.default-size -->
+- **値の入れ子**は 64 段まで（スカラーは 1 段、`list`・`map`・`Option`・`struct`・`enum`・関数の値は、中の最も深い値 + 1 段）。再帰型・関数の値（捕捉した値を持つ）を含む型の値を作る・要素を足す・フィールドや要素へ代入するときに検査し、超えると実行時エラー（`ValueTooDeep`。名前は `value_too_deep`、引数 `limit`）。代入と追加は、入れる場所までの段数を足して数える。ホストから入る値も同じ上限を持つ（[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）。 <!-- rule: value.nesting -->
 
 ### `map` のキー・関数の型・ラベルの型・`Identity`
 
@@ -41,7 +43,7 @@ fn copied() -> int {
   - **同じ変数への取り出しの警告**：1 つの本体（ラベル・`fn`・ラムダ式。入れ子のラムダ式は別の本体）の中で、同じ変数（ローカル変数・引数・モジュールの変数）に直接付けた `.番号`（番号は問わない。代入の左辺を含む）が 3 か所以上あれば、3 か所目に警告（`repeated_tuple_index`。引数 `name`）。分解（`let (a, b) = p`）か `struct` を勧める。コンパイルは通る。 <!-- rule: tuple.same-variable-warning -->
   - **比べ・キー**：要素がすべて `Eq` を満たせば `==`・`!=` で比べられる。要素がすべて `Ord` を満たせば、制約 `Ord` を満たし、並べ替え（`sort`・`min_by_key` などのキー）で、要素を前から順に比べる（辞書順。[3.1](../03-items/01-functions.md) の制約 `Eq`・`Ord`）。制約 `Ord` を満たすタプルは、比べる演算子（`<` など）でも、同じ辞書順で比べられる（[6.1](../06-expressions/01-overview.md)）。要素がすべてキーにできれば、`map` のキーにできる（制約 `Key`）。 <!-- rule: tuple.compare-and-key -->
   - **分解**：`let (a, b) = 式`（`_` で捨てる。入れ子の `let ((a, b), c) = …` も書ける）、`match` のパターン `(パターン, …)`（[7.1](../07-patterns.md)）、`for (a, b) in xs`（タプルの `list` を回す。[5.1](../05-statements/01-overview.md)）、ラムダ式の引数 `|(a, b)| …`（[3.1](../03-items/01-functions.md)）。分解の要素の数は、タプルの要素の数と同じでなければならない（`type_mismatch`）。 <!-- rule: tuple.destructure -->
-  - **表示**：`${}` では `(1, a)`（`list` と同じく、中の `str` は引用符を付けない）、REPL・デバッガの表示では `(1, "a")`。JSON（host/02-registry.md の `Value::to_json`）では配列。 <!-- rule: tuple.to-string -->
+  - **表示**：`${}` では `(1, a)`（`list` と同じく、中の `str` は引用符を付けない）、REPL・デバッガの表示では `(1, "a")`。JSON（[host/02-registry.md](../../host/02-registry.md) の `Value::to_json`）では配列。 <!-- rule: tuple.to-string -->
   - 既定値は、要素の既定値の組。値の入れ子の段は、`struct` と同じに数える。 <!-- rule: tuple.default-and-nesting -->
 
 ### `map` の反復の順序
@@ -50,7 +52,7 @@ fn copied() -> int {
 
 ### 値の大きさ
 
-- `list`・`map`・`struct`・`enum` の値の大きさ（入れ子の中身を含む）は、`max_value_bytes`（host/01-execution/ の 1.9）で数える。超えるときは、実行時エラー（`ValueTooLarge`）。 <!-- rule: value.size-limit -->
+- `list`・`map`・`struct`・`enum` の値の大きさ（入れ子の中身を含む）は、`max_value_bytes`（[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）で数える。超えるときは、実行時エラー（`ValueTooLarge`）。 <!-- rule: value.size-limit -->
 
 ### 診断
 
@@ -60,15 +62,16 @@ fn copied() -> int {
 | --- | --- | --- |
 | [`call_without_value`](../13-diagnostics/05-codes.md) | 警告 | 戻り値のないラベル・`fn`・メソッド・コマンドの値を受け取っている（受けた値は `()`） |
 | [`cannot_infer_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 空の `[]`・`None`・ラムダ式の引数・`fn` の型引数の型が決まらない |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`invalid_map_key`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `map` のキーにできない型 |
 | [`invalid_operation`](../13-diagnostics/06-codes-types-exprs.md) | エラー | この型には使えない演算 |
 | [`invalid_tuple`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 要素が 13 個以上のタプル（型・式・パターン） |
-| [`recursive_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 既定値を作るのに自分自身が要る型の宣言（`struct A { a: A }` など |
+| [`recursive_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 既定値を作るのに自分自身が要る型の宣言（`struct A { a: A }` など。`list`・`map`・`Option` を通す再帰と、`enum` の最初でないバリアントの再帰は許す） |
 | [`repeated_tuple_index`](../13-diagnostics/06-codes-types-exprs.md) | 警告 | 1 つの本体の中で、同じ変数に `.番号` を 3 か所以上使った（3 か所目） |
 | [`tuple_index_out_of_range`](../13-diagnostics/06-codes-types-exprs.md) | エラー | タプルの要素の番号が範囲の外 |
 | [`type_mismatch`](../13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |
 | [`type_too_deep`](../13-diagnostics/05-codes.md) | エラー | 型の入れ子が深すぎる |
+| [`type_too_large`](../13-diagnostics/05-codes.md) | エラー | 型、または型の既定値が大きすぎる |
 | [`value_too_deep`](../13-diagnostics/08-runtime-codes.md) | エラー | 値の入れ子が上限（64 段）を超えた |
 
 ### Rust との違い

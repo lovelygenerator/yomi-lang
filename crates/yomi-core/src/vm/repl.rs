@@ -65,6 +65,7 @@ impl<'a> Vm<'a> {
             fn_frames: self.fn_frames.clone(),
             dbg_single: false,
             sync_marks: Vec::new(),
+            iter_depth: 0,
             kept_frames: Vec::new(),
             sync_value: None,
             #[cfg(feature = "dev")]
@@ -76,6 +77,7 @@ impl<'a> Vm<'a> {
             loop_miss: [usize::MAX; 4],
             in_loops: false,
             loop_cost: 0,
+            sync_cost: 0,
             scratch_idxs: Vec::new(),
             taken: Value::Unit,
             nested_error: None,

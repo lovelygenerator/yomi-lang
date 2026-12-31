@@ -747,9 +747,9 @@ impl<'p> TypedStep<'p> {
 
     pub(super) fn store(&self, pc: usize, s: &State) -> Option<Store> {
         let mut path = Vec::new();
-        let (place, src, op, charged) = match &self.fc.reg.ops[pc] {
-            RegOp::StoreRef { k, src } => (PlaceRef::Ref(*k), *src, None, false),
-            RegOp::StoreGlobal { g, src } => (PlaceRef::Global(*g), *src, None, false),
+        let (place, src, op) = match &self.fc.reg.ops[pc] {
+            RegOp::StoreRef { k, src } => (PlaceRef::Ref(*k), *src, None),
+            RegOp::StoreGlobal { g, src } => (PlaceRef::Global(*g), *src, None),
             RegOp::Mutate { place, plan, start } => {
                 let (steps, action) = &self.fc.reg.plans[*plan];
                 let op = match action {
@@ -759,7 +759,7 @@ impl<'p> TypedStep<'p> {
                 };
                 let next;
                 (path, next) = self.word_path(s, steps, *start)?;
-                (*place, next, op, true)
+                (*place, next, op)
             }
             _ => return None,
         };
@@ -779,7 +779,6 @@ impl<'p> TypedStep<'p> {
             op,
             src: src.try_into().ok()?,
             kind,
-            charged,
             keep: None,
         })
     }

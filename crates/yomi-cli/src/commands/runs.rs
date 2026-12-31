@@ -69,11 +69,14 @@ struct Lock(#[allow(dead_code)] File);
 
 fn lock(store: &Path) -> std::io::Result<Option<Lock>> {
     std::fs::create_dir_all(store)?;
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(store.join("lock"))?;
+    let path = store.join("lock");
+    // Made only when nothing is there, so that a link to a missing file does not make that file
+    match yomi_resolver::files::write_new(&path, b"") {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    #[expect(clippy::disallowed_methods, reason = "nothing is written to it")]
+    let file = File::options().write(true).open(&path)?;
     let started = Instant::now();
     loop {
         match file.try_lock() {

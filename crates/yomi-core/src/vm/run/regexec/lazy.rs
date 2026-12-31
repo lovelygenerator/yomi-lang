@@ -14,7 +14,7 @@ type Next = Option<(Value, IterNode)>;
 fn node_of(v: Value) -> Result<IterNode, Corrupt> {
     match v {
         Value::Iter(it) => Ok(it.0.0.clone()),
-        Value::List(items) => Ok(IterNode::List(items, 0)),
+        Value::List(items) => Ok(IterNode::list(items)),
         _ => Err(Corrupt),
     }
 }
@@ -45,17 +45,19 @@ fn count(method: &'static str, v: &Value, least: i64) -> Result<usize, VmErrorKi
 impl Vm<'_> {
     fn call_value(
         &mut self,
+        m: &mut Meter,
         program: &Program,
         f: &FnValue,
         args: impl IntoIterator<Item = Value>,
     ) -> Result<Value, OpError> {
-        Ok(self.call_sync_with(program, f.f, args, &f.captures)?)
+        Ok(self.call_sync_with(m, program, f.f, args, &f.captures)?)
     }
 
     /// Calls the `next` (`&mut self`) of a script's iterator `f` on `state`: the element (`None` at the end) and the
     /// state after it. The state is kept past the registers of the code being run while `next` rewrites it.
     fn user_next(
         &mut self,
+        m: &mut Meter,
         program: &Program,
         state: Value,
         f: u32,
@@ -67,36 +69,62 @@ impl Vm<'_> {
             steps: Vec::new(),
             idxs: Vec::new(),
         });
-        let r = self.call_sync_with(program, f, [Value::Unit], &[]);
+        // After an error, `locals` are those of the `fn` that failed
+        let x = self.call_sync_with(m, program, f, [Value::Unit], &[])?;
         let state = self.locals.drain(at..).next().unwrap_or(Value::Unit);
-        let x = match r? {
+        let x = match x {
             Value::Option(x) => x.into_option(),
             _ => return Err(Corrupt.into()),
         };
         Ok((x, state))
     }
 
-    fn test(&mut self, program: &Program, f: &FnValue, x: &Value) -> Result<bool, OpError> {
+    fn test(
+        &mut self,
+        m: &mut Meter,
+        program: &Program,
+        f: &FnValue,
+        x: &Value,
+    ) -> Result<bool, OpError> {
         Ok(matches!(
-            self.call_value(program, f, [x.clone()])?,
+            self.call_value(m, program, f, [x.clone()])?,
             Value::Bool(true)
         ))
     }
 
-    /// The first element of `node` and the iterator of the rest. Each element made at a source costs one step.
+    /// The first element of `node` and the iterator of the rest. Each step of `node` takes the elements of the one before
+    /// it on the host's stack, and `flat_map` may go on into an iterator that a function has just made, so the nesting is
+    /// counted here too.
     fn iter_next(
         &mut self,
         m: &mut Meter,
         program: &Program,
         node: &IterNode,
     ) -> Result<Next, OpError> {
+        if self.iter_depth >= MAX_HOST_DEPTH {
+            return Err(VmErrorKind::CallDepthExceeded.into());
+        }
+        self.iter_depth += 1;
+        let r = self.iter_step(m, program, node);
+        self.iter_depth -= 1;
+        r
+    }
+
+    /// The body of [`Vm::iter_next`]. Each element made at a source costs one step.
+    fn iter_step(
+        &mut self,
+        m: &mut Meter,
+        program: &Program,
+        node: &IterNode,
+    ) -> Result<Next, OpError> {
         Ok(match node {
-            IterNode::List(items, at) => {
+            IterNode::List(items, at, bytes) => {
                 let Some(x) = items.at(*at) else {
                     return Ok(None);
                 };
                 m.charge(1)?;
-                Some((x.clone(), IterNode::List(items.clone(), at + 1)))
+                let rest = bytes.saturating_sub(x.approx_bytes());
+                Some((x.clone(), IterNode::List(items.clone(), at + 1, rest)))
             }
             &IterNode::Range { start, end, rev } => {
                 if start >= end {
@@ -121,13 +149,13 @@ impl Vm<'_> {
             }
             IterNode::User(state, f) => {
                 m.charge(1)?;
-                let (x, state) = self.user_next(program, state.clone(), *f)?;
+                let (x, state) = self.user_next(m, program, state.clone(), *f)?;
                 x.map(|x| (x, IterNode::User(state, *f)))
             }
             IterNode::Map(n, f) => match self.iter_next(m, program, n)? {
                 None => None,
                 Some((x, rest)) => {
-                    let y = self.call_value(program, f, [x])?;
+                    let y = self.call_value(m, program, f, [x])?;
                     Some((y, IterNode::Map(Arc::new(rest), f.clone())))
                 }
             },
@@ -138,7 +166,7 @@ impl Vm<'_> {
                         break None;
                     };
                     cur = Arc::new(rest);
-                    if self.test(program, f, &x)? {
+                    if self.test(m, program, f, &x)? {
                         break Some((x, IterNode::Filter(cur, f.clone())));
                     }
                 }
@@ -150,7 +178,9 @@ impl Vm<'_> {
                         break None;
                     };
                     cur = Arc::new(rest);
-                    if let Value::Option(OptionValue(Some(y))) = self.call_value(program, f, [x])? {
+                    if let Value::Option(OptionValue(Some(y))) =
+                        self.call_value(m, program, f, [x])?
+                    {
                         break Some((
                             Shared::unwrap_or_clone(y),
                             IterNode::FilterMap(cur, f.clone()),
@@ -171,7 +201,7 @@ impl Vm<'_> {
                         break None;
                     };
                     outer = Arc::new(rest);
-                    inner = Some(Arc::new(node_of(self.call_value(program, f, [x])?)?));
+                    inner = Some(Arc::new(node_of(self.call_value(m, program, f, [x])?)?));
                 }
             }
             IterNode::Take(n, k) => {
@@ -192,7 +222,7 @@ impl Vm<'_> {
                 self.iter_next(m, program, &cur)?
             }
             IterNode::TakeWhile(n, f) => match self.iter_next(m, program, n)? {
-                Some((x, rest)) if self.test(program, f, &x)? => {
+                Some((x, rest)) if self.test(m, program, f, &x)? => {
                     Some((x, IterNode::TakeWhile(Arc::new(rest), f.clone())))
                 }
                 _ => None,
@@ -203,7 +233,7 @@ impl Vm<'_> {
                     let Some((x, rest)) = self.iter_next(m, program, &cur)? else {
                         break None;
                     };
-                    if !self.test(program, f, &x)? {
+                    if !self.test(m, program, f, &x)? {
                         break Some((x, rest));
                     }
                     cur = rest;
@@ -230,7 +260,7 @@ impl Vm<'_> {
             IterNode::Scan(n, f, acc) => match self.iter_next(m, program, n)? {
                 None => None,
                 Some((x, rest)) => {
-                    let y = self.call_value(program, f, [acc.clone(), x])?;
+                    let y = self.call_value(m, program, f, [acc.clone(), x])?;
                     Some((y.clone(), IterNode::Scan(Arc::new(rest), f.clone(), y)))
                 }
             },
@@ -290,12 +320,12 @@ impl Vm<'_> {
                 let Value::Map(map) = recv else {
                     return Err(Corrupt.into());
                 };
-                m.charge(map.len() as u64 / 16)?;
+                m.charge(crate::vm::run::listops::made_cost(map.len()))?;
                 let pairs: crate::value::ListData = map
                     .entries()
                     .map(|(k, v)| Value::tuple(vec![k.clone(), v.clone()]))
                     .collect();
-                iter_value(IterNode::List(pairs, 0))
+                iter_value(IterNode::list(pairs))
             }
             IterOp::FromRange | IterOp::FromRangeRev => {
                 let (start, end) = crate::vm::run::listops::range_bounds(&recv).ok_or(Corrupt)?;
@@ -362,7 +392,14 @@ impl Vm<'_> {
                 self.iter_end(m, program, op, &mut node_of(recv)?, a, b)?
             }
         };
-        Ok(self.put_checked(dst, v)?)
+        self.put_checked(dst, v)?;
+        // After the size, which bounds how much there is to walk
+        if let Value::Iter(it) = &self.locals[dst as usize]
+            && !it.0.0.steps_within(crate::value::MAX_VALUE_DEPTH)
+        {
+            return Err(VmErrorKind::too_deep().into());
+        }
+        Ok(())
     }
 
     /// The methods that go through the elements (`a` and `b` are the arguments of those that take them). `cur` is left at
@@ -393,7 +430,12 @@ impl Vm<'_> {
             *cur = rest;
             match op {
                 IterOp::SortByKey => {
-                    keys.push(self.call_value(program, f.as_ref().ok_or(Corrupt)?, [x.clone()])?);
+                    keys.push(self.call_value(
+                        m,
+                        program,
+                        f.as_ref().ok_or(Corrupt)?,
+                        [x.clone()],
+                    )?);
                     items.push(x);
                 }
                 IterOp::CollectList | IterOp::CollectMap | IterOp::SortByCmp => {
@@ -406,19 +448,19 @@ impl Vm<'_> {
                 IterOp::Fold => {
                     let f = f.as_ref().ok_or(Corrupt)?;
                     let prev = acc.take().ok_or(Corrupt)?;
-                    acc = Some(self.call_value(program, f, [prev, x])?);
+                    acc = Some(self.call_value(m, program, f, [prev, x])?);
                 }
-                IterOp::Any if self.test(program, f.as_ref().ok_or(Corrupt)?, &x)? => {
+                IterOp::Any if self.test(m, program, f.as_ref().ok_or(Corrupt)?, &x)? => {
                     return Ok(Value::Bool(true));
                 }
-                IterOp::All if !self.test(program, f.as_ref().ok_or(Corrupt)?, &x)? => {
+                IterOp::All if !self.test(m, program, f.as_ref().ok_or(Corrupt)?, &x)? => {
                     return Ok(Value::Bool(false));
                 }
-                IterOp::Find if self.test(program, f.as_ref().ok_or(Corrupt)?, &x)? => {
+                IterOp::Find if self.test(m, program, f.as_ref().ok_or(Corrupt)?, &x)? => {
                     return Ok(Value::some(x));
                 }
                 IterOp::Position => {
-                    if self.test(program, f.as_ref().ok_or(Corrupt)?, &x)? {
+                    if self.test(m, program, f.as_ref().ok_or(Corrupt)?, &x)? {
                         return Ok(Value::some(Value::Int(n)));
                     }
                     n += 1;
@@ -426,14 +468,16 @@ impl Vm<'_> {
                 IterOp::First => return Ok(Value::some(x)),
                 IterOp::Last => items = vec![x],
                 IterOp::MinBy | IterOp::MaxBy => {
-                    let key = self.call_value(program, f.as_ref().ok_or(Corrupt)?, [x.clone()])?;
+                    let key =
+                        self.call_value(m, program, f.as_ref().ok_or(Corrupt)?, [x.clone()])?;
                     let better = match &best {
                         None => true,
                         Some((_, b)) => {
+                            m.charge(cmp_cost(&key, b))?;
                             let o = if program.ord_impls.is_empty() {
                                 compare_keys(&key, b)?
                             } else {
-                                self.values_cmp(program, &key, b)?
+                                self.values_cmp(m, program, &key, b)?
                             };
                             if op == IterOp::MaxBy {
                                 o.is_ge()
@@ -451,7 +495,7 @@ impl Vm<'_> {
                         None => true,
                         Some((b, _)) => {
                             let o =
-                                self.compare_with(program, f.as_ref().ok_or(Corrupt)?, &x, b)?;
+                                self.compare_with(m, program, f.as_ref().ok_or(Corrupt)?, &x, b)?;
                             if op == IterOp::MaxByCmp {
                                 o.is_ge()
                             } else {
@@ -467,7 +511,7 @@ impl Vm<'_> {
                     acc = Some(match acc.take() {
                         None => x,
                         Some(prev) => {
-                            self.call_value(program, f.as_ref().ok_or(Corrupt)?, [prev, x])?
+                            self.call_value(m, program, f.as_ref().ok_or(Corrupt)?, [prev, x])?
                         }
                     });
                 }
@@ -475,7 +519,7 @@ impl Vm<'_> {
             }
         }
         // Used up: later steps need not go through the exhausted stages again
-        *cur = IterNode::List(core::iter::empty().collect(), 0);
+        *cur = IterNode::list(ListData::new());
         Ok(match op {
             IterOp::CollectList => Value::List(items.into_iter().collect()),
             IterOp::CollectMap => {
@@ -483,9 +527,10 @@ impl Vm<'_> {
                     .into_iter()
                     .map(|p| match p {
                         Value::Tuple(st) if st.values().len() == 2 => {
+                            m.charge(key_cost(&st.values()[0]))?;
                             Ok((st.values()[0].clone(), st.values()[1].clone()))
                         }
-                        _ => Err(Corrupt),
+                        _ => Err(OpError::from(Corrupt)),
                     })
                     .collect::<Result<_, _>>()?;
                 Value::Map(MapData::from_pairs(pairs))
@@ -500,8 +545,8 @@ impl Vm<'_> {
             }
             IterOp::Reduce => Value::option(acc),
             IterOp::SortByKey => {
-                m.charge(super::collect::sort_cost(items.len()))?;
-                let order = self.sorted_order(program, &keys)?;
+                m.charge(super::collect::sort_cost_of(&keys))?;
+                let order = self.sorted_order(m, program, &keys)?;
                 Value::List(order.into_iter().map(|i| items[i].clone()).collect())
             }
             IterOp::SortByCmp => {
@@ -510,7 +555,7 @@ impl Vm<'_> {
                 // The comparison runs many times in a row: its frame is made once
                 let kept = self.begin_kept(program, &f, 2)?;
                 let order = self.sorted_order_by(items.len(), &mut |this, a, b| {
-                    let v = this.kept_call(program, &f, [items[a].clone(), items[b].clone()])?;
+                    let v = this.kept_call(m, program, &f, [items[a].clone(), items[b].clone()])?;
                     Ok(super::calls::ordering_of(&v))
                 })?;
                 self.end_kept(kept);

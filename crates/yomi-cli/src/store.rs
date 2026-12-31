@@ -83,7 +83,7 @@ fn open_store(
         SqliteStore::open(path).map_err(|e| opened(&e))?
     };
     let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
-    store.migrate(&steps).map_err(|e| opened(&e))?;
+    migrate(&mut store, &steps).map_err(|e| opened(&e))?;
     if let Some(types) = types {
         let mut missing = Vec::new();
         let mut lines = Vec::new();
@@ -117,6 +117,14 @@ fn one(key: &'static str, value: String) -> FluentArgs<'static> {
     let mut a = FluentArgs::new();
     a.set(key, value);
     a
+}
+
+/// Runs the SQL of the project on `store` alone: without the limit, `ATTACH` and `VACUUM INTO` make and change other files.
+fn migrate(store: &mut SqliteStore, steps: &[&str]) -> rusqlite::Result<()> {
+    store
+        .connection()
+        .set_limit(rusqlite::limits::Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+    store.migrate(steps)
 }
 
 fn read_migrations(migrations: &[PathBuf]) -> Result<Vec<String>, (String, String)> {
@@ -159,7 +167,7 @@ pub(crate) fn schema_sql(
     let fail = |e: String| (String::new(), vec![e]);
     let mut store = SqliteStore::open_in_memory().map_err(|e| fail(e.to_string()))?;
     let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
-    store.migrate(&steps).map_err(|e| fail(e.to_string()))?;
+    migrate(&mut store, &steps).map_err(|e| fail(e.to_string()))?;
     let mut sql = String::new();
     let mut problems = Vec::new();
     for t in tables {

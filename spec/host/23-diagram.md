@@ -1,6 +1,6 @@
 # 23. 図（`yomi-diagram`）
 
-この章は、台本の全体を図にするクレート `yomi-diagram` の約束を定める。台本から **プロジェクトのモデル**（23.1）を作り、モデルと探索の結果から図（23.3）を描く。図は、入っているフォントによらない SVG とテキストで出す（文字の幅は、同梱の Noto Sans JP の幅の表で測る。クレート `yomi-text-metrics`）。
+この章は、台本の全体を図にするクレート `yomi-diagram` の約束を定める。台本から **プロジェクトのモデル**（[23.1](#231-プロジェクトのモデル)）を作り、モデルと探索の結果から図（[23.3](#233-図)）を描く。図は、入っているフォントによらない SVG とテキストで出す（文字の幅は、同梱の Noto Sans JP の幅の表で測る。クレート `yomi-text-metrics`）。
 
 この章の API は**不安定**である（semver の約束と 1.0 の凍結の外。[21](21-stability.md)）。CLI は `yomi model`（[6.30](06-cli/30-model.md)）と `yomi diagram`（[6.31](06-cli/31-diagram.md)）、MCP は `model` ツール（[6.11](06-cli/11-mcp.md)）。
 
@@ -59,7 +59,7 @@ pub mod project {
 }
 ```
 
-- モデルの型は、どれも `#[non_exhaustive]` で、serde で 23.1 の JSON に読み書きする（`ty` の項目は `type` の名前で出す）。`ModelContract::new`・`ModelRule::new` で作れる。 <!-- rule: diagram-api.model-types -->
+- モデルの型は、どれも `#[non_exhaustive]` で、serde で [23.1](#231-プロジェクトのモデル) の JSON に読み書きする（`ty` の項目は `type` の名前で出す）。`ModelContract::new`・`ModelRule::new` で作れる。 <!-- rule: diagram-api.model-types -->
 - `Model::from_program` は、開始のラベルとファイルと契約のないモデルを作る（`start` と `modules[].file` は `None`、`contracts` は空）。呼ぶ側が足す（`yomi model` は、起動ファイルと、集めたファイルと契約のファイルから足す）。 <!-- rule: diagram-api.from-program -->
 - 図は `Chart`（図の中身）として返す。`layout`（並べる）と `svg`・`ascii`（書き出す）で描く。 <!-- rule: diagram-api.chart -->
 

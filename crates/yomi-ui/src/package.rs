@@ -102,6 +102,7 @@ impl Package for Ui {
             "ui::overlay",
             |ctx: &mut Ctx<Ui>, id: String, node: Node| {
                 node.check("ui::overlay")?;
+                ctx.charge(ctx.state().overlays.len() as u64 / 16)?;
                 let overlays = &mut ctx.state_mut().overlays;
                 match overlays.iter_mut().find(|o| o.id == id) {
                     Some(o) => o.node = node,
@@ -112,7 +113,9 @@ impl Package for Ui {
         )
         .param_names(&["id", "node"]);
         reg.effect("ui::remove", |ctx: &mut Ctx<Ui>, id: String| {
+            ctx.charge(ctx.state().overlays.len() as u64 / 16)?;
             ctx.state_mut().overlays.retain(|o| o.id != id);
+            Ok::<(), CommandError>(())
         })
         .param_names(&["id"]);
         reg.effect("ui::clear", |ctx: &mut Ctx<Ui>| {

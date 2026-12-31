@@ -4,7 +4,7 @@
 
 An introduction to using Yomi embedded in a Rust application. Following one example, it goes from writing scripts (Yomi programs) to writing the Rust host, saving and resuming, waiting for outside events, running safely, and testing and debugging.
 
-The running example is a **purchase approval flow** (chapters 09, on sketches, and 10, on storing data, use other ones, chapter 11 is for moving from 0.4.0, and chapter 12 is on preventing deadlocks). It receives a request (JSON), decides the approver by the amount, waits for the approval (sleeping, kept in a save), and reports the result.
+The running example is a **purchase approval flow** (chapters 09, on sketches, and 10, on storing data, use other ones, chapter 11 is for moving from 0.4.0, chapter 12 is on preventing deadlocks, and chapter 13 is on microcontrollers). It receives a request (JSON), decides the approver by the amount, waits for the approval (sleeping, kept in a save), and reports the result.
 
 | Chapter | Contents |
 | --- | --- |
@@ -15,12 +15,13 @@ The running example is a **purchase approval flow** (chapters 09, on sketches, a
 | [04 Saving and resuming](04-save-and-resume.md) | Save, load, stable IDs, editing scripts, updating translation tables |
 | [05 Waiting for events](05-waiting-for-events.md) | `event::wait`, time limits, reading what a sleeping save waits for, handling many runs together (`yomi-runs`) |
 | [06 Working with JSON](06-json.md) | The `json` package |
-| [07 Running safely](07-running-safely.md) | Limits, interruption, checking before running |
+| [07 Running safely](07-running-safely.md) | Limits and the stack they need, interruption, checking before running |
 | [08 Testing and debugging](08-test-and-debug.md) | `yomi test` (including scripts that use host commands), `yomi verify` (contracts), `yomi model` and `yomi diagram` (charts), `yomi report` (the quality at a glance), `yomi debug` (including stopping at runtime errors), `yomi dap`, `--watch` |
 | [09 Drawing sketches](09-sketch.md) | Drawing every frame with `gfx` and `frame`, input, lines and paints, `style`, `place`, paths, tweens (`tween`), drawing with Bevy |
 | [10 Storing data](10-store.md) | The `store` package, conditions and orders, writing together (`apply`), trying it with `yomi` (`--store`, `[store]`), answering in Rust (`StoreHost`, SQLite) |
 | [11 Moving from 0.4.0 to 0.5.0](11-migrate-0-5.md) | What `yomi fix --migrate` rewrites, what to fix by hand, what changes without an error, moving the host, saves |
 | [12 Preventing deadlocks](12-deadlock.md) | Writing flows that do not wait for each other for ever, cancelling from the host, going back after a `deadlock`, finding it with `yomi test` |
+| [13 Running on microcontrollers](13-microcontrollers.md) | The stack and heap it needs, limits to lower, scripts that do not use the stack, keeping runs short, saves in flash |
 
 The Japanese version of this guide is in [`guide/`](../README.md).
 

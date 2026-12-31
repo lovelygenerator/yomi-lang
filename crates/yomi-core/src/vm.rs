@@ -206,7 +206,7 @@ pub(crate) struct ChoiceBuild {
 pub struct Vm<'a> {
     program: ProgRef<'a>,
     registry: RegRef<'a>,
-    cfg: VmConfig,
+    pub(crate) cfg: VmConfig,
     /// Whether the code running was started by the host (`start_label`): its end gives `Yield::Returned`.
     host_entry: bool,
     /// Whether `run` and `start_label` have not been called yet (the VM is idle before the first `run`).
@@ -255,6 +255,8 @@ pub struct Vm<'a> {
     /// The cost so far where a loop of a label goes on in its typed form. Not in `fibers.spent`, from which a `fn` run
     /// inside an instruction counts.
     loop_cost: u64,
+    /// The cost of the `fn` last called by the host or the compiler, at its end.
+    pub(crate) sync_cost: u64,
     /// A working array to line up the indices and keys of `Mutate` (to avoid allocating per instruction). Not part of the
     /// state.
     scratch_idxs: Vec<Value>,
@@ -277,6 +279,8 @@ pub struct Vm<'a> {
     dbg_single: bool,
     /// The depths of `fn_frames` of the `fn`s called from inside instructions (`call_sync`), innermost last.
     sync_marks: Vec<usize>,
+    /// How deep the steps of iterators are nested in the call being run on the host's stack (see [`MAX_HOST_DEPTH`]).
+    iter_depth: usize,
     /// The value returned by the innermost of those.
     sync_value: Option<Value>,
     /// The depths of `fn_frames` of the frames kept for many calls of one `fn` (the comparison of a sort), innermost
@@ -750,6 +754,7 @@ impl<'a> Vm<'a> {
             loop_miss: [usize::MAX; 4],
             in_loops: false,
             loop_cost: 0,
+            sync_cost: 0,
             scratch_idxs: Vec::new(),
             taken: Value::Unit,
             nested_error: None,
@@ -761,6 +766,7 @@ impl<'a> Vm<'a> {
             cur_fn: None,
             dbg_single: false,
             sync_marks: Vec::new(),
+            iter_depth: 0,
             sync_value: None,
             kept_frames: Vec::new(),
             #[cfg(feature = "dev")]
@@ -1005,9 +1011,11 @@ impl<'a> Vm<'a> {
         }
         self.clear_cues();
         self.fibers.spent = 0;
+        self.fibers.owed = 0;
         self.replay.ran = true;
         let r = self.run_flows();
         self.fibers.spent = 0;
+        self.fibers.owed = 0;
         r
     }
 

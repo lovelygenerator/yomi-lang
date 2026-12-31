@@ -233,6 +233,7 @@ impl Package for Audio {
             |ctx: &mut Ctx<Audio>, channel: String, name: String, volume: f64, fade: f64| {
                 unit_range("audio::play", "volume", volume)?;
                 non_negative("audio::play", "fade", fade)?;
+                search(ctx)?;
                 let (s, cues) = ctx.state_and_cues_mut();
                 // If the channel is already playing, replace the asset and volume (the order does not change)
                 match s.channels.iter_mut().find(|c| c.channel == channel) {
@@ -261,6 +262,7 @@ impl Package for Audio {
             "audio::stop",
             |ctx: &mut Ctx<Audio>, channel: String, fade: f64| {
                 non_negative("audio::stop", "fade", fade)?;
+                search(ctx)?;
                 let (s, cues) = ctx.state_and_cues_mut();
                 // If nothing is playing, do nothing
                 if let Some(i) = s.channels.iter().position(|c| c.channel == channel) {
@@ -277,6 +279,7 @@ impl Package for Audio {
             |ctx: &mut Ctx<Audio>, channel: String, volume: f64, fade: f64| {
                 unit_range("audio::volume", "volume", volume)?;
                 non_negative("audio::volume", "fade", fade)?;
+                search(ctx)?;
                 let (s, cues) = ctx.state_and_cues_mut();
                 let Some(c) = s.channels.iter_mut().find(|c| c.channel == channel) else {
                     // Not an error: it depends on the way the script came here, and nothing needs undoing
@@ -300,16 +303,11 @@ impl Package for Audio {
         )
         .param_names(&["channel", "volume", "fade"])
         .defaults(&[("fade", Value::Float(0.0))]);
-        reg.query(
-            "audio::playing",
-            |ctx: &Ctx<Audio>, channel: String| -> Option<String> {
-                ctx.state()
-                    .channels
-                    .iter()
-                    .find(|c| c.channel == channel)
-                    .map(|c| c.name.clone())
-            },
-        )
+        reg.query("audio::playing", |ctx: &Ctx<Audio>, channel: String| {
+            search(ctx)?;
+            let found = ctx.state().channels.iter().find(|c| c.channel == channel);
+            Ok::<_, CommandError>(found.map(|c| c.name.clone()))
+        })
         .param_names(&["channel"]);
         reg.effect("audio::se", |ctx: &mut Ctx<Audio>, name: String| {
             ctx.cues_mut().push(AudioCue::Se { name });
@@ -328,6 +326,11 @@ impl Package for Audio {
         })
         .param_names(&[]);
     }
+}
+
+/// Adds the cost of looking for a channel among those playing.
+fn search(ctx: &Ctx<Audio>) -> Result<(), CommandError> {
+    ctx.charge(ctx.state().channels.len() as u64 / 16)
 }
 
 #[cfg(test)]

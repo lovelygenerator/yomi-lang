@@ -1,6 +1,7 @@
 //! Checks the sections of the language spec against the compiler: every built-in method of the built-in types (the
 //! table the compiler, completion and hover use) is written in its section of chapter 12 (chapter 11 for fibers and
-//! channels, 6.6 for ranges), and the diagnostics table of each section agrees with the lists of chapter 13.
+//! channels, 6.6 for ranges), and the diagnostics table of each section agrees with the lists of chapter 13. Also checks
+//! that every link of the whole spec leads to a file and a heading.
 
 use std::path::Path;
 
@@ -153,4 +154,91 @@ fn language_spec_does_not_refer_to_the_script_dsl() {
         }
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// The text with its code blocks blanked, so that only real headings and links remain.
+fn prose(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_code = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+        } else if !in_code {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The anchors GitHub gives to the headings: lower case, punctuation removed, spaces to `-`, repeats numbered.
+fn anchors(text: &str) -> std::collections::HashSet<String> {
+    let mut seen = std::collections::HashMap::<String, usize>::new();
+    let mut out = std::collections::HashSet::new();
+    for line in prose(text).lines() {
+        let title = line.trim_start_matches('#');
+        if title.len() == line.len() || !title.starts_with(' ') {
+            continue;
+        }
+        let mut plain = String::new();
+        let mut rest = title.trim();
+        // A link in a heading counts only by its label
+        while let Some(at) = rest.find("](") {
+            plain.push_str(&rest[..at]);
+            rest = rest[at..].split_once(')').map_or("", |(_, after)| after);
+        }
+        plain.push_str(rest);
+        let slug: String = plain
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+            .map(|c| if c == ' ' { '-' } else { c })
+            .collect();
+        let count = seen.entry(slug.clone()).or_default();
+        out.insert(if *count == 0 {
+            slug
+        } else {
+            format!("{slug}-{count}")
+        });
+        *count += 1;
+    }
+    out
+}
+
+#[test]
+fn every_link_of_the_spec_leads_to_a_file_and_a_heading() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("spec");
+    let mut files = Vec::new();
+    markdown_files(&root, &mut files);
+    let mut headings = std::collections::HashMap::new();
+    let mut broken = Vec::new();
+    for f in &files {
+        let text = prose(&std::fs::read_to_string(f).unwrap());
+        for (i, line) in text.lines().enumerate() {
+            // Outside the code spans: `fs[0](1)` is not a link
+            let line: String = line.split('`').step_by(2).collect();
+            for part in line.split("](").skip(1) {
+                let target = part.split(')').next().unwrap();
+                if target.starts_with("http") || target.contains(' ') {
+                    continue;
+                }
+                let (path, anchor) = target.split_once('#').unwrap_or((target, ""));
+                let to = if path.is_empty() {
+                    f.clone()
+                } else {
+                    f.parent().unwrap().join(path)
+                };
+                let found = to.exists()
+                    && (anchor.is_empty()
+                        || headings
+                            .entry(to.canonicalize().unwrap())
+                            .or_insert_with(|| anchors(&std::fs::read_to_string(&to).unwrap()))
+                            .contains(anchor));
+                if !found {
+                    broken.push(format!("{}:{}: {target}", f.display(), i + 1));
+                }
+            }
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n"));
 }

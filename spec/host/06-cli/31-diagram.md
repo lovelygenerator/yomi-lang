@@ -19,7 +19,7 @@ yomi diagram <種類> [<台本>] [--root <ディレクトリ>] [--contract <フ�
 
 | 引数・オプション | 内容 |
 | --- | --- |
-| `<台本>`・`--root`・`--contract`・`--decls` | 6.30 と同じ。`labels`・`variables`・`coverage` のときに使う（台本を省けば `yomi.toml` の `modules.entry`） |
+| `<台本>`・`--root`・`--contract`・`--decls` | [6.30](30-model.md) と同じ。`labels`・`variables`・`coverage` のときに使う（台本を省けば `yomi.toml` の `modules.entry`） |
 | `--report <ファイル>` | `yomi verify`・`yomi test`・`yomi compat` の `--json` の結果のファイル。どのコマンドの結果かは中身で決める。`path`・`coverage`・`states` のときに使う |
 | `--nth <数>` | `path` で描く経路の番号（0 から）。経路の並びは下の「経路の番号」。既定は 0 |
 | `--format <ascii\|svg\|html>` | 出す形。既定は、`--out` の拡張子が `.svg` なら `svg`、`.html`・`.htm` なら `html`、ほかは `ascii` |
@@ -30,7 +30,7 @@ yomi diagram <種類> [<台本>] [--root <ディレクトリ>] [--contract <フ�
 - 要るものがない（台本も `modules.entry` もない、`--report` がない）ときは、`diagram-needs-script`・`diagram-needs-report` を出して、終了コード 2。 <!-- rule: cli-diagram.missing-input -->
 - 台本のコンパイルのエラー、契約のファイルや結果のファイルを読めない（JSON でない・どのコマンドの結果でもないときも。`diagram-report-unreadable`）、`--nth` の経路がない（`diagram-no-path`）、結果に網羅の情報がない（`diagram-no-coverage`。`yomi compat` の結果と、探索を飛ばした `yomi test` の結果）、結果に状態のつながりがない（`diagram-no-graph`。`--graph` を付けていない、`yomi compat` の結果）、`--out` に書けない（`diagram-write-failed`）ときは、終了コード 1。 <!-- rule: cli-diagram.errors -->
 - **経路の番号**：`--nth` は、結果の中の経路を次の順に数える。`verify` は `violations`・`reached`・`errors`・`warnings`・`unanswered`。`test` は `errors`・`warnings`・`unanswered`・`dead_ends`・`paths`。`compat` は `saves` の順に、それぞれ `errors`・`broken`。 <!-- rule: cli-diagram.nth -->
-- 図の並べ方は host/23-diagram.md の 23.3 に従う。同じ入力からは、同じ図になる。色・大きさ・文字の細かな置き方は定めない。 <!-- rule: cli-diagram.layout -->
+- 図の並べ方は [23.3](../23-diagram.md#233-図) に従う。同じ入力からは、同じ図になる。色・大きさ・文字の細かな置き方は定めない。 <!-- rule: cli-diagram.layout -->
 - 成功したら、終了コード 0。 <!-- rule: cli-diagram.exit-code -->
 
 ### 関連

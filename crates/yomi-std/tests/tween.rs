@@ -387,3 +387,61 @@ fn a_source_type_is_not_a_map_key_and_its_constraints_are_left_to_the_script() {
         "{errs:?}"
     );
 }
+
+// @spec: pkg-tween.timeline.cost
+#[test]
+fn repeats_without_end_are_counted_and_do_not_make_more_than_a_value_holds() {
+    let run = |expr: &str, limit: Option<u64>| {
+        let src = format!(
+            "use std::tween\nfn waiting() -> tween::Timeline<float> {{\n    return tween::wait(1.0)\n}}\nfn marked() -> tween::Timeline<float> {{\n    return tween::seq([tween::mark(\"a\"), tween::wait(1.0)])\n}}\nlabel start {{\n    @ui::show(\"${{{expr}}}\")\n}}\n"
+        );
+        let mut reg = Registry::new();
+        reg.stop::<(String,), ()>("ui::show").unwrap();
+        yomi_std::register_all(&mut reg).unwrap();
+        let prog = yomi_core::compile(&[Source::core("main", &src)], &reg, &Default::default())
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .0;
+        let cfg = VmConfig::default().max_cost_per_run(limit);
+        let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
+        match vm.run().map_err(|e| e.kind)? {
+            Yield::Stop { args, .. } => Ok(args[0].to_text()),
+            other => panic!("{other:?}"),
+        }
+    };
+    let free = |expr: &str| run(expr, Some(1000));
+    assert_eq!(
+        free("waiting().cycle(1000000000000).span()").unwrap(),
+        "1000000000000.0"
+    );
+    assert_eq!(
+        free("waiting().cycle_forever().marks(0.0, 1e300).len()").unwrap(),
+        "0"
+    );
+    // 100 repeats of 41 bytes, each ÷ 16
+    assert!(run("marked().cycle_forever().marks(0.0, 0.5).len()", Some(200)).is_ok());
+    let hundred = "marked().cycle_forever().marks(0.0, 100.0).len()";
+    assert_eq!(run(hundred, Some(200)), Err(VmErrorKind::CostLimitExceeded));
+    assert_eq!(run(hundred, Some(1000)).unwrap(), "100");
+    // Without a cost limit, the size of the result ends them
+    for expr in [
+        "marked().cycle_forever().marks(0.0, 1e12).len()",
+        "marked().cycle_forever().marks(1e300, 1.5e300).len()",
+        "marked().cycle(1000000000000).span()",
+    ] {
+        let r = run(expr, None);
+        let far = expr.contains("1e300");
+        assert!(
+            if far {
+                r.is_ok()
+            } else {
+                r == Err(VmErrorKind::ValueTooLarge)
+            },
+            "{expr}: {r:?}"
+        );
+    }
+    // The first repeats, with no mark in them yet, do not take the place of the last
+    assert_eq!(
+        free("marked().cycle_forever().marks(1000000.0, 1000003.0).len()").unwrap(),
+        "3"
+    );
+}

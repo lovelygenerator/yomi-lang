@@ -10,7 +10,8 @@ pub enum VmErrorKind {
     CostLimitExceeded,
     /// An interrupt was requested through the token ([`crate::vm::InterruptHandle`]).
     Interrupted,
-    /// The depth of calls (nesting of `call`) exceeded the limit.
+    /// The depth of calls exceeded [`crate::VmConfig::max_call_depth`], or calls that use the host's stack (functions passed
+    /// to `map` and the like, iterators) nested more than 128 levels.
     CallDepthExceeded,
     /// A value (a string, `list`, `struct`, and so on) exceeded the size limit.
     ValueTooLarge,
@@ -90,7 +91,8 @@ pub enum VmErrorKind {
     SliceSerialize(String),
     /// Tried to create a VM with a registry made from a declaration file (it has no functions to run commands).
     DeclOnlyRegistry,
-    /// A value nested deeper than the limit ([`crate::MAX_VALUE_DEPTH`]) was made or put in place, or came from the host.
+    /// A value nested deeper than the limit ([`crate::MAX_VALUE_DEPTH`]) was made or put in place, or came from the host. Also
+    /// when more steps than that are stacked on an iterator (`map`, `chain` and the like).
     ValueTooDeep {
         /// The limit on the nesting depth.
         limit: u32,

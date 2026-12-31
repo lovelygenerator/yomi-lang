@@ -1,5 +1,5 @@
 //! Checks that every example written in a `yomi` code block of the spec passes `yomi check` without errors. The
-//! examples of the language are checked as core language files (the language spec does not use the script DSL), and
+//! examples of the language and of the packages are checked as core language files (neither uses the script DSL), and
 //! those of the script DSL as script DSL files.
 
 use std::path::{Path, PathBuf};
@@ -50,6 +50,7 @@ fn spec_examples_pass_check() {
     for (part, name) in [
         ("language", "example.yomi"),
         ("dsl/script", "example.script.yomi"),
+        ("packages", "example.yomi"),
     ] {
         let root = spec.join(part);
         let mut files = Vec::new();

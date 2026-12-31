@@ -4,6 +4,30 @@
 
 マス目の盤面（タイルマップ）の上の探索：最短経路・距離の表・同じ値でつながった範囲・直線上のマス・視線。マスの数に比例する探索を、台本のループの代わりにパッケージの中で行う。すべて、問い合わせ型コマンド（副作用・乱数・状態の変更なし）。`use std::grid` のあと、`grid::path(g, from, to)` のように呼ぶ。
 
+## 例
+
+```yomi
+use std::grid
+
+const MAP = grid::Grid {
+    width: 4,
+    height: 3,
+    cells: [
+        1, 1, 1, 1,
+        1, 0, 0, 1,
+        1, 1, 3, 1,
+    ],
+}
+
+fn next_step(from: grid::Point, to: grid::Point) -> Option<grid::Point> {
+    let route = grid::path(MAP, from, to)?
+    if route.len() < 2 {
+        return None
+    }
+    return Some(route[1])
+}
+```
+
 ## 規則
 
 - 盤面は `grid::Grid`。マス `(x, y)`（`0 <= x < width`、`0 <= y < height`）の値は `cells[y * width + x]`。 <!-- rule: pkg-grid.board -->
@@ -13,7 +37,7 @@
 - **隣のマス**：縦横の 4 つを、上 `(0, -1)`・右 `(1, 0)`・下 `(0, 1)`・左 `(-1, 0)` の順に調べる。`diagonal` が真のときは、続けて斜めの 4 つを、右上 `(1, -1)`・右下 `(1, 1)`・左下 `(-1, 1)`・左上 `(-1, -1)` の順に調べる。盤面の外のマスは隣にしない。 <!-- rule: pkg-grid.neighbors -->
 - **移動**（`path`・`distances`）：通れるマスにだけ入れる。費用は、入るマスの値（斜めも同じ）。斜めの移動は、そのマスと縦・横に並ぶ 2 つのマスがどちらも通れるときだけできる（壁の角をかすめて抜けない）。出発点のマスの値は問わない（壁の上からも出られる）。 <!-- rule: pkg-grid.movement -->
 - 結果は入力だけで決まる（同じ費用の経路が複数あるときにどれを返すかも、下の手順で決まる）。 <!-- rule: pkg-grid.deterministic -->
-- コストは、`charge_by_size` の印を持ち、引数と結果の `list` の要素の数 ÷ 16 の合計を、`run` の仕事の量に足す（host/02-registry.md の 2.4）。`path`・`distances`・`region` は、さらに、探索で取り出したマスの数 ÷ 16 を足す。 <!-- rule: pkg-grid.cost -->
+- コストは、`charge_by_size` の印を持ち、引数と結果の `list` の要素の数 ÷ 16 の合計を、`run` の仕事の量に足す（[host の 2.4](../host/02-registry.md#24-登録の書き方)）。`path`・`distances`・`region` は、さらに、探索で取り出したマスの数 ÷ 16 を足す。 <!-- rule: pkg-grid.cost -->
 - 状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。`RULES_VERSION` は 1。 <!-- rule: pkg-grid.stateless -->
 
 ## 型
@@ -61,33 +85,9 @@ Bresenham の方法で、`a` から 1 マスずつ進む。
 
 - `get`・`set` は、メソッドの形で `g.get(p)`・`@g.set(p, 0)` とも書ける（`set` は戻り値がないので、文として `@` を付けるか、`@grid::set(&mut g, p, 0)` と書く。[language の 2.2](../language/02-lines.md#22-コマンド行)）。どちらも、盤面を Rust の値に直して受け渡す（`set` は書き戻す）ので、仕事は盤面の大きさに比例する（コストも盤面の大きさで数える）。ループの中でたくさんのマスを読み書きするときは、`g.cells[p.y * g.width + p.x]` と書くほうが軽い。 <!-- rule: pkg-grid.get-set -->
 
-## 例
-
-```yomi
-use std::grid
-
-const MAP = grid::Grid {
-    width: 4,
-    height: 3,
-    cells: [
-        1, 1, 1, 1,
-        1, 0, 0, 1,
-        1, 1, 3, 1,
-    ],
-}
-
-fn next_step(from: grid::Point, to: grid::Point) -> Option<grid::Point> {
-    let route = grid::path(MAP, from, to)?
-    if route.len() < 2 {
-        return None
-    }
-    return Some(route[1])
-}
-```
-
 ## エラーコード
 
-コードの扱いは、math.md の「エラーコード」と同じ。
+コードの扱いは、[math.md](math.md) の「エラーコード」と同じ。
 
 | コード | 引数 | 意味 |
 | --- | --- | --- |

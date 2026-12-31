@@ -145,13 +145,13 @@ fn trip() -> int {
 | [`cannot_infer_type`](13-diagnostics/06-codes-types-exprs.md) | エラー | 空の `[]`・`None`・ラムダ式の引数・`fn` の型引数の型が決まらない |
 | [`duplicate_argument`](13-diagnostics/05-codes.md) | エラー | 同じ引数を 2 度渡している |
 | [`fn_not_saveable`](13-diagnostics/05-codes.md) | エラー | モジュールの変数・REPL の `let` に置けない値（ラムダ式・反復子など。[3.3](03-items/03-module-variables.md) の「置ける値」） |
-| [`not_allowed_in_fn`](13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド |
+| [`not_allowed_in_fn`](13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド。[3.1](03-items/01-functions.md)・[11.4](11-stops-fibers/04-fibers.md)） |
 | [`not_allowed_in_value_block`](13-diagnostics/06-codes-types-exprs.md) | エラー | 値のブロックに、停止点になる文・`spawn`・`join`・`recv`・`defer` を書いた |
 | [`spread_outside_collect`](13-diagnostics/06-codes-types-exprs.md) | エラー | 関数のブロック・値のブロックに `..` の行を書いた（`..` の行は、集めるブロックの中だけ） |
 | [`stop_in_block_argument`](13-diagnostics/06-codes-types-exprs.md) | エラー | 停止点になる文を含む集めるブロックを、`let`・代入の右辺の全体・`@` の文・外側の集めるブロックの式の行の全体でない位置に書いた |
 | [`type_mismatch`](13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |
 | [`unknown_type`](13-diagnostics/06-codes-types-exprs.md) | エラー | 知らない型の名前（宣言されていないトレイトの名前、宣言の型引数でない `where` 句の名前も） |
-| [`unused_block_value`](13-diagnostics/06-codes-types-exprs.md) | エラー | 関数のブロック・`fn` の本体・ブロック式で、最後でない項目に式を書いた（末尾の式でない式の行 |
+| [`unused_block_value`](13-diagnostics/06-codes-types-exprs.md) | エラー | 関数のブロック・`fn` の本体・ブロック式で、最後でない項目に式を書いた（末尾の式でない式の行。[3.1](03-items/01-functions.md)） |
 | [`value_block_without_value`](13-diagnostics/06-codes-types-exprs.md) | エラー | 値のブロックの最後が式でも抜ける文でもない、または `if`・`match` の式のすべての分岐が抜ける |
 
 ### Rust との違い

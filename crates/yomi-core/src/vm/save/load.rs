@@ -270,23 +270,6 @@ impl<'a> Vm<'a> {
             .into_iter()
             .filter(|n| !migration.failed.contains(n))
             .collect();
-        // Local variables whose type changed (the current label and each call stack frame)
-        let mut type_changed_locals = match found {
-            Some(_) => local_type_changes(program, code, &body.locals, &compat),
-            None => Vec::new(),
-        };
-        for fb in &body.frames {
-            if let Some(fl) = find_label(program, &fb.position.module, &fb.position.label) {
-                type_changed_locals.extend(local_type_changes(
-                    program,
-                    &program.labels[fl],
-                    &fb.locals,
-                    &compat,
-                ));
-            }
-        }
-        // Local variables. If even one name, type or count differs from when saved, the position of the stop point cannot be
-        // trusted, so go back to the start of the label.
         // The entries running the block of a label call (checked to be stacked as `yield` stacks them)
         let n = body.frames.len();
         let mut in_block = vec![false; n + 1];
@@ -304,30 +287,37 @@ impl<'a> Vm<'a> {
                 return fail(LoadErrorKind::Corrupt);
             }
         }
-        let locals = if found.is_none() {
-            None
-        } else if in_block[n] {
-            Some(Vec::new())
-        } else {
-            restore_locals(program, code, &body.locals, &compat)
+        // The position first: which local variables are needed depends on it
+        let (ordinal, mut resolved_by) = match found {
+            Some(_) => resolve(code, pos, &body.prints),
+            None => (None, ResolvedBy::LabelStart),
+        };
+        let site = ordinal.map(|o| &code.stops[o as usize].locals);
+        let mut lost = LostLocals::default();
+        let locals = match site {
+            None => None,
+            Some(_) if in_block[n] => Some(Vec::new()),
+            Some(site) => restore_locals(program, code, site, &body.locals, &compat, &mut lost),
         };
         // The call stack. If any frame cannot be resolved, also go back to the start of the label (the call stack is discarded).
-        let stack = restore_frames(program, &body.frames, label, &in_block, &compat).filter(
-            |(frames, _)| {
-                // A block runs in the label that wrote it
-                body.blocks.iter().all(|&BlockEntry { entry, owner }| {
-                    let label_of = |i: usize| frames.get(i).map_or(label, |f| f.label);
-                    label_of(entry as usize) == label_of(owner as usize)
-                })
-            },
-        );
+        let stack = restore_frames(
+            program,
+            &body.frames,
+            (label, site),
+            &in_block,
+            &compat,
+            &mut lost,
+        )
+        .filter(|(frames, _)| {
+            // A block runs in the label that wrote it
+            body.blocks.iter().all(|&BlockEntry { entry, owner }| {
+                let label_of = |i: usize| frames.get(i).map_or(label, |f| f.label);
+                label_of(entry as usize) == label_of(owner as usize)
+            })
+        });
 
-        // Resolve the position
         let trust = type_changed.is_empty() && migration.failed.is_empty();
-        let (ordinal, mut resolved_by) = match (&locals, &stack) {
-            (Some(_), Some(_)) if trust => resolve(code, pos, &body.prints),
-            _ => (None, ResolvedBy::LabelStart),
-        };
+        let ordinal = ordinal.filter(|_| trust);
         vm.label = label;
         vm.loop_miss = [usize::MAX; 4];
         let report = |by: ResolvedBy, fibers: Vec<(crate::FiberId, FiberLoad)>| LoadReport {
@@ -337,7 +327,7 @@ impl<'a> Vm<'a> {
             type_changed_vars: type_changed.clone(),
             changed_types: compat.changed.iter().cloned().collect(),
             adapted_types: adapted.clone(),
-            type_changed_locals: type_changed_locals.clone(),
+            type_changed_locals: lost.type_changed.clone(),
             ignored_slices: slice_report.ignored.clone(),
             defaulted_slices: slice_report.defaulted.clone(),
             migrated_slices: slice_report.migrated.clone(),
@@ -355,26 +345,37 @@ impl<'a> Vm<'a> {
             fibers,
         };
         let strict = cfg_policy == LoadPolicy::Strict;
+        let mut flows_lost = LostLocals::default();
         let front = || format!("{}::{}", pos.module, pos.label);
         let (Some(ordinal), Some(locals), Some((frames, frames_by))) = (ordinal, locals, stack)
         else {
             if strict {
-                return fail(LoadErrorKind::PositionLost(front()));
+                return Err(LoadError {
+                    kind: LoadErrorKind::PositionLost(front()),
+                    locals: lost.names,
+                });
             }
             // Go back to the start of a label (not stopped)
-            let kept = restore_frames(program, &body.frames, label, &in_block, &compat)
-                .filter(|_| body.blocks.is_empty())
-                .map(|(frames, _)| frames);
+            let kept = restore_frames(
+                program,
+                &body.frames,
+                (label, None),
+                &in_block,
+                &compat,
+                &mut LostLocals::default(),
+            )
+            .filter(|_| body.blocks.is_empty())
+            .map(|(frames, _)| frames);
             vm.restart_lenient(program, label, &body.frames, kept)?;
-            let placed = vm.place_flows(program, &body, &compat, trust)?;
+            let placed = vm.place_flows(program, &body, &compat, trust, &mut flows_lost)?;
             let fibers = vm.stop_flows(program, &body, placed, &compat)?;
             let (by, fibers) = vm.settle_flows(program, &body, ResolvedBy::LabelStart, fibers)?;
             return Ok((vm, report(by, fibers)));
         };
         // Before the arguments of any stop point are made again: they can ask about the other flows (`h.is_done()`)
-        let placed = vm.place_flows(program, &body, &compat, trust)?;
+        let placed = vm.place_flows(program, &body, &compat, trust, &mut flows_lost)?;
         if strict {
-            strict_flows(&body, &placed)?;
+            strict_flows(&body, &placed, flows_lost)?;
         }
         let kept = body.blocks.is_empty().then(|| frames.clone());
         vm.locals = locals;
@@ -691,14 +692,14 @@ impl<'a> Vm<'a> {
 }
 
 /// Under `LoadPolicy::Strict`: fails when a flow other than the one in front was not put back where it was saved.
-fn strict_flows(body: &SaveBody, loads: &[FiberLoad]) -> Result<(), LoadError> {
+fn strict_flows(body: &SaveBody, loads: &[FiberLoad], lost: LostLocals) -> Result<(), LoadError> {
     for (fb, load) in body.fibers.flows.iter().zip(loads) {
         if !matches!(load, FiberLoad::Resolved(_)) {
             let p = &fb.position;
-            return fail(LoadErrorKind::PositionLost(format!(
-                "{}::{}",
-                p.module, p.label
-            )));
+            return Err(LoadError {
+                kind: LoadErrorKind::PositionLost(format!("{}::{}", p.module, p.label)),
+                locals: lost.names,
+            });
         }
     }
     Ok(())

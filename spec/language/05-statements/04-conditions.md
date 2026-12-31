@@ -75,8 +75,8 @@ fn weaken(enemies: &mut list<int>) {
 
 | コード | 重大度 | 意味 |
 | --- | --- | --- |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
-| [`invalid_let_condition`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 条件の `let` を、条件の一番外の `&&` の項でない所（`( )` の中・` |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
+| [`invalid_let_condition`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 条件の `let` を、条件の一番外の `&&` の項でない所（`( )` の中・`||` の項・式の途中）に書いた |
 | [`lost_update`](../13-diagnostics/05-codes.md) | 警告 | 場所から写した名前への、後で読まれない書き込み |
 | [`mut_ref_conflict`](../13-diagnostics/05-codes.md) | エラー | 先頭の `&mut` の場所と重なる場所を、本体で書き換えた（`what` は `head`） |
 | [`mut_ref_not_place`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `&mut` の後ろが場所でない |

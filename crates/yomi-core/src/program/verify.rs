@@ -5,6 +5,7 @@
 use crate::value::OptionValue;
 
 use super::*;
+use crate::base::ops::SiteLocals;
 use crate::value::{MAX_TUPLE, MIN_TUPLE, TypeKind};
 
 /// Whether the program holds together.
@@ -16,17 +17,21 @@ pub(crate) fn verify(p: &Program) -> bool {
         .iter()
         .all(|g| (g.module as usize) < modules && value_ok(&g.init, p))
         && p.labels.iter().all(|l| {
+            let slots_ok = |s: &SiteLocals| s.iter().all(|(x, _)| (x as usize) < l.locals.len());
             (l.module as usize) < modules
                 && body_ok(p, &l.reg, &l.lines, &l.locals, l.params, 0)
                 && l.calls.iter().all(|c| {
                     (c.pc as usize) < l.reg.ops.len()
+                        && slots_ok(&c.locals)
                         && (c.target == YIELD_SITE
                             || c.target == VALUE_SITE
                             || c.target == JOIN_SITE
                             || (c.target as usize) < p.labels.len())
                 })
                 && l.stops.iter().all(|s| {
-                    (s.pc as usize) < l.reg.ops.len() && (s.args_pc as usize) <= l.reg.ops.len()
+                    (s.pc as usize) < l.reg.ops.len()
+                        && (s.args_pc as usize) <= l.reg.ops.len()
+                        && slots_ok(&s.locals)
                 })
         })
         && p.fns.iter().all(|f| {

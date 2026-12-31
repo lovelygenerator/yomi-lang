@@ -67,7 +67,7 @@ command_call = "@" name_path ( call_args [ block_arg ] | block_arg ) [ "?" ] ;  
 | [`legacy_path_dot`](13-diagnostics/07-codes-modules.md) | エラー | パッケージ・モジュール・型の中の名前を `.` でたどった |
 | [`module_not_imported`](13-diagnostics/07-codes-modules.md) | エラー | `use` していないモジュールの使用 |
 | [`mut_ref_not_place`](13-diagnostics/06-codes-types-exprs.md) | エラー | `&mut` のあとや、書き換える受け手（`&mut self`）の位置に、場所（変数・フィールド・添字・タプルの要素）でない式を書いた（`name` は呼び出し先） |
-| [`not_allowed_in_fn`](13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド |
+| [`not_allowed_in_fn`](13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド。[3.1](03-items/01-functions.md)・[11.4](11-stops-fibers/04-fibers.md)） |
 | [`unknown_command`](13-diagnostics/05-codes.md) | エラー | `@` の呼び出しの名前が、`fn` でも、登録されたコマンドでも、文として呼ぶ組み込み関数でもない |
 
 ### Rust との違い
@@ -115,7 +115,7 @@ name = @input::text("もう一度、名前は？", "", 8)
 - 代入は `=` だけである（`+=` など複合代入の右辺には書けない。`invalid_command_use`。`reason` は `compound_assign`）。 <!-- rule: bind.assign-only -->
 - 受けられるのは、戻り値が `()` でない、副作用型と停止型のコマンドである。戻り値が `()` のコマンドの値を受けると、`fn` と同じく警告（`call_without_value`。受けた値は `()`）。問い合わせ型は、`@` を付けて受けられない（`invalid_command_use`。`reason` は `query_with_at`。問い合わせ型は、`@` なしで式の中で呼ぶ）。戻り値の型は、ローカル変数に置ける型ならどれでもよい（`fn` の戻り値を `let` で受けるのと同じ。関数の値もセーブに入る）。 <!-- rule: bind.kinds -->
 - `let` の変数の型は、戻り値の型である（型注釈があって違えば、`type_mismatch`）。代入は、変数の型と戻り値の型が合わなければ、`type_mismatch`。代入先は、ふつうの代入と同じ（ローカル変数・`save var`・`persistent var`・ホストが宣言した変数）。 <!-- rule: bind.type -->
-- 副作用型は、呼んだその場で、値を変数に入れる。停止型は、停止点で止まり、ホストが `resume(Input::Return(値))` で返した値を、変数に入れてから、次の文へ進む（host/01-execution/ の 1.4）。 <!-- rule: bind.when -->
+- 副作用型は、呼んだその場で、値を変数に入れる。停止型は、停止点で止まり、ホストが `resume(Input::Return(値))` で返した値を、変数に入れてから、次の文へ進む（[host の 1.4](../host/01-execution/04-run-resume.md#14-run-と-resume-の規則)）。 <!-- rule: bind.when -->
 - **`?`**：呼び出しの `)` の後ろに `?` を付けると、戻り値（`Option`・`Result`）に `?`（[language の 6.1](06-expressions/01-overview.md)）を使う（`let id = @store::insert(HEROES, hero)?`）。変数の型は、`?` を付けたあとの型。使える場所・誤りは、式の `?` と同じ。文の呼び出し（[2.2](02-lines.md#22-コマンド行)）にも付けられ（`@store::delete(HEROES, id)?`）、値は捨てて、`None`・`Err` のときだけ戻る。 <!-- rule: bind.question -->
 - `let` の変数は、右辺の評価のあとで宣言される（右辺で、その変数は使えない。`unknown_name`）。 <!-- rule: bind.declared-after -->
 - ブロック（`if`・`while`・`choice` の本体）の中でも、`call` した先のラベルの中でも、同じように書ける。 <!-- rule: bind.anywhere -->
@@ -145,7 +145,7 @@ method_line    = target { postfix_op } "." any_name [ turbofish ] ( call_args [ 
 ```
 
 - [2.1](02-lines.md#21-判定の順序) の ③a の行を、`@` を付けた行と同じ呼び出しの文として読む（`keep_inside(&mut cam)`・`score::add(&mut s, 3)`・`hero.damage(3)`・`@flow::wait(1)`）。意味と診断は、`@` を付けた行（[2.2](02-lines.md#22-コマンド行)）と同じ。 <!-- rule: bare-call.statement -->
-- **停止型のコマンドの呼び出しは、`@` を付けて書く**（止まる場所が目で見えるように）。`@` なしで文として書くと、警告 `stop_call_without_at`（引数 `name`）。動きは `@` を付けたときと同じ。`yomi fix`（host/06-cli/25-fix.md）が `@` を足す。`?` を付けた呼び出しの文（`store::delete(T, id)?`）も同じ。 <!-- rule: bare-call.stop-needs-at -->
+- **停止型のコマンドの呼び出しは、`@` を付けて書く**（止まる場所が目で見えるように）。`@` なしで文として書くと、警告 `stop_call_without_at`（引数 `name`）。動きは `@` を付けたときと同じ。`yomi fix`（[host/06-cli/25-fix.md](../host/06-cli/25-fix.md)）が `@` を足す。`?` を付けた呼び出しの文（`store::delete(T, id)?`）も同じ。 <!-- rule: bare-call.stop-needs-at -->
 - 停止型でない呼び出しは、`@` を付けて書いてもよい。標準書式（[15 章](15-format.md)）は、停止型のコマンドの呼び出しの文に `@` を付け、ほかの呼び出しの文から `@` を外す。ただし、`@` を外すと [5.1](05-statements/01-overview.md) の書き換えるメソッドの文（`xs.push(x)`）になる行は、`@` を残す。どの呼び出しが停止型かは、コンパイルして決める。コンパイルできないときは、`@` を書いたとおりに残す。 <!-- rule: bare-call.at-optional -->
 - 名前・パスの後ろが `(` でも、呼び出しの形に読めない行（`f(1 2)` など）は、[2.2](02-lines.md#22-コマンド行) と同じ診断になる。 <!-- rule: bare-call.malformed -->
 
@@ -252,7 +252,7 @@ let names = heroes
   - 宣言が始まる行。宣言の語（`fn`・`label`・`const`・`struct`・`enum`・`trait`・`impl`・`type`・`use`・`pub`・`identity`・`script`）のあとに空白と名前が続く行、`save var`・`persistent var`・`infix fn`、`pub(`・`impl<`、属性（`#[`・`#![`）で始まる行である。フィールドの名前（`label: 1`）は当たらない。文字列リテラルの中の行も当たらない。この行は続きに入れず、続けて読む。文を囲むブロックを閉じる `}`（文より字下げの浅い `}` で始まる行）を続きとして読んでいたときは、そこから読み直す。 <!-- rule: continuation.stops.decl -->
 - 診断の位置は、各字句の物理行・桁である。`unclosed_bracket` の位置は、閉じていない括弧のうち、いちばん外側のものである。 <!-- rule: continuation.diag-position -->
 - 文字列の中の `${` も、閉じない括弧として数える。`${` が閉じないまま行が終われば、次の行も式の続きで、閉じの `}` のあとは、また文字列の中身である（`"合計 ${a +` の次の行の `b} 個"`）。 <!-- rule: continuation.interpolation -->
-- モジュールの先頭の `save var`・`persistent var`・`use`（`pub use` を含む。`use std::{` の次の行から `}` まで）の行も、この節に従う。選択肢の行は、選択肢の文の後ろの括弧（条件と、`=>` のあとの文の式）を数える。`=>` のあとが文の行でなければ、数えない。REPL の入力の文・`@` の行にも、この節を同じに適用する（括弧が開いたままの入力は、未完了。host/07-repl/ の 7.5.1）。 <!-- rule: continuation.module-head -->
+- モジュールの先頭の `save var`・`persistent var`・`use`（`pub use` を含む。`use std::{` の次の行から `}` まで）の行も、この節に従う。選択肢の行は、選択肢の文の後ろの括弧（条件と、`=>` のあとの文の式）を数える。`=>` のあとが文の行でなければ、数えない。REPL の入力の文・`@` の行にも、この節を同じに適用する（括弧が開いたままの入力は、未完了。[host の 7.5.1](../host/07-repl/05-multiline.md#751-判定の規則)）。 <!-- rule: continuation.module-head -->
 - リテラルと呼び出しの引数の最後の `,` は、あってもよい（[6.1](06-expressions/01-overview.md)。意味は変わらない）。 <!-- rule: continuation.trailing-comma -->
 
 ### 診断

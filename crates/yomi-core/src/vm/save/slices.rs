@@ -97,9 +97,7 @@ impl Vm<'_> {
                     slices.push((i, slice));
                 }
                 Err(_) => {
-                    return Err(LoadError {
-                        kind: LoadErrorKind::PackageSlice(s.name.clone()),
-                    });
+                    return Err(LoadError::new(LoadErrorKind::PackageSlice(s.name.clone())));
                 }
             }
         }

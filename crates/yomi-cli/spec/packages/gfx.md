@@ -8,7 +8,35 @@
 
 状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。コマンドはすべて問い合わせ型で、`fn` の中で呼べる（[language の 3.1](../language/03-items/01-functions.md)）。
 
-## 座標と色
+## 例
+
+```
+use sketch::gfx
+use std::color
+
+fn draw(x: float) -> list<gfx::Shape> {
+  return gfx::scene() {
+    clear(color::rgb255(26, 26, 26))
+    circle(x, 120, 20)
+    line(0, 160, 320, 160, pen: with_cap(pen(color::hsv(3.5, 0.6, 0.9), 2), gfx::Cap::Round))
+    text("スコア", 160, 20, 18, anchor: gfx::Anchor::Top)
+    image("icons/star.png", 8, 8, alpha: 0.5)
+    image("ui/frame.png", 20, 200, w: Some(280), h: Some(60), slice: Some(insets(8)))
+    clip(20, 200, 280, 60) {
+      text("長い文章を枠の幅で折り返す", 28, 208, 16, max_width: Some(264))
+    }
+    place(260, 60, angle: x / 50) {
+      rect(-10, -10, 20, 20)
+    }
+    style(fill(color::hsv(0.7, 0.8, 1))) {
+      polygon() { pt(20, 200); pt(60, 200); pt(40, 170) }
+      circle(80, 190, 10)
+    }
+  }
+}
+```
+
+## 規則
 
 - 座標は、描く範囲の左上を原点とし、x は右、y は下に増える。単位は論理ピクセル。 <!-- rule: pkg-gfx.coordinates -->
 - **ホストの責務**：半透明の色を混ぜる計算を、sRGB の成分のまま行うか、線形の値に直して行うかは、ホストが決める。不透明な色は、どのホストでも同じ色になる。
@@ -91,7 +119,6 @@ enum gfx::Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bott
 - `Path` は、区切りの列で輪郭を描く。区切りは、いまの点から続け、いまの点を自分の最後の点へ進める。`MoveTo` で新しい輪郭を始め、1 つのパスに輪郭をいくつも入れられる（穴など）。`ArcTo` は、いまの点から弧の始めまで直線でつなぎ、弧をたどる（角度の向きと、1 周を超える分を描かないことは `Arc` と同じ。弧の終わりが、いまの点になる）。`Close` は、いまの輪郭を始めの点へ直線で閉じ、いまの点もそこへ戻す（その後に `MoveTo` 以外が続けば、その点から新しい輪郭を始める）。塗りでは、閉じていない輪郭も、始めの点へ閉じたものとして塗る。輪郭の線の角と、閉じていない輪郭の端は、`Stroke` の形。 <!-- rule: pkg-gfx.shape.path -->
 - `FillRule` は、輪郭が重なる・交わる所の塗り方。`NonZero`（非ゼロ）は、点のまわりを輪郭が回る数（向きで足し引きする）が 0 でなければ塗る。逆向きに描いた輪郭が穴になる。`EvenOdd`（偶奇）は、点から伸ばした半直線が輪郭と交わる数が奇数なら塗る。重なった所が穴になる（自分と交わる星形は、中心が抜ける）。 <!-- rule: pkg-gfx.shape.fill-rule -->
 
-
 ## コマンド
 
 | コマンド | 引数 | 戻り値 | 意味 |
@@ -145,34 +172,6 @@ enum gfx::Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bott
 - 座標・大きさは `float` である。`int` は暗黙に変換されないので、`10.0` と書くか、`to_float(n)` で変換する（[language の 4.1](../language/04-types/01-overview.md)）。 <!-- rule: pkg-gfx.fn.float-coordinates -->
 - 半径（`Ellipse` の各半径を含む）・幅・高さ・太さ・文字の大きさ・縁・`src` の幅と高さ・`max_width`・`line_height` が負なら、実行時エラー（`gfx.negative_size`）。0 は許す（何も描かれない）。 <!-- rule: pkg-gfx.fn.non-negative -->
 - **ホストの責務**：型の値を、コマンドを使わずに台本で直接作ることもできる。そのときは、上の検査は行われない。範囲外の値の描き方は、ホストが決める。
-
-## 使い方
-
-```
-use sketch::gfx
-use std::color
-
-fn draw(x: float) -> list<gfx::Shape> {
-  return gfx::scene() {
-    clear(color::rgb255(26, 26, 26))
-    circle(x, 120, 20)
-    line(0, 160, 320, 160, pen: with_cap(pen(color::hsv(3.5, 0.6, 0.9), 2), gfx::Cap::Round))
-    text("スコア", 160, 20, 18, anchor: gfx::Anchor::Top)
-    image("icons/star.png", 8, 8, alpha: 0.5)
-    image("ui/frame.png", 20, 200, w: Some(280), h: Some(60), slice: Some(insets(8)))
-    clip(20, 200, 280, 60) {
-      text("長い文章を枠の幅で折り返す", 28, 208, 16, max_width: Some(264))
-    }
-    place(260, 60, angle: x / 50) {
-      rect(-10, -10, 20, 20)
-    }
-    style(fill(color::hsv(0.7, 0.8, 1))) {
-      polygon() { pt(20, 200); pt(60, 200); pt(40, 170) }
-      circle(80, 190, 10)
-    }
-  }
-}
-```
 
 ## エラーコード
 

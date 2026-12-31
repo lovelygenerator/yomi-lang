@@ -77,7 +77,15 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         let (mut next, report) = match vm.reload_shared(program.clone()) {
             Ok(done) => done,
             Err(e) => {
+                let lost = match &e {
+                    yomi_core::ReloadError::PositionLost(_) => vm.reload_lost_locals(&program),
+                    _ => Vec::new(),
+                };
                 let reason = match &e {
+                    _ if !lost.is_empty() => self.loc.fmt(
+                        "run-reload-position-lost-locals",
+                        Some(&one_arg("names", &lost.join(", "))),
+                    ),
                     yomi_core::ReloadError::Load(e) => load_error_message(self.loc, e),
                     other => self.loc.fmt(
                         &format!("run-reload-{}", other.code().replace('_', "-")),
@@ -289,19 +297,14 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
         if self.persistent_written == Some(revision) {
             return Ok(());
         }
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
         let bytes = vm.save_persistent()?;
-        std::fs::write(&tmp, bytes)
-            .and_then(|()| std::fs::rename(&tmp, path))
-            .map_err(|e| {
-                Fatal::Persistent(
-                    "run-persistent-write-failed",
-                    crate::modules::shown(path),
-                    e.to_string(),
-                )
-            })?;
+        yomi_resolver::files::replace(path, &bytes).map_err(|e| {
+            Fatal::Persistent(
+                "run-persistent-write-failed",
+                crate::modules::shown(path),
+                e.to_string(),
+            )
+        })?;
         self.persistent_written = Some(revision);
         Ok(())
     }

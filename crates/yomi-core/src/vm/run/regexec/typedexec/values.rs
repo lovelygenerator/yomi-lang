@@ -449,6 +449,7 @@ impl Vm<'_> {
             }
             RegOp::LoadGlobal { dst, g } => set(dst, self.globals[*g as usize].clone()),
             RegOp::LoadRef { dst, k } => {
+                m.charge(self.place_cost(PlaceRef::Ref(*k)))?;
                 let v = self.place_value(PlaceRef::Ref(*k))?.clone();
                 put(&mut self.locals[*dst as usize], v);
                 Ok(())
@@ -456,14 +457,17 @@ impl Vm<'_> {
             RegOp::StoreRef { k, src } => {
                 let v = own_or_clone(regs, *src, vars);
                 let place = PlaceRef::Ref(*k);
-                let (shrink, grow) =
-                    self.mutate_with(place, (&[], Action::Set), &[], None, Some(v))?;
+                crate::value::take_copied();
+                let result = self.mutate_with(place, (&[], Action::Set), &[], None, Some(v));
+                m.charge(crate::value::take_copied() / 16)?;
+                let (shrink, grow) = result?;
                 Ok(self.account(shrink, grow)?)
             }
             RegOp::PushRef { place, plan, start } => {
-                Ok(self.push_ref_op(code, *place, *plan, *start)?)
+                Ok(m.charge(self.push_ref_op(code, *place, *plan, *start)?)?)
             }
             RegOp::LoadField { dst, place, path } => {
+                m.charge(self.place_cost(*place))?;
                 let v = walk(self.place_value(*place)?, &code.paths[*path])?.clone();
                 put(&mut self.locals[*dst as usize], v);
                 Ok(())
@@ -478,8 +482,9 @@ impl Vm<'_> {
             }
             RegOp::Index { dst, base, index } => {
                 let (ob, oi) = (own(regs, *base, vars), own(regs, *index, vars));
-                let v =
-                    crate::vm::run::build::index(arg(regs, &ob, *base), arg(regs, &oi, *index))?;
+                let (base, index) = (arg(regs, &ob, *base), arg(regs, &oi, *index));
+                m.charge(key_cost(index))?;
+                let v = crate::vm::run::build::index(base, index)?;
                 put(&mut regs[*dst as usize], v);
                 Ok(())
             }
@@ -571,9 +576,9 @@ impl Vm<'_> {
                 jump(self, go, end)
             }
             RegOp::MapCompact { map } => match &mut regs[*map as usize] {
-                Value::Map(m) => {
-                    m.compact_for_iteration();
-                    Ok(())
+                Value::Map(entries) => {
+                    entries.compact_for_iteration();
+                    Ok(m.charge(entries.len() as u64 / 16)?)
                 }
                 _ => Err(Corrupt.into()),
             },
@@ -606,7 +611,7 @@ impl Vm<'_> {
                     x == y
                 } else {
                     let (x, y) = (x.clone(), y.clone());
-                    self.values_eq(program, &x, &y)?
+                    self.values_eq(m, program, &x, &y)?
                 };
                 let v = eq != matches!(op, RegOp::Ne { .. });
                 put(&mut self.locals[*dst as usize], Value::Bool(v));
@@ -626,6 +631,7 @@ impl Vm<'_> {
                 Ok(self.put_checked(*dst, v)?)
             }
             RegOp::CheckDepth { a, limit } => {
+                m.charge(size_cost(&regs[*a as usize]))?;
                 if regs[*a as usize].depth_within(u32::from(*limit)) {
                     Ok(())
                 } else {
@@ -640,11 +646,12 @@ impl Vm<'_> {
             } => {
                 let (ok, ob) = (own(regs, *key, vars), own(regs, *best, vars));
                 let (x, y) = (arg(regs, &ok, *key), arg(regs, &ob, *best));
+                m.charge(cmp_cost(x, y))?;
                 let o = if program.ord_impls.is_empty() {
                     compare_keys(x, y)?
                 } else {
                     let (x, y) = (x.clone(), y.clone());
-                    self.values_cmp(program, &x, &y)?
+                    self.values_cmp(m, program, &x, &y)?
                 };
                 let v = if *greater { o.is_gt() } else { o.is_lt() };
                 put(&mut self.locals[*dst as usize], Value::Bool(v));
@@ -734,7 +741,7 @@ impl Vm<'_> {
         Some((copied, grow))
     }
 
-    /// Runs [`TypedOp::Load`]. `None` if it fails.
+    /// Runs [`TypedOp::Load`]. `None` if it fails, or has a cost of its own.
     #[inline(never)]
     pub(super) fn load_word(&self, load: &Load, dst: u8, w: &mut [i64; FRAME]) -> Option<()> {
         let near = match load.place {
@@ -743,6 +750,7 @@ impl Vm<'_> {
         };
         let mut cur = match near {
             Some(v) => v,
+            None if self.place_cost(load.place) > 0 => return None,
             None => self.place_value(load.place).ok()?,
         };
         for &f in load.path.iter() {
@@ -792,6 +800,10 @@ impl Vm<'_> {
             if let PathStep::Index = step {
                 t.idxs.push(Value::Int(w[*r as usize]));
             }
+        }
+        if keys_cost(&t.idxs) > 0 {
+            self.spare_refs.push(t);
+            return None;
         }
         if self.near_place(&t).is_none() {
             let frames = (&self.fn_frames[..], &self.locals[..]);
@@ -890,6 +902,7 @@ impl Vm<'_> {
                 PlaceRef::Ref(k) => {
                     let t = refs.get(k as usize).ok_or(Corrupt)?;
                     let mut cur = self.root_mut(t.root)?;
+                    note_keys(&t.idxs);
                     let mut idxs = t.idxs.iter();
                     for step in &t.steps {
                         cur = step_into(cur, step, &mut idxs)?;

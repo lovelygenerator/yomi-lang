@@ -11,8 +11,8 @@ pub struct IterValue(pub(crate) IterNode);
 /// some elements is a new node sharing the rest.
 #[derive(Debug, Clone)]
 pub(crate) enum IterNode {
-    /// The elements of a `list` from position `at`.
-    List(ListData, usize),
+    /// The elements of a `list` from a position, and their total size (kept, so that a step does not recount them).
+    List(ListData, usize, usize),
     /// The integers from `start` below `end` (`rev`: from `end - 1` down to `start`).
     Range {
         start: i64,
@@ -41,12 +41,18 @@ pub(crate) enum IterNode {
 }
 
 impl IterNode {
+    /// All the elements of `items`.
+    pub(crate) fn list(items: ListData) -> Self {
+        let bytes = items.content_bytes();
+        IterNode::List(items, 0, bytes)
+    }
+
     /// Whether every value held (the elements left in the source `list`s and what the functions captured) is nested at
     /// most `limit` deep. It reads the values in place.
     pub(crate) fn depth_within(&self, limit: u32) -> bool {
         let caps = |fv: &FnValue| fv.captures.iter().all(|v| v.depth_within(limit));
         match self {
-            IterNode::List(items, at) => items
+            IterNode::List(items, at, _) => items
                 .as_slice()
                 .iter()
                 .skip(*at)
@@ -76,43 +82,64 @@ impl IterNode {
         }
     }
 
-    /// The total size of the values held, the sum of their [`Value::approx_bytes`].
-    pub(crate) fn approx_bytes(&self) -> usize {
-        let caps = |fv: &FnValue| fv.captures.iter().map(Value::approx_bytes).sum::<usize>();
+    /// The size of one step that takes what other steps make. It is counted so that an iterator that holds others
+    /// twice over (`it.chain(it)`) reaches the size limit instead of growing without end.
+    const STEP_BYTES: usize = 24;
+
+    /// The iterators that this step takes its elements from.
+    fn sources(&self) -> [Option<&IterNode>; 2] {
         match self {
-            IterNode::List(items, at) => list_rest_bytes(items, *at),
-            IterNode::Range { .. } => 0,
-            IterNode::Map(n, fv)
-            | IterNode::Filter(n, fv)
-            | IterNode::FilterMap(n, fv)
-            | IterNode::TakeWhile(n, fv)
-            | IterNode::SkipWhile(n, fv) => n.approx_bytes() + caps(fv),
-            IterNode::FlatMap(n, fv, cur) => {
-                n.approx_bytes() + caps(fv) + cur.as_ref().map_or(0, |c| c.approx_bytes())
-            }
-            IterNode::Take(n, _)
+            IterNode::List(..) | IterNode::Range { .. } | IterNode::User(..) => [None, None],
+            IterNode::Map(n, _)
+            | IterNode::Filter(n, _)
+            | IterNode::FilterMap(n, _)
+            | IterNode::TakeWhile(n, _)
+            | IterNode::SkipWhile(n, _)
+            | IterNode::Take(n, _)
             | IterNode::Skip(n, _)
             | IterNode::Enumerate(n, _)
-            | IterNode::StepBy(n, ..) => n.approx_bytes(),
-            IterNode::Zip(a, b) | IterNode::Chain(a, b) => a.approx_bytes() + b.approx_bytes(),
-            IterNode::Scan(n, fv, acc) => n.approx_bytes() + caps(fv) + acc.approx_bytes(),
-            IterNode::User(v, _) => v.approx_bytes(),
+            | IterNode::StepBy(n, ..)
+            | IterNode::Scan(n, ..) => [Some(n), None],
+            IterNode::FlatMap(n, _, cur) => [Some(n), cur.as_deref()],
+            IterNode::Zip(a, b) | IterNode::Chain(a, b) => [Some(a), Some(b)],
         }
     }
-}
 
-/// The size of the elements of `items` from position `at`. The list holds the size of all its elements, so it counts
-/// whichever side of `at` is shorter.
-fn list_rest_bytes(items: &ListData, at: usize) -> usize {
-    let len = items.len();
-    if at >= len {
-        0
-    } else if at <= len - at {
-        items
-            .content_bytes()
-            .saturating_sub(items.as_slice()[..at].iter().map(Value::approx_bytes).sum())
-    } else {
-        items.as_slice()[at..].iter().map(Value::approx_bytes).sum()
+    /// Whether the steps are nested at most `limit` deep. It does not look inside the values held, so its work does not
+    /// grow with the elements.
+    pub(crate) fn steps_within(&self, limit: u32) -> bool {
+        let Some(inner) = limit.checked_sub(1) else {
+            return false;
+        };
+        self.sources()
+            .into_iter()
+            .flatten()
+            .all(|n| n.steps_within(inner))
+    }
+
+    /// The total size of the values held (the sum of their [`Value::approx_bytes`]) and of the steps.
+    pub(crate) fn approx_bytes(&self) -> usize {
+        let caps = |fv: &FnValue| fv.captures.iter().map(Value::approx_bytes).sum::<usize>();
+        let held = match self {
+            IterNode::List(_, _, bytes) => return *bytes,
+            IterNode::Range { .. } => return 0,
+            IterNode::User(v, _) => return v.approx_bytes(),
+            IterNode::Map(_, fv)
+            | IterNode::Filter(_, fv)
+            | IterNode::FilterMap(_, fv)
+            | IterNode::TakeWhile(_, fv)
+            | IterNode::SkipWhile(_, fv)
+            | IterNode::FlatMap(_, fv, _) => caps(fv),
+            IterNode::Scan(_, fv, acc) => caps(fv) + acc.approx_bytes(),
+            IterNode::Take(..)
+            | IterNode::Skip(..)
+            | IterNode::Enumerate(..)
+            | IterNode::StepBy(..)
+            | IterNode::Zip(..)
+            | IterNode::Chain(..) => 0,
+        };
+        let sources = self.sources().into_iter().flatten();
+        Self::STEP_BYTES + held + sources.map(IterNode::approx_bytes).sum::<usize>()
     }
 }
 
@@ -127,8 +154,10 @@ mod tests {
             .map(|s| Value::Str((*s).into()))
             .chain([Value::List(ListData::from(vec![Value::Int(1)]))])
             .collect();
-        for at in 0..=items.len() + 1 {
-            let node = IterNode::List(items.clone(), at);
+        let mut bytes = items.content_bytes();
+        for at in 0..=items.len() {
+            let node = IterNode::List(items.clone(), at, bytes);
+            bytes -= items.at(at).map_or(0, Value::approx_bytes);
             let rest = items.iter().skip(at);
             assert_eq!(
                 node.approx_bytes(),

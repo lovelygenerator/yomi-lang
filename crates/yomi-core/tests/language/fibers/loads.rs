@@ -130,7 +130,9 @@ fn a_fiber_in_front_that_cannot_start_again_is_cancelled() {
         ("  h.join()\n  fin\n", &["fin"][..]),
         ("  a\n  b\n", &["b"]),
     ] {
-        let src = format!("label w(n: int) {{\n  m1 ${{n}}\n}}\n\nlabel start {{\n  let h = spawn w(1)\n{wait}}}\n").replace("m1 ${n}", "m1");
+        let src = format!(
+            "label w(n: int) {{\n  m1\n  z ${{n}}\n}}\n\nlabel start {{\n  let h = spawn w(1)\n{wait}}}\n"
+        );
         let changed = src.replace("n: int", "n: str").replace("w(1)", "w(\"x\")");
         assert_eq!(
             load_changed(&src, &changed, LoadPolicy::Lenient).unwrap(),
@@ -172,12 +174,14 @@ fn a_channel_with_a_function_that_is_gone_is_a_changed_variable() {
 
 const PATROL: &str = "label guard(n: int) {\n  g${n}\n  g${n}\n}\n\nlabel patrol() {\n  spawn guard(2)\n  p\n  p\n}\n";
 
-/// Loads into the script with a local variable added to `start`, whose position is then gone.
+/// Loads into the script with a local variable added to `main_part` (the last label) that is read at its end: its position is
+/// then gone.
 fn load_with_a_new_local(src: &str) -> Vec<String> {
     let changed = src.replace(
         "label main_part() {\n",
         "label main_part() {\n  let added = 1\n  n ${added}\n",
     );
+    let changed = changed.trim_end().strip_suffix('}').unwrap().to_string() + "  z ${added}\n}\n";
     load_changed(src, &changed, LoadPolicy::Lenient).unwrap()
 }
 
@@ -234,10 +238,12 @@ fn a_flow_spawned_by_a_called_label_that_returned_belongs_to_the_caller() {
 #[test]
 fn the_flows_of_a_fiber_that_starts_again_are_cancelled_and_reported() {
     let src = "label guard() {\n  g\n  g\n}\n\nlabel patrol() {\n  spawn guard()\n  p\n  p\n}\n\nlabel start {\n  let h = spawn patrol()\n  m0\n  m0\n  m1\n}\n";
-    let changed = src.replace(
-        "label patrol() {\n",
-        "label patrol() {\n  let added = 1\n  n ${added}\n",
-    );
+    let changed = src
+        .replace(
+            "label patrol() {\n",
+            "label patrol() {\n  let added = 1\n  n ${added}\n",
+        )
+        .replace("  p\n  p\n", "  p\n  p\n  z ${added}\n");
     let reg = registry();
     let prog = compile_ok(src);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -282,10 +288,12 @@ fn a_label_that_starts_again_without_its_callers_ends_the_flow() {
 #[test]
 fn the_flows_under_a_cancelled_flow_are_cancelled_without_their_defers() {
     let src = "save var n: int = 0\n\nlabel sub() {\n  defer { n += 1000 }\n  s\n  s\n  s\n}\n\nlabel guard() -> int {\n  defer { n += 100 }\n  spawn sub()\n  g\n  g\n  g\n  return 1\n}\n\nlabel patrol(tx: Sender<Fiber<int>>) {\n  let h = spawn guard()\n  tx.send(h)\n  p\n  p\n  p\n}\n\nlabel start {\n  let (tx, rx): (Sender<Fiber<int>>, Receiver<Fiber<int>>) = channel()\n  spawn patrol(tx)\n  let got = rx.recv()\n  m1\n  if let Some(h) = got {\n    let r = h.join()\n    joined ${r} ${n}\n  }\n}\n";
-    let changed = src.replace(
-        "  let h = spawn guard()\n",
-        "  let added = 1\n  let h = spawn guard()\n  q ${added}\n",
-    );
+    let changed = src
+        .replace(
+            "  let h = spawn guard()\n",
+            "  let added = 1\n  let h = spawn guard()\n  q ${added}\n",
+        )
+        .replace("  p\n  p\n  p\n", "  p\n  p\n  p\n  z ${added}\n");
     let reg = registry();
     let prog = compile_ok(src);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
@@ -323,7 +331,9 @@ fn a_channel_whose_only_sender_was_in_the_restarted_label_is_closed() {
     assert!(same.contains(&"w false".to_string()), "{same:?}");
 
     // `part` starts again with a new channel: nothing can send to the old one any more
-    let changed = src.replace("  m0\n", "  let added = 1\n  m0 ${added}\n");
+    let changed = src
+        .replace("  m0\n", "  let added = 1\n  m0 ${added}\n")
+        .replace("  e\n", "  e ${added}\n");
     let out = load_changed(src, &changed, LoadPolicy::Lenient).unwrap();
     assert!(out.contains(&"w true".to_string()), "{out:?}");
     assert_eq!(out.last().map(String::as_str), Some("after"), "{out:?}");

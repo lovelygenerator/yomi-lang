@@ -56,6 +56,8 @@ pub enum RegistryError {
     InvalidMapKey(String),
     /// The nesting of types is too deep (`MAX_TYPE_DEPTH`). The argument is the name of the user.
     TypeTooDeep(String),
+    /// The default value of a type holds too many values. The argument is the name of the type.
+    TypeTooLarge(String),
     /// A type declaration is invalid (names of fields, variants or type parameters are not identifiers or collide, there are
     /// no variants, or a field is `()`), or a field to give allowed values to is not a `str` field of the `struct`.
     InvalidTypeDecl(String),
@@ -108,6 +110,7 @@ impl core::fmt::Display for RegistryError {
                 write!(f, "type {n} needs itself for its default value")
             }
             RegistryError::InvalidMapKey(n) => write!(f, "invalid map key type in {n}"),
+            RegistryError::TypeTooLarge(n) => write!(f, "type {n} is too large"),
             RegistryError::TypeTooDeep(n) => write!(f, "type nesting too deep in {n}"),
             RegistryError::InvalidTypeDecl(n) => write!(f, "invalid type declaration: {n}"),
             RegistryError::NoCommand => write!(f, "no command to attach the item to"),

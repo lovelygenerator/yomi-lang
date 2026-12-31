@@ -18,7 +18,7 @@ use crate::commands::testcmd::{
     answer_lines, answers_text, error_json, one, path_json, replayable,
 };
 use crate::commands::texts::collect_error_line;
-use crate::diag::{error_line, load_kind_message, vm_error_message};
+use crate::diag::{error_line, load_error_message, vm_error_message};
 use crate::modules::{self, SourceFile};
 
 /// The default upper bound of the states explored after each load.
@@ -310,7 +310,7 @@ pub(crate) fn check_targets(
             }
         };
         let fail =
-            |e: yomi_core::LoadError| (e.kind.code().to_string(), load_kind_message(loc, &e.kind));
+            |e: yomi_core::LoadError| (e.kind.code().to_string(), load_error_message(loc, &e));
         let mut policy = LoadPolicy::Strict;
         let (persistent, load) = match bytes.get(..4) {
             Some(b"YOMS") => (
@@ -756,6 +756,10 @@ pub(crate) fn freeze_samples(
         let file = modules::path_of(files, e.module.as_deref().unwrap_or(""));
         return Err(error_line(loc, &file, &vm_error_message(loc, &e)));
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the names are fixed; a link itself is deleted"
+    )]
     let write = || -> std::io::Result<()> {
         let tmp = dir.with_extension("saves.tmp");
         if tmp.exists() {
@@ -765,17 +769,17 @@ pub(crate) fn freeze_samples(
         let mut index = Vec::new();
         for (i, (stop, bytes)) in host.saves.iter().enumerate() {
             let file = format!("{}.save", i + 1);
-            std::fs::write(tmp.join(&file), bytes)?;
+            yomi_resolver::files::write_new(&tmp.join(&file), bytes)?;
             index.push(json!({ "file": file, "stop": stop }));
         }
         if let Some((_, bytes)) = &host.persistent {
             let file = PERSISTENT_SAMPLE;
-            std::fs::write(tmp.join(file), bytes)?;
+            yomi_resolver::files::write_new(&tmp.join(file), bytes)?;
             index.push(json!({ "file": file, "persistent": true }));
         }
         let doc = json!({ "version": program.schema_version(), "saves": index });
         let text = serde_json::to_string_pretty(&doc).expect("JSON can be written") + "\n";
-        std::fs::write(tmp.join(INDEX), text)?;
+        yomi_resolver::files::write_new(&tmp.join(INDEX), text.as_bytes())?;
         std::fs::rename(&tmp, &dir)
     };
     write().map_err(|e| error_line(loc, &modules::shown(&dir), &e.to_string()))?;

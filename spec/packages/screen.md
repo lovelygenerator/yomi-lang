@@ -6,33 +6,12 @@
 
 `yomi-std` の標準パッケージではない。台本では `use present::screen` と書く（[language の 9.3](../language/09-modules/03-use.md)）。`yomi_present::register` は、`audio`・`image`・`screen` の 3 つをまとめて登録する。
 
-## 考え方
+## 規則
 
 - **覆い**（`cover`）は、画面全体を一色で覆った状態（暗転・白転など）。覆いは状態に残り、外すまで続く。ロード・ロールバックの後も、覆ったまま描き直す。 <!-- rule: pkg-screen.cover -->
 - **揺れ**と**フラッシュ**は、一度きりの出来事で、合図だけを出す（状態に残らない）。 <!-- rule: pkg-screen.one-shot -->
 - **ホストの責務**：色（`color`）は、ホストが解釈する文字列（`"black"`・`"#ffffff"` など）。強さ（`strength`）も、ホストが解釈する。コアは、意味を持たない。
-- **ホストの責務**：画像（packages/image.md）の上に、覆い・フラッシュを重ねる。覆いの下の画像は、そのまま変えられる（暗転の間に背景を替えるなど）。
-
-## 状態スライス
-
-```rust
-type Cues = Vec<ScreenCue>;       // 合図（直前の resume の後に足されたもの。host/03-packages.md の 3.6）
-struct ScreenState {
-    cover: Option<Cover>,    // 画面を覆っている色（覆っていなければ None）
-}
-struct Cover { color: Str }
-enum ScreenCue {
-    FadeOut { color: Str, seconds: f64 },
-    FadeIn { seconds: f64 },
-    Shake { strength: f64, seconds: f64 },
-    Flash { color: Str, seconds: f64 },
-}
-```
-
-- `cover` が、永続的な部分。ホストは、ロード・ロールバックの後、これを読んで、描き直す。 <!-- rule: pkg-screen.state.cover -->
-- 合図（`Package::Cues`）は、次の `run`・`resume` の始めと、ロード・ロールバックの直後に、空になる（host/03-packages.md の 3.6）。セーブ・スナップショットには入らない。ホストは、停止点で `vm.package_cues::<Screen>()` を読み、合図に従って描き、次の `resume` の前に読み終える。 <!-- rule: pkg-screen.state.cues -->
-- 永続スライスは、持たない（`Persistent = ()`）。 <!-- rule: pkg-screen.state.no-persistent -->
-- 状態スライスの版は 2（`Package::VERSION`）。版 1 のセーブの合図は、読んで捨てる。 <!-- rule: pkg-screen.state.version -->
+- **ホストの責務**：画像（[packages/image.md](image.md)）の上に、覆い・フラッシュを重ねる。覆いの下の画像は、そのまま変えられる（暗転の間に背景を替えるなど）。
 
 ## コマンド
 
@@ -61,6 +40,27 @@ label start {
   @screen::shake(0.5, 0.3)
 }
 ```
+
+## 状態スライス
+
+```rust
+type Cues = Vec<ScreenCue>;       // 合図（直前の resume の後に足されたもの。host/03-packages.md の 3.6）
+struct ScreenState {
+    cover: Option<Cover>,    // 画面を覆っている色（覆っていなければ None）
+}
+struct Cover { color: Str }
+enum ScreenCue {
+    FadeOut { color: Str, seconds: f64 },
+    FadeIn { seconds: f64 },
+    Shake { strength: f64, seconds: f64 },
+    Flash { color: Str, seconds: f64 },
+}
+```
+
+- `cover` が、永続的な部分。ホストは、ロード・ロールバックの後、これを読んで、描き直す。 <!-- rule: pkg-screen.state.cover -->
+- 合図（`Package::Cues`）は、次の `run`・`resume` の始めと、ロード・ロールバックの直後に、空になる（[host の 3.6](../host/03-packages.md#36-ホストが状態を読む)）。セーブ・スナップショットには入らない。ホストは、停止点で `vm.package_cues::<Screen>()` を読み、合図に従って描き、次の `resume` の前に読み終える。 <!-- rule: pkg-screen.state.cues -->
+- 永続スライスは、持たない（`Persistent = ()`）。 <!-- rule: pkg-screen.state.no-persistent -->
+- 状態スライスの版は 2（`Package::VERSION`）。版 1 のセーブの合図は、読んで捨てる。 <!-- rule: pkg-screen.state.version -->
 
 ## エラーコード
 

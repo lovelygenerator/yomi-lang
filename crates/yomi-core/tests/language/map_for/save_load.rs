@@ -212,8 +212,9 @@ fn for_can_be_saved_in_middle_of_call() {
 fn changed_script_returns_to_label_start_when_hidden_for_locals_mismatch() {
     let reg: &'static Registry = Box::leak(Box::new(registry()));
     let old = "label start {\n  for x in [1, 2] {\n    ${x} #a\n  }\n}\n";
-    // Adding a for changes the number of local variables
-    let more = "label start {\n  for y in [1] {\n  }\n  for x in [1, 2] {\n    ${x} #a\n  }\n}\n";
+    // One more loop around the stop point
+    let more =
+        "label start {\n  for y in [1] {\n    for x in [1, 2] {\n      ${x} #a\n    }\n  }\n}\n";
     // The element type changes
     let typed = "label start {\n  for x in [\"a\", \"b\"] {\n    ${x} #a\n  }\n}\n";
     let old_prog = compile_ok(old);

@@ -4,13 +4,29 @@
 
 正規表現で、文字列を調べる・取り出す・置き換える・区切る。すべて、問い合わせ型コマンド。`use std::regex` のあと、`regex::is_match(s, "^[0-9]+$")` のように呼ぶ。
 
+## 例
+
+```yomi
+use std::regex
+use std::text
+
+fn order_number(message: str) -> Option<int> {
+    let groups = regex::captures(message, "注文番号[:：]\\s*([0-9]{6})")?
+    let digits = groups[1]?
+    return text::to_int(digits)
+}
+```
+
 ## 規則
 
-- パターンの書き方は、Rust の `regex` クレートの構文（RE2 と同じ系統）。Unicode を扱い、`(?i)`（大文字・小文字を区別しない）などの旗を、パターンの中に書ける。後方参照と先読み・後読みは持たない。そのため、照合は文字列の長さに比例する時間で終わる（利用者や AI が書いたパターンでも、止まらなくなることがない）。 <!-- rule: pkg-regex.syntax -->
+- パターンの書き方は、Rust の `regex` クレートの構文（RE2 と同じ系統）。Unicode を扱い、`(?i)`（大文字・小文字を区別しない）などの旗を、パターンの中に書ける。後方参照と先読み・後読みは持たない。そのため、一致を 1 つ探す時間は、文字列の長さに比例する（利用者や AI が書いたパターンでも、止まらなくなることがない）。一致を順に探す `find_all`・`split`・`replace` は、一致のたびに先まで読むパターン（`a+b|a` など）だと、長さの 2 乗に比例する。読んだ分は、下のコストに数える。 <!-- rule: pkg-regex.syntax -->
 - パターンは 1024 バイトまで。コンパイルした大きさにも上限がある（1 MiB）。パターンが書き方の誤り・大きすぎるときは、実行時エラー（`regex.bad_pattern`。`reason` は `syntax`・`too_large`）。 <!-- rule: pkg-regex.limits -->
 - 結果は、位置ではなく文字列で返す（書記素の位置への変換が要らないように）。 <!-- rule: pkg-regex.string-results -->
 - 照合は、重ならない一致を前から順に探す（`regex` クレートの `find_iter` と同じ）。空の一致も一致に数える。 <!-- rule: pkg-regex.non-overlapping -->
-- コストは、`charge_by_size` の印を持ち、引数と結果の大きさ（文字列のバイト数 ÷ 16 と、`list`・`map` の要素の数 ÷ 16）を、`run` の仕事の量に足す。 <!-- rule: pkg-regex.cost -->
+- コストは、`charge_by_size` の印を持ち、引数と結果の大きさ（文字列のバイト数 ÷ 16 と、`list`・`map` の要素の数 ÷ 16）を、`run` の仕事の量に足す。さらに、次の 3 つを足す。 <!-- rule: pkg-regex.cost -->
+  - パターンの大きさ：64 + 4 × パターンのバイト数に、`\w`・`\b`・`\p{…}` は 1 つ 400、`\d`・`\s` は 100、`.` は 40 を足し、くり返しの回数（`{n}`・`{n,m}` の大きいほう）を掛けた数。5,000 まで。同じパターンをくり返し使っても、呼ぶたびに足す（`\w` は約 700 個の文字の範囲を持つので、パターンを組み立てる仕事が大きい）。 <!-- rule: pkg-regex.cost.pattern -->
+  - 文字列を読む分：文字列のバイト数 × パターンの大きさ ÷ 4,096。 <!-- rule: pkg-regex.cost.text -->
+  - `find_all`・`split`・`replace`：パターンの大きさをもう 1 度と、一致を探して読んだバイト数 × (パターンの大きさ + 256) ÷ 4,096。続きがありえないと分かったところまでを数える。`\b` のあるパターンは、境界がないものとして数えるので、少し多くなる。 <!-- rule: pkg-regex.cost.reads -->
 - 状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。`RULES_VERSION` は 1。 <!-- rule: pkg-regex.stateless -->
 
 ## 関数
@@ -26,22 +42,9 @@
 | `split(s: str, pattern: str)` | `list<str>` | 一致で区切る（`text::split` と同じく、`s` が空なら `[""]`、区切りが続くと空の要素ができる） |
 | `escape(s: str)` | `str` | `s` をそのまま一致させるパターン（特別な文字の前に `\` を付ける） |
 
-## 例
-
-```yomi
-use std::regex
-use std::text
-
-fn order_number(message: str) -> Option<int> {
-    let groups = regex::captures(message, "注文番号[:：]\\s*([0-9]{6})")?
-    let digits = groups[1]?
-    return text::to_int(digits)
-}
-```
-
 ## エラーコード
 
-コードの扱いは、math.md の「エラーコード」と同じ。
+コードの扱いは、[math.md](math.md) の「エラーコード」と同じ。
 
 | コード | 引数 | 意味 |
 | --- | --- | --- |

@@ -140,7 +140,9 @@ impl Vm<'_> {
                     // Without a value, how it ended is known already, unless it cancelled itself
                     match v {
                         Some(v) => {
+                            self.fibers.ends_bytes += v.approx_bytes();
                             self.fibers.ends.insert(id, End::Returned(v));
+                            self.check_ends_bytes()?;
                         }
                         None => {
                             self.fibers.ends.entry(id).or_insert(End::Cancelled);

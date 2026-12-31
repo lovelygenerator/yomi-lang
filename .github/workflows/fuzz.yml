@@ -1,4 +1,4 @@
-# 自動生成のテスト（不変条件のテストと、`yomi fmt`・`yomi fix` のテスト）を、毎日、違う種と多い件数で動かす。
+# 自動生成のテスト（不変条件のテストと、`yomi fmt`・`yomi fix` のテストと、`yomi.toml`・`yomi.lock` のテスト）を、毎日、違う種と多い件数で動かす。
 # push ごとの ci は決まった種で動くので、そこに当たらない入力をここで探す。公開リポジトリだけで動かす（ランナーは無料）。
 # 失敗したら、ログに出る種（seed=…）で、手元で同じ入力を作れる：
 #   YOMI_INVARIANT_SEED=<種> YOMI_INVARIANT_CASES=1 cargo test -p yomi-cli --test rewrites
@@ -36,6 +36,9 @@ jobs:
           - name: invariants
             args: -p yomi-core --all-features --test invariants
             cases: 10000
+          - name: project files
+            args: -p yomi-resolver --test edits
+            cases: 200000
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v6

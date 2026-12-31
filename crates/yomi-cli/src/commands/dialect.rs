@@ -317,7 +317,7 @@ impl Cases<'_> {
         let expected = fs::read_to_string(&expected_path).ok();
         if self.update {
             if expected.as_deref() != Some(actual.as_str()) {
-                if let Err(e) = fs::write(&expected_path, &actual) {
+                if let Err(e) = yomi_resolver::files::replace(&expected_path, actual.as_bytes()) {
                     let reason = e.to_string();
                     let _ = writeln!(
                         err,
@@ -569,7 +569,9 @@ pub fn test<O: Write, E: Write>(
             }
             let shown = modules::shown(path);
             if options.update {
-                match fs::remove_file(path) {
+                #[expect(clippy::disallowed_methods, reason = "deletes `*.lowered` only")]
+                let removed = fs::remove_file(path);
+                match removed {
                     Ok(()) => counts.removed += 1,
                     Err(e) => {
                         let reason = e.to_string();
@@ -776,7 +778,7 @@ pub fn new<O: Write, E: Write>(
         let made = path
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(path, text));
+            .and_then(|()| yomi_resolver::files::write_new(path, text.as_bytes()));
         match made {
             Ok(()) => {
                 let _ = writeln!(
@@ -841,7 +843,8 @@ pub fn new<O: Write, E: Write>(
             let fine = parsed
                 .is_some_and(|p| p.dialects.iter().any(|(n, m)| n == name && *m == module))
                 && !issues.iter().any(|i| i.severity == Severity::Error);
-            (fine && fs::write(&project.file, changed).is_ok()).then_some(())
+            (fine && yomi_resolver::files::replace(&project.file, changed.as_bytes()).is_ok())
+                .then_some(())
         });
         if added.is_some() {
             let _ = writeln!(

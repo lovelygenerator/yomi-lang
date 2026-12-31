@@ -88,8 +88,15 @@ pub(crate) struct CallSite {
     /// The number given by the liveness check while compiling (only used to fill in `fn_live`).
     #[serde(skip)]
     pub fn_seq: u32,
+    /// The local variables after the call returns (and in its block, which can run before that).
+    pub locals: crate::base::ops::SiteLocals,
     /// The type of the label value called ([`VALUE_SITE`]).
     pub value: Option<Box<Ty>>,
+}
+
+/// Whether a hidden local variable is one of those of the conditions (`#[ensures]`).
+pub(crate) fn for_contract(name: &str) -> bool {
+    name.starts_with("$old:") || name.starts_with("$oldv:") || name == "$ret"
 }
 
 /// The [`CallSite::target`] of a `yield` line.
@@ -636,10 +643,14 @@ impl Program {
         self.package_modules.binary_search(&module).is_ok()
     }
 
-    /// Whether positions in this code are replaced by the nearest call from outside: a package's source, or a hidden
-    /// function of `T::name`.
+    /// Whether positions in this code are replaced by the nearest call from outside: a package's source, or a function
+    /// the compiler makes (that of `T::name`, `<map>`, …), which has no lines of its own.
     pub(crate) fn is_hidden_code(&self, f: Option<usize>, module: u32) -> bool {
-        self.is_package_module(module) || f.is_some_and(|f| self.fns[f].name == HIDDEN_ASSOC_NAME)
+        self.is_package_module(module)
+            || f.is_some_and(|f| {
+                let name = self.fns[f].name.as_str();
+                name.starts_with('<') && name != LAMBDA_NAME
+            })
     }
 
     /// The number of modules that are not package sources.

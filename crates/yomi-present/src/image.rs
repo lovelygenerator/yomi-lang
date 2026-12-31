@@ -239,6 +239,7 @@ impl Package for Image {
                 finite("image::show", "x", x)?;
                 finite("image::show", "y", y)?;
                 non_negative("image::show", "fade", fade)?;
+                search(ctx)?;
                 let (s, cues) = ctx.state_and_cues_mut();
                 // If the slot already has one, replace the image and position (the stacking order and transforms do not change)
                 let item = match s.items.iter().position(|i| i.slot == slot) {
@@ -281,6 +282,7 @@ impl Package for Image {
                 finite("image::move", "x", x)?;
                 finite("image::move", "y", y)?;
                 non_negative("image::move", "seconds", seconds)?;
+                search(ctx)?;
                 let (s, cues) = ctx.state_and_cues_mut();
                 let Some(item) = s.items.iter_mut().find(|i| i.slot == slot) else {
                     warn_empty(ctx, "image::move", slot);
@@ -303,6 +305,7 @@ impl Package for Image {
             "image::hide",
             |ctx: &mut Ctx<Image>, slot: String, fade: f64| {
                 non_negative("image::hide", "fade", fade)?;
+                search(ctx)?;
                 let (s, cues) = ctx.state_and_cues_mut();
                 // If the slot is empty, do nothing
                 if let Some(i) = s.items.iter().position(|i| i.slot == slot) {
@@ -329,6 +332,7 @@ impl Package for Image {
         reg.effect(
             "image::layer",
             |ctx: &mut Ctx<Image>, slot: String, layer: i64| {
+                search(ctx)?;
                 let (s, cues) = ctx.state_and_cues_mut();
                 let Some(item) = s.items.iter_mut().find(|i| i.slot == slot) else {
                     warn_empty(ctx, "image::layer", slot);
@@ -345,6 +349,7 @@ impl Package for Image {
             |ctx: &mut Ctx<Image>, slot: String, scale: f64, seconds: f64| {
                 positive("image::scale", "scale", scale)?;
                 non_negative("image::scale", "seconds", seconds)?;
+                search(ctx)?;
                 let (s, cues) = ctx.state_and_cues_mut();
                 let Some(item) = s.items.iter_mut().find(|i| i.slot == slot) else {
                     warn_empty(ctx, "image::scale", slot);
@@ -364,6 +369,7 @@ impl Package for Image {
         reg.effect(
             "image::flip",
             |ctx: &mut Ctx<Image>, slot: String, flip: bool| {
+                search(ctx)?;
                 let (s, cues) = ctx.state_and_cues_mut();
                 let Some(item) = s.items.iter_mut().find(|i| i.slot == slot) else {
                     warn_empty(ctx, "image::flip", slot);
@@ -380,6 +386,7 @@ impl Package for Image {
             |ctx: &mut Ctx<Image>, slot: String, alpha: f64, seconds: f64| {
                 unit_range("image::alpha", "alpha", alpha)?;
                 non_negative("image::alpha", "seconds", seconds)?;
+                search(ctx)?;
                 let (s, cues) = ctx.state_and_cues_mut();
                 let Some(item) = s.items.iter_mut().find(|i| i.slot == slot) else {
                     warn_empty(ctx, "image::alpha", slot);
@@ -396,22 +403,23 @@ impl Package for Image {
         )
         .param_names(&["slot", "alpha", "seconds"])
         .defaults(&[("seconds", Value::Float(0.0))]);
-        reg.query("image::shown", |ctx: &Ctx<Image>, slot: String| -> bool {
-            ctx.state().items.iter().any(|i| i.slot == slot)
+        reg.query("image::shown", |ctx: &Ctx<Image>, slot: String| {
+            search(ctx)?;
+            Ok::<_, CommandError>(ctx.state().items.iter().any(|i| i.slot == slot))
         })
         .param_names(&["slot"]);
-        reg.query(
-            "image::name",
-            |ctx: &Ctx<Image>, slot: String| -> Option<String> {
-                ctx.state()
-                    .items
-                    .iter()
-                    .find(|i| i.slot == slot)
-                    .map(|i| i.name.clone())
-            },
-        )
+        reg.query("image::name", |ctx: &Ctx<Image>, slot: String| {
+            search(ctx)?;
+            let item = ctx.state().items.iter().find(|i| i.slot == slot);
+            Ok::<_, CommandError>(item.map(|i| i.name.clone()))
+        })
         .param_names(&["slot"]);
     }
+}
+
+/// Adds the cost of looking for a slot among the images shown.
+fn search(ctx: &Ctx<Image>) -> Result<(), CommandError> {
+    ctx.charge(ctx.state().items.len() as u64 / 16)
 }
 
 #[cfg(test)]

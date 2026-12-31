@@ -320,6 +320,18 @@ impl LoadErrorKind {
 pub struct LoadError {
     /// Kind.
     pub kind: LoadErrorKind,
+    /// For [`LoadErrorKind::PositionLost`], the local variables that are used after the position and could not be put back
+    /// (`module::label::variable`). Empty when the position was lost for another reason.
+    pub locals: Vec<String>,
+}
+
+impl LoadError {
+    pub(crate) fn new(kind: LoadErrorKind) -> Self {
+        LoadError {
+            kind,
+            locals: Vec::new(),
+        }
+    }
 }
 
 impl core::fmt::Display for LoadError {
@@ -331,7 +343,7 @@ impl core::fmt::Display for LoadError {
 impl core::error::Error for LoadError {}
 /// Makes a load failure of the given kind.
 pub(super) fn fail<T>(kind: LoadErrorKind) -> Result<T, LoadError> {
-    Err(LoadError { kind })
+    Err(LoadError::new(kind))
 }
 
 /// Why [`Vm::reload`] failed.

@@ -256,6 +256,7 @@ pub const PARTS: &[(&str, &str)] = parts!(
     "10-store",
     "11-migrate-0-5",
     "12-deadlock",
+    "13-microcontrollers",
     "en/README",
     "en/00-one-page",
     "en/01-getting-started",
@@ -270,6 +271,7 @@ pub const PARTS: &[(&str, &str)] = parts!(
     "en/10-store",
     "en/11-migrate-0-5",
     "en/12-deadlock",
+    "en/13-microcontrollers",
     ]
 );
 

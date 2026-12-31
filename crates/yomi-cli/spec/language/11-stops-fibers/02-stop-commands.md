@@ -5,7 +5,7 @@
 - **補足**：停止型コマンドは、副作用型・問い合わせ型（[2.2](../02-lines.md#22-コマンド行)）と並ぶ、コマンドの種類の 1 つである。
 - 呼ぶと、VM は `Yield` で止まる。ホストは、再開の入力を返す。入力は、コマンドの戻り値の型に合っていなければならない。 <!-- rule: stop.yield -->
 - 停止型コマンドは、`@` の文として呼べる（例：`wait`。戻り値は捨てる）。 <!-- rule: stop.statement -->
-- **補足**：待ちは、`yomi-std` の `flow` パッケージが提供する停止型コマンド `flow::wait`（引数 `seconds: float`、戻り値なし）で書く。`use std::flow` のあと、`@flow::wait(1.5)` と書く。時間を測るのはホストである（host/01-execution/ の 1.3）。
+- **補足**：待ちは、`yomi-std` の `flow` パッケージが提供する停止型コマンド `flow::wait`（引数 `seconds: float`、戻り値なし）で書く。`use std::flow` のあと、`@flow::wait(1.5)` と書く。時間を測るのはホストである（[host の 1.3](../../host/01-execution/03-input.md)）。
 
 ### Rust との違い
 

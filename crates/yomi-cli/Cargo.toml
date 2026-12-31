@@ -1,7 +1,7 @@
 [package]
 name = "yomi-cli"
 description = "Command-line tool for the Yomi scripting language (check, run, REPL, LSP, MCP)"
-version = "0.5.0"
+version = "0.5.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -35,6 +35,8 @@ yomi-present = { workspace = true, features = ["messages", "reference"] }
 yomi-sketch = { workspace = true, features = ["messages", "reference"] }
 yomi-ui = { workspace = true, features = ["frame", "graph", "messages", "reference"] }
 yomi-store = { workspace = true, features = ["messages", "reference"] }
+# プロジェクトの SQL が使えるファイルを制限する（yomi-store と同じ版）
+rusqlite = { version = "0.44", features = ["limits"] }
 yomi-runs = { workspace = true, optional = true }
 yomi-contract.workspace = true
 yomi-resolver.workspace = true

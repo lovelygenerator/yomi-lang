@@ -66,6 +66,17 @@ fn main() -> ! {
 
 include!("registry.rs");
 
+/// Limits for a board: the defaults are for a PC and allow far more memory than a board has.
+fn small_limits() -> VmConfig {
+    VmConfig::default()
+        .max_cost_per_run(Some(100_000))
+        .max_call_depth(8)
+        .max_fibers(4)
+        .max_value_bytes(16 * 1024)
+        .max_total_bytes(Some(64 * 1024))
+        .history_limit(8)
+}
+
 /// Runs the script and returns the lines it showed.
 fn run() -> Result<Vec<String>, String> {
     let reg = registry()?;
@@ -78,10 +89,9 @@ fn run() -> Result<Vec<String>, String> {
     );
 
     // A board without a clock leaves it out; `log` then records no time. The seed would come from a hardware source
-    let config = VmConfig::default()
+    let config = small_limits()
         .clock(|| Timestamp::from_unix_millis(1_781_568_000_000))
-        .seed(0x5eed)
-        .max_cost_per_run(Some(1_000_000));
+        .seed(0x5eed);
     let mut vm = Vm::new(&program, &reg, config.clone()).map_err(|e| format!("{e:?}"))?;
     let mut lines = Vec::new();
     let mut saved = false;

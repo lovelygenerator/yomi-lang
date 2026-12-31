@@ -5,6 +5,7 @@
 //! built into the crate, so the result is the same on every machine and in WebAssembly); [`Estimate`] measures without
 //! any font.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 #![no_std]
 

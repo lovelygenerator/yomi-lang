@@ -8,6 +8,16 @@ use super::*;
 const SPARE_LOCALS: usize = 16;
 
 impl Vm<'_> {
+    /// Checks that one more `fn` can run to its end from inside an instruction. `max_call_depth` alone is not enough: the
+    /// host may raise it, as ordinary calls do not use the host's stack.
+    fn check_host_depth(&mut self) -> Result<(), VmError> {
+        if self.sync_marks.len() >= MAX_HOST_DEPTH {
+            self.pending_refs.clear();
+            return Err(self.err(VmErrorKind::CallDepthExceeded));
+        }
+        Ok(())
+    }
+
     /// Enters a `fn` (including lambdas). The arguments are the `n` registers from `start` (moved from the caller's
     /// temporaries), and `captures` are the captured values placed after the arguments.
     pub(in crate::vm) fn enter_fn(
@@ -128,21 +138,24 @@ impl Vm<'_> {
     /// points, so it always ends (or fails).
     pub(super) fn call_sync(
         &mut self,
+        m: &mut Meter,
         program: &Program,
         f: u32,
         args: impl IntoIterator<Item = Value>,
     ) -> Result<Value, VmError> {
-        self.call_sync_with(program, f, args, &[])
+        self.call_sync_with(m, program, f, args, &[])
     }
 
     /// [`Vm::call_sync`] for a function value that captured `captures`.
     pub(super) fn call_sync_with(
         &mut self,
+        m: &mut Meter,
         program: &Program,
         f: u32,
         args: impl IntoIterator<Item = Value>,
         captures: &[Value],
     ) -> Result<Value, VmError> {
+        self.check_host_depth()?;
         let (pc, single) = (self.pc, self.dbg_single);
         // The arguments go past the registers of the code being run, where `enter_fn` takes them from
         let start = self.locals.len();
@@ -154,14 +167,10 @@ impl Vm<'_> {
         }
         self.sync_marks.push(self.fn_frames.len());
         self.dbg_single = false;
-        let r = self.exec(None);
+        let r = self.exec_nested(m);
         self.dbg_single = single;
         self.sync_marks.pop();
-        match r {
-            Ok(Inner::SyncDone) => {}
-            Ok(_) => return Err(self.err(VmErrorKind::CorruptProgram)),
-            Err(e) => return Err(e),
-        }
+        r?;
         self.pc = pc;
         self.locals.truncate(start);
         Ok(self.sync_value.take().unwrap_or(Value::Unit))
@@ -177,6 +186,7 @@ impl Vm<'_> {
         f: &crate::value::FnValue,
         params: usize,
     ) -> Result<KeptFrame, VmError> {
+        self.check_host_depth()?;
         let (pc, single) = (self.pc, self.dbg_single);
         let start = self.locals.len();
         self.locals.resize(start + params, Value::Unit);
@@ -198,6 +208,7 @@ impl Vm<'_> {
     /// One call of the `fn` of the kept frame (see [`Vm::begin_kept`]), with `args`.
     pub(super) fn kept_call<const N: usize>(
         &mut self,
+        m: &mut Meter,
         program: &Program,
         f: &crate::value::FnValue,
         args: [Value; N],
@@ -231,11 +242,7 @@ impl Vm<'_> {
             return Err(self.err(k));
         }
         self.pc = 0;
-        match self.exec(None) {
-            Ok(Inner::SyncDone) => {}
-            Ok(_) => return Err(self.err(VmErrorKind::CorruptProgram)),
-            Err(e) => return Err(e),
-        }
+        self.exec_nested(m)?;
         Ok(self.sync_value.take().unwrap_or(Value::Unit))
     }
 
@@ -267,7 +274,12 @@ impl Vm<'_> {
     }
 
     /// The text of `v` in `${}`, with the `fmt` of the kinds that implement `Display` (also inside other values).
-    pub(super) fn display_text(&mut self, program: &Program, v: &Value) -> Result<String, VmError> {
+    pub(super) fn display_text(
+        &mut self,
+        m: &mut Meter,
+        program: &Program,
+        v: &Value,
+    ) -> Result<String, VmError> {
         if program.display_impls.is_empty() {
             return Ok(v.to_text_hiding(&program.private_fields));
         }
@@ -278,7 +290,7 @@ impl Vm<'_> {
             if failed.is_some() {
                 return Some(String::new());
             }
-            match self.call_sync(program, f, [x.clone()]) {
+            match self.call_sync(m, program, f, [x.clone()]) {
                 Ok(Value::Str(t)) => Some(t.to_string()),
                 Ok(_) => {
                     failed = Some(self.err(VmErrorKind::CorruptProgram));
@@ -299,6 +311,7 @@ impl Vm<'_> {
     /// `a == b`, with the `eq` of the kinds that implement `Eq` (also inside `list`s and the fields of `struct`s).
     pub(super) fn values_eq(
         &mut self,
+        m: &mut Meter,
         program: &Program,
         a: &Value,
         b: &Value,
@@ -310,7 +323,7 @@ impl Vm<'_> {
             && let Some(&f) = program.eq_impls.get(k)
             && crate::program::dispatch_key(b) == Some(k)
         {
-            let v = self.call_sync(program, f, [a.clone(), b.clone()])?;
+            let v = self.call_sync(m, program, f, [a.clone(), b.clone()])?;
             return Ok(matches!(v, Value::Bool(true)));
         }
         Ok(match (a, b) {
@@ -319,7 +332,7 @@ impl Vm<'_> {
                     return Ok(false);
                 }
                 for (p, q) in x.as_slice().iter().zip(y.as_slice().iter()) {
-                    if !self.values_eq(program, p, q)? {
+                    if !self.values_eq(m, program, p, q)? {
                         return Ok(false);
                     }
                 }
@@ -333,24 +346,24 @@ impl Vm<'_> {
                     let Some(q) = y.get(k) else {
                         return Ok(false);
                     };
-                    if !self.values_eq(program, p, q)? {
+                    if !self.values_eq(m, program, p, q)? {
                         return Ok(false);
                     }
                 }
                 true
             }
             (Value::Option(OptionValue(Some(p))), Value::Option(OptionValue(Some(q)))) => {
-                self.values_eq(program, p, q)?
+                self.values_eq(m, program, p, q)?
             }
             (Value::Result(x), Value::Result(y)) => match (x.get(), y.get()) {
-                (Ok(p), Ok(q)) | (Err(p), Err(q)) => self.values_eq(program, p, q)?,
+                (Ok(p), Ok(q)) | (Err(p), Err(q)) => self.values_eq(m, program, p, q)?,
                 _ => false,
             },
             (Value::Struct(x), Value::Struct(y)) | (Value::Tuple(x), Value::Tuple(y))
                 if x.ty() == y.ty() =>
             {
                 for (p, q) in x.values().iter().zip(y.values()) {
-                    if !self.values_eq(program, p, q)? {
+                    if !self.values_eq(m, program, p, q)? {
                         return Ok(false);
                     }
                 }
@@ -358,7 +371,7 @@ impl Vm<'_> {
             }
             (Value::Enum(x), Value::Enum(y)) if x.ty() == y.ty() && x.variant() == y.variant() => {
                 for (p, q) in x.args().iter().zip(y.args()) {
-                    if !self.values_eq(program, p, q)? {
+                    if !self.values_eq(m, program, p, q)? {
                         return Ok(false);
                     }
                 }
@@ -371,6 +384,7 @@ impl Vm<'_> {
     /// The order of two sort keys, with the `cmp` of the kinds that implement `Ord`.
     pub(super) fn values_cmp(
         &mut self,
+        m: &mut Meter,
         program: &Program,
         a: &Value,
         b: &Value,
@@ -378,7 +392,7 @@ impl Vm<'_> {
         // A tuple is ordered by its elements from the front, each with its own `cmp`
         if let (Value::Tuple(x), Value::Tuple(y)) = (a, b) {
             for (p, q) in x.values().iter().zip(y.values()) {
-                let o = self.values_cmp(program, p, q)?;
+                let o = self.values_cmp(m, program, p, q)?;
                 if o.is_ne() {
                     return Ok(o);
                 }
@@ -388,7 +402,7 @@ impl Vm<'_> {
         if let Some(k) = crate::program::dispatch_key(a)
             && let Some(&f) = program.ord_impls.get(k)
         {
-            let v = self.call_sync(program, f, [a.clone(), b.clone()])?;
+            let v = self.call_sync(m, program, f, [a.clone(), b.clone()])?;
             return Ok(ordering_of(&v));
         }
         compare_keys(a, b).map_err(|_| self.err(VmErrorKind::CorruptProgram))
@@ -399,6 +413,7 @@ impl Vm<'_> {
     #[inline(never)]
     pub(super) fn op_ord(
         &mut self,
+        m: &mut Meter,
         at: Here<'_>,
         op: crate::base::ops::OrdOp,
         dst: Reg,
@@ -409,7 +424,8 @@ impl Vm<'_> {
         let a = self.operand(at, args[0]);
         let o = if op == OrdOp::Cmp {
             let b = self.operand(at, args[1]);
-            self.values_cmp(at.program, &a, &b)?
+            m.charge(cmp_cost(&a, &b))?;
+            self.values_cmp(m, at.program, &a, &b)?
         } else {
             ordering_of(&a)
         };
@@ -432,23 +448,25 @@ impl Vm<'_> {
     /// The order that the comparing function `f` (`fn(T, T) -> Ordering`) gives to `a` and `b`.
     pub(super) fn compare_with(
         &mut self,
+        m: &mut Meter,
         program: &Program,
         f: &crate::value::FnValue,
         a: &Value,
         b: &Value,
     ) -> Result<core::cmp::Ordering, VmError> {
-        let v = self.call_sync_with(program, f.f, [a.clone(), b.clone()], &f.captures)?;
+        let v = self.call_sync_with(m, program, f.f, [a.clone(), b.clone()], &f.captures)?;
         Ok(ordering_of(&v))
     }
 
     /// The indices of `ks` in the order of the keys (stable; a merge sort, because the comparison can fail).
     pub(super) fn sorted_order(
         &mut self,
+        m: &mut Meter,
         program: &Program,
         ks: &[Value],
     ) -> Result<Vec<usize>, VmError> {
         self.sorted_order_by(ks.len(), &mut |this, a, b| {
-            this.values_cmp(program, &ks[a], &ks[b])
+            this.values_cmp(m, program, &ks[a], &ks[b])
         })
     }
 

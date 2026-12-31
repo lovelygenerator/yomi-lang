@@ -205,6 +205,7 @@ run-repl-unavailable = :repl cannot be used with a compiled program (it has no s
 run-reload-kept = [reload] failed, still running the previous scripts
 run-reload-failed = [reload] failed, still running the previous scripts: { $reason }
 run-reload-position-lost = the stop point cannot be kept in the new scripts
+run-reload-position-lost-locals = the stop point cannot be kept in the new scripts (no value for variables used after it: { $names })
 run-reload-not-stopped = the script is not at a stop point
 run-reload-unavailable = :reload needs the entry file, which is not known here
 run-unknown-input = type a command starting with ':' or press Enter to continue

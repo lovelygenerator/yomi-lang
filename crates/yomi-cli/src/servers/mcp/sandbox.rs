@@ -5,6 +5,14 @@
 //! The core has no time limit (only the limit on the number of steps per `run`), so stopping it is done on the parent
 //! side.
 
+#![cfg_attr(
+    not(test),
+    expect(
+        clippy::disallowed_methods,
+        reason = "writes into a new temporary directory and starts `yomi` itself"
+    )
+)]
+
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;

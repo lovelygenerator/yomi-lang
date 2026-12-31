@@ -29,6 +29,8 @@
 //! The [`sketch`] module draws sketches (the `gfx` and `frame` packages of `yomi-sketch`) with [`sketch::SketchPlugin`],
 //! and the screens and HUDs of the package `ui` of `yomi-ui`.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 mod asset;
 mod messages;
 mod runner;

@@ -2,7 +2,9 @@
 
 安定度：`experimental`（[host の 21.6](../host/21-stability.md#216-パッケージの安定度)）。
 
-時間とともに変わる値（トゥイーン）と、名前のついたトゥイーンを時間の上に並べたもの（タイムライン）を、値として作って読む。動かせる値は、組み込みのトレイト `Lerp`（[language の 3.6](../language/03-items/06-traits.md)）を実装した型すべて：`int`・`float`・`fixed`、`geom::Vec2`・`geom::Rect`、`color::Color`・`color::Matrix`、利用者が `impl Lerp` を書いた型。関数は、すべて、副作用・乱数・状態の変更がない。`use std::tween` のあと、`tween::from(0.0)` のように呼ぶ。メソッドの形（3.2）でつないで書ける（`tween::from(0.0).to(100.0, 0.5).at(t)`）。
+時間とともに変わる値（トゥイーン）と、名前のついたトゥイーンを時間の上に並べたもの（タイムライン）を、値として作って読む。動かせる値は、組み込みのトレイト `Lerp`（[language の 3.6](../language/03-items/06-traits.md)）を実装した型すべて：`int`・`float`・`fixed`、`geom::Vec2`・`geom::Rect`、`color::Color`・`color::Matrix`、利用者が `impl Lerp` を書いた型。関数は、すべて、副作用・乱数・状態の変更がない。`use std::tween` のあと、`tween::from(0.0)` のように呼ぶ。メソッドの形（[language の 6.3](../language/06-expressions/03-calls.md)）でつないで書ける（`tween::from(0.0).to(100.0, 0.5).at(t)`）。
+
+## 例
 
 ```yomi
 use std::geom
@@ -38,12 +40,12 @@ fn passed(t0: float, t1: float) -> list<str> {
 
 - 時刻と長さの単位は秒（`float`）。時刻 `t` は、そのトゥイーン・タイムラインの始まりからの経過時間で、負なら始まりの値を返す。始まりをずらすには、`at(t - 始めた時刻)` と書く。 <!-- rule: pkg-tween.seconds -->
 - 値は状態を持たない。同じ引数なら、同じ値を返す（セーブ・ホットリロード・`yomi test` でもそのまま使える）。`float` の結果は、環境によらず同じである（イージングの計算は、`math` と同じソフトウェアの計算で求める）。 <!-- rule: pkg-tween.pure -->
-- 値の型 `T` は、トゥイーンを作る `from` の引数の型で決まる。数のリテラルは、型が決まらない位置では `int` なので、`float` で動かすときは `from(20.0)` と書く（`from(20)` は `tween::Track<int>`。`int` の補間は、最も近い整数に丸める）。続く `to` などの値は、決まった `T` の位置なので、`to(300, 0.8)` の `300` は `float` になる（3.1）。 <!-- rule: pkg-tween.value-type -->
+- 値の型 `T` は、トゥイーンを作る `from` の引数の型で決まる。数のリテラルは、型が決まらない位置では `int` なので、`float` で動かすときは `from(20.0)` と書く（`from(20)` は `tween::Track<int>`。`int` の補間は、最も近い整数に丸める）。続く `to` などの値は、決まった `T` の位置なので、`to(300, 0.8)` の `300` は `float` になる（[language の 4.1](../language/04-types/01-overview.md)）。 <!-- rule: pkg-tween.value-type -->
 - 1 つのタイムラインの中のトゥイーンは、すべて同じ型 `T`。違う型をまとめて動かすときは、それらをフィールドに持つ `struct` に `Lerp` を実装する（[language の 3.6](../language/03-items/06-traits.md) の例）か、タイムラインを型ごとに分ける。 <!-- rule: pkg-tween.same-type -->
 - 引数に `T` の値がない関数（`wait`・`mark`）の `T` は、置かれた位置の型から決まる（[language の 4.4](../language/04-types/04-generics.md)。`seq` の集めるブロックの中なら、ほかの要素の型）。 <!-- rule: pkg-tween.type-without-value -->
-- 長さ・時間が負なら実行時エラー（`tween.negative_time`）。結果が有限でなければ `NonFiniteFloat`（3.2）。 <!-- rule: pkg-tween.negative-time -->
+- 長さ・時間が負なら実行時エラー（`tween.negative_time`）。結果が有限でなければ `NonFiniteFloat`（[language の 6.1](../language/06-expressions/01-overview.md)）。 <!-- rule: pkg-tween.negative-time -->
 - **補足**：型の多重定義がないので、トゥイーンとタイムラインで同じ働きの関数は、別の名前にする（長さは `length` と `span`、終わったかは `done` と `finished`、繰り返しは `repeat`・`forever` と `cycle`・`cycle_forever`）。
-- **補足**：型と関数は、パッケージのソース（host/03-packages.md の 3.1a）にある。時刻から「どの区間の、どこまで進んだか」を求める計算（遅れ・繰り返し・往復・逆再生・イージング）は Rust のコマンドで行い、値の補間（`lerp`）だけを台本の側で行う。ホストは、同じ計算を Rust から VM を動かさずに使える（下の「Rust から使う」）。状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。`RULES_VERSION` は 2。
+- **補足**：型と関数は、パッケージのソース（[host の 3.1a](../host/03-packages.md#31a-パッケージのソース)）にある。時刻から「どの区間の、どこまで進んだか」を求める計算（遅れ・繰り返し・往復・逆再生・イージング）は Rust のコマンドで行い、値の補間（`lerp`）だけを台本の側で行う。ホストは、同じ計算を Rust から VM を動かさずに使える（下の「ホスト（Rust）」）。状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。`RULES_VERSION` は 2。
 
 ## 型
 
@@ -94,7 +96,7 @@ fn passed(t0: float, t1: float) -> list<str> {
 
 `ease` の型引数の制約。パッケージのソースで宣言し、`float` と `fixed` に実装する。
 
-```yomi
+```
 trait Ratio {
     fn eased(e: tween::Ease, x: Self) -> Self    // イージングの関数の値
 }
@@ -136,14 +138,7 @@ trait Ratio {
 - `get(name, t)`：`cycle_forever` したタイムラインでは、`t ≥ 0` のとき `t` を `t mod span` にする。名前が `name` の要素のうち、始まる時刻が `t` 以下で、いちばん遅いもの（同じ時刻なら後に足したもの）のトゥイーンの、`at(t − 始まる時刻)` を返す。そういう要素がなければ（`t` が最初の要素より前）、始まる時刻がいちばん早い要素のトゥイーンの、始まる前の値（`at(−1)`。`reverse` でなければ `start`）を返す。名前の要素が 1 つもなければ、実行時エラー（`tween.unknown_channel`）。 <!-- rule: pkg-tween.timeline.get -->
 - `marks(t0, t1)`：`cycle_forever` したタイムラインでは、`span` ごとの繰り返しの目印をすべて数える（`at` は、繰り返しを足した時刻）。`t1 ≤ t0` なら空の `list`。巻き戻し（`t1 < t0`）で目印を数え直すときは、台本が `t0` を選び直す。 <!-- rule: pkg-tween.timeline.marks -->
 - `seq`・`par`・`stagger` は、集めるブロック（[language の 8.1](../language/08-block-args.md)）で書ける（`items` に既定値はない。要素のないタイムラインは `wait(0.0)`）。ブロックの中では、`tween` の関数を `tween::` を付けずに書ける。 <!-- rule: pkg-tween.timeline.blocks -->
-
-## Rust から使う
-
-ホストは、トゥイーン・タイムラインを、VM を動かさずに Rust から評価し、`serde` で保存できる。
-
-- 型は `yomi_std::tween::{Ease, Timing, Track<T>, Timeline<T>, Layout, Mark, Player<A>, TweenError}` と、トレイト `yomi_std::tween::Lerp`（`serde` で保存できる）。組み立ては台本と同じ名前のメソッド（`Track::from(0.0).to(1.0, 0.5, Ease::OutBack)?.yoyo()`・`Timeline::seq(vec![…])?`）で、規則を破れば `TweenError`（`code()` が台本のエラーコード）。`Lerp` は `f64`・`i64`・`Fixed`・`geom::Vec2`・`geom::Rect`・`color::Color`・`color::Matrix` が実装し、ホストの型にも実装できる。計算は台本と同じ（同じ時刻なら、同じ値）。 <!-- rule: pkg-tween.rust.types -->
-- 台本の `tween::Track<T>`・`tween::Timeline<T>` の値は、コマンドの引数として受け取ると、Rust の `Track<T>`・`Timeline<T>` に変わる（コマンドの型は `tween::Track<float>` など。host/02-registry.md の 2.5 のソースの型。`std::tween` を先に登録する。戻り値にも使える。Rust の型の決まりを満たさない値（直接作った値）は受け取らず、コマンドのエラー `core.bad_args`。`T` が Rust の `Lerp` と値の変換を持つ型のとき。台本の `struct` に `impl Lerp` を書いた型は、Rust の側に同じ `Lerp` がないので、受け取れない）。`Ease` は、`FromStr`・`Display` で「イージングの名前」と行き来できる。 <!-- rule: pkg-tween.rust.conversion -->
-- `Player<A>` は、トゥイーン（`Player<Track<T>>`）またはタイムライン（`Player<Timeline<T>>`）と経過時間を持つ：`advance(dt)` で進め、`value()`（タイムラインは `get(name)`）で今の値、`finished()` で終わったか、`advance_marks(dt)` で進めて通った目印。経過時間も `serde` で保存する（セーブ・巻き戻しで、同じ位置に戻す）。 <!-- rule: pkg-tween.rust.player -->
+- コスト：`cycle_forever` したタイムラインの `marks` は、`t0` から `t1` までの繰り返し 1 回ごとに、目印の大きさ（1 つにつき、40 + 名前のバイト数）の合計 ÷ 16 を、`run` の仕事の量に足す（[host の 1.9](../host/01-execution/09-limits.md#19-実行の上限)）。`cycle` と `marks` の結果が `max_value_bytes` を超えるときは、全部を作らずに実行時エラー（`ValueTooLarge`）になる。目印のないタイムラインの `marks` と、トゥイーンも目印もないタイムライン（`wait` だけのもの）の `cycle` は、回数によらずすぐに終わる。 <!-- rule: pkg-tween.timeline.cost -->
 
 ## 旧い関数
 
@@ -151,9 +146,17 @@ trait Ratio {
 | --- | --- |
 | `tween::lerp` | `Lerp` のメソッド `a.lerp(b, x)`（点・色も同じ） |
 
+## ホスト（Rust）
+
+ホストは、トゥイーン・タイムラインを、VM を動かさずに Rust から評価し、`serde` で保存できる。
+
+- 型は `yomi_std::tween::{Ease, Timing, Track<T>, Timeline<T>, Layout, Mark, Player<A>, TweenError}` と、トレイト `yomi_std::tween::Lerp`（`serde` で保存できる）。組み立ては台本と同じ名前のメソッド（`Track::from(0.0).to(1.0, 0.5, Ease::OutBack)?.yoyo()`・`Timeline::seq(vec![…])?`）で、規則を破れば `TweenError`（`code()` が台本のエラーコード）。`Lerp` は `f64`・`i64`・`Fixed`・`geom::Vec2`・`geom::Rect`・`color::Color`・`color::Matrix` が実装し、ホストの型にも実装できる。計算は台本と同じ（同じ時刻なら、同じ値）。 <!-- rule: pkg-tween.rust.types -->
+- 台本の `tween::Track<T>`・`tween::Timeline<T>` の値は、コマンドの引数として受け取ると、Rust の `Track<T>`・`Timeline<T>` に変わる（コマンドの型は `tween::Track<float>` など。[host の 2.5](../host/02-registry.md#25-rust-の型と-yomi-の型の対応) のソースの型。`std::tween` を先に登録する。戻り値にも使える。Rust の型の決まりを満たさない値（直接作った値）は受け取らず、コマンドのエラー `core.bad_args`。`T` が Rust の `Lerp` と値の変換を持つ型のとき。台本の `struct` に `impl Lerp` を書いた型は、Rust の側に同じ `Lerp` がないので、受け取れない）。`Ease` は、`FromStr`・`Display` で「イージングの名前」と行き来できる。 <!-- rule: pkg-tween.rust.conversion -->
+- `Player<A>` は、トゥイーン（`Player<Track<T>>`）またはタイムライン（`Player<Timeline<T>>`）と経過時間を持つ：`advance(dt)` で進め、`value()`（タイムラインは `get(name)`）で今の値、`finished()` で終わったか、`advance_marks(dt)` で進めて通った目印。経過時間も `serde` で保存する（セーブ・巻き戻しで、同じ位置に戻す）。 <!-- rule: pkg-tween.rust.player -->
+
 ## エラーコード
 
-コマンドの実行時エラーは、コード（`パッケージ名.エラー名`）と、名前つきの引数を持つ（packages/math.md の「エラーコード」と同じ形）。
+コマンドの実行時エラーは、コード（`パッケージ名.エラー名`）と、名前つきの引数を持つ（[packages/math.md](math.md) の「エラーコード」と同じ形）。
 
 | コード | 引数 | 意味 |
 | --- | --- | --- |

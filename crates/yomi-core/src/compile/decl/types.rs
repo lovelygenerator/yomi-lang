@@ -17,15 +17,40 @@ impl Compiler<'_> {
     /// Turns a type name into a type. Diagnostics are emitted here.
     pub(in crate::compile) fn ty_from_name(&mut self, t: &TyName) -> Option<Ty> {
         let ty = self.ty_rec(t)?;
-        if self.types_ready && self.depth_of(&ty) > MAX_TYPE_DEPTH {
-            self.error(
-                t.pos,
-                DiagCode::TypeTooDeep,
-                vec![("limit", DiagArg::Int(i64::from(MAX_TYPE_DEPTH)))],
-            );
+        if self.too_large(&ty, t.pos) {
             return None;
         }
+        if self.types_ready {
+            let depth = self.depth_of(&ty);
+            if depth > MAX_TYPE_DEPTH {
+                self.too_deep_error(depth, t.pos);
+                return None;
+            }
+        }
         Some(ty)
+    }
+
+    /// Reports a type of the depth `depth`, which is over the limit.
+    fn too_deep_error(&mut self, depth: u32, pos: Pos) {
+        let (code, limit) = if depth == TOO_LARGE {
+            (DiagCode::TypeTooLarge, MAX_TYPE_PARTS as i64)
+        } else {
+            (DiagCode::TypeTooDeep, i64::from(MAX_TYPE_DEPTH))
+        };
+        self.error(pos, code, vec![("limit", DiagArg::Int(limit))]);
+    }
+
+    /// Reports a type with too many parts.
+    pub(in crate::compile) fn too_large(&mut self, ty: &Ty, pos: Pos) -> bool {
+        let too_large = ty.is_too_large();
+        if too_large {
+            self.error(
+                pos,
+                DiagCode::TypeTooLarge,
+                vec![("limit", DiagArg::Int(MAX_TYPE_PARTS as i64))],
+            );
+        }
+        too_large
     }
 
     /// [`Ty::holds_iter`], remembered by type once the type declarations have been read.
@@ -751,7 +776,7 @@ impl Compiler<'_> {
                 for dep in d.default_deps(args) {
                     if matches!(&dep, Ty::Struct(dn, _) | Ty::Enum(dn, _) if **dn == *decl.name) {
                         *flag = true;
-                    } else if !seen.contains(&dep) && seen.len() < 4096 {
+                    } else if !dep.is_too_large() && !seen.contains(&dep) && seen.len() < 4096 {
                         seen.push(dep.clone());
                         todo.push(dep);
                     }
@@ -779,6 +804,26 @@ impl Compiler<'_> {
                 self.types[i].kind = TypeKind::Struct { fields: Vec::new() };
             }
         }
+        let mut seen = HashMap::default();
+        for (m, (ast, sl)) in asts.iter().zip(slots).enumerate() {
+            self.cur_mod = m;
+            for (d, slot) in ast.types.iter().zip(sl) {
+                let Some(idx) = *slot else {
+                    continue;
+                };
+                let own = self.types[idx as usize].own_ty();
+                if own.default_values(&self.types, &mut seen) > MAX_DEFAULT_VALUES {
+                    self.error(
+                        d.pos,
+                        DiagCode::TypeTooLarge,
+                        vec![("limit", DiagArg::Int(i64::from(MAX_DEFAULT_VALUES)))],
+                    );
+                    self.types[idx as usize].kind = TypeKind::Struct { fields: Vec::new() };
+                    // The types that hold it are not reported too
+                    seen.clear();
+                }
+            }
+        }
         for (m, (ast, sl)) in asts.iter().zip(slots).enumerate() {
             self.cur_mod = m;
             for (d, slot) in ast.types.iter().zip(sl) {
@@ -786,12 +831,9 @@ impl Compiler<'_> {
                     continue;
                 };
                 let ty = self.types[idx as usize].own_ty();
-                if !recursive[idx as usize] && ty.depth_in(&self.types) > MAX_TYPE_DEPTH {
-                    self.error(
-                        d.pos,
-                        DiagCode::TypeTooDeep,
-                        vec![("limit", DiagArg::Int(i64::from(MAX_TYPE_DEPTH)))],
-                    );
+                let depth = ty.depth_in(&self.types);
+                if !recursive[idx as usize] && depth > MAX_TYPE_DEPTH {
+                    self.too_deep_error(depth, d.pos);
                     self.types[idx as usize].kind = TypeKind::Struct { fields: Vec::new() };
                 }
             }

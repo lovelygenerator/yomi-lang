@@ -22,7 +22,7 @@ import_path = [ path_head "::" ] identifier { "::" identifier } ;  (* 下の「u
 path_head   = "self" | "crate" | "super" { "::" "super" } ;
 ```
 
-- `use story::ch1` のように、ほかのモジュールを参照する。標準パッケージ（`yomi-std` の `flow` `input` `math` `text` など）は、`use std::flow` のように、名前空間 `std` を付けて `use` する。名前空間を持つパッケージ（`yomi-present` の `audio`・`image`・`screen`、`yomi-sketch` の `gfx`・`frame` など。host/03-packages.md の 3.1）は、`use present::audio`・`use sketch::gfx` のように、その名前空間を付けて `use` する。ホストが作るパッケージと `yomi-ui` の `ui` は、名前空間を持たず、`use ui` のように、名前だけで `use` する。 <!-- rule: use.module -->
+- `use story::ch1` のように、ほかのモジュールを参照する。標準パッケージ（`yomi-std` の `flow` `input` `math` `text` など）は、`use std::flow` のように、名前空間 `std` を付けて `use` する。名前空間を持つパッケージ（`yomi-present` の `audio`・`image`・`screen`、`yomi-sketch` の `gfx`・`frame` など。[host の 3.1](../../host/03-packages.md#31-パッケージ)）は、`use present::audio`・`use sketch::gfx` のように、その名前空間を付けて `use` する。ホストが作るパッケージと `yomi-ui` の `ui` は、名前空間を持たず、`use ui` のように、名前だけで `use` する。 <!-- rule: use.module -->
 - `{ }` で、複数の名前をまとめて書ける。パスの前半を共通にでき、入れ子にでき、末尾のカンマを許す（Rust の `use` と同じ形）。`{ }` の中では改行できる（整形の形は [15.6](../15-format.md#156-複数行の式)）。`use story::{ch1, part::{a, b}}` は、`use story::ch1`・`use story::part::a`・`use story::part::b` と同じ。`{ }` が空のとき、`{ }` の入れ子が深すぎる（16 段を超える）ときは、構文エラー。 <!-- rule: use.braces -->
 - **`use a::{self, …}`**：`{ }` の中の `self` は、`{ }` の前のパスそのものを `use` する（Rust と同じ）。`use story::{self, ch1}` は、`use story`・`use story::ch1` と同じ。`as` で別名を付けられる（`use story::{self as s}`）。 <!-- rule: use.self-in-braces -->
 - **`use self::…`・`use super::…`・`use crate::…`**：パスの頭の `self::` は書いたモジュール、`super::` は親のモジュール（`super::super::` と重ねられる）、`crate::` はクレートの最上位（[9.5](05-visibility.md)）を指す（Rust と同じ）。`parser` の中の `use self::token::*` は `use parser::token::*`、`story::ch1` の中の `use super::K` は `use story::K` と同じ（`use self::Color::Red`・`use self::Rank::*` は下の「`use 型::バリアント`」）。最上位のモジュールの `super::` は、指すモジュールがないので `unknown_module`。 <!-- rule: use.self-super-crate -->
@@ -71,7 +71,7 @@ path_head   = "self" | "crate" | "super" { "::" "super" } ;
 | [`ambiguous_name`](../13-diagnostics/07-codes-modules.md) | エラー | 2 つ以上の `use … ::*` から入る名前を、名前だけで使った（`candidates` は候補の全体のパス） |
 | [`duplicate_import`](../13-diagnostics/07-codes-modules.md) | エラー | `use` で使う名前が、すでに `use` した名前と重なる（`as` で別名を付けられる） |
 | [`duplicate_module`](../13-diagnostics/07-codes-modules.md) | エラー | 同じ名前のモジュールが複数ある |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`import_hides_builtin_type`](../13-diagnostics/07-codes-modules.md) | エラー | `use` で使う名前が組み込みの型の名前（`use fixed`） |
 | [`invalid_module_name`](../13-diagnostics/07-codes-modules.md) | エラー | モジュールの名前（パスの各語）が識別子でない、または予約語 |
 | [`legacy_import`](../13-diagnostics/05-codes.md) | エラー | 旧い書き方の `import` を書いた |

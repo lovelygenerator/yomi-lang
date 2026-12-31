@@ -15,7 +15,7 @@ fn summary(scores: list<int>) -> str {
 ### リテラルと添字
 
 - リストのリテラルは `[a, b]`。要素の型はそろっていなければならない（`type_mismatch`）。`xs[i]` は、`i` 番目（0 から）の要素。範囲外は、実行時エラー（`IndexOutOfRange`。引数 `index`・`len`）。 <!-- rule: list.literal -->
-- `xs.len()`（`int`）・`xs.is_empty()`（`bool`）・`xs.contains(x)`（`bool`）は、式の中で使える。関数を受け取るメソッド（`map`・`filter`・`any`・`all`・`find`・`count`・`fold`・`reduce`・`scan`・`sorted_by`・`min_by`・`max_by`・`sorted_by_key`・`min_by_key`・`max_by_key`）と、並べ替え・集計・切り出しなどの関数を取らないメソッド（`sorted`・`reversed`・`sum` など）も、式の中で使える（[12.4](04-list.md) の「list のメソッド」）。`xs.join(sep)`（`str`）は、`list<str>` の要素を `sep` でつなぐ（空の列は `""`。要素が `str` でなければ `unsupported_element_type`）。`xs.choose()`（`Option<T>`）は、要素を 1 つ乱数で選ぶ（空なら `None`。[12.8](08-functions.md) の PRNG の主の系列を使い、`random(0, xs.len() - 1)` と同じ割り当てで添字を選ぶ。空のときは乱数を引かない）。式の中・`fn` の中で使える。列を変えるメソッド（`push`・`insert`・`remove`・`clear`・`shuffle`・`extend`・`retain`・`truncate`・`swap`・`pop`・`sort`・`sort_unstable`・`sort_by`・`sort_by_key`・`reverse`・`dedup`）は、受け手を書き換える組み込みのメソッド（`&mut self`。[3.1](../03-items/01-functions.md) の「書き換える引数」）で、受け手は場所でなければならない（[5.1](../05-statements/01-overview.md)）。式の中でも使える。型に無いメソッドは、組み込みになく、可視の関数にも無いとき `unknown_method`（関数をメソッドの形で呼ぶ規則は、次の「メソッド形式の呼び出し」）。`str` の組み込みのメソッドは、下の「str のメソッド」。組版に寄った操作（`pad_left`・`slice`・数の書式など）は `text` パッケージ（packages/text.md）のコマンドで、`use std::text` のあとはメソッドの形でも呼べる。`Option` の組み込みのメソッドは、「Option のメソッドと `?`」。 <!-- rule: list.len-empty-contains -->
+- `xs.len()`（`int`）・`xs.is_empty()`（`bool`）・`xs.contains(x)`（`bool`）は、式の中で使える。関数を受け取るメソッド（`map`・`filter`・`any`・`all`・`find`・`count`・`fold`・`reduce`・`scan`・`sorted_by`・`min_by`・`max_by`・`sorted_by_key`・`min_by_key`・`max_by_key`）と、並べ替え・集計・切り出しなどの関数を取らないメソッド（`sorted`・`reversed`・`sum` など）も、式の中で使える（[12.4](04-list.md) の「list のメソッド」）。`xs.join(sep)`（`str`）は、`list<str>` の要素を `sep` でつなぐ（空の列は `""`。要素が `str` でなければ `unsupported_element_type`）。`xs.choose()`（`Option<T>`）は、要素を 1 つ乱数で選ぶ（空なら `None`。[12.8](08-functions.md) の PRNG の主の系列を使い、`random(0, xs.len() - 1)` と同じ割り当てで添字を選ぶ。空のときは乱数を引かない）。式の中・`fn` の中で使える。列を変えるメソッド（`push`・`insert`・`remove`・`clear`・`shuffle`・`extend`・`retain`・`truncate`・`swap`・`pop`・`sort`・`sort_unstable`・`sort_by`・`sort_by_key`・`reverse`・`dedup`）は、受け手を書き換える組み込みのメソッド（`&mut self`。[3.1](../03-items/01-functions.md) の「書き換える引数」）で、受け手は場所でなければならない（[5.1](../05-statements/01-overview.md)）。式の中でも使える。型に無いメソッドは、組み込みになく、可視の関数にも無いとき `unknown_method`（関数をメソッドの形で呼ぶ規則は、次の「メソッド形式の呼び出し」）。`str` の組み込みのメソッドは、下の「str のメソッド」。組版に寄った操作（`pad_left`・`slice`・数の書式など）は `text` パッケージ（[packages/text.md](../../packages/text.md)）のコマンドで、`use std::text` のあとはメソッドの形でも呼べる。`Option` の組み込みのメソッドは、「Option のメソッドと `?`」。 <!-- rule: list.len-empty-contains -->
 
 ### 関数を受け取るメソッド
 
@@ -79,7 +79,7 @@ fn summary(scores: list<int>) -> str {
 
 - `take`・`skip` の `n` が負、`rotate_left`・`rotate_right` の `n` が負か長さより大きい、`chunks`・`windows` の `n` が 0 以下なら、実行時エラー（`invalid_count`。引数 `method` はメソッドの名前、`value` は渡された数）。 <!-- rule: list.negative-count -->
 - 要素の型がメソッドに合わない（`sum`・`product` に数でない列、`unzip` に要素が 2 つの組でない列、`flatten` に `list`・`Option` でない列、制約を満たさない型）ときは、`unsupported_element_type`（引数 `method`・`type`）。 <!-- rule: list.element-type-mismatch -->
-- 文字列の列をつなぐのは、組み込みのメソッド `parts.join(", ")`（[6.1](../06-expressions/01-overview.md)）。`text` パッケージの `join` も残る（packages/text.md）。 <!-- rule: list.join -->
+- 文字列の列をつなぐのは、組み込みのメソッド `parts.join(", ")`（[6.1](../06-expressions/01-overview.md)）。`text` パッケージの `join` も残る（[packages/text.md](../../packages/text.md)）。 <!-- rule: list.join -->
 
 ### 受け手を書き換えるメソッド
 

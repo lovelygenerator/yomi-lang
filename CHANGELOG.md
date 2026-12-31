@@ -2,6 +2,45 @@
 
 Up to and including 0.5.0, all notable changes to the `yomi-core`, `yomi-std`, `yomi-present`, `yomi-store`, `yomi-sketch`, `yomi-runs`, `yomi-otel`, `yomi-contract`, `yomi-ui`, `yomi-resolver`, `yomi-wasm`, `yomi-cli`, `yomi-derive` and `yomi-bevy` crates (and `yomi-sketch-bevy` up to 0.3.0) are listed here (those of 0.5.0 as a summary, with every change in `changelog/0.5.0.md`), and the crates share one version (some changes of 0.5.0 that concern one crate are in the `CHANGELOG.md` of that crate). `yomi-diagram` and `yomi-text-metrics` have had their own versions from the start. After 0.5.0, this file lists the changes to the language and to `yomi-core`, `yomi-derive` and `yomi-std`, which keep sharing one version; every other crate has its own version and its own `CHANGELOG.md` in its directory.
 
+## 0.5.1 (2026-12-31)
+
+### Security
+
+- **A short script could end the host's process.** Repeating `it = it.map(f)` in a loop, or a function that returns `flat_map` of itself, made an iterator whose steps nested without limit, and taking an element from it overflowed the stack of the host (a stack overflow is not a panic: it cannot be caught). The steps of an iterator now nest at most 64 levels (`value_too_deep`), and the work that uses the stack of the host at most 128 (`call_depth_exceeded`), whatever `max_call_depth` is.
+- **A short script could run without end in spite of `max_cost_per_run`.** `it = it.chain(it)` in a loop doubled the iterator without counting it. The steps of iterators now count toward the size of the value (24 each), so it stops with `value_too_large`.
+
+- **A short script could use up the memory of the host while it was compiled.** Types, default values and constants that double at every line (`type B = (A, A)`) had no limit. A type now has at most 256 parts when written out, the default value of a `struct` or an `enum` holds at most 4,096 values (both `type_too_large`), and constants and initial values take at most 64 MiB together (`const_too_large`). The work of `const fn` calls is now counted over the whole compilation, not for each call (`const_eval_failed`). Types that a host registers have the same limits (`RegistryError::TypeTooLarge`).
+- **A `map` with keys chosen to collide was slow in spite of `max_cost_per_run`.** The hash is fixed, so a script or a save could hold keys that all have the same one, and every lookup went through all of them. Such a `map` now keeps its keys in order instead. The order of the pairs, the cost and the saves stay the same.
+- **The work limit (`max_cost_per_run`) now counts by size in more places**, so that it stops a script after a time that does not depend on how large its values are. See [the execution limits](spec/host/01-execution/09-limits.md) for the rules. Ordinary scripts cost about the same; one that works on large values over and over reaches the limit sooner, and a host that set a low limit may have to raise it.
+- **A timeline of `tween` repeated many times could run without end, or use up the memory of the host.** `tween::wait(1.0).cycle(1000000000000)`, and `marks` over a long time on a timeline with `cycle_forever`, went through every repeat without counting it. The repeats now count toward `max_cost_per_run`, and a result over `max_value_bytes` ends with `value_too_large` before it is made.
+- **`max_value_bytes` now holds for every value that a command returns**, not only for the strings in it.
+
+### Fixed
+
+- **A channel or a fiber still in use could be lost without an error.** After a script made more than 1,024 of them, the VM forgot those it took for unused, and missed the handles held by the caller of a `fn`, by a method such as `map` while it runs, or by the arguments of a `spawn`: `recv` then gave `None`, and `join` gave `Cancelled`. A handle inside the value that an ended fiber returned was lost by a save and load alone.
+- Values left in channels that nothing uses any more no longer count against `max_total_bytes`. A channel that is held now counts for 128 bytes, and what an ended fiber returned counts while its handle is held.
+- An error in the `next` of a script's `impl Iterator` (such as a division by zero) could make the VM panic instead of returning the error.
+- A runtime error in the work that a method such as `map` or `filter` does around the function (a list that grows too large, for example) was reported at line 0, and with a named function sometimes in another module. It is now at the call.
+- `event::wait`, `color::palette` and `names` of a `tween` timeline took a time that grew with the square of the number of names.
+- **A save made while a variable holds an iterator could restart from the beginning of the label.** It happened when several fibers were waiting and the tool or host had put one other than the first in front, as `yomi run` does while a fiber is in `flow::wait`. The load now returns to the same stop point.
+- `lerp` of `int` and `fixed` rounds the result to the nearest, with halves away from zero, as the specification says. It rounded the distance from `a` instead, so a half on the way toward zero was off by one (the smallest step for `fixed`): `3.lerp(0, 0.5)` is `2`, not `1`.
+- The message of `invalid_clamp_range` for a `char` shows the characters (`z`) instead of `Char('z')`.
+- `time::Weekday::from_number` and the fields of `time::Duration` no longer overflow for the least `int` (a panic in builds with overflow checks).
+- **A load or a hot reload could go on with a made-up value.** When a `let` was moved from after the stop point to before it, the save still loaded under `LoadPolicy::Strict`, and the variable was the default of its type (`0`). It is now `position_lost`. Saves written by 0.5.0 do not say which variables held a value, so for those this remains.
+- Editing the local variables of a label no longer loses the position when it does not matter: only the variables that are read after the stop point have to be in the save, with the same name and type. Adding a `let` or a `for` after the stop point, or changing a variable that is not read later, keeps the position. The same goes for the callers and the other fibers. A variable that holds a `Sender` still needs its place, because losing it would close the channel.
+
+### Added
+
+- The names of the variables that made a position lost: `LoadError::locals`, `Vm::reload_lost_locals` and the message of `position_lost`.
+
+### Documentation
+
+- The guide explains the limits that cannot be changed, what to do when a script reaches one, and the stack the host needs (chapter 07). A new chapter 13 covers microcontrollers: the stack and heap that scripts use, the limits to lower, and saves in flash.
+
+### Changed
+
+- Saves have a new field (format version 41, revision 1). Saves of 0.5.0 can be loaded; 0.5.0 cannot load the new ones (`unsupported_revision`).
+
 ## 0.5.0 (2026-12-29)
 
 Several flows of a script can run side by side, tools can walk through every path of a script and check it, and scripts run much faster. This is a summary: every change, with its details, is in [`changelog/0.5.0.md`](https://github.com/lovelygenerator/yomi-lang/blob/main/changelog/0.5.0.md).

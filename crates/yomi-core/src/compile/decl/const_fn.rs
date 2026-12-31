@@ -51,8 +51,15 @@ impl ConstFnRun {
         self.callees = core::mem::take(&mut self.next_callees);
     }
 
-    /// Runs the calls `keys` with `program`. Returns whether a value differs from the one known before.
-    fn run(&mut self, keys: &[String], program: &Program, registry: &Registry) -> bool {
+    /// Runs the calls `keys` with `program`, at the cost `left` together. Returns whether a value differs from the one known
+    /// before.
+    fn run(
+        &mut self,
+        keys: &[String],
+        program: &Program,
+        registry: &Registry,
+        left: &mut u64,
+    ) -> bool {
         let mut vm = match Vm::new_inner(
             crate::program::ProgRef::Borrowed(program),
             crate::host::registry::RegRef::Borrowed(registry),
@@ -67,9 +74,11 @@ impl ConstFnRun {
             let Some(call) = self.calls.get_mut(key) else {
                 continue;
             };
+            vm.cfg.max_cost_per_run = Some(*left);
             let r = vm
                 .call_fn_index(call.flat as usize, call.args.clone())
                 .map_err(|e| super::consts::const_failure_args(&e.kind));
+            *left = left.saturating_sub(vm.sync_cost);
             let same = match (&call.result, &r) {
                 (Some(Ok(a)), Ok(b)) => format!("{a:?}") == format!("{b:?}"),
                 (Some(Err(a)), Err(b)) => a == b,
@@ -89,6 +98,8 @@ pub(in crate::compile) fn compile_in_passes(
     mut pass: impl FnMut(&mut ConstFnRun) -> PassResult,
 ) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
     let mut run = ConstFnRun::default();
+    let limit = VmConfig::default().max_cost_per_run.unwrap_or(u64::MAX);
+    let mut left = limit;
     let mut n = 0;
     loop {
         n += 1;
@@ -101,10 +112,11 @@ pub(in crate::compile) fn compile_in_passes(
         };
         let more = if run.missed.is_empty() {
             let used = run.used.clone();
-            run.run(&used, program, registry)
+            // The same calls again, to see that the values settled
+            run.run(&used, program, registry, &mut { limit })
         } else {
             let missed = run.missed.clone();
-            run.run(&missed, program, registry);
+            run.run(&missed, program, registry, &mut left);
             true
         };
         if !more {
@@ -275,7 +287,7 @@ impl Compiler<'_> {
                 self.const_quiet = true;
                 return None;
             };
-            let v = self.const_rec(a, Some(want))?;
+            let v = self.const_part(a, Some(want))?;
             if !v.matches_in(want, &self.types) {
                 self.type_mismatch(a.pos(), &want.name(), &v.ty().name());
                 return None;
@@ -529,7 +541,7 @@ impl Compiler<'_> {
                         captures: Box::new([]),
                     })),
                     Ty::Label(..) => Value::Label(LabelId(0)),
-                    ret => ret.default_in(&self.types),
+                    ret => self.default_const(&ret, pos),
                 })
             }
         }

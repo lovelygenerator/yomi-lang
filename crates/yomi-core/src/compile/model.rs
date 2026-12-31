@@ -783,6 +783,8 @@ pub(super) struct Compiler<'a> {
     pub(super) const_stack: Vec<(usize, String)>,
     /// A failed `const` was used while computing a constant (its diagnostic is already out, so `not_constant` is not added).
     pub(super) const_quiet: bool,
+    /// The bytes that constants and initial values may still make ([`super::decl::const_eval::MAX_CONST_BYTES`]).
+    pub(super) const_bytes_left: usize,
     /// While computing the value of a command argument or of a `let` (`Program::command_calls`): what it used so far.
     /// `None` otherwise (constant expressions cannot use variables).
     pub(super) const_trace: Option<ConstTrace>,

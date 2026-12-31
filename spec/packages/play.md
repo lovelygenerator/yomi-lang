@@ -6,11 +6,7 @@
 
 `yomi-std` の標準パッケージではない。台本では `use sketch::play` と書く。`frame`（[frame.md](frame.md)）の型を使うので、`frame` を先に登録する（`yomi_sketch::register` は、すべてをこの順で登録する）。状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。
 
-| コマンド | 引数 | 戻り値 | 意味 |
-| --- | --- | --- | --- |
-| `play::frame` | `input: frame::Input` | なし | この入力で 1 フレーム進める |
-| `play::frames` | `count: int`, `input: frame::Input` | なし | どのフレームも同じ入力で、`count` フレーム進める。負なら、止まらずに実行時エラー（`play.negative_count`）。`0` なら進めない |
-| `play::recorded` | `name: str` | なし | 記録のファイル `tests/recordings/<name>.json` のフレームを、最後まで流す |
+## 例
 
 ```
 use sketch::frame
@@ -45,6 +41,14 @@ label random_keys_keep_the_player_inside {
 }
 ```
 
+## コマンド
+
+| コマンド | 引数 | 戻り値 | 意味 |
+| --- | --- | --- | --- |
+| `play::frame` | `input: frame::Input` | なし | この入力で 1 フレーム進める |
+| `play::frames` | `count: int`, `input: frame::Input` | なし | どのフレームも同じ入力で、`count` フレーム進める。負なら、止まらずに実行時エラー（`play.negative_count`）。`0` なら進めない |
+| `play::recorded` | `name: str` | なし | 記録のファイル `tests/recordings/<name>.json` のフレームを、最後まで流す |
+
 ## 1 フレーム
 
 - 1 フレームは、ほかの流れが待っている `frame::next`・`frame::tick` のすべてに同じ `frame::Tick` を渡し、すべての流れが次に止まるまで進めることである。`dt` は、`play::frame`・`play::frames` では `1/60`、`play::recorded` では記録の値。 <!-- rule: pkg-play.frame.answers-next -->
@@ -53,7 +57,7 @@ label random_keys_keep_the_player_inside {
 - `play` のコマンドを待つ流れがなく、`flow::wait` を待つ流れがあれば、次の待ちが終わるまで時計を進める。テスト自身も `@flow::wait(2.0)` で待てる。この間、フレームは進まない。 <!-- rule: pkg-play.frame.no-waiter -->
 - パッケージ `ui`（[ui.md](ui.md) の「テスト」）を足したホストでは、`ui::show`・`ui::frame` で見せている木にも、同じ入力を渡す。出来事を直接起こすには `ui::answer` を使う（1 フレームに数える）。 <!-- rule: pkg-play.frame.ui -->
 - `frame::size` には、いつも答える（フレームに数えない）。 <!-- rule: pkg-play.frame.size -->
-- どのコマンドも、履歴に残さない（host/02-registry.md の 2.4 の `no_history`）。 <!-- rule: pkg-play.no-history -->
+- どのコマンドも、履歴に残さない（[host の 2.4](../host/02-registry.md#24-登録の書き方) の `no_history`）。 <!-- rule: pkg-play.no-history -->
 - 複数の流れが同時に `play` のコマンドで止まったら、先に止まったものから、1 つずつ最後まで進める。 <!-- rule: pkg-play.multiple-fibers -->
 - **持たないもの**：テストから、ゲームのラベルのローカル変数は読めない。確かめる状態は、`save var` に置く（ほかのモジュールから読むには `pub`）。
 
@@ -71,9 +75,9 @@ label random_keys_keep_the_player_inside {
 ```
 
 - `seed`（0 以上の整数）は、記録した実行の乱数の種。`start` は、開始ラベルの名前で、省ける。テストは `start` を見ない（始めるのはテスト）。 <!-- rule: pkg-play.recording.seed -->
-- `ticks` は、フレームごとの `frame::Tick`。値は、宣言ファイルの `default` と同じ書き方（host/02-registry.md の 2.8）で、`dt`・`input` と、`input` のフィールドは省ける（既定値になる）。 <!-- rule: pkg-play.recording.ticks -->
+- `ticks` は、フレームごとの `frame::Tick`。値は、宣言ファイルの `default` と同じ書き方（[host の 2.8](../host/02-registry.md#28-宣言ファイル)）で、`dt`・`input` と、`input` のフィールドは省ける（既定値になる）。 <!-- rule: pkg-play.recording.ticks -->
 - 記録の `seed` が、テストの種（`#[test(seed = …)]`。既定は `0`）と違えば、流さずに失敗する（`play.seed_mismatch`）。ファイルがなければ `play.recording_not_found`、形が違えば `play.invalid_recording`。 <!-- rule: pkg-play.recording.seed-mismatch -->
-- Rust では、`yomi_sketch::frame::FrameRecording`（`seed`・`start`・`ticks`）の `to_json()` で書き、`from_json(&registry, 文字列)` で読む。yomi-bevy の `FrameRecorder::recording`（host/10-bevy/11-sketch.md）が返すのも、この型である。 <!-- rule: pkg-play.recording.rust -->
+- Rust では、`yomi_sketch::frame::FrameRecording`（`seed`・`start`・`ticks`）の `to_json()` で書き、`from_json(&registry, 文字列)` で読む。yomi-bevy の `FrameRecorder::recording`（[host/10-bevy/11-sketch.md](../host/10-bevy/11-sketch.md)）が返すのも、この型である。 <!-- rule: pkg-play.recording.rust -->
 
 ## 走らせる（`run_test`）
 
@@ -91,7 +95,7 @@ for test in program.tests() {
 ```
 
 - `run_test` は、`fn` のテストもラベルのテストも走らせ、`TestReport`（`frames` は進めたフレームの数、`error` は失敗の `VmError`）を返す。 <!-- rule: pkg-play.rust.run-test -->
-- `TestOptions`：`max_frames(数)`（既定は `MAX_FRAMES` の 100000）、`max_cost(数)`（host/01-execution/ の 1.9 の `max_cost_per_run`）、`recordings(関数)`（名前から記録の文字列。なければ、どの記録もない）、`step_rate(毎秒のステップの数)`（`flow::wait` を固定ステップで数える。`Option<StepRate>`。packages/flow.md。`yomi test` は `yomi.toml` の値を渡す）、`draw(関数)`（`frame::next` で描いた図形を、フレームごとに受け取る）、`player(値)`（ほかのパッケージの停止点に答えるもの。トレイト `Player` の値で、`ui` には `yomi_ui::UiPlayer`。`yomi test`・MCP・yomi-wasm は渡す）。 <!-- rule: pkg-play.rust.options -->
+- `TestOptions`：`max_frames(数)`（既定は `MAX_FRAMES` の 100000）、`max_cost(数)`（[host の 1.9](../host/01-execution/09-limits.md#19-実行の上限) の `max_cost_per_run`）、`recordings(関数)`（名前から記録の文字列。なければ、どの記録もない）、`step_rate(毎秒のステップの数)`（`flow::wait` を固定ステップで数える。`Option<StepRate>`。[packages/flow.md](flow.md)。`yomi test` は `yomi.toml` の値を渡す）、`draw(関数)`（`frame::next` で描いた図形を、フレームごとに受け取る）、`player(値)`（ほかのパッケージの停止点に答えるもの。トレイト `Player` の値で、`ui` には `yomi_ui::UiPlayer`。`yomi test`・MCP・yomi-wasm は渡す）。 <!-- rule: pkg-play.rust.options -->
 
 ## エラーコード
 

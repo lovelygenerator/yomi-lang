@@ -7,21 +7,23 @@ use crate::value::OptionValue;
 
 use super::*;
 
-/// The cost of looking up a `map` key: the bytes of a string key ÷ 64 (section 1.9).
-fn key_cost(key: &Value) -> u64 {
-    match key {
-        Value::Str(s) => s.len() as u64 / 64,
-        _ => 0,
-    }
-}
-
 /// The cost of sorting `n` elements: n × ⌈log₂ n⌉ ÷ 16 (section 1.9).
 pub(super) fn sort_cost(n: usize) -> u64 {
+    sort_cost_sized(n, 0)
+}
+
+/// The cost of sorting by the keys `ks`: [`sort_cost`], counting the size of the keys ÷ 8 where it is more than their number.
+pub(super) fn sort_cost_of(ks: &[Value]) -> u64 {
+    let bytes: usize = ks.iter().map(Value::approx_bytes).sum();
+    sort_cost_sized(ks.len(), bytes)
+}
+
+fn sort_cost_sized(n: usize, bytes: usize) -> u64 {
     if n < 2 {
         return 0;
     }
     let log = u64::from(usize::BITS - (n - 1).leading_zeros());
-    (n as u64).saturating_mul(log) / 16
+    (n.max(bytes / 8) as u64).saturating_mul(log) / 16
 }
 
 /// The total of a list of numbers. Overflow is a runtime error, the same as for `+`.
@@ -158,8 +160,9 @@ impl Vm<'_> {
     }
 
     #[inline(never)]
-    pub(super) fn op_make_map(&mut self, dst: Reg, start: Reg, n: u16) -> OpResult {
+    pub(super) fn op_make_map(&mut self, m: &mut Meter, dst: Reg, start: Reg, n: u16) -> OpResult {
         let flat = self.take_regs(start, n.checked_mul(2).ok_or(Corrupt)?)?;
+        m.charge(flat.iter().step_by(2).map(key_cost).sum())?;
         Ok(self.put_checked(dst, crate::vm::run::build::make_map(flat))?)
     }
 
@@ -260,14 +263,16 @@ impl Vm<'_> {
         let regs = &mut self.locals;
         let (ol, oi) = (own(regs, list, at.vars), own(regs, item, at.vars));
         let items = list_of(arg(regs, &ol, list))?;
-        m.charge(items.len() as u64 / 16)?;
+        let x = arg(regs, &oi, item);
+        let bytes = items.len().saturating_mul(x.approx_bytes());
+        m.charge(bytes.min(items.content_bytes()).max(items.len() * 8) as u64 / 128)?;
         let has = if at.program.eq_impls.is_empty() {
             items.as_slice().contains(arg(regs, &oi, item))
         } else {
             let (xs, x) = (items.clone(), arg(regs, &oi, item).clone());
             let mut found = false;
             for v in xs.as_slice() {
-                if self.values_eq(at.program, v, &x)? {
+                if self.values_eq(m, at.program, v, &x)? {
                     found = true;
                     break;
                 }
@@ -299,7 +304,7 @@ impl Vm<'_> {
         } else {
             list_of(arg(regs, &ok, keys))?
         };
-        m.charge(sort_cost(items.len()))?;
+        m.charge(sort_cost_sized(items.len(), ks.content_bytes()))?;
         let order = if program.ord_impls.is_empty() {
             if ks.len() != items.len() {
                 return Err(Corrupt.into());
@@ -320,7 +325,7 @@ impl Vm<'_> {
             )?
         } else {
             let ks: Vec<Value> = ks.as_slice().to_vec();
-            self.sorted_order(program, &ks)?
+            self.sorted_order(m, program, &ks)?
         };
         let items = list_of(arg(&self.locals, &ol, list))?;
         let sorted: ListData = order
@@ -391,7 +396,8 @@ impl Vm<'_> {
         while lo < hi {
             m.charge(1)?;
             let mid = lo + (hi - lo) / 2;
-            match self.values_cmp(program, &xs.as_slice()[mid], &x)? {
+            m.charge(cmp_cost(&xs.as_slice()[mid], &x))?;
+            match self.values_cmp(m, program, &xs.as_slice()[mid], &x)? {
                 core::cmp::Ordering::Less => lo = mid + 1,
                 core::cmp::Ordering::Greater => hi = mid,
                 core::cmp::Ordering::Equal => {
@@ -414,11 +420,11 @@ impl Vm<'_> {
     ) -> OpResult {
         let ol = own(&mut self.locals, list, at.vars);
         let items = list_of(arg(&self.locals, &ol, list))?.clone();
-        m.charge(items.len() as u64 / 16)?;
+        m.charge(list_cost(&items))?;
         let mut out: Vec<Value> = Vec::with_capacity(items.len());
         for x in items.as_slice() {
             let same = match out.last() {
-                Some(prev) => self.values_eq(at.program, prev, x)?,
+                Some(prev) => self.values_eq(m, at.program, prev, x)?,
                 None => false,
             };
             if !same {
@@ -480,7 +486,7 @@ impl Vm<'_> {
         let ks_reg = if list == keys { &ol } else { &ok };
         let items = list_of(arg(regs, &ol, list))?.clone();
         let ks = list_of(arg(regs, ks_reg, keys))?.clone();
-        m.charge(ks.len() as u64 / 16)?;
+        m.charge(list_cost(&ks))?;
         // The first element wins ties for the least, the last for the greatest (as in Rust)
         let mut best: Option<usize> = None;
         for i in 0..ks.len() {
@@ -490,7 +496,7 @@ impl Vm<'_> {
                     let o = if at.program.ord_impls.is_empty() {
                         compare_keys(&ks.as_slice()[i], &ks.as_slice()[b])?
                     } else {
-                        self.values_cmp(at.program, &ks.as_slice()[i], &ks.as_slice()[b])?
+                        self.values_cmp(m, at.program, &ks.as_slice()[i], &ks.as_slice()[b])?
                     };
                     if max { o.is_ge() } else { o.is_lt() }
                 }
@@ -530,7 +536,10 @@ impl Vm<'_> {
         for i in parts {
             match take_value(&mut self.locals[i]) {
                 Value::Str(s) => out.push_str(&s),
-                v => out.push_str(&self.display_text(at.program, &v)?),
+                v => {
+                    m.charge(size_cost(&v))?;
+                    out.push_str(&self.display_text(m, at.program, &v)?);
+                }
             }
             if out.len() > max {
                 return Err(VmErrorKind::ValueTooLarge.into());
@@ -544,11 +553,12 @@ impl Vm<'_> {
     #[inline(never)]
     pub(super) fn op_to_str(&mut self, m: &mut Meter, at: Here<'_>, dst: Reg, a: Reg) -> OpResult {
         let o = own(&mut self.locals, a, at.vars);
+        m.charge(size_cost(arg(&self.locals, &o, a)))?;
         let s = if at.program.display_impls.is_empty() {
             arg(&self.locals, &o, a).to_text_hiding(&at.program.private_fields)
         } else {
             let v = o.unwrap_or_else(|| self.locals[a as usize].clone());
-            self.display_text(at.program, &v)?
+            self.display_text(m, at.program, &v)?
         };
         m.charge(s.len() as u64 / 64)?;
         put(&mut self.locals[dst as usize], Value::Str(s.into()));
@@ -612,10 +622,14 @@ impl Vm<'_> {
         };
         let bytes = match (op, &v) {
             (StrMethod::Len | StrMethod::IsEmpty | StrMethod::IsCharBoundary, _) => 0,
-            (_, Value::Str(s)) => s.len(),
-            _ => vals.iter().map(len).sum(),
+            // What is read or what is made, whichever is more (`trim` of a long string can leave little)
+            _ => vals.iter().map(len).sum::<usize>().max(len(&v)),
         };
-        m.charge(bytes as u64 / 64)?;
+        let made = match &v {
+            Value::List(_) => size_cost(&v),
+            _ => 0,
+        };
+        m.charge(bytes as u64 / 64 + made)?;
         self.put_checked(dst, v)?;
         Ok(())
     }

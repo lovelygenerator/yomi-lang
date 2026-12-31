@@ -45,7 +45,7 @@ fn steps(n: int) -> fixed {
 | コード | 重大度 | 意味 |
 | --- | --- | --- |
 | [`fixed_literal_out_of_range`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `fixed` として読むリテラルが、`fixed` の範囲の外 |
-| [`int_literal_not_exact`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `float` として扱う整数リテラルの絶対値が 2^53 を超える（`float` で正確に表せない |
+| [`int_literal_not_exact`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `float` として扱う整数リテラルの絶対値が 2^53 を超える（`float` で正確に表せない。[4.1](../04-types/01-overview.md)） |
 | [`type_mismatch`](../13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |
 
 ### Rust との違い

@@ -168,7 +168,7 @@ impl Registry {
 
     /// Makes an effect or query command one whose cost grows with its input and output: the VM adds the bytes of the
     /// strings ÷ 16 and the elements of the lists and maps ÷ 16 of the arguments before calling it, and of the result after
-    /// it returns (`spec/host/01-execution/`, 1.9). `UnknownCommand` if the command does not exist, `InvalidParams` if it
+    /// it returns (`spec/host/01-execution/`, 1.9). A command without this adds an eighth or less of that. `UnknownCommand` if the command does not exist, `InvalidParams` if it
     /// is a stop command.
     pub fn charge_by_size(&mut self, command: &str) -> Result<(), RegistryError> {
         self.touch();

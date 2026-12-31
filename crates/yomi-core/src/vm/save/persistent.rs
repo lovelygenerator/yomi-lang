@@ -114,9 +114,7 @@ impl PersistentBody {
             .chain(self.host_vars.iter_mut())
             .all(|(_, v)| f.fit(v))
         {
-            return Err(LoadError {
-                kind: LoadErrorKind::Corrupt,
-            });
+            return Err(LoadError::new(LoadErrorKind::Corrupt));
         }
         crate::vm::save::retype(program, &f, &mut self.types, &mut self.var_types);
         Ok(f.adapted.clone())
@@ -222,9 +220,7 @@ pub(in crate::vm) fn parse(
     bytes: &[u8],
     current: Option<&Schema>,
 ) -> Result<PersistentBody, LoadError> {
-    let corrupt = || LoadError {
-        kind: LoadErrorKind::Corrupt,
-    };
+    let corrupt = || LoadError::new(LoadErrorKind::Corrupt);
     let parts = read_container(bytes, &FORMAT)?;
     let schema = read_schema(current, &parts.body)?;
     let mut body: PersistentBody =
@@ -233,9 +229,7 @@ pub(in crate::vm) fn parse(
         return Err(corrupt());
     }
     if !crate::vm::save::schema_consistent(&body.var_types, &body.vars, &body.host_vars) {
-        return Err(LoadError {
-            kind: LoadErrorKind::Corrupt,
-        });
+        return Err(LoadError::new(LoadErrorKind::Corrupt));
     }
     // Check that the values are not broken (`NaN`, `±∞` and nesting that is too deep are broken)
     if body
@@ -244,9 +238,7 @@ pub(in crate::vm) fn parse(
         .chain(body.host_vars.iter())
         .any(|(_, v)| v.decode().is_none())
     {
-        return Err(LoadError {
-            kind: LoadErrorKind::Corrupt,
-        });
+        return Err(LoadError::new(LoadErrorKind::Corrupt));
     }
     Ok(body)
 }
@@ -404,9 +396,7 @@ impl<'a> Vm<'a> {
                 self.cur_src = backup.cur_src;
                 self.cap = backup.cap;
                 self.choice = backup.choice;
-                Err(LoadError {
-                    kind: LoadErrorKind::StopArgsFailed,
-                })
+                Err(LoadError::new(LoadErrorKind::StopArgsFailed))
             }
         }
     }
@@ -472,9 +462,7 @@ impl<'a> Vm<'a> {
             &crate::vm::save::Handles::new(program, None),
         )?;
         if self.cfg.load_policy == LoadPolicy::Strict && !diffs.is_empty() {
-            return Err(LoadError {
-                kind: LoadErrorKind::SchemaMismatch(diffs),
-            });
+            return Err(LoadError::new(LoadErrorKind::SchemaMismatch(diffs)));
         }
         let mismatched: alloc::collections::BTreeSet<String> =
             diffs.into_iter().map(|d| d.name).collect();

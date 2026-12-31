@@ -22,6 +22,10 @@ const DONE: &str = ".yomi-checkout";
 
 /// Finds the commit of `reference` (or uses `pinned`, the commit in the lock file) and checks it out. Returns the
 /// commit and the directory of the checkout.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the names are made of the hash of the URL and a checked commit"
+)]
 pub fn checkout(
     home: &Path,
     name: &str,
@@ -33,8 +37,11 @@ pub fn checkout(
     let key = format!("{name}-{:016x}", fnv1a(url.as_bytes()));
     let db = home.join("git").join("db").join(&key);
     if let Some(commit) = pinned {
+        if !is_commit(commit) {
+            return Err(Error::Failed(format!("`{commit}` is not a commit")));
+        }
         let dir = checkout_dir(home, &key, commit);
-        if dir.join(DONE).is_file() {
+        if is_done(&dir, commit) {
             return Ok((commit.to_string(), dir));
         }
     }
@@ -53,7 +60,7 @@ pub fn checkout(
                 }
                 fetch(&db, url, reference)?;
                 if !has_commit(&db, c) {
-                    let _ = git(&db, &["fetch", "--quiet", "--force", url, c]);
+                    let _ = git(&db, &["fetch", "--quiet", "--force", "--", url, c]);
                 }
             }
             if !has_commit(&db, c) {
@@ -81,8 +88,11 @@ pub fn checkout(
             }
         }
     };
+    if !is_commit(&commit) {
+        return Err(Error::Failed(format!("`{commit}` is not a commit")));
+    }
     let dir = checkout_dir(home, &key, &commit);
-    if !dir.join(DONE).is_file() {
+    if !is_done(&dir, &commit) {
         let tmp = dir.with_extension(format!("tmp{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).map_err(|e| Error::Failed(e.to_string()))?;
@@ -113,18 +123,32 @@ pub fn checkout(
             ],
         )?;
         let _ = std::fs::remove_file(index);
-        std::fs::write(tmp.join(DONE), &commit).map_err(|e| Error::Failed(e.to_string()))?;
+        // The repository may hold a link of this name
+        crate::files::replace(&tmp.join(DONE), commit.as_bytes())
+            .map_err(|e| Error::Failed(e.to_string()))?;
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::rename(&tmp, &dir).map_err(|e| Error::Failed(e.to_string()))?;
     }
     Ok((commit, dir))
 }
 
+/// Whether `text` is a full commit (SHA-1 or SHA-256). A commit names a directory that is deleted and made again, so one
+/// from a lock file that others wrote must not be a path.
+pub(super) fn is_commit(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether `dir` is a finished checkout of `commit` (not of another commit whose name starts the same).
+fn is_done(dir: &Path, commit: &str) -> bool {
+    std::fs::read(dir.join(DONE)).is_ok_and(|c| c == commit.as_bytes())
+}
+
+/// The directory of the checkout of `commit` ([`is_commit`]).
 fn checkout_dir(home: &Path, key: &str, commit: &str) -> PathBuf {
     home.join("git")
         .join("checkouts")
         .join(key)
-        .join(&commit[..commit.len().min(12)])
+        .join(&commit[..12])
 }
 
 fn fetch(db: &Path, url: &str, reference: &GitRef) -> Result<(), Error> {
@@ -136,7 +160,9 @@ fn fetch(db: &Path, url: &str, reference: &GitRef) -> Result<(), Error> {
         }
         GitRef::Rev(_) => vec!["+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"],
     };
-    let mut args = vec!["fetch", "--quiet", "--force", url];
+    // `url` comes from a file others may have written: after `--`, git does not read it as an option (`--upload-pack=…`
+    // would run a command)
+    let mut args = vec!["fetch", "--quiet", "--force", "--", url];
     args.extend(specs);
     git(db, &args).map(|_| ())
 }
@@ -145,9 +171,31 @@ fn has_commit(db: &Path, commit: &str) -> bool {
     git(db, &["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok()
 }
 
+/// The variables that tell git which repository to work on. Git sets them for its hooks, so a `yomi check` in a hook would
+/// otherwise work on the repository of the project.
+const REPOSITORY_VARS: [&str; 9] = [
+    "GIT_DIR",
+    "GIT_COMMON_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_SHALLOW_FILE",
+    "GIT_NAMESPACE",
+    "GIT_PREFIX",
+];
+
 /// Runs `git -C dir args…` and returns its standard output.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "values of the project come after `--` or inside a refspec"
+)]
 fn git(dir: &Path, args: &[&str]) -> Result<String, Error> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    for name in REPOSITORY_VARS {
+        command.env_remove(name);
+    }
+    let out = command
         .arg("-C")
         .arg(dir)
         .args(args)

@@ -23,7 +23,7 @@ English | [日本語](README.ja.md)
 - **Try again at once.** Scripts compile when they are loaded, in about a millisecond. Edit one while it runs, and it goes on from the same place with its variables kept.
 - **Stop, save and resume.** Where a script waits for its host, `vm.save()` turns the call stack, the variables and the random state into one byte string. `Vm::load()` resumes it, even in another process or after the script was edited.
 - **The same input gives the same run.** Replays, rewinding and exact bug reports need no extra work, and `yomi test` can walk through every choice of a script.
-- **Safe to hand to others.** A script can only do what the host registered, within limits on steps, memory and call depth. That suits mods, user settings and scripts written by AI agents.
+- **Safe to hand to others.** A script can only do what the host registered, within limits on steps, the size of values and call depth. That suits mods, user settings and scripts written by AI agents.
 
 Yomi is at 0.x: the grammar and the API may still change between versions. Saves written by 0.5.0 and later can be loaded by later versions.
 
@@ -124,12 +124,12 @@ label start {
 ## Features
 
 - **Static types, no long build**: local type inference with static types. Type errors and undefined names are found before the script runs, and the same diagnostics appear in the editor. Scripts are compiled when loaded, in about a millisecond, so there is no separate build step. The syntax follows a subset of Rust.
-- **Sandboxed**: a script can only do what the host registers as commands. Steps per run, value size, total memory and call depth are all limited.
+- **Sandboxed**: a script can only do what the host registers as commands. Steps per run, value size, the total size of variables and call depth are all limited. What this protects, and what is left to the host, is in the [security policy](SECURITY.md); the limits, their reasons and what to do on reaching one are in [chapter 07 of the guide](guide/en/07-running-safely.md).
 - **Easy to use from Rust**: register Rust functions and closures as commands as they are. Argument and return types come from the signature. Your own `struct` and `enum` can be passed with `#[derive(YomiType)]`, and failures are returned as `Result`.
 - **Safe Rust only**: every crate forbids `unsafe` code. There is no GC (values are reference counted). The core and the standard packages need no C toolchain; only `yomi-store` (with its feature `sqlite`) and the `yomi` command, which uses it, build SQLite from C.
 - **Thread-friendly**: `Program`, `Registry` and `Vm` are `Send + Sync`. Share the compiled script and the registry between threads, and run a VM on a worker thread or inside a game engine.
 - **Internationalization**: identifiers may use Japanese and other scripts (UAX #31), strings can be counted and cut by the characters seen on screen (grapheme clusters: `s.graphemes()` and `std::text`), and the text shown to players can be swapped per language (keyed by stable IDs, or by keys derived from the lines).
-- **Small targets**: the core and the standard packages also build with `no_std` + `alloc` (32-bit targets with atomic compare-and-swap, such as Cortex-M4).
+- **Small targets**: the core and the standard packages also build with `no_std` + `alloc` (32-bit targets with atomic compare-and-swap, such as Cortex-M4). The memory it needs and the settings are in [chapter 13 of the guide](guide/en/13-microcontrollers.md).
 
 ## Tools
 

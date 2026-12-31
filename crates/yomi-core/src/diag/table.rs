@@ -168,6 +168,11 @@ diag_codes! {
     ExprTooLong = "expr_too_long", Error, ["limit"];
     /// A type is nested too deeply. Argument `limit`.
     TypeTooDeep = "type_too_deep", Error, ["limit"];
+    /// A type has too many parts when its aliases and type arguments are written out, or its default value holds too many
+    /// values. Argument `limit`.
+    TypeTooLarge = "type_too_large", Error, ["limit"];
+    /// The values that constants and initial values make together are too large. Argument `limit` (bytes).
+    ConstTooLarge = "const_too_large", Error, ["limit"];
     /// A line ends where more was expected.
     UnexpectedEol = "unexpected_eol", Error, [];
     /// Blocks are nested too deeply. Argument `limit`.

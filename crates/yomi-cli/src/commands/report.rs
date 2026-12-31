@@ -545,7 +545,7 @@ pub(crate) fn compat_html(doc: &Json) -> String {
 
 /// Writes a report (`--html`). `false` when it cannot be written (reported).
 pub(crate) fn write_html<E: Write>(loc: &Localizer, path: &Path, html: &str, err: &mut E) -> bool {
-    let Err(e) = std::fs::write(path, html) else {
+    let Err(e) = yomi_resolver::files::output(path, html.as_bytes()) else {
         return true;
     };
     let mut a = one("path", modules::shown(path));

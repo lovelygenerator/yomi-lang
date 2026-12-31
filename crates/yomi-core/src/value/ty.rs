@@ -6,9 +6,11 @@ use crate::value::OptionValue;
 use super::*;
 
 mod decl;
+mod size;
 mod walk;
 
 pub use decl::*;
+pub(crate) use size::*;
 pub(crate) use walk::*;
 
 /// A type of the script language.

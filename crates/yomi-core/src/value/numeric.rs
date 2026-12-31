@@ -415,12 +415,13 @@ fn to_int(x: f64) -> Result<Value, NumError> {
     }
 }
 
-/// The text of a number for error arguments (the `${}` form).
+/// The text of a number or a `char` for error arguments (the `${}` form).
 fn text(v: &Value) -> String {
     match v {
         Value::Int(n) => n.to_string(),
         Value::Float(x) => float_text(*x),
         Value::Fixed(x) => x.to_string(),
+        Value::Char(c) => c.to_string(),
         other => format!("{other:?}"),
     }
 }
@@ -488,20 +489,23 @@ fn isqrt(n: u128) -> u128 {
     }
 }
 
-/// `a + (b - a) * x` computed exactly, rounded to the nearest integer (halves away from zero). `None` if out of range.
-/// `x` is a finite `f64`, so it is `mantissa * 2^exp` exactly.
+/// `a + prod / unit` rounded to the nearest integer (halves away from zero); `None` out of range. The sum is rounded, not
+/// `prod / unit`: the two differ for a half when `a` and `prod` have opposite signs (`3 - 1.5`).
+fn add_rounded(a: i64, prod: i128, unit: i128) -> Option<i64> {
+    let floor = i128::from(a) + prod.div_euclid(unit);
+    let twice = prod.rem_euclid(unit) * 2;
+    let up = twice > unit || (twice == unit && floor >= 0);
+    i64::try_from(floor + i128::from(up)).ok()
+}
+
 /// `a + (b - a) * t` exactly, rounded to the nearest integer (halves away from zero); `None` out of range.
 pub(crate) fn lerp_fixed(a: i64, b: i64, t: Fixed) -> Option<i64> {
     let prod = (i128::from(b) - i128::from(a)).checked_mul(i128::from(t.to_bits()))?;
-    let (q, r) = (prod / 65536, prod % 65536);
-    let delta = if r.abs() * 2 >= 65536 {
-        q + prod.signum()
-    } else {
-        q
-    };
-    i64::try_from(i128::from(a) + delta).ok()
+    add_rounded(a, prod, 65536)
 }
 
+/// `a + (b - a) * x` computed exactly, rounded to the nearest integer (halves away from zero). `None` if out of range.
+/// `x` is a finite `f64`, so it is `mantissa * 2^exp` exactly.
 pub(crate) fn lerp_exact(a: i64, b: i64, x: f64) -> Option<i64> {
     let d = i128::from(b) - i128::from(a);
     if d == 0 || x == 0.0 {
@@ -517,24 +521,18 @@ pub(crate) fn lerp_exact(a: i64, b: i64, x: f64) -> Option<i64> {
         (frac | (1i128 << 52), raw_exp - 1075)
     };
     let prod = d * if neg { -mant } else { mant };
-    let delta = if exp >= 0 {
+    if exp >= 0 {
         if exp > 64 {
             return None;
         }
-        prod.checked_mul(1i128 << exp)?
-    } else {
-        let k = (-exp) as u32;
-        if k >= 120 {
-            0
-        } else {
-            let unit = 1i128 << k;
-            let q = prod.abs() / unit;
-            let r = prod.abs() % unit;
-            let q = if r * 2 >= unit { q + 1 } else { q };
-            if prod < 0 { -q } else { q }
-        }
-    };
-    i64::try_from(i128::from(a) + delta).ok()
+        return add_rounded(a, prod.checked_mul(1i128 << exp)?, 1);
+    }
+    let k = -exp as u32;
+    // Less than a half
+    if k >= 120 {
+        return Some(a);
+    }
+    add_rounded(a, prod, 1i128 << k)
 }
 
 /// `a * b / c` computed exactly and rounded toward zero. `None` if `c` is 0 or the result does not fit. `a` and `b` are

@@ -7,6 +7,8 @@
 
 use crate::prelude::*;
 
+use alloc::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use yomi_core::{
     BinaryOp, CommandError, Ctx, DiagArg, IntoValue, Package, PackageReg, Value, YomiType,
@@ -14,6 +16,14 @@ use yomi_core::{
 
 /// The most colors `color::ramp`, `color::tints` and `color::shades` make.
 const MAX_COLORS: i64 = 1 << 20;
+
+/// The size of a color in a script (`Value::approx_bytes`).
+const COLOR_BYTES: usize = 56;
+
+/// `n` colors, or just enough of them for the VM to refuse the result for its size.
+fn needed(ctx: &Ctx<ColorPkg>, n: i64) -> usize {
+    (n as usize).min(ctx.max_value_bytes() / COLOR_BYTES + 1)
+}
 
 /// A color (`color::Color`): sRGB components and opacity, each `0.0..=1.0` when made by the commands.
 #[derive(Debug, Clone, Copy, PartialEq, YomiType, Serialize, Deserialize)]
@@ -527,10 +537,9 @@ impl core::ops::Mul for Matrix {
 impl Palette {
     /// A palette of named colors in order. Two colors with the same name are [`SetError::DuplicateName`].
     pub fn new(entries: Vec<(String, Color)>) -> Result<Palette, SetError> {
-        for (i, (name, _)) in entries.iter().enumerate() {
-            if entries[..i].iter().any(|(n, _)| n == name) {
-                return Err(SetError::DuplicateName(name.clone()));
-            }
+        let mut seen = BTreeSet::new();
+        if let Some((name, _)) = entries.iter().find(|(name, _)| !seen.insert(name)) {
+            return Err(SetError::DuplicateName(name.clone()));
         }
         Ok(Palette { entries })
     }
@@ -922,14 +931,14 @@ fn register_schemes(reg: &mut PackageReg<'_, ColorPkg>) {
         ("color::tints", Color::WHITE),
         ("color::shades", Color::BLACK),
     ] {
-        reg.query(name, move |_: &Ctx<ColorPkg>, c: Color, n: i64| {
+        reg.query(name, move |ctx: &Ctx<ColorPkg>, c: Color, n: i64| {
             if !(1..=MAX_COLORS).contains(&n) {
                 return Err(CommandError::with_code(
                     "color.bad_count",
                     [("command", name.into()), ("n", n.into())],
                 ));
             }
-            Ok(c.steps_toward(Color { a: c.a, ..to }, n as usize))
+            Ok(c.steps_toward(Color { a: c.a, ..to }, needed(ctx, n)))
         })
         .param_names(&["c", "n"]);
     }
@@ -963,14 +972,14 @@ fn register_sets(reg: &mut PackageReg<'_, ColorPkg>) {
     .defaults(&[("space", Space::Srgb.into_value())]);
     reg.query_const("color::sample", |g: Gradient, x: f64| g.sample(x))
         .param_names(&["g", "x"]);
-    reg.query("color::ramp", |_: &Ctx<ColorPkg>, g: Gradient, n: i64| {
+    reg.query("color::ramp", |ctx: &Ctx<ColorPkg>, g: Gradient, n: i64| {
         if !(2..=MAX_COLORS).contains(&n) {
             return Err(CommandError::with_code(
                 "color.bad_count",
                 [("command", "color::ramp".into()), ("n", n.into())],
             ));
         }
-        Ok(g.ramp(n as usize))
+        Ok(g.ramp(needed(ctx, n)))
     })
     .param_names(&["g", "n"]);
 }

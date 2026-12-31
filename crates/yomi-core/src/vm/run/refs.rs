@@ -205,6 +205,8 @@ impl Vm<'_> {
         let mut it = targets.iter();
         for (slot, _) in args.iter_mut().zip(muts).filter(|(_, m)| **m) {
             let t = it.next().ok_or(Corrupt)?;
+            cost.charge(crate::vm::run::regexec::keys_cost(&t.idxs))
+                .map_err(VmErrorKind::from)?;
             *slot = value_of(
                 (&self.fn_frames, &self.locals),
                 &self.globals,
@@ -219,6 +221,7 @@ impl Vm<'_> {
         let mut all = all.into_vec().into_iter();
         let ret = all.next().ok_or(Corrupt)?;
         for (t, v) in targets.into_iter().zip(all) {
+            crate::value::take_copied();
             self.refs.push(t);
             let k = (self.refs.len() - 1) as u32;
             let result = self.mutate_with(
@@ -229,6 +232,8 @@ impl Vm<'_> {
                 Some(v),
             );
             self.refs.pop();
+            cost.charge(crate::value::take_copied() / 16)
+                .map_err(VmErrorKind::from)?;
             let (shrink, grow) = result?;
             self.account(shrink, grow)?;
         }

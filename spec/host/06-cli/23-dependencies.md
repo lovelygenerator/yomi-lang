@@ -1,14 +1,14 @@
 ## 6.23 依存（`[dependencies]`・`yomi.lock`）
 
-Yomi で書いたライブラリ（モジュールの集まり）を、`yomi.toml`（6.22）の `[dependencies]` で読み込む。依存は `path`（手元のディレクトリ）か `git`（リポジトリのタグかコミット）で指定する。複数のパッケージを 1 つのロックでまとめるワークスペース（6.23.10）も書ける。依存を読むのは `yomi` コマンドだけで、コアとホストのクレートは読まない。
+Yomi で書いたライブラリ（モジュールの集まり）を、`yomi.toml`（[6.22](22-project.md)）の `[dependencies]` で読み込む。依存は `path`（手元のディレクトリ）か `git`（リポジトリのタグかコミット）で指定する。複数のパッケージを 1 つのロックでまとめるワークスペース（[6.23.10](#62310-ワークスペース)）も書ける。依存を読むのは `yomi` コマンドだけで、コアとホストのクレートは読まない。
 
 ### 6.23.1 パッケージ
 
-- `yomi.toml` を持つディレクトリを**パッケージ**と呼ぶ。`[project]` の `name`・`version` は必須（6.22.3）。 <!-- rule: dep-package.directory -->
+- `yomi.toml` を持つディレクトリを**パッケージ**と呼ぶ。`[project]` の `name`・`version` は必須（[6.22.3](22-project.md#6223-項目)）。 <!-- rule: dep-package.directory -->
 - パッケージの名前は、ASCII の小文字・数字・`_`（最初は小文字。64 文字まで）。予約語・`std`・`present`・`sketch`・`migrations`・`schema`・`v` に数字が続く名前は使えない（[language の 9.1](../../language/09-modules/01-modules.md)）。 <!-- rule: dep-package.name -->
 - パッケージの版は、semver 2.0 の版（`1.2.3`・`0.3.0-beta.1`）。 <!-- rule: dep-package.version -->
-- `[lib]`（中身のない表）を持つパッケージを**ライブラリ**と呼ぶ。依存にできるのはライブラリだけ（そうでなければ `dependency_not_library`）。ライブラリは、自分をルートのパッケージとして使うとき（ライブラリ自身の `check`・`test` など）も、モジュールの名前の前にパッケージの名前を付ける（6.23.5）。ライブラリの中のモジュールは、ほかのモジュールを `use ui_kit::util` のように、パッケージの名前から書く。 <!-- rule: dep-package.library -->
-- `yomi.toml` の依存で配れるのは、台本だけのライブラリである。依存のホストのコマンドは読まない（6.23.4 の 5）。コマンドを持つライブラリは、ホストのパッケージ（Rust のクレート）に台本のモジュールを入れて配る（host/03-packages.md の 3.1a）。 <!-- rule: dep-package.script-only -->
+- `[lib]`（中身のない表）を持つパッケージを**ライブラリ**と呼ぶ。依存にできるのはライブラリだけ（そうでなければ `dependency_not_library`）。ライブラリは、自分をルートのパッケージとして使うとき（ライブラリ自身の `check`・`test` など）も、モジュールの名前の前にパッケージの名前を付ける（[6.23.5](#6235-モジュールの名前と-use)）。ライブラリの中のモジュールは、ほかのモジュールを `use ui_kit::util` のように、パッケージの名前から書く。 <!-- rule: dep-package.library -->
+- `yomi.toml` の依存で配れるのは、台本だけのライブラリである。依存のホストのコマンドは読まない（[6.23.4](#6234-解決) の 5）。コマンドを持つライブラリは、ホストのパッケージ（Rust のクレート）に台本のモジュールを入れて配る（[3.1a](../03-packages.md#31a-パッケージのソース)）。 <!-- rule: dep-package.script-only -->
 
 ### 6.23.2 書き方
 
@@ -22,11 +22,11 @@ dialog = { git = "https://example.com/dialog.git", rev = "4f2a9c1", version = "0
 | キー | 型 | 内容 |
 | --- | --- | --- |
 | `path` | 文字列（パス） | 依存のパッケージのディレクトリ（プロジェクトのディレクトリからの相対パス） |
-| `git` | 文字列（URL） | 依存のパッケージを含むリポジトリ。パッケージは、リポジトリの中から名前で探す（6.23.7） |
+| `git` | 文字列（URL） | 依存のパッケージを含むリポジトリ。パッケージは、リポジトリの中から名前で探す（[6.23.7](#6237-取得)） |
 | `tag` | 文字列 | `git` のタグ |
 | `rev` | 文字列 | `git` のコミット（16 進で 7 文字以上） |
-| `version` | 文字列 | 版の条件（6.23.3）。依存の `[project] version` が満たさなければ誤り |
-| `workspace` | 真偽値 | `true` なら、ワークスペースの `[workspace.dependencies]` の同じ名前の書き方を使う（6.23.10）。ほかのキーと一緒に書けない |
+| `version` | 文字列 | 版の条件（[6.23.3](#6233-版の条件)）。依存の `[project] version` が満たさなければ誤り |
+| `workspace` | 真偽値 | `true` なら、ワークスペースの `[workspace.dependencies]` の同じ名前の書き方を使う（[6.23.10](#62310-ワークスペース)）。ほかのキーと一緒に書けない |
 
 - 表のキーは、依存のパッケージの名前。依存の `[project] name` と同じでなければ誤り。 <!-- rule: dep-table.key -->
 - `path` と `git` は、どちらか 1 つだけ（`workspace = true` のときは、どちらも書かない）。`git` には、`tag` と `rev` のどちらか 1 つだけが要る。 <!-- rule: dep-table.path-or-git -->
@@ -41,18 +41,18 @@ Cargo の版の条件と同じ。`"1.2"`・`"^1.2"` は `>=1.2.0, <2.0.0`、`"0.
 1. ルートのパッケージの `[dependencies]` から、依存の `[dependencies]` へと、たどる。
 2. 1 つの名前のパッケージは、グラフ全体で 1 つだけ。同じ名前が、違う出どころ（`path` のディレクトリ・`git` の URL）か、違うコミットで現れたら誤り（`dependency_conflict`）。
 3. 循環があれば誤り（`dependency_cycle`）。
-4. 依存の `yomi-version`（6.22.3）が、いまの `yomi` より新しければ誤り。
+4. 依存の `yomi-version`（[6.22.3](22-project.md#6223-項目)）が、いまの `yomi` より新しければ誤り。
 5. 依存から使うのは、`[project]`・`[lib]`・`modules.root`・`[dependencies]`・`[dialects]` だけ（依存がワークスペースのメンバーなら、`workspace = true` の依存を読むために、そのワークスペースの `[workspace.dependencies]` も使う）。`modules.entry`・`[host]`・`[lints]` は使わない。
 
 ### 6.23.5 モジュールの名前と `use`
 
-- 依存のパッケージ `ui_kit` の `modules.root`（省略時はパッケージのディレクトリ）の下のファイルを、6.1 の集め方で集め、モジュールの名前の前に `ui_kit::` を付ける（`button.yomi` は `ui_kit::button`、`widgets/list.yomi` は `ui_kit::widgets::list`）。依存の移行のファイル（`名前.migrations.yomi`）と凍結スキーマ（`schema/vN.schema.yomi`）も集め、名前の前に `ui_kit::` を付けて渡す（language/14-migrate.md の 14.6。依存のパッケージの版と移行は、そのパッケージのもの）。依存は、依存されるパッケージが先の順に `CompileOptions::package` で渡す（移行の順。host/04-save/ の 4.6）。 <!-- rule: dep-modules.root -->
+- 依存のパッケージ `ui_kit` の `modules.root`（省略時はパッケージのディレクトリ）の下のファイルを、[6.1](01-common.md) の集め方で集め、モジュールの名前の前に `ui_kit::` を付ける（`button.yomi` は `ui_kit::button`、`widgets/list.yomi` は `ui_kit::widgets::list`）。依存の移行のファイル（`名前.migrations.yomi`）と凍結スキーマ（`schema/vN.schema.yomi`）も集め、名前の前に `ui_kit::` を付けて渡す（[language の 14.6](../../language/14-migrate.md#146-ホストrustへの渡し方)。依存のパッケージの版と移行は、そのパッケージのもの）。依存は、依存されるパッケージが先の順に `CompileOptions::package` で渡す（移行の順。[4.6](../04-save/06-load.md)）。 <!-- rule: dep-modules.root -->
 - 依存のモジュールは、利用者のモジュールと同じ 1 つのプログラムにコンパイルする。セーブ・差し替え表のキーには、パッケージの名前を含むパスが入る（`ui_kit::button::start`）。 <!-- rule: dep-modules.one-program -->
 - ルートのパッケージがライブラリなら、ルートのモジュールの名前の前にも、ルートのパッケージの名前を付ける（`ui_kit/` で `yomi check button.yomi` とすると、`button.yomi` は `ui_kit::button`）。移行のファイルと凍結スキーマには付けない。 <!-- rule: dep-modules.root-library -->
 - ルートのパッケージのモジュールのパスの最初の語が、依存の名前と同じなら誤り（`dependency_shadowed`）。 <!-- rule: dep-modules.shadowed -->
 - モジュールは、自分のパッケージと、自分のパッケージの `[dependencies]` に書いたパッケージのモジュールだけを `use` できる。グラフにあるが書いていないパッケージのモジュールの `use` は誤り（`dependency_undeclared`）。`dependency_shadowed`・`dependency_undeclared` は CLI のコマンドと MCP が出し、LSP は出さない。 <!-- rule: dep-modules.declared-only -->
 - 依存のモジュールの警告は出さず、`[lints]` も効かない。エラーは出す。 <!-- rule: dep-modules.no-warnings -->
-- 依存の `[dialects]`（6.22.3）は、そのパッケージを依存に持つパッケージでも効く（グラフのどこから使っても同じ）。変換のモジュールの名前には、依存のパッケージの名前を付ける（`ui_kit` の `table = "table_dialect"` は、方言 `table` を `ui_kit::table_dialect` が変換する）。同じ方言の名前を、ルートのパッケージと依存、または 2 つの依存が持つと、誤り（`project_file_dialect`。`reason` は `duplicate`）。 <!-- rule: dep-modules.dialects -->
+- 依存の `[dialects]`（[6.22.3](22-project.md#6223-項目)）は、そのパッケージを依存に持つパッケージでも効く（グラフのどこから使っても同じ）。変換のモジュールの名前には、依存のパッケージの名前を付ける（`ui_kit` の `table = "table_dialect"` は、方言 `table` を `ui_kit::table_dialect` が変換する）。同じ方言の名前を、ルートのパッケージと依存、または 2 つの依存が持つと、誤り（`project_file_dialect`。`reason` は `duplicate`）。 <!-- rule: dep-modules.dialects -->
 
 ### 6.23.6 `yomi.lock`
 
@@ -79,9 +79,10 @@ version = "0.2.0"
 
 - `version`：ロックファイルの形の版。いまは `1`。知らない版は誤り。 <!-- rule: dep-lock.version -->
 - `[[package]]`：ルートのパッケージを含む、すべてのパッケージ。名前の順。`dependencies` の順も名前の順。`dependencies` は依存の名前の一覧（名前の順。なければ省く）。 <!-- rule: dep-lock.packages -->
-- `source`：`git` の依存だけが持つ。`git+<URL>?tag=<タグ>#<コミット>` か `git+<URL>?rev=<rev>#<コミット>`（コミットは 40 桁の 16 進）。`path` の依存とルートのパッケージは持たない。 <!-- rule: dep-lock.source -->
-- 依存を読むコマンド（6.23.7）は、`yomi.lock` が `yomi.toml` の依存と合えば、`yomi.lock` のコミットを使う（タグが後で別のコミットに動いても変わらない）。ないとき・合わないとき（依存を足した・消した・`git`・`tag`・`rev`・`version` を変えた）は、解決し直して書く。 <!-- rule: dep-lock.rewrite -->
+- `source`：`git` の依存だけが持つ。`git+<URL>?tag=<タグ>#<コミット>` か `git+<URL>?rev=<rev>#<コミット>`（コミットは 40 桁か 64 桁の 16 進。ほかの文字列は、キャッシュの外を指し得るので `lock_file_syntax`）。`path` の依存とルートのパッケージは持たない。 <!-- rule: dep-lock.source -->
+- 依存を読むコマンド（[6.23.7](#6237-取得)）は、`yomi.lock` が `yomi.toml` の依存と合えば、`yomi.lock` のコミットを使う（タグが後で別のコミットに動いても変わらない）。ないとき・合わないとき（依存を足した・消した・`git`・`tag`・`rev`・`version` を変えた）は、解決し直して書く。 <!-- rule: dep-lock.rewrite -->
 - `--locked`：`yomi.lock` を書き換える必要があれば、書かずに誤り（`lock_file_outdated`）。 <!-- rule: dep-lock.locked -->
+- `yomi.lock` は、隣に作った一時ファイルを改名して書く。`yomi.lock` がシンボリックリンクなら、リンクの先には書かず、リンクをファイルで置き換える（他人の書いたプロジェクトが、プロジェクトの外のファイルを書かせないように）。 <!-- rule: dep-lock.no-links -->
 - `--offline`：ネットワークを使わない。手元にない `git` の依存があれば誤り（`dependency_offline`）。 <!-- rule: dep-lock.offline -->
 - `--locked`・`--offline` は、`--manifest-path` と同じく、どのサブコマンドでも、前でも後ろでも指定できる。 <!-- rule: dep-lock.option-position -->
 
@@ -91,7 +92,7 @@ version = "0.2.0"
 - 置き場は `$YOMI_HOME/git/`（`YOMI_HOME` がなければ、ホームディレクトリの `.yomi`）。コミットごとに展開し、書き換えない。 <!-- rule: dep-git.cache -->
 - 取得したリポジトリの中の `yomi.toml` から、`[project] name` が依存の表のキーと同じパッケージを探す（ルートの `yomi.toml` に限らない）。`.git`・`target`・`.` で始まるディレクトリの下は見ない。見つからなければ `dependency_not_found`、2 つ以上なら `dependency_ambiguous`。 <!-- rule: dep-git.manifest -->
 - 取得するのは、CLI のコマンド（`run`・`check`・`test`・`debug`・`build`・`release`・`assign-ids`・`texts`・`fmt`・`schema`・`migrate-init`・`allowed`・`fetch`・`update`・`vendor`）だけ。`yomi.toml` を使わないとき（見つからないとき）は、何もしない。 <!-- rule: dep-git.cli-fetches -->
-- LSP・MCP・DAP は取得せず、`yomi.lock` を書かない。`yomi.lock` か置き場に依存がなければ、LSP は `yomi.toml` に誤りの診断（`yomi fetch` を案内）を出し、依存なしで解析する。MCP の `check`・`test` と DAP の `launch` は誤りにする。 <!-- rule: dep-git.servers-do-not-fetch -->
+- LSP・MCP（`runs_*` を含む）・DAP は取得せず、`yomi.lock` を書かない。`yomi.lock` か置き場に依存がなければ、LSP は `yomi.toml` に誤りの診断（`yomi fetch` を案内）を出し、依存なしで解析する。MCP の `check`・`test` と DAP の `launch` は誤りにする。 <!-- rule: dep-git.servers-do-not-fetch -->
 - `fmt`・`assign-ids` は、依存のファイルを書き換えない。 <!-- rule: dep-git.read-only -->
 
 ### 6.23.8 `yomi fetch`・`yomi update`・`yomi vendor`
@@ -104,12 +105,12 @@ yomi vendor <ディレクトリ>
 
 - `fetch`：依存を解決し、取得し、必要なら `yomi.lock` を書く。 <!-- rule: dep-command.fetch -->
 - `update`：`yomi.lock` を使わずに解決し直す（`tag` の指すコミットを取り直す）。名前を渡すと、そのパッケージだけ。 <!-- rule: dep-command.update -->
-- `vendor`：依存のすべてのモジュールを、`<ディレクトリ>/<名前>/<モジュールのパス>` に書き出す（`<ディレクトリ>/ui_kit/button.yomi`）。そのディレクトリを探すディレクトリにすると、モジュールの名前が 6.23.5 と同じになる（台本のファイルを読むホスト向け）。書き出す前に、`<ディレクトリ>` の下の、依存の名前のディレクトリを消す。 <!-- rule: dep-command.vendor -->
+- `vendor`：依存のすべてのモジュールを、`<ディレクトリ>/<名前>/<モジュールのパス>` に書き出す（`<ディレクトリ>/ui_kit/button.yomi`）。そのディレクトリを探すディレクトリにすると、モジュールの名前が [6.23.5](#6235-モジュールの名前と-use) と同じになる（台本のファイルを読むホスト向け）。書き出す前に、`<ディレクトリ>` の下の、依存の名前のディレクトリを消す。 <!-- rule: dep-command.vendor -->
 - どれも `yomi.toml` が必要。なければ引数の誤り（終了コード 2）。成功は終了コード 0、依存の誤りは終了コード 1。 <!-- rule: dep-command.needs-manifest -->
 
 ### 6.23.9 誤り
 
-依存の誤りは、`yomi.toml` の誤り（6.22.5）と同じ形で標準エラーに出し、コマンドは何もせずに終了コード 1。
+依存の誤りは、`yomi.toml` の誤り（[6.22.5](22-project.md#6225-誤り)）と同じ形で標準エラーに出し、コマンドは何もせずに終了コード 1。
 
 | コード | 引数 | 場合 |
 | --- | --- | --- |
@@ -134,7 +135,7 @@ yomi vendor <ディレクトリ>
 | `lock_file_syntax` | `message` | `yomi.lock` の構文の誤り・知らない形の版 |
 | `lock_file_outdated` | なし | `--locked` で、`yomi.lock` を書き換える必要がある |
 
-- `project_file_type`・`project_file_unknown_key`（6.22.5）は、`[dependencies]` の表の中にも使う（`key` は `dependencies.easing.tag` のように表す）。 <!-- rule: dep-diag.project-file -->
+- `project_file_type`・`project_file_unknown_key`（[6.22.5](22-project.md#6225-誤り)）は、`[dependencies]` の表の中にも使う（`key` は `dependencies.easing.tag` のように表す）。 <!-- rule: dep-diag.project-file -->
 - `dependency_shadowed`・`dependency_undeclared` は、`<ファイル>:<行>:<桁>:` の位置を、`use` の行かモジュールのファイルに付ける。 <!-- rule: dep-diag.shape -->
 
 ### 6.23.10 ワークスペース
@@ -171,13 +172,13 @@ easing = { workspace = true }
 
 #### 探し方と対象
 
-- `yomi.toml` を見つけたら（6.22.1）、さらに親のディレクトリへ `[workspace]` を持つ `yomi.toml` を探す。見つけたワークスペースの `members` に入れば、そのメンバーとして扱う。入らず `exclude` にもなければ `workspace_not_member`。 <!-- rule: workspace.search -->
+- `yomi.toml` を見つけたら（[6.22.1](22-project.md#6221-探し方)）、さらに親のディレクトリへ `[workspace]` を持つ `yomi.toml` を探す。見つけたワークスペースの `members` に入れば、そのメンバーとして扱う。入らず `exclude` にもなければ `workspace_not_member`。 <!-- rule: workspace.search -->
 - コマンドが対象にするのは、作業のディレクトリ（起動ファイルを指定したときはそのディレクトリ）を含むメンバー。`-p <名前>`（`--package <名前>`）で、メンバーを名前で選ぶ（ないと `workspace_package_unknown`）。`--workspace` で、すべてのメンバーを選ぶ。 <!-- rule: workspace.target -->
 - `--workspace` を使えるのは、プログラムを 1 つに決めないコマンド（`check`・`test`・`fmt`・`assign-ids`・`texts`・`allowed`）だけ。ほかのコマンドに渡すと引数の誤り（終了コード 2）。 <!-- rule: workspace.option -->
 - どのメンバーにも入らない場所（仮想のルートなど）で `-p` も `--workspace` もなければ、`--workspace` を使えるコマンドはすべてのメンバー、ほかのコマンドは引数の誤り（終了コード 2）。 <!-- rule: workspace.outside-members -->
-- `--workspace` で選んだときは、メンバーごとに 6.22 の設定（`modules`・`host`・`[lints]` など）でコマンドを行い、結果を名前の順に並べる。終了コードは、最も悪いもの。 <!-- rule: workspace.per-member -->
+- `--workspace` で選んだときは、メンバーごとに [6.22](22-project.md) の設定（`modules`・`host`・`[lints]` など）でコマンドを行い、結果を名前の順に並べる。終了コードは、最も悪いもの。 <!-- rule: workspace.per-member -->
 - すべてのメンバーを対象にするとき、`fmt`・`assign-ids` は、メンバーごとに `modules.root` の下を対象にする。台本のパスを指定すると引数の誤り（終了コード 2）。 <!-- rule: workspace.no-paths -->
-- **補足**：ルートが `[project]` を持つときも、メンバーの台本はルートのモジュールにならない（6.1）。
+- **補足**：ルートが `[project]` を持つときも、メンバーの台本はルートのモジュールにならない（[6.1](01-common.md)）。
 - `-p`・`--workspace` は、`--locked` と同じく、どのサブコマンドでも、前でも後ろでも指定できる。 <!-- rule: workspace.option-position -->
 
 #### ロックと取得

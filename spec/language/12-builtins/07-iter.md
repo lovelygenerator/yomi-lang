@@ -52,11 +52,11 @@ fn evens(limit: int) -> list<int> {
 
 - `rev` は、`it` の残りの要素をすべて集めてから逆に返す（`map`・`filter` などに渡した関数は、前から順に呼ぶ）。`r.rev()`（範囲）は `r.iter().rev()` と同じ。 <!-- rule: iter.rev -->
 - `take`・`skip`・`nth` に負の数、`step_by` に 0 以下の数を渡すと、実行時エラー（`InvalidCount`。引数 `method`・`value`）。 <!-- rule: iter.negative-count -->
-- 作る要素の 1 つごとに、仕事の量（host/01-execution/ の 1.9）を数える。`collect` の結果は、値の大きさの上限で検査する。 <!-- rule: iter.work -->
+- 作る要素の 1 つごとに、仕事の量（[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）を数える。`collect` の結果は、値の大きさの上限で検査する。重ねられる手順（`map`・`chain` など）は、元の反復子を 1 段と数えて 64 段まで。超えると実行時エラー（`ValueTooDeep`）。理由と数え方は [host/01-execution/](../../host/01-execution/README.md) の [1.9](../../host/01-execution/09-limits.md)。 <!-- rule: iter.work -->
 - **`for`**：`for x in 反復子`・`for i, x in 反復子`（`i` は 0 からの添字）で回せる。反復子は、ループを始める前に 1 度だけ評価し、その残りを写して回す（変数の反復子を書いても、その変数は進めない）。1 つずつ取り出しながら途中で止めるなら、`while let Some(x) = it.next() { … }` と書く。 <!-- rule: iter.for -->
 - **文として書く**：`it.next()` だけの行は、呼び出しの文（[2.4](../02-lines.md#24--なしの呼び出しの文)）。 <!-- rule: iter.next-statement -->
-- **セーブ**：反復子は途中の状態を持つので、セーブに入らない。反復子を持ったまま停止点をまたぐと、ロードは、前の反復子を持たない停止点から入力を再生して戻す（host/04-save/ の 4.3・4.6）。反復子を持ったまま、ループの中の停止点で止まると、回るたびに再生の入力が増えるので、警告（`iter_held_in_loop`。引数 `type`）を出す。`for x in xs.iter()` は `for x in xs` と書けば、反復子を持たない。 <!-- rule: iter.save -->
-- **値としての扱い**：`Iter<T>` は、セーブに入れられず、モジュールの変数に置けない（`fn_not_saveable`。[3.3](../03-items/03-module-variables.md) の「置ける値」）。停止点・`call` をまたいで持て、反復子を回す `for` の本体に停止点を書ける（ロードは入力の再生で戻す。host/04-save/ の 4.6）。`==`・`!=` で比べられず、`map` のキーにできない。`${}` に書けない（`invalid_operation`。引数 `op` は `${}`）。`Iter { … }` のリテラルは書けない（`unknown_type`）。トレイトの `impl` も書けない（`invalid_impl_target`）。 <!-- rule: iter.as-value -->
+- **セーブ**：反復子は途中の状態を持つので、セーブに入らない。反復子を持ったまま停止点をまたぐと、ロードは、前の反復子を持たない停止点から入力を再生して戻す（[host の 4.3](../../host/04-save/03-body.md)・[4.6](../../host/04-save/06-load.md)）。反復子を持ったまま、ループの中の停止点で止まると、回るたびに再生の入力が増えるので、警告（`iter_held_in_loop`。引数 `type`）を出す。`for x in xs.iter()` は `for x in xs` と書けば、反復子を持たない。 <!-- rule: iter.save -->
+- **値としての扱い**：`Iter<T>` は、セーブに入れられず、モジュールの変数に置けない（`fn_not_saveable`。[3.3](../03-items/03-module-variables.md) の「置ける値」）。停止点・`call` をまたいで持て、反復子を回す `for` の本体に停止点を書ける（ロードは入力の再生で戻す。[host の 4.6](../../host/04-save/06-load.md)）。`==`・`!=` で比べられず、`map` のキーにできない。`${}` に書けない（`invalid_operation`。引数 `op` は `${}`）。`Iter { … }` のリテラルは書けない（`unknown_type`）。トレイトの `impl` も書けない（`invalid_impl_target`）。 <!-- rule: iter.as-value -->
 - 利用者の型に組み込みのトレイト `Iterator` を実装すると、その値も `for` で回せ、上の `Iter` のメソッドを呼べる（[12.9](09-traits.md) の「組み込みのトレイト」）。 <!-- rule: iter.user-iterator -->
 - 範囲（`Range`）は、`start`・`end` を持つ値で、反復子ではない。`next()` を持たず（`unknown_method`）、範囲に直接書いた `r.nth(n)`・`r.find(f)` などは、受け手が変数でも範囲を変えない。進めながら使うときは `let it = r.iter()` にする。 <!-- rule: iter.range-is-not-iter -->
 

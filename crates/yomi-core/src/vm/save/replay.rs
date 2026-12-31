@@ -705,6 +705,8 @@ impl<'a> Vm<'a> {
         }
         self.replay_reach(n)?;
         self.apply_host_ops(trailing_ops, n)?;
+        // The host chooses which of the waiting fibers is current, and that is not one of the inputs
+        self.bring_to_front(crate::FiberId(main.fibers.cur));
         if !self.same_state(main) {
             return Err(ReplayFallback::StateDiffers);
         }
@@ -761,13 +763,24 @@ impl<'a> Vm<'a> {
         let Ok(cur) = self.save_body(false) else {
             return false;
         };
+        // Older saves do not say which variables held a value
+        fn values(locals: &[SavedLocal]) -> Vec<(u32, &str, u32, &SavedValue)> {
+            locals
+                .iter()
+                .map(|l| (l.slot, l.name.as_str(), l.ty, &l.value))
+                .collect()
+        }
+        let frames = |saved: &[FrameBody]| -> Vec<Vec<u8>> {
+            let one = |f: &FrameBody| bytes_of(&(&f.position, &f.calls, values(&f.locals), f.from));
+            saved.iter().map(one).collect()
+        };
         let pos = |b: &SaveBody| {
             bytes_of(&(
                 &b.position.module,
                 &b.position.label,
                 b.position.hash,
-                &b.locals,
-                &b.frames,
+                values(&b.locals),
+                frames(&b.frames),
                 &b.blocks,
                 b.host_entry,
             ))
@@ -811,8 +824,8 @@ impl<'a> Vm<'a> {
                         &x.position.module,
                         &x.position.label,
                         x.position.hash,
-                        &x.locals,
-                        &x.frames,
+                        values(&x.locals),
+                        frames(&x.frames),
                         &x.blocks,
                         x.rng,
                         &x.rng_streams,
@@ -870,6 +883,7 @@ impl<'a> Vm<'a> {
             fn_frames: self.fn_frames.clone(),
             dbg_single: false,
             sync_marks: Vec::new(),
+            iter_depth: 0,
             kept_frames: Vec::new(),
             sync_value: None,
             #[cfg(feature = "dev")]
@@ -881,6 +895,7 @@ impl<'a> Vm<'a> {
             loop_miss: [usize::MAX; 4],
             in_loops: false,
             loop_cost: 0,
+            sync_cost: 0,
             scratch_idxs: Vec::new(),
             taken: Value::Unit,
             nested_error: None,

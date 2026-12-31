@@ -749,7 +749,7 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
                     self.missing_path(":save")?;
                     return Ok(Step::Stay);
                 }
-                match std::fs::write(arg, vm.save()?) {
+                match yomi_resolver::files::output(arg.as_ref(), &vm.save()?) {
                     Ok(()) => self.say("run-saved", Some(&one_arg("path", arg)))?,
                     Err(e) => self.io_failure(arg, &e)?,
                 }

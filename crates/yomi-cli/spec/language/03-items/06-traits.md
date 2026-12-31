@@ -50,7 +50,7 @@ type_name   = name_path ;   (* 組み込みの型と、struct・enum・ホスト
 - **1 行の本体**：`trait`・`impl` の本体は、`{` と `}` を同じ行に書いて 1 行にできる（`trait Size { fn size(&self) -> int }`・`impl Size for One { fn size(&self) -> int { 1 } }`。Rust と同じ）。本体を持つ `fn` はその `}` で終わり、ほかの項目（本体のない `fn`・`const`・`type`）は `;` で終わる。最後の項目の `;` と、本体を持つ `fn` の後ろの `;` は書いても書かなくてもよい。中の `fn` の本体は、その行の中で閉じなければならない（[3.1](01-functions.md) の「1 行の本体」）。標準書式は 1 行のまま出す（[15.4](../15-format.md#154-文と式の書式)）。 <!-- rule: trait.one-line-body -->
 - **実装**：`impl トレイト for 型` は、モジュールの最上位にだけ書ける。トレイトの名前は、ほかのモジュールのもの（`quest::Describe`）も、自分のモジュールを明示した形（`self::Describe`）も書ける（制約・親トレイト・`dyn`・引数の `impl` でも同じ。[9.4](../09-modules/04-paths.md)）。トレイトの、本体のないメソッドをすべて書く（足りなければ `missing_impl_method`。引数 `trait`・`name`・`type`）。トレイトにないメソッドは `unknown_impl_method`（引数 `trait`・`name`）。引数の数・型・書き換える引数かどうか（`self` と `&mut self` を含む）・戻り値の型は、トレイトの宣言の `Self` を実装する型に置き換えたものと同じでなければならない（`impl_signature_mismatch`。引数 `name`）。組み込みのトレイト（`Eq`・`Ord`・演算子のトレイト）のメソッドは `self` で受け、`&mut self` にできない（`impl_signature_mismatch`）。引数の名前と既定値は、トレイトの宣言のものを使う（`impl` の側の名前は本体の中だけ）。 <!-- rule: trait.impl -->
 - **実装できる型**：利用者の `struct`・`enum`、ホストが登録した型、`int`・`float`・`bool`・`str`・`Identity`。型引数を持つ型には、`impl` の型引数を宣言して、そのまま並べて書く（`impl<A, B> Describe for Pair<A, B>`。型引数は、型の宣言と同じ数を、すべて違う名前で、`impl` の宣言と同じ順に並べる。`Pair<int, B>` のように型を入れた形は `invalid_impl_target`（`reason` は `type_args`）、数の違いは `arg_count`）。実行時の値は型引数を持たないので、1 つの型への実装は 1 つだけで、すべての型引数に当たる。`impl` の型引数に制約を付けられ（`impl<A: Describe, B> Describe for Pair<A, B>`）、その型を、制約を満たす型引数のときだけ実装したものとして扱う（本体では、制約のメソッドを呼べる）。型引数のない型には、`impl` の型引数を書けない（`unused_type_param`）。`list<T>`・`map<K, V>`・`Option<T>`・`Result<T, E>` にも、同じく `impl` の型引数をそのまま並べて実装できる（`impl<T: Describe> Describe for list<T>`。`map` のキーの型引数には `Key` の制約が要る）。実行時は値の種類（`list`・`map`・`Option`・`Result`）で選ぶ。組み込みの型と同じく、トレイトのモジュールにだけ書け、組み込みのトレイトは実装できない（`orphan_impl`）。メソッド形式では、組み込みのメソッド（`len` など）が勝つ。関数の型・`dyn`・`Iter`・タプル・`Range` には実装できない（`invalid_impl_target`。引数 `type`）。 <!-- rule: trait.impl-types -->
-- **書ける場所**：型を宣言したモジュールか、トレイトを宣言したモジュール。組み込みの型とホストの型への実装は、トレイトのモジュールだけ。ただし、パッケージのソース（host/03-packages.md の 3.1a）は、そのパッケージが登録した型を宣言したモジュールとみなす（ソースで、登録した型に組み込みのトレイトを実装できる）。ほかの場所は `orphan_impl`（引数 `trait`・`type`）。演算子のトレイトは、下の「組み込みのトレイト」の規則による。同じトレイトと型の組の実装は、プログラム全体で 1 つ（`duplicate_impl`。引数 `trait`・`type`）。 <!-- rule: trait.impl-where -->
+- **書ける場所**：型を宣言したモジュールか、トレイトを宣言したモジュール。組み込みの型とホストの型への実装は、トレイトのモジュールだけ。ただし、パッケージのソース（[host の 3.1a](../../host/03-packages.md#31a-パッケージのソース)）は、そのパッケージが登録した型を宣言したモジュールとみなす（ソースで、登録した型に組み込みのトレイトを実装できる）。ほかの場所は `orphan_impl`（引数 `trait`・`type`）。演算子のトレイトは、下の「組み込みのトレイト」の規則による。同じトレイトと型の組の実装は、プログラム全体で 1 つ（`duplicate_impl`。引数 `trait`・`type`）。 <!-- rule: trait.impl-where -->
 
 ### 関連関数
 
@@ -162,10 +162,10 @@ type_name   = name_path ;   (* 組み込みの型と、struct・enum・ホスト
 ### `dyn`
 
 - **`dyn`**：`dyn トレイト` は、そのトレイトを実装したどの型の値も入る型（`let things: list<dyn Describe> = [item, 3]`）。期待される型が `dyn トレイト` の位置（型注釈・引数・戻り値・`list` の要素など、[6.1](../06-expressions/01-overview.md) の `None` と同じ位置）に、実装した型の値を書くと、その値のまま `dyn` の値になる。実装していなければ `type_mismatch`。`dyn` の値でできるのは、そのトレイトのメソッドの呼び出しと、変数・引数・戻り値・`list`・`map` の値・`Option` などに入れること、`match` の型のパターンで元の型に戻すこと（`match d { x: Item => …, n: int => …, _ => … }`。[7.1](../07-patterns.md)）だけ（`==`・`map` のキーにはできない）。型のパターンに書ける型は、そのトレイトを実装した、型引数を持たない型（`dyn_pattern_type`。引数 `type`。型引数を持つ型の値は、実行時に型引数を持たないため）。型引数を持つトレイトの `dyn` は、型引数を書く（`dyn Convert<str>`）。`self` 以外の位置に `Self` を使うメソッドを持つトレイト（`Eq`・`Ord` を含む）は、`dyn` にできない（`invalid_dyn`。引数 `trait`、`reason` は `self_type`）。関連関数・関連定数を持つトレイト（`Default` を含む）も同じ（`reason` は `associated_fn`）。型引数を持つメソッドを持つトレイトは `generic_method`。関連型を持つトレイト（`Iterator` を含む）は、関連型の型を書く（`dyn Iterator<Item = int>`。書かなければ `associated_type`）。`dyn` の値の `${}` は、元の値の表示。 <!-- rule: trait.dyn -->
-- **`dyn` の値とメソッドの表**：`impl` の型引数の関連関数を使うメソッドを持つトレイト（`impl<T: Make> Fill for B<T>` の `fill` が `T::make()` を呼ぶ）の `dyn` の値は、元の値に、その型（`B<int>`）のメソッドの表を組にして持つ（Rust の vtable と同じ）。メソッドの呼び出しは表を通り、型引数の型に合った関連関数に届く。`${}`・型のパターンで見える値は、元の値のまま。セーブには、元の値と表の関数の名前で入る（host/04-save/ 4.3 の「関数の値」）。 <!-- rule: trait.dyn-method-table -->
+- **`dyn` の値とメソッドの表**：`impl` の型引数の関連関数を使うメソッドを持つトレイト（`impl<T: Make> Fill for B<T>` の `fill` が `T::make()` を呼ぶ）の `dyn` の値は、元の値に、その型（`B<int>`）のメソッドの表を組にして持つ（Rust の vtable と同じ）。メソッドの呼び出しは表を通り、型引数の型に合った関連関数に届く。`${}`・型のパターンで見える値は、元の値のまま。セーブには、元の値と表の関数の名前で入る（[host の 4.3](../../host/04-save/03-body.md) の「関数の値」）。 <!-- rule: trait.dyn-method-table -->
 - **実行**：メソッドは、値が実行時に持つ型（`struct`・`enum` の型名、`int` などの種類）で呼び分ける。型ごとに展開しない。関連関数を持つトレイトを制約に持つ型引数の `fn` は、呼び出しで決まった型の関連関数を、見えない引数として受け取る（関数の値。停止点をまたがないので、セーブには入らない）。`impl` の型引数の関連関数を使う `self` のメソッドも、値の型（`B<int>`）に合った関数の表を、同じく見えない引数として受け取る。 <!-- rule: trait.dispatch -->
 
-- **セーブ**：`dyn` の値は、元の値のままセーブに入る（host/04-save/）。`impl` はコードなので、変えてもセーブの形は変わらない。ロードでは、値の型（制約つきの `impl` なら、型引数に入る値の型も、値をたどって）が、いまの台本でそのトレイトを実装しているかを確かめる。 <!-- rule: trait.dyn-save -->
+- **セーブ**：`dyn` の値は、元の値のままセーブに入る（[host/04-save/](../../host/04-save/README.md)）。`impl` はコードなので、変えてもセーブの形は変わらない。ロードでは、値の型（制約つきの `impl` なら、型引数に入る値の型も、値をたどって）が、いまの台本でそのトレイトを実装しているかを確かめる。 <!-- rule: trait.dyn-save -->
 
 ### 診断
 
@@ -181,7 +181,7 @@ type_name   = name_path ;   (* 組み込みの型と、struct・enum・ホスト
 | [`cyclic_supertrait`](../13-diagnostics/05-codes.md) | エラー | トレイトが、ほかのトレイトをたどって自分の親トレイトになっている |
 | [`declaration_not_allowed`](../13-diagnostics/07-codes-modules.md) | エラー | ラベルの中に書けない宣言（`save var`・`persistent var`・`label` など）、型引数を持つ `impl` の関連定数 |
 | [`duplicate_impl`](../13-diagnostics/05-codes.md) | エラー | 同じトレイトと型の組の `impl` が 2 つある |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`dyn_pattern_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 型のパターンを、型が `dyn` の対象のいちばん外のほかに書いた |
 | [`generic_fn_value`](../13-diagnostics/05-codes.md) | エラー | 型引数を持つ `fn`・トレイトのメソッドを、型引数を書かずに関数の値にした（`fn` はターボフィッシュで型引数をすべて書けば値にできる） |
 | [`impl_signature_mismatch`](../13-diagnostics/05-codes.md) | エラー | `impl` のメソッドの引数・戻り値の型が、トレイトの宣言と違う |
@@ -192,11 +192,11 @@ type_name   = name_path ;   (* 組み込みの型と、struct・enum・ホスト
 | [`missing_supertrait_impl`](../13-diagnostics/05-codes.md) | エラー | トレイトを実装した型が、その親トレイトを実装していない |
 | [`operator_trait_constraint`](../13-diagnostics/05-codes.md) | エラー | 型引数の制約に書いた演算子のトレイト（`Add` など）に、結果の型 `Output` を書いていない |
 | [`orphan_impl`](../13-diagnostics/05-codes.md) | エラー | 型のモジュールでもトレイトのモジュールでもない場所に `impl` を書いた |
-| [`pub_not_allowed`](../13-diagnostics/07-codes-modules.md) | エラー | `pub` を書けないところに書いた（`what` は `reexport`（再公開できない `use` |
+| [`pub_not_allowed`](../13-diagnostics/07-codes-modules.md) | エラー | `pub` を書けないところに書いた（`what` は `reexport`（再公開できない `use`。`std::f64::consts` そのもの）・`impl`・`trait_method`・`trait_impl_method`・`variant`（enum のバリアント）・`variant_field`（バリアントのフィールド）・`script`（ブロックの埋め込み。[3.8](../03-items/08-embed.md)）） |
 | [`structural_trait_impl`](../13-diagnostics/05-codes.md) | エラー | 型の形で決まるトレイト（`Key`・`Serializable`）を `impl` で実装しようとした |
 | [`type_mismatch`](../13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |
 | [`unexpected_token`](../13-diagnostics/05-codes.md) | エラー | 思いがけない字句 |
-| [`unknown_field`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `struct`・バリアントに無いフィールド（読み出し・代入・リテラル・パターン |
+| [`unknown_field`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `struct`・バリアントに無いフィールド（読み出し・代入・リテラル・パターン。[6.1](../06-expressions/01-overview.md)、[6.2](../06-expressions/02-literals.md)） |
 | [`unknown_impl_method`](../13-diagnostics/05-codes.md) | エラー | `impl` に、トレイトにないメソッド・関連定数・関連型を書いた |
 | [`unknown_method`](../13-diagnostics/06-codes-types-exprs.md) | エラー | その型に無いメソッド |
 | [`unknown_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 知らない型の名前（宣言されていないトレイトの名前、宣言の型引数でない `where` 句の名前も） |

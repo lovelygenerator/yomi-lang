@@ -2,11 +2,22 @@
 
 安定度：`stable`（[host の 21.6](../host/21-stability.md#216-パッケージの安定度)）。
 
-2 次元の `float` のベクトル・軸に沿った矩形・アフィン変換・曲線の計算と、その `fixed` 版（ベクトル・矩形・角度・アフィン変換の型。下の「固定小数点の型」）。関数は、すべて、問い合わせ型コマンド（`geom::Angle::random` だけは乱数つき問い合わせ型コマンド。rand.md）。`use std::geom` のあと、`geom::len(a)` か、UFCS で `a.len()` のように呼ぶ。ベクトルの足し算などは、演算子（`a + b`・`v * 2.0`。下の「演算子」）で書く。
+2 次元の `float` のベクトル・軸に沿った矩形・アフィン変換・曲線の計算と、その `fixed` 版（ベクトル・矩形・角度・アフィン変換の型。下の「固定小数点の型」）。関数は、すべて、問い合わせ型コマンド（`geom::Angle::random` だけは乱数つき問い合わせ型コマンド。[rand.md](rand.md)）。`use std::geom` のあと、`geom::len(a)` か、UFCS で `a.len()` のように呼ぶ。ベクトルの足し算などは、演算子（`a + b`・`v * 2.0`。下の「演算子」）で書く。
 
-- **定数式**：関数は、定数の問い合わせ型（host/02-registry.md の 2.4）で、`const` の右辺などの定数式と `const fn` の本体でも呼べる（[language の 3.2](../language/03-items/02-constants.md)）。 <!-- rule: pkg-geom.const-expr -->
+## 例
+
+```yomi
+use std::geom
+
+fn chase(me: geom::Vec2, target: geom::Vec2, speed: float) -> geom::Vec2 {
+    let dir = (target - me).normalize()
+    return me + dir * speed
+}
+```
 
 ## 規則
+
+- **定数式**：関数は、定数の問い合わせ型（[host の 2.4](../host/02-registry.md#24-登録の書き方)）で、`const` の右辺などの定数式と `const fn` の本体でも呼べる（[language の 3.2](../language/03-items/02-constants.md)）。 <!-- rule: pkg-geom.const-expr -->
 
 - **補足**：`Vec2`・`Rect`・`Affine` の座標は `float`（`gfx` と同じ）。`int` の座標は `to_float` で変える。毎フレームの計算をすべての環境でビット単位で同じにしたいときは、`fixed` の型（`FxVec2`・`FxRect`・`Angle`・`FxAffine`）を使い、描く直前に `to_float` で `Vec2`・`Rect` に変える。
 - 三角関数・平方根は、数の型のメソッド（[language の 6.1](../language/06-expressions/01-overview.md)）と同じ計算で求める。結果は環境によらず同じ。 <!-- rule: pkg-geom.number-methods -->
@@ -14,7 +25,7 @@
 - 矩形は、左上 `(x, y)` と大きさ `(w, h)` で表し、`x <= px < x + w`、`y <= py < y + h` の点を含む（右端・下端は含まない。隣り合う矩形は重ならない）。`w`・`h` が負の矩形を渡すと、実行時エラー（`geom.negative_size`）。`w` か `h` が 0 の矩形は、点を含まず、ほかの矩形とも重ならない。 <!-- rule: pkg-geom.rect -->
 - 角度はラジアン。`y` が下向きの画面の座標では、正の角度は時計回りに見える（`gfx` と同じ）。 <!-- rule: pkg-geom.radians -->
 - **持たないもの**：3 次元の型・計算は持たない（3 次元の計算は、描くエンジンの側で行う）。
-- `geom::Vec2`・`geom::Rect` は、組み込みのトレイト `Lerp`（[language の 3.6](../language/03-items/06-traits.md)）を実装する（パッケージのソース。host/03-packages.md の 3.1a）。`a.lerp(b, x)` は成分ごとの `a + (b - a) * x`（`x` は 0〜1 に限らない。`Rect` の `w`・`h` が負になっても、補間ではエラーにしない）。`tween` で、点・矩形をそのまま動かせる。 <!-- rule: pkg-geom.lerp -->
+- `geom::Vec2`・`geom::Rect` は、組み込みのトレイト `Lerp`（[language の 3.6](../language/03-items/06-traits.md)）を実装する（パッケージのソース。[host の 3.1a](../host/03-packages.md#31a-パッケージのソース)）。`a.lerp(b, x)` は成分ごとの `a + (b - a) * x`（`x` は 0〜1 に限らない。`Rect` の `w`・`h` が負になっても、補間ではエラーにしない）。`tween` で、点・矩形をそのまま動かせる。 <!-- rule: pkg-geom.lerp -->
 - 状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。`RULES_VERSION` は 1。 <!-- rule: pkg-geom.stateless -->
 
 ## 型
@@ -108,9 +119,9 @@ fn to_local(pos: geom::Vec2, angle: float, zoom: float, p: geom::Vec2) -> Option
 
 ### 固定小数点の型
 
-`FxVec2`・`FxRect`・`Angle`・`FxAffine` は、`fixed`（[language の 4.1](../language/04-types/01-overview.md)）で計算する型。関数の多重定義がない（3.5）ので、`Vec2` の関数と同じ名前の固有のメソッド（3.12。パッケージのソースで書く）を持つ。`a.dot(b)` と書く（`geom::dot(a, b)` は `Vec2` だけ）。
+`FxVec2`・`FxRect`・`Angle`・`FxAffine` は、`fixed`（[language の 4.1](../language/04-types/01-overview.md)）で計算する型。関数の多重定義がない（[language の 3.1](../language/03-items/01-functions.md)）ので、`Vec2` の関数と同じ名前の固有のメソッド（[language の 3.7](../language/03-items/07-impl.md)。パッケージのソースで書く）を持つ。`a.dot(b)` と書く（`geom::dot(a, b)` は `Vec2` だけ）。
 
-- **決定論**：下の表で「整数」と書いたものは、`fixed` の内部の整数だけで計算する。結果は、環境によらずビット単位で同じ。「`libm`」と書いたものは、`float` の計算（`libm` と IEEE 754）を通す。結果は同じ版の Yomi なら環境によらず同じだが、正確な値に最も近いとは限らず、版をまたいで同じになるとは約束しない（host/01-execution/ の 1.7）。 <!-- rule: pkg-geom.fixed.deterministic -->
+- **決定論**：下の表で「整数」と書いたものは、`fixed` の内部の整数だけで計算する。結果は、環境によらずビット単位で同じ。「`libm`」と書いたものは、`float` の計算（`libm` と IEEE 754）を通す。結果は同じ版の Yomi なら環境によらず同じだが、正確な値に最も近いとは限らず、版をまたいで同じになるとは約束しない（[host の 1.7](../host/01-execution/07-determinism.md#17-決定性)）。 <!-- rule: pkg-geom.fixed.deterministic -->
 - **丸め**：`*`・`/` と、内部で割る計算は、`fixed` の演算子と同じく 0 の向きに丸める。長さ（`len`・`dist`）は、正確な値以下で最も近い `fixed`。 <!-- rule: pkg-geom.fixed.rounding -->
 - **あふれ**：結果が `fixed` の範囲を超えるときは、実行時エラー（`fixed_overflow`。演算子も同じ）。途中の計算は 128 ビットで行うので、途中ではあふれない。 <!-- rule: pkg-geom.fixed.overflow -->
 - `FxRect` の矩形の規則（半開区間・負の大きさは `geom.negative_size`・大きさ 0）は、`Rect` と同じ。 <!-- rule: pkg-geom.fixed.rect -->
@@ -159,7 +170,7 @@ fn to_local(pos: geom::Vec2, angle: float, zoom: float, p: geom::Vec2) -> Option
 | `geom::Angle::from_deg(deg: fixed)` | `geom::Angle` | 整数 | `deg` 度に最も近い刻み（ちょうど中間は 0 から遠い方）。1 周で折り返す |
 | `geom::Angle::from_rad(rad: fixed)` | `geom::Angle` | `libm` | `rad` ラジアンに最も近い刻み（ちょうど中間は偶数の刻み）。1 周で折り返す |
 | `geom::Angle::of(v: geom::FxVec2)` | `geom::Angle` | `libm` | `v.angle()` |
-| `geom::Angle::random(stream: str = "")` | `geom::Angle` | 整数 | 一様な乱数の角度。乱数を 1 回引き、上位 16 ビットを刻みにする。`stream` は rand.md と同じ（式の中・`fn` の中で呼べる） |
+| `geom::Angle::random(stream: str = "")` | `geom::Angle` | 整数 | 一様な乱数の角度。乱数を 1 回引き、上位 16 ビットを刻みにする。`stream` は [rand.md](rand.md) と同じ（式の中・`fn` の中で呼べる） |
 | `a.steps()` | `int` | 整数 | 刻みの数（0〜65535） |
 | `a.to_deg()` | `fixed` | 整数 | 度（0 以上 360 未満。誤差なし） |
 | `a.to_rad()` | `fixed` | `libm` | ラジアン（0 以上 2π 未満）に最も近い `fixed` |
@@ -228,7 +239,7 @@ fn follow(pos: geom::FxVec2, vel: geom::FxVec2, target: geom::FxVec2) -> (geom::
 
 ### 演算子
 
-ホストが登録する演算子（host/02-registry.md の 2.4）。`use` は要らない。成分ごとに計算する。
+ホストが登録する演算子（[host の 2.4](../host/02-registry.md#24-登録の書き方)）。`use` は要らない。成分ごとに計算する。
 
 | 式 | 左辺 | 右辺 | 結果 | 意味 |
 | --- | --- | --- | --- | --- |
@@ -252,20 +263,9 @@ fn follow(pos: geom::FxVec2, vel: geom::FxVec2, target: geom::FxVec2) -> (geom::
 
 - `a += b`・`a -= b`・`a *= k`・`a /= k`・`m1 *= m2` も使える（[language の 6.1](../language/06-expressions/01-overview.md)）。 <!-- rule: pkg-geom.compound-assign -->
 
-## 例
-
-```yomi
-use std::geom
-
-fn chase(me: geom::Vec2, target: geom::Vec2, speed: float) -> geom::Vec2 {
-    let dir = (target - me).normalize()
-    return me + dir * speed
-}
-```
-
 ## エラーコード
 
-コードの扱いは、math.md の「エラーコード」と同じ。
+コードの扱いは、[math.md](math.md) の「エラーコード」と同じ。
 
 | コード | 引数 | 意味 |
 | --- | --- | --- |

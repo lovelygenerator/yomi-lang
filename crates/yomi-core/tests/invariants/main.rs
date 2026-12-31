@@ -8,6 +8,10 @@
 //! - A broken save does not panic and becomes `Err`.
 //! - `compile` does not panic on any input.
 //! - A script that compiled does not panic when run within the instruction limit.
+//! - Every method of the built-in types goes on the same after loading, and a value made again and again by one of them
+//!   does not bring the host down.
+//! - When a save or a reload is accepted after an edit that changes what the script does, it goes on as the edited script
+//!   does from the start.
 //!
 //! Environment variables:
 //! - `YOMI_INVARIANT_CASES`: the number of cases per test (default 300).
@@ -79,8 +83,10 @@ fn compile(source: &str, module: &str, registry: &Registry) -> Result<Program, V
 mod api_misuse;
 #[cfg(feature = "dev")]
 mod assign_ids;
+mod changes;
 mod choices;
 mod composite;
+mod costs;
 mod decls;
 mod edits;
 mod exits;
@@ -92,6 +98,7 @@ mod harness;
 mod label_values;
 mod map_for;
 mod map_index;
+mod methods;
 mod multi_module;
 mod mut_heads;
 mod packages;

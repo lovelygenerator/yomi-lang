@@ -77,7 +77,7 @@ fn level_or_one(s: str) -> int {
 - `and_then` に渡すラムダ式（関数のブロックを含む）の値の `Ok(x)` は、エラーの型を `r` の `E` とする（`r.and_then(|v| Ok(v + 1))`）。`if`・`match` の分岐の値も同じで、ほかの分岐の `Err(e)` の型は `Ok(x)` のある分岐から決まる。`Ok(x)` の分岐がなく `Err(e)` だけのときは `U` が決まらず、`cannot_infer_type`（ラムダ式に戻り値の型を書く）。 <!-- rule: result.and-then-error-type -->
 - **`?`**：`e?` は、`e` が `Result<T, E>` のとき、`Ok(v)` なら `v`（型は `T`）、`Err(x)` なら、囲んでいる `fn` から `Err(x)` を返す。使えるのは、戻り値の型が `Result<U, F>` の `fn`・ラベルの本体の中だけ（場所の規則は `Option` の `?` と同じ。`question_outside_fn`）。`F` が `E` と違えば、`Err(x)` は `F::from(x)`（`impl From<E> for F` の `from`。[12.9](09-traits.md)）にして返す。`impl From<E> for F` がない（または、その `impl` が型引数を持つ）と `question_no_from`（引数 `from` は `E`、`to` は `F`）。戻り値の型を本体から決めるラムダ式（[6.4](../06-expressions/04-lambdas.md)）の `?` は変換せず、`E` が違えば `question_no_from`。`Option` に `?` を使えるのは戻り値が `Option` の `fn`、`Result` に使えるのは戻り値が `Result` の `fn` で、取り違えると `question_return_type`（`Option` と `Result` は、`?` で相互に変換しない。`ok()`・`ok_or(e)` で変える）。 <!-- rule: result.question -->
 - `${}` の文字列は `Ok(x)`・`Err(e)`。`==`・`!=` は、`T` と `E` が比べられるとき。`map` のキーには、`Option` と同じ規則で使える。 <!-- rule: result.to-string-and-compare -->
-- セーブ・永続データに入れられる（`T`・`E` が入れられる型のとき。host/04-save/）。 <!-- rule: result.save -->
+- セーブ・永続データに入れられる（`T`・`E` が入れられる型のとき。[host/04-save/](../../host/04-save/README.md)）。 <!-- rule: result.save -->
 
 ### 診断
 

@@ -93,6 +93,17 @@ struct Analysis<'a> {
     heads: HashMap<StmtId, State>,
     /// What to look at besides the moves ([`live_after_writes`]).
     watch: Option<Watch<'a>>,
+    /// What to look at for the places where a flow can wait ([`live_at_stops`]).
+    stops: Option<Stops>,
+}
+
+/// The result of [`live_at_stops`], and what is needed for it.
+#[derive(Default)]
+struct Stops {
+    /// By number (`StopInfo::fn_seq`, `CallSite::fn_seq`).
+    found: HashMap<u32, Set>,
+    /// What the `defer`s in effect read, innermost last (each with those around it): a flow that is waiting can be cancelled.
+    defers: Vec<Set>,
 }
 
 /// The variables that get a new meaning when an expression has been evaluated, or when another variable is written.
@@ -140,6 +151,7 @@ pub(crate) fn live_after_writes(
             renewed,
             found: HashMap::default(),
         }),
+        stops: None,
     };
     let mut end = a.empty();
     if let Some(e) = last {
@@ -184,13 +196,75 @@ pub(super) fn last_uses(body: &Body) -> HashSet<ExprId> {
         blocked: Vec::new(),
         heads: HashMap::default(),
         watch: None,
+        stops: None,
     };
     let end = a.empty();
     a.stmts(&body.stmts, end);
     a.marks
 }
 
+/// For each stop point and call site of a body (`StopInfo::fn_seq`, `CallSite::fn_seq`), the local variables that may be read
+/// before they are written when a flow goes on from there: from the arguments on for a stop point (a load computes them
+/// again), after the call for the others.
+pub(crate) fn live_at_stops(body: &Body) -> HashMap<u32, Vec<u32>> {
+    let mut a = Analysis {
+        ir: &body.ir,
+        locals: body.locals,
+        marking: false,
+        marks: HashSet::default(),
+        loops: Vec::new(),
+        counts: HashMap::default(),
+        blocked: Vec::new(),
+        heads: HashMap::default(),
+        watch: None,
+        stops: Some(Stops::default()),
+    };
+    let mut end = a.empty();
+    if let Tail::Repl(Some(e)) = body.tail {
+        end = a.root(e, end);
+    }
+    a.stmts(&body.stmts, end);
+    let slots = |s: Set| (0..body.locals).filter(|x| s.contains(*x)).collect();
+    let found = a.stops.unwrap_or_default().found;
+    found.into_iter().map(|(k, s)| (k, slots(s))).collect()
+}
+
 impl Analysis<'_> {
+    fn note_stop(&mut self, seq: u32, st: &State) {
+        if let Some(stops) = &mut self.stops {
+            let none = Set::new(self.locals);
+            let at = stops.found.entry(seq).or_insert(none);
+            at.union(&st.live);
+            if let Some(d) = stops.defers.last() {
+                at.union(d);
+            }
+        }
+    }
+
+    /// [`Analysis::stmts`] of a list with `defer`s, when looking for the places where a flow can wait.
+    fn stmts_with_defers(&mut self, list: &[StmtId], mut st: State) -> State {
+        let ir = self.ir;
+        let around = self.stops.as_ref().map_or(0, |s| s.defers.len());
+        for &s in list {
+            if let StmtKind::Defer(body) = &ir.stmts[s].kind {
+                let mut out = self.empty();
+                if let Some(d) = self.stops.as_ref().and_then(|s| s.defers.last()) {
+                    out.live = d.clone();
+                }
+                let read = self.stmts(body, out).live;
+                self.stops.as_mut().expect("調べている").defers.push(read);
+            }
+        }
+        for &s in list.iter().rev() {
+            if let StmtKind::Defer(_) = &ir.stmts[s].kind {
+                self.stops.as_mut().expect("調べている").defers.pop();
+            }
+            st = self.stmt(s, st);
+        }
+        debug_assert_eq!(self.stops.as_ref().map_or(0, |s| s.defers.len()), around);
+        st
+    }
+
     fn empty(&self) -> State {
         State {
             live: Set::new(self.locals),
@@ -225,6 +299,10 @@ impl Analysis<'_> {
     }
 
     fn stmts(&mut self, list: &[StmtId], mut st: State) -> State {
+        let is_defer = |s: &StmtId| matches!(self.ir.stmts[*s].kind, StmtKind::Defer(_));
+        if self.stops.is_some() && list.iter().any(is_defer) {
+            return self.stmts_with_defers(list, st);
+        }
         for &s in list.iter().rev() {
             st = self.stmt(s, st);
         }
@@ -349,10 +427,17 @@ impl Analysis<'_> {
                 key,
                 kind,
                 body,
-                ..
+                list,
+                idx,
             } => {
                 let after = st;
                 let step = |a: &mut Self, head: &State| {
+                    let mut head = head.clone();
+                    // The loop itself reads them to go on
+                    if a.stops.is_some() {
+                        head.live.insert(*list);
+                        head.live.insert(*idx);
+                    }
                     a.loops.push(LoopState {
                         exit: after.clone(),
                         head: head.clone(),
@@ -366,7 +451,9 @@ impl Analysis<'_> {
                     b.union(&after);
                     b
                 };
-                let head = self.fixpoint(id, after.clone(), step);
+                let mut head = self.fixpoint(id, after.clone(), step);
+                head.live.remove(*list);
+                head.live.remove(*idx);
                 let mut roots = vec![*iter];
                 if let crate::ir::ForKind::Range { end } = kind {
                     roots.push(*end);
@@ -412,6 +499,7 @@ impl Analysis<'_> {
                     merged.union(&b);
                 }
                 merged.saved.fill(self.locals);
+                self.note_stop(sel.fn_seq, &merged);
                 self.roots(&sel.targets, merged)
             }
             StmtKind::Choice(choice) => {
@@ -427,6 +515,7 @@ impl Analysis<'_> {
                         merged = self.root(c, merged);
                     }
                 }
+                self.note_stop(choice.info.fn_seq, &merged);
                 merged
             }
             StmtKind::Break(outer) => self
@@ -445,9 +534,10 @@ impl Analysis<'_> {
             // Emits nothing here (its body is put again at each way out)
             StmtKind::Defer(_) | StmtKind::ScopeEnter | StmtKind::ScopeExit => st,
             // The caller's block runs here and can stop
-            StmtKind::Yield { args, .. } => {
+            StmtKind::Yield { args, fn_seq, .. } => {
                 let mut st = st;
                 st.saved.fill(self.locals);
+                self.note_stop(*fn_seq, &st);
                 self.roots(args, st)
             }
             StmtKind::Return(e) => {
@@ -492,7 +582,7 @@ impl Analysis<'_> {
             names.iter().for_each(|n| st.kill(*n));
         }
         // What a `?` runs before it returns
-        if self.watch.is_some()
+        if (self.watch.is_some() || self.stops.is_some())
             && let Some(body) = ir.try_defers.get(&e)
         {
             let end = self.empty();
@@ -593,8 +683,18 @@ impl Analysis<'_> {
                     self.marking = marking;
                     st.union(&twice);
                 }
+                if let ExprKind::CallLabel { fn_seq, .. }
+                | ExprKind::Join { fn_seq, .. }
+                | ExprKind::JoinNext { fn_seq, .. }
+                | ExprKind::ChannelSend { fn_seq, .. } = &ir.exprs[e].kind
+                {
+                    self.note_stop(*fn_seq, &st);
+                }
                 for c in children(&ir.exprs[e].kind).into_iter().rev() {
                     st = self.expr(c, st);
+                }
+                if let ExprKind::Stop(s) = &ir.exprs[e].kind {
+                    self.note_stop(s.info.fn_seq, &st);
                 }
                 st
             }

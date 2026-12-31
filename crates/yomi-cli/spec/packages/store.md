@@ -6,7 +6,31 @@
 
 `yomi-std` の標準パッケージではない。台本では `use store` と書く。ホストは `yomi_store::register` で登録し、停止型のコマンドに `StoreHost` で答える。
 
-## 考え方
+## 例
+
+```
+use store
+
+struct Hero { id: int = 0, name: str, hp: int, guild: Option<str> = None }
+
+const HEROES: store::Table<Hero> = store::Table { name: "hero" }
+
+label start {
+    let r = @store::insert(HEROES, Hero { name: "ミナ", hp: 10, .. })
+    let strong = @store::find(HEROES, filter: store::and([store::ge("hp", 8), store::is_none("guild")]), order: [store::desc("hp")], limit: Some(5))
+    let one = @store::get(HEROES, r.unwrap_or(0))
+    let left = @store::count(HEROES)
+    let total: int = @store::sum(HEROES, "hp")
+}
+
+label rename(id: int) -> Result<bool, store::Error> {
+    let done = @store::update(HEROES, Hero { id: id, name: "ロイ", hp: 10, .. })?
+    @store::delete_where(HEROES, store::lt("hp", 1))?
+    return Ok(done)
+}
+```
+
+## 規則
 
 - **補足**：台本は、表ごとの取得・保存・条件検索（リポジトリ）だけを使い、SQL を書かない。台本の書き方は、保存先によらず同じ。
 - 保存先は、Rust の trait `Store` で差し替える（下の「ホスト（Rust）」）。`yomi-store` は、`MemoryStore`（メモリ）と、feature `sqlite`（既定で有効）の `SqliteStore` を持つ。 <!-- rule: pkg-store.store-trait -->
@@ -14,32 +38,6 @@
 - **保存先は、セーブに入らない**。パッケージは状態スライスを持たない（`State = ()`）。保存先は、`persistent var` と同じく、すべてのセーブで共有する外の世界として扱う。停止点を戻しても（ロールバック）、書き込みは残る。巻き戻したい値は、`save var` に置く。 <!-- rule: pkg-store.not-in-save -->
 - **補足**：停止型なので、読んだ値は、ホストが返した入力である（`input::text` と同じ）。リプレイ・golden テスト・分岐の探索では、保存先を `MemoryStore` にして、毎回同じ中身から始めれば、同じ結果になる。分岐ごとに保存先を分けるには、写し（`Store::snapshot`・`restore`。下の「ホスト（Rust）」）を使う。
 - **持たないもの**：1 つの停止点は、1 つの読み書き。停止点をまたぐトランザクションは持たない（セーブで途中が切れるため）。
-
-## 表と型の対応
-
-- 1 つの表は、台本の `struct` 1 つと対応する。行の列は、`struct` のフィールドと名前で対応する。 <!-- rule: pkg-store.table.struct -->
-- **補足**：台本は、表を `store::Table<T>`（表の名前と行の型 `T`）で表し、定数に置く：
-
-```
-const HEROES: store::Table<Hero> = store::Table { name: "hero" }
-```
-
-- 主キーは、`id: int` のフィールド。`store::Table<T>` の `T` は、型引数を持たない、`id: int` を持つ `struct` でなければならない。外れればコンパイル時のエラー `invalid_type_arg`（[language の 13.5](../language/13-diagnostics/05-codes.md)）。`T` が型引数（`fn` の型引数など）のままのときは検査できないので、実行時に、書き込みは `Err`（`Invalid`）、読み出しはホストへの `Err`（下の「失敗」）。`yomi` コマンドでは、`[store.tables]` に書いた型の抜けも、`yomi check` と LSP が先に知らせる（host/06-cli/22-project.md の 6.22.5）。`[store.tables]` があれば、`name` にはそこに書いた表の名前だけを書ける（`value_not_allowed`。LSP が補完する。ホストは `Registry::allowed_field_values` で同じことができる。host/02-registry.md の 2.5）。 <!-- rule: pkg-store.table.primary-key -->
-- 列の値（**セル**）と型の対応： <!-- rule: pkg-store.table.cells -->
-
-| Yomi の型 | セル | SQLite の列 |
-| --- | --- | --- |
-| `int` | 整数 | `INTEGER` |
-| `float` | 浮動小数点数 | `REAL` |
-| `bool` | 整数（0 か 1） | `INTEGER` |
-| `str` | 文字列 | `TEXT` |
-| `Option<T>`（T が上の型か、引数のない `enum`） | 値がない（`NULL`）か、T のセル | 同じ（`NULL` を許す） |
-| 引数のない列挙子だけの値 | 文字列（列挙子の名前） | `TEXT` |
-| それ以外（`list`・`map`・`struct`・引数のある列挙子・`fixed`・タプル） | 文字列（`json::to_string` と同じ形の JSON） | `TEXT` |
-
-- 読むとき、表にない列のフィールドは、既定値（[language の 3.4](../language/03-items/04-structs-enums.md)）があればそれ、`Option` なら `None`、ほかは失敗。`struct` にない列は無視する。値のないセル（`NULL`）は、`Option` でないフィールドでは、ない列と同じに扱う。読み方は、`json::from_str`（packages/json.md）と同じ規則による。 <!-- rule: pkg-store.table.missing-column -->
-- **ホストの責務**：表の作り方（作成・変更）は、ホストの責務。台本からは作らない（`SqliteStore::migrate`）。`struct` から表の定義を作る・ずれを確かめるには、`schema` モジュール（下の「ホスト（Rust）」）を使う。`yomi` コマンドでは、`yomi.toml` の `[store.tables]` に表と型を書くと、`yomi store schema` が SQL を書き出し、実行の前にずれを確かめる（host/06-cli/24-store.md）。
-- 表・列の名前は、`[A-Za-z_][A-Za-z0-9_]*`。外れた列の名前を条件・並びに渡すと、実行時エラー `store.invalid_name`。外れた表の名前は、失敗（`Invalid`）。 <!-- rule: pkg-store.table.names -->
 
 ## 型
 
@@ -137,32 +135,34 @@ const HEROES: store::Table<Hero> = store::Table { name: "hero" }
 - 値のない列は、どの集計でも除く。値がひとつもなければ、`sum` は 0、`min`・`max`・`avg` は `None`。 <!-- rule: pkg-store.aggregate.missing-values -->
 - 型が合わない（`sum` の `T` が数でない、列の値が `T` に読めない）・`int` の合計があふれるのは、読み出しの失敗（ホストへ）。 <!-- rule: pkg-store.aggregate.type-mismatch -->
 
-- 表を受けるコマンドは、型引数 `T`（制約 `Serializable`）を持つ（host/02-registry.md の 2.4c）。`T` は `table` の型から決まる（`get`・`find` の戻り値の型も `T` による）。`T` が決まらなければ `cannot_infer_type`。 <!-- rule: pkg-store.generic-commands -->
+- 表を受けるコマンドは、型引数 `T`（制約 `Serializable`）を持つ（[host の 2.4c](../host/02-registry.md#24c-型引数を持つ停止型)）。`T` は `table` の型から決まる（`get`・`find` の戻り値の型も `T` による）。`T` が決まらなければ `cannot_infer_type`。 <!-- rule: pkg-store.generic-commands -->
 - **失敗**：書き込み（`insert`・`update`・`delete`・`delete_where`・`update_where`・`upsert`・`apply`）の失敗は、`Err(store::Error)` で台本に返る（一意の制約など、遊びの中で起きうるため）。読み出し（`get`・`find`・`count` と集計）の失敗（表がない・保存先に届かない・列が型に合わない）は、台本に返らず、`StoreHost::answer` がホストに `Err` を返す（台本の誤りか、ホストの準備の誤りなので）。VM は止まったままで、ホストが続け方を決める。 <!-- rule: pkg-store.failure -->
 
-## 例
+## 表と型の対応
+
+- 1 つの表は、台本の `struct` 1 つと対応する。行の列は、`struct` のフィールドと名前で対応する。 <!-- rule: pkg-store.table.struct -->
+- **補足**：台本は、表を `store::Table<T>`（表の名前と行の型 `T`）で表し、定数に置く：
 
 ```
-use store
-
-struct Hero { id: int = 0, name: str, hp: int, guild: Option<str> = None }
-
 const HEROES: store::Table<Hero> = store::Table { name: "hero" }
-
-label start {
-    let r = @store::insert(HEROES, Hero { name: "ミナ", hp: 10, .. })
-    let strong = @store::find(HEROES, filter: store::and([store::ge("hp", 8), store::is_none("guild")]), order: [store::desc("hp")], limit: Some(5))
-    let one = @store::get(HEROES, r.unwrap_or(0))
-    let left = @store::count(HEROES)
-    let total: int = @store::sum(HEROES, "hp")
-}
-
-label rename(id: int) -> Result<bool, store::Error> {
-    let done = @store::update(HEROES, Hero { id: id, name: "ロイ", hp: 10, .. })?
-    @store::delete_where(HEROES, store::lt("hp", 1))?
-    return Ok(done)
-}
 ```
+
+- 主キーは、`id: int` のフィールド。`store::Table<T>` の `T` は、型引数を持たない、`id: int` を持つ `struct` でなければならない。外れればコンパイル時のエラー `invalid_type_arg`（[language の 13.5](../language/13-diagnostics/05-codes.md)）。`T` が型引数（`fn` の型引数など）のままのときは検査できないので、実行時に、書き込みは `Err`（`Invalid`）、読み出しはホストへの `Err`（上の「失敗」）。`yomi` コマンドでは、`[store.tables]` に書いた型の抜けも、`yomi check` と LSP が先に知らせる（[host の 6.22.5](../host/06-cli/22-project.md#6225-誤り)）。`[store.tables]` があれば、`name` にはそこに書いた表の名前だけを書ける（`value_not_allowed`。LSP が補完する。ホストは `Registry::allowed_field_values` で同じことができる。[host の 2.5](../host/02-registry.md#25-rust-の型と-yomi-の型の対応)）。 <!-- rule: pkg-store.table.primary-key -->
+- 列の値（**セル**）と型の対応： <!-- rule: pkg-store.table.cells -->
+
+| Yomi の型 | セル | SQLite の列 |
+| --- | --- | --- |
+| `int` | 整数 | `INTEGER` |
+| `float` | 浮動小数点数 | `REAL` |
+| `bool` | 整数（0 か 1） | `INTEGER` |
+| `str` | 文字列 | `TEXT` |
+| `Option<T>`（T が上の型か、引数のない `enum`） | 値がない（`NULL`）か、T のセル | 同じ（`NULL` を許す） |
+| 引数のない列挙子だけの値 | 文字列（列挙子の名前） | `TEXT` |
+| それ以外（`list`・`map`・`struct`・引数のある列挙子・`fixed`・タプル） | 文字列（`json::to_string` と同じ形の JSON） | `TEXT` |
+
+- 読むとき、表にない列のフィールドは、既定値（[language の 3.4](../language/03-items/04-structs-enums.md)）があればそれ、`Option` なら `None`、ほかは失敗。`struct` にない列は無視する。値のないセル（`NULL`）は、`Option` でないフィールドでは、ない列と同じに扱う。読み方は、`json::from_str`（[packages/json.md](json.md)）と同じ規則による。 <!-- rule: pkg-store.table.missing-column -->
+- **ホストの責務**：表の作り方（作成・変更）は、ホストの責務。台本からは作らない（`SqliteStore::migrate`）。`struct` から表の定義を作る・ずれを確かめるには、`schema` モジュール（下の「ホスト（Rust）」）を使う。`yomi` コマンドでは、`yomi.toml` の `[store.tables]` に表と型を書くと、`yomi store schema` が SQL を書き出し、実行の前にずれを確かめる（[host/06-cli/24-store.md](../host/06-cli/24-store.md)）。
+- 表・列の名前は、`[A-Za-z_][A-Za-z0-9_]*`。外れた列の名前を条件・並びに渡すと、実行時エラー `store.invalid_name`。外れた表の名前は、失敗（`Invalid`）。 <!-- rule: pkg-store.table.names -->
 
 ## ホスト（Rust）
 
@@ -180,12 +180,12 @@ label rename(id: int) -> Result<bool, store::Error> {
 | `MemoryStore` | メモリに持つ。表は、最初の行を足したときにできる。行のない表を読むと、行は返らない。比べ方・並びは `SqliteStore` と同じ |
 | `SqliteStore::open(path)`・`open_in_memory()`・`from_connection(conn)` | SQLite に持つ（feature `sqlite`。rusqlite）。Web（wasm32-unknown-unknown）でも使える（ファイルは持てないので `open_in_memory`。残すには `snapshot` のバイト列をホストが保存する）。表は `id INTEGER PRIMARY KEY` を持つ。`connection()` で接続を借りる |
 | `SqliteStore::migrate(&[sql])` | 表を作る・変える。`PRAGMA user_version` の次の手順から、手順ごとにトランザクションで流し、`user_version` を進める |
-| `schema::columns(types, name)`・`create_table(table, &columns)`・`diff(table, &want, have)` | 型の宣言（`Program::types()`）の `struct` から、行の型になれない理由（`row_type_problem` → `Option<RowTypeProblem>`。`NotFound`・`NotStruct`・`Generic`・`NoId`）・列（`Column`）・`CREATE TABLE` の文・保存先の列との違い（`SchemaDiff`：足す SQL の `statements`、足すものの名前の `missing`、直せない違いの `problems`）を作る。列の型は host/06-cli/24-store.md の表のとおり |
+| `schema::columns(types, name)`・`create_table(table, &columns)`・`diff(table, &want, have)` | 型の宣言（`Program::types()`）の `struct` から、行の型になれない理由（`row_type_problem` → `Option<RowTypeProblem>`。`NotFound`・`NotStruct`・`Generic`・`NoId`）・列（`Column`）・`CREATE TABLE` の文・保存先の列との違い（`SchemaDiff`：足す SQL の `statements`、足すものの名前の `missing`、直せない違いの `problems`）を作る。列の型は [host/06-cli/24-store.md](../host/06-cli/24-store.md) の表のとおり |
 
 - **ホストの責務**：非同期の保存先：`Store` は同期である。非同期のホスト（`yomi-runs` など）は、停止の知らせを受けたまま VM を休ませ、自分の処理の結果で `resume` する（`Yield::Stop` の `args` と `type_arg` から、自分で行を読み書きする）。
-- **補足**：`yomi` コマンド：`run`・`repl`・`debug`・`dap` は、`store` の停止点に自分で答える（既定は空のメモリ、`--store` か `yomi.toml` の `[store]` で SQLite。host/06-cli/03-run.md の「保存先」）。`yomi.toml` の `[store.tables]` で使える表と型を決め、実行の前に表を確かめる。`test` は、分岐ごとに保存先の写しを持って答える（`[store]` の SQLite のファイルから始め、ファイルには書かない。host/06-cli/17-test.md）。MCP の `play` も、状態ごとに写しを持つ（host/06-cli/11-mcp.md）。
+- **補足**：`yomi` コマンド：`run`・`repl`・`debug`・`dap` は、`store` の停止点に自分で答える（既定は空のメモリ、`--store` か `yomi.toml` の `[store]` で SQLite。[host/06-cli/03-run.md](../host/06-cli/03-run.md) の「保存先」）。`yomi.toml` の `[store.tables]` で使える表と型を決め、実行の前に表を確かめる。`test` は、分岐ごとに保存先の写しを持って答える（`[store]` の SQLite のファイルから始め、ファイルには書かない。[host/06-cli/17-test.md](../host/06-cli/17-test.md)）。MCP の `play` も、状態ごとに写しを持つ（[host/06-cli/11-mcp.md](../host/06-cli/11-mcp.md)）。
 - **補足**：仕事の量：停止型なので、保存先の時間は数えない（ホストの責務）。返す値は、値の大きさの上限の検査を受ける。条件を作るコマンドは数えない。
-- **補足**：`yomi-store` は `std` が要る。Web（wasm32-unknown-unknown）では、`MemoryStore` も `SqliteStore` も使える。`yomi-wasm` は、`SqliteStore` のメモリの DB で答える（host/16-wasm.md）。
+- **補足**：`yomi-store` は `std` が要る。Web（wasm32-unknown-unknown）では、`MemoryStore` も `SqliteStore` も使える。`yomi-wasm` は、`SqliteStore` のメモリの DB で答える（[host/16-wasm.md](../host/16-wasm.md)）。
 
 ## エラーコード
 

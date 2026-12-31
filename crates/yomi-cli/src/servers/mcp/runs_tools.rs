@@ -107,6 +107,8 @@ impl Server {
         rest: Vec<String>,
     ) -> Result<Json<RunsResult>, ErrorData> {
         let mut args = vec!["runs".to_string(), sub.to_string(), "--json".to_string()];
+        // The tools neither fetch dependencies nor write `yomi.lock`
+        args.extend(["--offline".to_string(), "--locked".to_string()]);
         for (flag, value) in [
             ("--script", &common.path),
             ("--root", &common.root),

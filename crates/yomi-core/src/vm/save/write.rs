@@ -1,6 +1,7 @@
 //! Making the body of a save from the state of the VM.
 
 use super::*;
+use crate::base::ops::SiteLocals;
 
 /// Where a flow is, for saving it.
 pub(super) struct FlowView<'v> {
@@ -114,6 +115,22 @@ impl<'a> Vm<'a> {
                 &v.frames[top].locals
             }
         };
+        // Where each entry waits in its label
+        let site = |i: usize| {
+            let (lc, ret_pc) = match (v.frames.get(i), v.ordinal) {
+                (Some(f), _) => (&program.labels[f.label], f.ret_pc),
+                (None, Some(ordinal)) => return Some(&code.stops[ordinal as usize].locals),
+                (None, None) => (code, v.pc),
+            };
+            call_site(lc, ret_pc).map(|s| &lc.calls[s].locals)
+        };
+        let site_of = |owner: usize| -> Option<SiteLocals> {
+            let mut all = site(owner)?.clone();
+            for i in (owner + 1..=n).filter(|&i| owner_of[i] == owner) {
+                all.union(site(i)?);
+            }
+            Some(all)
+        };
         let blocks: Vec<BlockEntry> = (0..=n)
             .filter(|&i| owner_of[i] != i)
             .map(|i| BlockEntry {
@@ -131,7 +148,7 @@ impl<'a> Vm<'a> {
                     position: call_position(program, lc, f.ret_pc),
                     calls: lc.calls.iter().map(|c| c.hash).collect(),
                     locals: if owner_of[i] == i {
-                        save_locals(program, lc, held(i))
+                        save_locals(program, lc, held(i), site_of(i).as_ref())
                     } else {
                         Vec::new()
                     },
@@ -157,7 +174,7 @@ impl<'a> Vm<'a> {
             locals: if v.in_block {
                 Vec::new()
             } else {
-                save_locals(program, code, held(n))
+                save_locals(program, code, held(n), site(n))
             },
             frames,
             blocks,

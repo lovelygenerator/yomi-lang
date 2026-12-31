@@ -82,8 +82,26 @@ fn methods_take_the_receivers_type_and_compute_like_rust() {
 }
 
 #[test]
+fn a_fixed_log10_and_an_ascii_comparison_of_chars_give_their_values() {
+    let (out, err) = run(concat!(
+        "  let g: fixed = 100\n",
+        "  @game::show(\"${1000.0.log10()} ${0.01.log10()} ${g.log10()}\")\n",
+        "  @game::show(\"${'a'.eq_ignore_ascii_case('A')} ${'a'.eq_ignore_ascii_case('b')}\")\n",
+    ));
+    assert_eq!(err, None);
+    assert_eq!(out, ["3.0 -2.0 2.0", "true false"]);
+}
+
+#[test]
 fn failures_are_core_runtime_errors() {
-    let cases: [(&str, VmErrorKind); 6] = [
+    let cases: [(&str, VmErrorKind); 7] = [
+        (
+            "  let c = 'k'.clamp('z', 'a')",
+            VmErrorKind::InvalidClampRange {
+                lo: "z".into(),
+                hi: "a".into(),
+            },
+        ),
         (
             "  let n = 3.clamp(5, 1)",
             VmErrorKind::InvalidClampRange {

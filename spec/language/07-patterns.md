@@ -63,7 +63,7 @@ int_lit    = [ "-" ] int_literal ;
   - `Some(パターン)`・`None`、`Ok(パターン)`・`Err(パターン)`（位置の型が `Result` のとき）、`バリアント(パターン, …)`（パターンの個数は、引数の数と同じ）。 <!-- rule: pattern.option-result -->
   - **型名つきのバリアント**：`Rank::Common`・`Rank::Rare(n)`・`Msg::Move { x }`。ほかのモジュールの型は `モジュール名::型::バリアント`（値と同じ書き方。[3.4](03-items/04-structs-enums.md)）。型引数は書かない（`Tree::Leaf`）。書いた型は、その位置の型と同じでなければならない（`type_mismatch`）。その型にそのバリアントがないとき、型が `enum` でないときは `unknown_variant`。型名つきの形は、いつもバリアントで、束縛にはならない。`Some`・`None`・`Ok`・`Err` には型名を付けない。 <!-- rule: pattern.typed-variant -->
   - **`Self`**：型に書いた `impl`（トレイトの `impl` を含む）の中では、型の名前の代わりに `Self` を書ける。バリアントは `Self::Common`・`Self::Rare(n)`・`Self::Move { x }`、構造体は `Self { x, .. }`、タプル構造体は `Self(a, b)`。型の名前で書いた形と同じ意味で、名前だけで書いたときの警告（下）は出ない。`Self` だけのパターンは書けない（`unexpected_token`）。`impl` の外と、トレイトの既定の実装の中では、型が決まっていないので `unknown_type`。 <!-- rule: pattern.self -->
-  - **標準の形**：パターンの `enum` のバリアントは型名つきで書く。名前だけで書くと警告（`unqualified_variant_pattern`。引数 `name` はバリアント、`type` はその場所で型注釈に書くときの型の書き方、`expected` は型名つきの書き方）。`yomi fix` とエディタのクイックフィックスが、型名つきに直す（host/06-cli/）。`use 型::*`・`use 型::バリアント`（[9.3](09-modules/03-use.md)）でバリアントを持ち込んだモジュールでは、そのバリアントを名前だけで書いても警告しない。整形（[15.1](15-format.md#151-原則)）は、どちらの形も書き換えない。 <!-- rule: pattern.standard-form -->
+  - **標準の形**：パターンの `enum` のバリアントは型名つきで書く。名前だけで書くと警告（`unqualified_variant_pattern`。引数 `name` はバリアント、`type` はその場所で型注釈に書くときの型の書き方、`expected` は型名つきの書き方）。`yomi fix` とエディタのクイックフィックスが、型名つきに直す（[host/06-cli/](../host/06-cli/README.md)）。`use 型::*`・`use 型::バリアント`（[9.3](09-modules/03-use.md)）でバリアントを持ち込んだモジュールでは、そのバリアントを名前だけで書いても警告しない。整形（[15.1](15-format.md#151-原則)）は、どちらの形も書き換えない。 <!-- rule: pattern.standard-form -->
   - **構造体のパターン**：`{ x, hp: 0, y as top }`・`Ball { … }`。フィールドの名前が予約語のときは、名前だけの形（`{ end }`。変数 `end` を作る）は書けず（`unexpected_token`）、`end: e`・`end as e` と書く。書かないフィールドは見ない。`名前` だけは同じ名前への束縛、`名前: パターン` は入れ子、`名前 as 別名` は別名への束縛。末尾の `..`（`{ x, .. }`・`Ball { .. }`）は書いても書かなくても同じ（Rust の書き方。`yomi fmt` は消す）。型名を書くなら、その位置の型と同じ（`type_mismatch`）。無いフィールドは `unknown_field`、同じフィールドを 2 回書くと `duplicate_field`。
     - ほかのモジュールの型の非公開のフィールド（[3.4](03-items/04-structs-enums.md)）は、パターンで名指せない（`private_field`）。書かないフィールドと同じに、見ない。 <!-- rule: pattern.private-fields -->
   - **名前つきのフィールドを持つバリアント**（[3.4](03-items/04-structs-enums.md)）：`Msg::Move { x }`・`Move { x, y: 0 }`。位置の型がそのバリアントを持つ `enum` のときに書ける。フィールドの書き方と、書かないフィールドを見ないことは、構造体のパターンと同じ。型名を書くなら、その位置の型と同じ（`type_mismatch`）。無いバリアントは `unknown_variant`。名前のないバリアントを `{ … }` で書くと、名前つきのバリアントを `( )` や名前だけで書くと、`brace_kind_mismatch`。網羅性は、ほかのバリアントと同じに、フィールドの組み合わせで調べ、足りない値は `Msg::Move { x: 0 }`・`Msg::Move {}` の形で示す。 <!-- rule: pattern.named-variant -->
@@ -79,7 +79,7 @@ int_lit    = [ "-" ] int_literal ;
 ### アームの条件と網羅性
 
 - **条件つきのアーム**：`パターン if 条件 =>`。条件は `bool` の式（`condition_not_bool`）で、パターンが束縛した名前を使える。停止点を持たない。 <!-- rule: pattern.guard -->
-- **網羅性の検査**：対象の型のすべての値が、条件のないどれかのアームに合わなければならない（条件つきのアームは数えない）。足りないとき、`match` の位置でエラー（`non_exhaustive_match`。引数 `missing` に、足りない値の形の例を、入れ子のパターンの書き方で（`Some(Node(_, _))`・`{ hp: _ }` は `_` に縮めて）並べる。引数 `arms` は、同じ値を、その場所に書くパターンの形で並べる：バリアントの型名は、標準の形（上）に従い、型注釈に書くときの型の書き方で付ける。エディタのクイックフィックスと `yomi fix` が、本体を `todo()`（[12.8](12-builtins/08-functions.md)）にしたアームを足すのに使う（host/06-cli/ の 6.12・6.25））。`bool` は `true` と `false`、`Option` は `Some` と `None`、`Result` は `Ok` と `Err`、enum はすべてのバリアント、struct はすべてのフィールドの組み合わせ。`int` は、リテラルと範囲のパターンが、すべての値を覆えば網羅する（[6.6](06-expressions/06-ranges.md)）。`char` も同じで、サロゲート（`'\u{D800}'`〜`'\u{DFFF}'`）は値でないので数えない（`'\0'..='\u{D7FF}' | '\u{E000}'..='\u{10FFFF}'` で網羅する）。足りない値は、`'{'..='\u{10ffff}'` のように文字リテラルで示す。`str`・`dyn` は、`_` か束縛がなければ網羅しない。ほかのクレートの `#[non_exhaustive]` の `enum`（[3.9](03-items/09-attributes.md)）も、`_` か束縛がなければ網羅しない（足りない値は `_`）。 <!-- rule: pattern.exhaustive -->
+- **網羅性の検査**：対象の型のすべての値が、条件のないどれかのアームに合わなければならない（条件つきのアームは数えない）。足りないとき、`match` の位置でエラー（`non_exhaustive_match`。引数 `missing` に、足りない値の形の例を、入れ子のパターンの書き方で（`Some(Node(_, _))`・`{ hp: _ }` は `_` に縮めて）並べる。引数 `arms` は、同じ値を、その場所に書くパターンの形で並べる：バリアントの型名は、標準の形（上）に従い、型注釈に書くときの型の書き方で付ける。エディタのクイックフィックスと `yomi fix` が、本体を `todo()`（[12.8](12-builtins/08-functions.md)）にしたアームを足すのに使う（[host の 6.12](../host/06-cli/12-lsp.md)・[6.25](../host/06-cli/25-fix.md)））。`bool` は `true` と `false`、`Option` は `Some` と `None`、`Result` は `Ok` と `Err`、enum はすべてのバリアント、struct はすべてのフィールドの組み合わせ。`int` は、リテラルと範囲のパターンが、すべての値を覆えば網羅する（[6.6](06-expressions/06-ranges.md)）。`char` も同じで、サロゲート（`'\u{D800}'`〜`'\u{DFFF}'`）は値でないので数えない（`'\0'..='\u{D7FF}' | '\u{E000}'..='\u{10FFFF}'` で網羅する）。足りない値は、`'{'..='\u{10ffff}'` のように文字リテラルで示す。`str`・`dyn` は、`_` か束縛がなければ網羅しない。ほかのクレートの `#[non_exhaustive]` の `enum`（[3.9](03-items/09-attributes.md)）も、`_` か束縛がなければ網羅しない（足りない値は `_`）。 <!-- rule: pattern.exhaustive -->
 - **到達しないアーム**：前の（条件のない）アームで、すでにすべて合っているアームと、`|` の選択肢は、警告（`unreachable_pattern`）。コンパイルは通る。1 つのアームには、警告 1 つ。 <!-- rule: pattern.unreachable-arm -->
 - **エラーのあるアーム**：構文エラーで読めないアームがある `match` と、パターンの検査でエラーになったアームがある `match` では、網羅性の検査（`non_exhaustive_match`）をしない。エラーになったアームは、到達しないアームの検査（`unreachable_pattern`）でも数えない（そのエラーだけを出す）。 <!-- rule: pattern.broken-arm -->
 
@@ -92,7 +92,7 @@ int_lit    = [ "-" ] int_literal ;
 | [`brace_kind_mismatch`](13-diagnostics/06-codes-types-exprs.md) | エラー | `名前 { … }` の中身が、名前の指すものと合わない（型なら struct のリテラル、それ以外ならブロック引数） |
 | [`condition_not_bool`](13-diagnostics/06-codes-types-exprs.md) | エラー | 条件式（`if`・`while` の条件、`match` のアームの `if`）が `bool` でない |
 | [`duplicate_field`](13-diagnostics/05-codes.md) | エラー | 同じフィールドの名前が重なっている（`struct`・バリアントの宣言、struct・バリアントのリテラル、構造体のパターンと分解） |
-| [`duplicate_name`](13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](05-statements/02-let.md) の「シャドーイング」） |
 | [`dyn_pattern_type`](13-diagnostics/06-codes-types-exprs.md) | エラー | 型のパターンを、型が `dyn` の対象のいちばん外のほかに書いた |
 | [`mut_ref_conflict`](13-diagnostics/05-codes.md) | エラー | 先頭の `&mut` の場所と重なる場所を、本体で書き換えた（`what` は `head`） |
 | [`non_exhaustive_match`](13-diagnostics/06-codes-types-exprs.md) | エラー | `match` が、すべての値を網羅していない |
@@ -102,7 +102,7 @@ int_lit    = [ "-" ] int_literal ;
 | [`stop_in_mut_head`](13-diagnostics/05-codes.md) | エラー | 先頭に `&mut 場所` を書いた文の本体で止まる |
 | [`type_mismatch`](13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |
 | [`unexpected_token`](13-diagnostics/05-codes.md) | エラー | 思いがけない字句 |
-| [`unknown_field`](13-diagnostics/06-codes-types-exprs.md) | エラー | `struct`・バリアントに無いフィールド（読み出し・代入・リテラル・パターン |
+| [`unknown_field`](13-diagnostics/06-codes-types-exprs.md) | エラー | `struct`・バリアントに無いフィールド（読み出し・代入・リテラル・パターン。[6.1](06-expressions/01-overview.md)、[6.2](06-expressions/02-literals.md)） |
 | [`unknown_variant`](13-diagnostics/06-codes-types-exprs.md) | エラー | `enum` に無いバリアント |
 | [`unqualified_variant_pattern`](13-diagnostics/06-codes-types-exprs.md) | 警告 | Yomi 本体のファイルのパターンで、`enum` のバリアントを型名なしで書いた（`expected` は型名つきの書き方） |
 | [`unreachable_pattern`](13-diagnostics/06-codes-types-exprs.md) | 警告 | `match` の、前のアームですべて合ってしまう（到達しない）アーム |

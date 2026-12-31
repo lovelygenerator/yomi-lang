@@ -35,6 +35,8 @@
 //! - A panic (a bug of Yomi) is written to `console.error` with its message and place. The instance cannot be used after
 //!   it.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 mod editor;
 mod report;
 mod shapes;
@@ -170,7 +172,11 @@ fn vm_error(m: &Messages, e: &VmError) -> JsValue {
 }
 
 fn load_error(m: &Messages, e: &LoadError) -> JsValue {
-    error("load", &m.load_error(e), &[("code", e.kind.code().into())])
+    let mut extra = vec![("code", e.kind.code().into())];
+    if !e.locals.is_empty() {
+        extra.push(("locals", to_js(&json!(e.locals))));
+    }
+    error("load", &m.load_error(e), &extra)
 }
 
 fn get(obj: &JsValue, key: &str) -> Option<JsValue> {
@@ -867,7 +873,8 @@ impl Run {
     /// Swaps in `program` (compiled from edited sources) while keeping the stop point, the variables and the call stack
     /// (`Vm::reload_shared`). Returns `{ resolvedBy }` (`"id"`, `"hash"`, `"similar"` or `"gap"`). Throws a `YomiError`
     /// (`reload`, with `code`: `not_stopped`, `position_lost` or the code of the load error) and keeps the run as it was
-    /// when it cannot.
+    /// when it cannot. For `position_lost`, `locals` has the local variables that are used after the stop point and have no
+    /// value to go on with (`module::label::variable`).
     pub fn reload(&mut self, program: &Program) -> Result<JsValue, JsValue> {
         match self.vm.reload_shared(Arc::clone(&program.program)) {
             Ok((vm, report)) => {
@@ -887,7 +894,12 @@ impl Run {
                     yomi_core::ReloadError::Load(l) => self.messages.load_error(l),
                     other => other.code().to_string(),
                 };
-                Err(error("reload", &message, &[("code", e.code().into())]))
+                let mut extra = vec![("code", e.code().into())];
+                if matches!(e, yomi_core::ReloadError::PositionLost(_)) {
+                    let locals = self.vm.reload_lost_locals(&program.program);
+                    extra.push(("locals", to_js(&json!(locals))));
+                }
+                Err(error("reload", &message, &extra))
             }
         }
     }

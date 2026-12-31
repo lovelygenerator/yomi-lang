@@ -15,9 +15,11 @@ categories = ["game-development"]
 workspace = true
 
 [dependencies]
-yomi-core = { path = "../yomi-core", version = "=0.5.0", default-features = false }
+yomi-core = { path = "../yomi-core", version = "=0.5.1", default-features = false }
 libm = "0.2.16"
 regex = { version = "1.12", default-features = false, features = ["unicode"] }
+# 一致を順に探すときに読んだ長さを数える（`regex` は長さを返さない。版は `regex` が使うものとそろう）
+regex-automata = { version = "0.4", default-features = false, features = ["alloc", "syntax", "unicode", "hybrid"] }
 jiff = { version = "1.1", default-features = false, features = ["alloc"] }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 serde_json = { version = "1", default-features = false, features = ["alloc", "float_roundtrip", "unbounded_depth"] }
@@ -40,4 +42,4 @@ reference = ["messages", "yomi-core/reference"]
 angle-table = []
 
 [dev-dependencies]
-yomi-core = { path = "../yomi-core", version = "=0.5.0", default-features = false, features = ["compiler", "json", "dev"] }
+yomi-core = { path = "../yomi-core", version = "=0.5.1", default-features = false, features = ["compiler", "json", "dev"] }

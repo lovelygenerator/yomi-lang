@@ -456,6 +456,7 @@ impl RegGen<'_> {
                     line,
                     fn_live: false,
                     fn_seq: *fn_seq,
+                    locals: Default::default(),
                     value: None,
                 });
                 d
@@ -488,6 +489,7 @@ impl RegGen<'_> {
                     line,
                     fn_live: false,
                     fn_seq: *fn_seq,
+                    locals: Default::default(),
                     value: None,
                 });
                 d
@@ -582,6 +584,7 @@ impl RegGen<'_> {
                     line,
                     fn_live: false,
                     fn_seq: *fn_seq,
+                    locals: Default::default(),
                     value: None,
                 });
                 d

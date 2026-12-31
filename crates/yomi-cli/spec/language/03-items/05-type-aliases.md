@@ -30,7 +30,7 @@ type_alias = "type" identifier [ "<" identifier { "," identifier } ">" ] "=" typ
 | --- | --- | --- |
 | [`arg_count`](../13-diagnostics/05-codes.md) | エラー | 引数の数が合わない |
 | [`cyclic_type_alias`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 型の別名が、ほかの別名を通して自分自身を指している |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`unexpected_token`](../13-diagnostics/05-codes.md) | エラー | 思いがけない字句 |
 
 ### Rust との違い

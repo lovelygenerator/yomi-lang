@@ -523,7 +523,7 @@ pub fn emit<O: Write, E: Write>(
             Some(dir) if !dir.as_os_str().is_empty() => fs::create_dir_all(dir),
             _ => Ok(()),
         }
-        .and_then(|()| fs::write(&file.path, &file.text));
+        .and_then(|()| yomi_resolver::files::write_new(&file.path, file.text.as_bytes()));
         match written {
             Ok(()) if !json => {
                 let _ = writeln!(out, "{}", say(loc, "new-created", &[("path", shown)]));

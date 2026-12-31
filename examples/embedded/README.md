@@ -30,6 +30,8 @@ cargo run --release --features compiler # ボードの上でコンパイルす�
 
 ## 大きさの目安
 
+スタックの大きさ・下げる上限・台本の書き方の注意は、[ガイドの 13 章](../../guide/13-microcontrollers.md)にあります。この例の上限は、`src/main.rs` の `small_limits` です。
+
 `--release`（`opt-level = "s"`・LTO）で、標準パッケージをすべて登録したときの値です。
 
 | | フラッシュ（`.text` + `.rodata`） | ヒープの使用（実行の終わり） |

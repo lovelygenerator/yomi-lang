@@ -305,6 +305,7 @@ impl Compiler<'_> {
         if hidden {
             self.ctx().live.hidden.push((list, list_ty.name()));
         }
+        self.ctx().live.fors.push(list);
         self.fn_loop_enter();
         self.ctx().next_loop = Some(LoopKind::For);
         let body = self.loop_block(body, label);
@@ -312,6 +313,7 @@ impl Compiler<'_> {
             self.fn_use(list);
             self.ctx().live.hidden.pop();
         }
+        self.ctx().live.fors.pop();
         self.fn_loop_exit();
         self.ctx().scopes.pop();
         self.push_stmt(

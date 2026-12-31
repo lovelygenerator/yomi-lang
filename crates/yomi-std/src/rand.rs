@@ -127,7 +127,8 @@ impl Package for Rand {
         );
         reg.query_random(
             "rand::sample",
-            |_: &Ctx<Rand>, rngs: &mut Rngs, n: i64, k: i64, stream: String| {
+            |ctx: &Ctx<Rand>, rngs: &mut Rngs, n: i64, k: i64, stream: String| {
+                ctx.charge(sample_cost(k))?;
                 sample(|| rngs.main_or_stream(&stream), n, k)
             },
         )
@@ -136,7 +137,10 @@ impl Package for Rand {
         .defaults(&stream());
         reg.query(
             "rand::rng_sample",
-            |_: &Ctx<Rand>, rng: Rng, n: i64, k: i64| rng.drawing(|r| sample(|| Ok(r), n, k)),
+            |ctx: &Ctx<Rand>, rng: Rng, n: i64, k: i64| {
+                ctx.charge(sample_cost(k))?;
+                rng.drawing(|r| sample(|| Ok(r), n, k))
+            },
         )
         .charge_by_size()
         .internal();
@@ -464,6 +468,11 @@ fn pick_weighted_f64(weights: &[f64], r: f64) -> i64 {
 
 /// The most values `rand::sample` draws.
 const MAX_SAMPLE: i64 = 1 << 20;
+
+/// The cost of drawing `k` values, each looked up among those drawn before.
+fn sample_cost(k: i64) -> u64 {
+    k.clamp(0, MAX_SAMPLE) as u64 / 4
+}
 
 /// Floyd's method: `k` distinct values in `0..n`, in the order drawn.
 fn sample<'a>(rng: impl Source<'a>, n: i64, k: i64) -> Result<Vec<i64>, CommandError> {

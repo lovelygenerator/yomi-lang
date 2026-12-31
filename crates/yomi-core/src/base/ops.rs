@@ -414,6 +414,53 @@ pub(crate) struct StopInfo {
     /// The number given by the liveness check while compiling (only used to fill in `fn_live`).
     #[serde(skip)]
     pub fn_seq: u32,
+    /// The local variables from the arguments of this stop point on.
+    pub locals: SiteLocals,
+}
+
+/// The local variables that hold a value where a flow can wait (a stop point or a call site), by slot, and which of them may
+/// be read before they are written again when the flow goes on from there.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SiteLocals(
+    /// `slot * 2 + needed`, sorted.
+    Vec<u32>,
+);
+
+impl SiteLocals {
+    /// A needed variable always holds a value, whether or not it is in `held`.
+    pub fn new(held: &[u32], needed: &[u32]) -> Self {
+        let mut v: Vec<u32> = held
+            .iter()
+            .filter(|x| !needed.contains(x))
+            .map(|x| x * 2)
+            .chain(needed.iter().map(|x| x * 2 + 1))
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        SiteLocals(v)
+    }
+
+    /// The slots that hold a value, with whether each is needed.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, bool)> + '_ {
+        self.0.iter().map(|x| (x / 2, x % 2 == 1))
+    }
+
+    pub fn holds(&self, slot: u32) -> bool {
+        self.0.binary_search_by_key(&slot, |x| x / 2).is_ok()
+    }
+
+    pub fn needs(&self, slot: u32) -> bool {
+        self.0.binary_search(&(slot * 2 + 1)).is_ok()
+    }
+
+    /// The variables held or needed at either (the entries of a call stack that share their variables).
+    pub fn union(&mut self, other: &SiteLocals) {
+        let all = |f: fn(&(u32, bool)) -> bool| -> Vec<u32> {
+            let both = self.iter().chain(other.iter());
+            both.filter(f).map(|(x, _)| x).collect()
+        };
+        *self = SiteLocals::new(&all(|_| true), &all(|x| x.1));
+    }
 }
 
 /// An argument of a command that can be translated by a text table (section 5.2a of `spec/host/05-texts.md`).

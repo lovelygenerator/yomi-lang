@@ -124,6 +124,7 @@ impl Vm<'_> {
         let cur = self.fibers.cur;
         let mut pads = Vec::new();
         let mut cur_cancelled = false;
+        self.fibers.owe(self.fibers.parked.len());
         for f in self.fibers.family(id).into_iter().rev() {
             // One that ends already goes on with its `defer`s
             if self.fibers.ends.contains_key(&f) && !(f == cur && id == cur) {
@@ -232,7 +233,11 @@ impl Vm<'_> {
             return Ok(());
         }
         // The first error is the one told (a `defer` run because of it, or of a cancel, may fail too)
-        if !self.fibers.failed.iter().any(|f| f.fiber == id) {
+        let told = (left || self.fibers.ends.contains_key(&id)) && {
+            self.fibers.owe(self.fibers.failed.len() / 8);
+            self.fibers.failed.iter().any(|f| f.fiber == id)
+        };
+        if !told {
             if !left {
                 let code = error.kind.code();
                 self.fibers
@@ -246,6 +251,9 @@ impl Vm<'_> {
             self.after_flow(Some(Switch::Done(None)))?;
         }
         // What the frames left held is gone
+        let queued = self.fibers.channels.values().map(|c| 1 + c.queue.len());
+        let counted = queued.sum::<usize>() + self.fibers.ends.len();
+        self.fibers.owe(32 + counted / 4);
         self.total = self.recount_total();
         Ok(())
     }

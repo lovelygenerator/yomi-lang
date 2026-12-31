@@ -2,6 +2,12 @@
 
 Changes to the `yomi-ui` crate. It has its own version.
 
+## 0.5.1 (2026-12-31)
+
+### Security
+
+- `ui::overlay` and `ui::remove` now add their work to `max_cost_per_run` by the number of overlays shown.
+
 ## 0.5.0 (2026-12-29)
 
 - New crate: the package `ui` (experimental). Scripts build a HUD or a screen as a tree of parts (`ui::column`, `ui::button`, …) and show it with `ui::show`, which returns what a person pressed or changed, or with `ui::overlay`, which does not stop. The host lays the tree out with `layout`, draws the shapes (`gfx::Shape`) of `Laid::shapes` and passes the input to `input`.

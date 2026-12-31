@@ -88,7 +88,7 @@ pub fn run<O: Write, E: Write>(loc: &Localizer, opts: &Options, out: &mut O, err
     match &opts.output {
         Some(path) => {
             let shown = modules::shown(path);
-            if let Err(e) = std::fs::write(path, text.as_bytes()) {
+            if let Err(e) = yomi_resolver::files::output(path, text.as_bytes()) {
                 let mut a = crate::commands::testcmd::one("path", shown.clone());
                 a.set("reason", e.to_string());
                 let message = loc.fmt("eval-write-failed", Some(&a));

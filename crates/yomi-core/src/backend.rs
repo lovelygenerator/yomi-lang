@@ -17,7 +17,7 @@ mod alias;
 mod last_use;
 pub(crate) mod register;
 
-pub(crate) use last_use::{Renewed, Write, live_after_writes};
+pub(crate) use last_use::{Renewed, Write, live_after_writes, live_at_stops};
 
 /// Turns an IR body (a label or `fn`) into code that the VM runs.
 pub(crate) trait Backend {

@@ -97,7 +97,11 @@ impl Registry {
         if keys.iter().any(|k| !k.is_key_in(&self.types)) {
             return Err(RegistryError::InvalidMapKey(owner.to_string()));
         }
-        if ty.depth_in_with(&self.types, &mut self.depth_memo) > MAX_TYPE_DEPTH {
+        let depth = ty.depth_in_with(&self.types, &mut self.depth_memo);
+        if depth == TOO_LARGE || ty.is_too_large() {
+            return Err(RegistryError::TypeTooLarge(owner.to_string()));
+        }
+        if depth > MAX_TYPE_DEPTH {
             return Err(RegistryError::TypeTooDeep(owner.to_string()));
         }
         Ok(())
@@ -408,6 +412,13 @@ impl Registry {
             self.type_docs.pop();
             self.depth_memo.clear();
             return Err(RegistryError::TypeTooDeep(name.to_string()));
+        }
+        let values = me.default_values(&self.types, &mut Default::default());
+        if values > MAX_DEFAULT_VALUES {
+            self.types.pop();
+            self.type_docs.pop();
+            self.depth_memo.clear();
+            return Err(RegistryError::TypeTooLarge(name.to_string()));
         }
         Ok(())
     }

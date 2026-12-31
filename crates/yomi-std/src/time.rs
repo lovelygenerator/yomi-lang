@@ -95,8 +95,8 @@ impl Weekday {
 
     /// The day of the number `n` (1 to 7).
     pub fn from_number(n: i64) -> Option<Weekday> {
-        usize::try_from(n - 1)
-            .ok()
+        n.checked_sub(1)
+            .and_then(|i| usize::try_from(i).ok())
             .and_then(|i| WEEKDAYS.get(i).copied())
     }
 }
@@ -233,7 +233,7 @@ impl Duration {
 
     /// The length in nanoseconds, if the fields are in range.
     pub fn to_nanos(self) -> Option<i128> {
-        let ok = self.nanos.abs() < 1_000_000_000
+        let ok = (-999_999_999..=999_999_999).contains(&self.nanos)
             && !(self.secs > 0 && self.nanos < 0)
             && !(self.secs < 0 && self.nanos > 0);
         ok.then(|| i128::from(self.secs) * NANOS_PER_SEC + i128::from(self.nanos))
@@ -757,6 +757,12 @@ mod tests {
         let d = Duration::from_nanos(-1_500_000_000).unwrap();
         assert_eq!((d.secs, d.nanos), (-1, -500_000_000));
         assert!(Duration { secs: 1, nanos: -1 }.to_nanos().is_none());
+        let least = Duration {
+            secs: -1,
+            nanos: i64::MIN,
+        };
+        assert!(least.to_nanos().is_none());
+        assert!(Weekday::from_number(i64::MIN).is_none());
         let f = from_secs_float("t", -0.9999999999).unwrap();
         assert_eq!((f.secs, f.nanos), (-1, 0));
     }

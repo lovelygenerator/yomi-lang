@@ -76,10 +76,16 @@ impl<'a> Vm<'a> {
             warnings: &mut warned,
             max_value_bytes: self.cfg.max_value_bytes,
         };
-        if decl.sized {
-            cost.charge(sized_cost(args.iter()))
-                .map_err(VmErrorKind::from)?;
-        }
+        // The arguments are gone through when they are converted to the types of the function, and the result below
+        let gone_through = |values: &[Value]| -> u64 {
+            let size = values.iter().map(crate::vm::run::regexec::size_cost).sum();
+            if decl.sized {
+                sized_cost(values.iter()).max(size)
+            } else {
+                size
+            }
+        };
+        cost.charge(gone_through(args)).map_err(VmErrorKind::from)?;
         if !decl.ranges.is_empty() {
             check_arg_ranges(&decl.name, &decl.params, &decl.ranges, args)?;
         }
@@ -88,10 +94,8 @@ impl<'a> Vm<'a> {
             self.persistent_rev += 1;
         }
         let out = out.map_err(VmErrorKind::from)?;
-        if decl.sized {
-            cost.charge(sized_cost(core::iter::once(&out)))
-                .map_err(VmErrorKind::from)?;
-        }
+        cost.charge(gone_through(core::slice::from_ref(&out)))
+            .map_err(VmErrorKind::from)?;
         if !out.depth_within(crate::value::MAX_VALUE_DEPTH) {
             return Err(VmErrorKind::too_deep());
         }
@@ -123,6 +127,10 @@ impl<'a> Vm<'a> {
             .extend((cues_before..cues_after).map(|i| (index as u32, i)));
         let mut budget = self.cfg.max_value_bytes;
         let out = normalize_result(out, &mut budget)?;
+        // The bytes of the strings are within the limit, but not yet the size of the lists and other values
+        if !matches!(out, Value::Str(_)) && out.approx_bytes() > self.cfg.max_value_bytes {
+            return Err(VmErrorKind::ValueTooLarge);
+        }
         if !warned.is_empty() {
             self.warnings.extend(self.fibers.cur, caller, warned);
         }

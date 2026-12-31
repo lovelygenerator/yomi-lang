@@ -272,7 +272,7 @@ impl Compiler<'_> {
         let mut values: Vec<Option<Value>> = vec![None; v.args.len()];
         for (src, di) in plan {
             let want = &v.args[di];
-            let val = self.const_rec(&fields[src].value, Some(want))?;
+            let val = self.const_part(&fields[src].value, Some(want))?;
             if !val.matches_in(want, &self.types) {
                 self.type_mismatch(fields[src].value.pos(), &want.name(), &val.ty().name());
                 return None;

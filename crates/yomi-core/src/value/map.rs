@@ -2,6 +2,7 @@
 //! of the total size.
 
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
 
 use super::*;
 use hashbrown::HashTable;
@@ -47,7 +48,14 @@ pub(super) struct MapInner {
     /// Whether `index` and the hashes of the slots are made. Until then, every key is the `int` that is the number of its
     /// slot (keys given in the order 0, 1, 2, …), and a key is found without a hash.
     hashed: bool,
+    /// The keys in order, in place of `index` once a lookup met too many keys of another value in its way
+    /// ([`MAX_COLLISIONS`]). The hash is fixed, so keys can be chosen that all collide.
+    sorted: Option<BTreeMap<String, usize>>,
 }
+
+/// Other keys that a lookup may meet (those with the same 7 bits of the hash) before the `map` changes to `sorted`. With
+/// keys that nobody chose, meeting even 4 is rare.
+const MAX_COLLISIONS: usize = 16;
 
 #[derive(Clone)]
 struct Slot {
@@ -117,6 +125,7 @@ impl MapData {
             live: 0,
             bytes: 0,
             hashed: false,
+            sorted: None,
         };
         for (k, v) in pairs {
             inner.upsert(k, v);
@@ -248,7 +257,9 @@ impl MapData {
         inner.bytes = inner
             .bytes
             .saturating_sub(k.approx_bytes() + v.approx_bytes());
-        if inner.hashed {
+        if let Some(sorted) = &mut inner.sorted {
+            sorted.remove(&k.key_repr());
+        } else if inner.hashed {
             inner
                 .index
                 .find_entry(hash, |&j| j == i)
@@ -286,7 +297,10 @@ impl MapData {
                 .map(|(k, v)| k.approx_bytes() + v.approx_bytes())
                 .sum::<usize>()
             && inner.slots.iter().flatten().count() == inner.live
-            && inner.index.len() == if inner.hashed { inner.live } else { 0 }
+            && match &inner.sorted {
+                Some(sorted) => sorted.len() == inner.live && inner.index.is_empty(),
+                None => inner.index.len() == if inner.hashed { inner.live } else { 0 },
+            }
             && !matches!(inner.slots.last(), Some(None))
             && holes <= inner.live.max(COMPACT_MIN)
             && inner.slots.iter().enumerate().all(|(i, e)| {
@@ -335,14 +349,35 @@ impl MapInner {
     }
 
     fn find(&self, hash: u64, key: &Value) -> Option<usize> {
+        if let Some(sorted) = &self.sorted {
+            return sorted.get(&key.key_repr()).copied();
+        }
+        self.find_counting(hash, key).0
+    }
+
+    /// The slot of the key, and how many other keys were met.
+    #[inline]
+    fn find_counting(&self, hash: u64, key: &Value) -> (Option<usize>, usize) {
         let slots = &self.slots;
-        self.index
-            .find(hash, |&i| {
-                slots[i]
-                    .as_ref()
-                    .is_some_and(|s| s.hash == hash && key_eq(&s.pair.0, key))
-            })
-            .copied()
+        let mut met = 0;
+        let found = self.index.find(hash, |&i| {
+            let same = slots[i]
+                .as_ref()
+                .is_some_and(|s| s.hash == hash && key_eq(&s.pair.0, key));
+            met += usize::from(!same);
+            same
+        });
+        (found.copied(), met)
+    }
+
+    #[cold]
+    fn sort_keys(&mut self) {
+        self.index = HashTable::new();
+        let keys = self.slots.iter().enumerate();
+        self.sorted = Some(
+            keys.filter_map(|(i, s)| Some((s.as_ref()?.pair.0.key_repr(), i)))
+                .collect(),
+        );
     }
 
     /// If the key exists, replaces the value; otherwise appends it (also updates the total size).
@@ -380,6 +415,19 @@ impl MapInner {
             self.make_index();
             hash = hash_of(&key);
         }
+        // Every key of a chain went in behind the others, so chains are found here before they grow
+        if self.sorted.is_none() && self.find_counting(hash, &key).1 > MAX_COLLISIONS {
+            self.sort_keys();
+        }
+        if let Some(sorted) = &mut self.sorted {
+            sorted.insert(key.key_repr(), self.slots.len());
+            self.slots.push(Some(Slot {
+                pair: (key, value),
+                hash,
+            }));
+            self.live += 1;
+            return;
+        }
         let slots = &self.slots;
         self.index.insert_unique(hash, slots.len(), |&i| {
             slots[i].as_ref().expect("組がある").hash
@@ -400,6 +448,10 @@ impl MapInner {
             return;
         }
         self.slots.retain(Option::is_some);
+        if self.sorted.is_some() {
+            self.sort_keys();
+            return;
+        }
         self.index.clear();
         let slots = &self.slots;
         for (i, s) in slots.iter().flatten().enumerate() {
@@ -742,5 +794,77 @@ mod tests {
         let mut texts = MapData::new();
         texts.push_new(Value::Str("0".into()), Value::Int(1));
         assert!(texts.0.hashed && !texts.contains_key(&Value::Int(0)));
+    }
+
+    /// The `i`-th of the `int`s whose hashes agree in every bit that the index looks at.
+    #[cfg(target_pointer_width = "32")]
+    fn colliding(i: u64) -> i64 {
+        // The hash is `(low * K + high) * K`, of the two halves
+        const K: u32 = 0x93d7_65dd;
+        let low = i as u32;
+        let high = 0u32.wrapping_sub(low.wrapping_mul(K));
+        let n = (u64::from(high) << 32 | u64::from(low)).cast_signed();
+        assert_eq!(hash_of(&Value::Int(n)), 0);
+        n
+    }
+
+    /// The `i`-th of the `int`s whose hashes agree in every bit that the index looks at.
+    #[cfg(not(target_pointer_width = "32"))]
+    fn colliding(i: u64) -> i64 {
+        // The inverse of the odd number that the hash multiplies by
+        const K: u64 = 0xf135_7aea_2e62_a9c5;
+        let inverse = (0..6).fold(K, |x, _| {
+            x.wrapping_mul(2u64.wrapping_sub(K.wrapping_mul(x)))
+        });
+        let n = i.wrapping_mul(inverse).cast_signed();
+        assert_eq!(hash_of(&Value::Int(n)), i.rotate_left(26));
+        n
+    }
+
+    #[test]
+    fn keys_chosen_to_collide_are_kept_in_order_instead() {
+        let mut m = MapData::new();
+        let n: u64 = 50_000;
+        for i in 0..n {
+            assert!(m.push_new(Value::Int(colliding(i + 1)), Value::Int(i.cast_signed())));
+        }
+        assert!(m.0.sorted.is_some());
+        assert!(m.is_consistent());
+        assert!(!m.contains_key(&Value::Int(3)));
+        for i in (0..n).filter(|i| i % 3 != 0) {
+            let at = m.slot(&Value::Int(colliding(i + 1))).unwrap();
+            m.remove_at(at);
+        }
+        assert!(m.is_consistent());
+        let left: Vec<Value> = (0..n)
+            .filter(|i| i % 3 == 0)
+            .map(|i| Value::Int(colliding(i + 1)))
+            .collect();
+        assert_eq!(keys(&m), left);
+        assert_eq!(m.clone(), MapData::from_pairs(m.clone().into_entries()));
+    }
+
+    #[test]
+    fn keys_that_nobody_chose_stay_in_the_hash_index() {
+        let n = 100_000;
+        let pair = |a: i64, b: i64| Value::tuple(vec![Value::Int(a), Value::Int(b)]);
+        let kinds: [&dyn Fn(i64) -> Value; 7] = [
+            &|i| Value::Int(i + 1),
+            &|i| Value::Int(-i),
+            &|i| Value::Int(i << 20),
+            &|i| Value::Int(i * 1000),
+            &|i| pair(i % 300, i / 300),
+            &|i| Value::Str(format!("item_{i}").into()),
+            &|i| Value::Str(format!("{i:08}_{}", i * 7).into()),
+        ];
+        for (at, key) in kinds.iter().enumerate() {
+            // The hash of 32 bits is too poor for these: they are kept in order, which is only slower
+            if cfg!(target_pointer_width = "32") && at == 3 {
+                continue;
+            }
+            let m = MapData::from_pairs((0..n).map(|i| (key(i), Value::Unit)).collect());
+            assert!(m.0.sorted.is_none(), "{at}");
+            assert_eq!(m.len(), n as usize);
+        }
     }
 }

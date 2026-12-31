@@ -470,6 +470,14 @@ impl Messages {
 
     /// The text of a load error.
     pub fn load_error(&self, e: &LoadError) -> String {
+        if let LoadErrorKind::PositionLost(label) = &e.kind
+            && !e.locals.is_empty()
+        {
+            let mut args = FluentArgs::new();
+            args.set("label", label.clone());
+            args.set("locals", e.locals.join(", "));
+            return self.fmt("load-position_lost-locals", Some(&args));
+        }
         self.load_error_kind(&e.kind)
     }
 

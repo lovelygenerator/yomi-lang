@@ -205,6 +205,7 @@ run-repl-unavailable = コンパイル済みのプログラムでは :repl を�
 run-reload-kept = [reload] 失敗したので、これまでの台本のまま続けます
 run-reload-failed = [reload] 失敗したので、これまでの台本のまま続けます: { $reason }
 run-reload-position-lost = 新しい台本では、停止点を保てません
+run-reload-position-lost-locals = 新しい台本では、停止点を保てません（停止点の後で使う変数の値がありません: { $names }）
 run-reload-not-stopped = 停止点で止まっていません
 run-reload-unavailable = :reload には起動ファイルが要りますが、ここでは分かりません
 run-unknown-input = ':' で始まるコマンドを入力するか、Enter で次へ進みます

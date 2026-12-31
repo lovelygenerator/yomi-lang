@@ -165,6 +165,7 @@ impl<'a> Vm<'a> {
             self.first_runnable()?;
         }
         self.fibers.spent = 0;
+        self.fibers.owed = 0;
         self.state = State::Ready;
         let program_ref = self.program.clone();
         let program: &Program = &program_ref;
@@ -174,6 +175,7 @@ impl<'a> Vm<'a> {
         let result = self.debug_loop(program, hook, limit, &mut executed);
         self.dbg_single = false;
         self.fibers.spent = 0;
+        self.fibers.owed = 0;
         result
     }
 

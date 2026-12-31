@@ -133,3 +133,28 @@ fn saves_of_released_versions_go_on_as_they_did() {
         assert!(n > 0, "{}", dir.display());
     }
 }
+
+// @spec: load.locals.held-unknown
+#[test]
+fn a_save_that_does_not_say_which_locals_held_a_value_needs_all_of_them() {
+    let reg = registry();
+    let Some(dir) = versions().into_iter().find(|d| d.ends_with("0.5.0")) else {
+        return;
+    };
+    let src = std::fs::read_to_string(dir.join("main.script.yomi")).unwrap();
+    let load = |src: &str| {
+        let prog = crate::util::compile_ok(src, &reg);
+        let save = std::fs::read(dir.join("00.save")).unwrap();
+        Vm::load(&prog, &reg, VmConfig::default(), &save).map(|_| ())
+    };
+    // The first line; `bonus` is declared after it
+    assert_eq!(load(&src), Ok(()));
+    let added = src.replace("  let bonus = 5\n", "  let bonus = 5\n  let _more = 1\n");
+    let e = load(&added).unwrap_err();
+    assert_eq!(e.kind.code(), "position_lost");
+    assert_eq!(e.locals, ["main::start::_more"]);
+    let retyped = src
+        .replace("let bonus = 5", "let bonus = 5.5")
+        .replace("n * 2 + bonus", "n * 2 + to_int(bonus)");
+    assert_eq!(load(&retyped).unwrap_err().locals, ["main::start::bonus"]);
+}

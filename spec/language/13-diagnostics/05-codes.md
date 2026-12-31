@@ -25,7 +25,8 @@
 | `never_returns` | `name` | エラー | [3.1](../03-items/01-functions.md) | 戻り値の型が `!` の `fn`・ラベルに、`return` があるか、末尾に達しうる |
 | `misplaced_never_type` | なし | エラー | [3.1](../03-items/01-functions.md) | `!` を、`fn`・ラベルの戻り値の型でない所に書いた |
 | `const_cycle` | `names`（文字列の並び） | エラー | [3.3](../03-items/03-module-variables.md) | `const` どうしが循環している |
-| `const_eval_failed` | `error` | エラー | [3.3](../03-items/03-module-variables.md) | `const` の計算（`const fn` の呼び出しを含む。[3.1](../03-items/01-functions.md)）が実行時エラーになる。`error` はその実行時エラーのコード（06-runtime-codes.md。コマンドの失敗では `パッケージ.名前`）で、そのエラーの引数も一緒に付き、文はその実行時エラーの文を使う。`const fn` の呼び出しが深すぎるときは `error` が `too_deep` |
+| `const_eval_failed` | `error` | エラー | [3.3](../03-items/03-module-variables.md) | `const` の計算（`const fn` の呼び出しを含む。[3.1](../03-items/01-functions.md)）が実行時エラーになる。`error` はその実行時エラーのコード（[13.8](08-runtime-codes.md)。コマンドの失敗では `パッケージ.名前`）で、そのエラーの引数も一緒に付き、文はその実行時エラーの文を使う。`const fn` の呼び出しが深すぎるときは `error` が `too_deep` |
+| `const_too_large` | `limit`（バイト数の整数） | エラー | [3.2](../03-items/02-constants.md) | 1 回のコンパイルで定数と初期値のために作る値が、合わせて `limit` バイトを超えた |
 | `const_fn_violation` | `what`（`fn`・`command`・`builtin`・`variable`・`trait`・`fn_value`）、`name` | エラー | [3.1](../03-items/01-functions.md) | `const fn` の本体に、定数のときに計算できないものを書いた |
 | `invalid_const_fn` | `name`、`reason`（`trait`・`type_params`） | エラー | [3.1](../03-items/01-functions.md) | `const fn` を書けない場所（トレイトの宣言）に書いた、または型引数を持たせた |
 | `assign_to_const` | `name` | エラー | [3.3](../03-items/03-module-variables.md) | `const` に代入・更新した |
@@ -47,15 +48,15 @@
 | `positional_after_named` | `name` | エラー | [3.1](../03-items/01-functions.md) | 名前つきの引数のあとに位置で渡す引数がある |
 | `required_after_default` | `name`、`arg` | エラー | [3.1](../03-items/01-functions.md) | 既定値のある引数のあとに、既定値のない引数を宣言している |
 | `duplicate_name` | `name` | エラー | [3.3](../03-items/03-module-variables.md)、[3.4](../03-items/04-structs-enums.md) | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」）。あとに書いた宣言に報告する。`let` は名前の位置。同じモジュールの型の名前の重なりも（組み込みの型の名前と同じ名前の宣言は、隠すだけで誤りではない。[1.5](../01-lexical.md#15-予約語と名前の種類)） |
-| `fn_signature_changed` | `name` | エラー | host/07 | REPL で、前と引数・戻り値の型が違う `fn` を同じ名前で書いた（host/07 の 7.3） |
-| `internal_command` | `name` | エラー | host/03 | パッケージのソースの中からだけ呼べるコマンド（host/03-packages.md の 3.1a）を、ほかから呼んだ |
-| `value_not_allowed` | `value`, `command`, `param` | エラー | host/02 | 許す値の印のある引数（host/02-registry.md の 2.4）・フィールド（host/02-registry.md の 2.7。`command` は型の名前、`param` はフィールドの名前）に、許していない値を書いた。`suggestions` が付く |
-| `literal_required` | `command`, `param` | エラー | host/02 | 許す値の印のある引数・フィールドに文字列の定数でない式を、許すキーの印のある引数に `map` のリテラル（キーは文字列の定数）でない式を書いた |
-| `key_not_allowed` | `key`, `value`, `command`, `param` | エラー | host/02 | 許すキーの印のある `map` の引数（host/02-registry.md の 2.4）に、値の引数の値 `value` に許していないキーを書いた。`suggestions` が付く |
-| `value_out_of_range` | `value`, `command`, `param`, `range` | エラー | host/02 | 範囲の印のある引数（host/02-registry.md の 2.4）・フィールド（2.5。`command` は型の名前、`param` はフィールドの名前）に、範囲の外の整数のリテラルを書いた。`range` は `0..=100` の形 |
-| `invalid_package_source` | `package`、`what` | エラー | host/03 | パッケージのソースに、書けないもの（`what`：`variable`・`identity`）を書いた（host/03-packages.md の 3.1a） |
+| `fn_signature_changed` | `name` | エラー | [host/07](../../host/07-repl/README.md) | REPL で、前と引数・戻り値の型が違う `fn` を同じ名前で書いた（[host の 7.3](../../host/07-repl/03-state.md)） |
+| `internal_command` | `name` | エラー | [host/03](../../host/03-packages.md) | パッケージのソースの中からだけ呼べるコマンド（[host の 3.1a](../../host/03-packages.md#31a-パッケージのソース)）を、ほかから呼んだ |
+| `value_not_allowed` | `value`, `command`, `param` | エラー | [host/02](../../host/02-registry.md) | 許す値の印のある引数（[host の 2.4](../../host/02-registry.md#24-登録の書き方)）・フィールド（[host の 2.7](../../host/02-registry.md#27-変数の宣言)。`command` は型の名前、`param` はフィールドの名前）に、許していない値を書いた。`suggestions` が付く |
+| `literal_required` | `command`, `param` | エラー | [host/02](../../host/02-registry.md) | 許す値の印のある引数・フィールドに文字列の定数でない式を、許すキーの印のある引数に `map` のリテラル（キーは文字列の定数）でない式を書いた |
+| `key_not_allowed` | `key`, `value`, `command`, `param` | エラー | [host/02](../../host/02-registry.md) | 許すキーの印のある `map` の引数（[host の 2.4](../../host/02-registry.md#24-登録の書き方)）に、値の引数の値 `value` に許していないキーを書いた。`suggestions` が付く |
+| `value_out_of_range` | `value`, `command`, `param`, `range` | エラー | [host/02](../../host/02-registry.md) | 範囲の印のある引数（[host の 2.4](../../host/02-registry.md#24-登録の書き方)）・フィールド（[host の 2.5](../../host/02-registry.md#25-rust-の型と-yomi-の型の対応)。`command` は型の名前、`param` はフィールドの名前）に、範囲の外の整数のリテラルを書いた。`range` は `0..=100` の形 |
+| `invalid_package_source` | `package`、`what` | エラー | [host/03](../../host/03-packages.md) | パッケージのソースに、書けないもの（`what`：`variable`・`identity`）を書いた（[host の 3.1a](../../host/03-packages.md#31a-パッケージのソース)） |
 | `builtin_name` | `name` | エラー | [1.5](../01-lexical.md#15-予約語と名前の種類) | 値を作る組み込みの名前（`Some`・`None`・`Ok`・`Err`）を、変数・ラベル・`fn`・バリアントの名前に使った |
-| `unbound_sugar` | `kind` | エラー | [11.1](../11-stops-fibers/01-choice.md)、host/02 2.6 | 糖衣（`choice` など）が束縛されていない |
+| `unbound_sugar` | `kind` | エラー | [11.1](../11-stops-fibers/01-choice.md)、[host の 2.6](../../host/02-registry.md#26-糖衣の束縛) | 糖衣（`choice` など）が束縛されていない |
 | `invalid_command_use` | `name`、`kind`（`effect`・`query`・`stop`・`fn`）、`reason`（`query_with_at`・`needs_at`・`mid_expr`・`compound_assign`・`select_arm`） | エラー | [2.2](../02-lines.md#22-コマンド行)、[2.3](../02-lines.md#23-コマンドの戻り値を受ける)、[11.6](../11-stops-fibers/06-select.md) | 呼び出しの種類に合わない使い方。`query_with_at`：問い合わせ型を `@` を付けて呼んだ（文・`let`・`=` の右辺）。`needs_at`：副作用型・停止型を `@` なしで式の中で呼んだ。`mid_expr`：式の途中の `@`（`fn` も。`kind` は `fn`）。`compound_assign`：複合代入の右辺の `@`。`select_arm`：停止型でないコマンド・`fn` を `select` の腕に書いた |
 | `stop_call_without_at` | `name` | 警告 | [2.4](../02-lines.md#24--なしの呼び出しの文) | コア言語のファイルで、停止型のコマンドを `@` なしの呼び出しの文で呼んだ。`yomi fix` が `@` を足す |
 | `assign_to_read_only` | `name`（`パッケージ::変数`） | エラー | [3.3](../03-items/03-module-variables.md) | ホストが宣言した `read_only` の変数への代入 |
@@ -65,7 +66,7 @@
 | `not_callable` | `type` | エラー | [3.1](../03-items/01-functions.md) | 関数の型でない式の値を `(…)` で呼んだ |
 | `unused_type_param` | `name` | エラー | [3.1](../03-items/01-functions.md)、[3.4](../03-items/04-structs-enums.md) | `struct`・`enum` の型引数がフィールド・引数の型に現れない（`impl` の型の型引数を書かないときも） |
 | `generic_fn_value` | `name` | エラー | [3.1](../03-items/01-functions.md)、[3.6](../03-items/06-traits.md) | 型引数を持つ `fn`・トレイトのメソッドを、型引数を書かずに関数の値にした（`fn` はターボフィッシュで型引数をすべて書けば値にできる） |
-| `invalid_type_arg` | `name`、`type`、`reason`（`not_struct`・`generic`・`missing_field`）、`field` | エラー | host/02-registry.md の 2.7 | パッケージが検査する型の型引数が合わない（`store::Table<int>`）。`not_struct`：`struct` でない。`generic`：型引数を持つ `struct`。`missing_field`：要るフィールド `field` がない |
+| `invalid_type_arg` | `name`、`type`、`reason`（`not_struct`・`generic`・`missing_field`）、`field` | エラー | [host の 2.7](../../host/02-registry.md#27-変数の宣言) | パッケージが検査する型の型引数が合わない（`store::Table<int>`）。`not_struct`：`struct` でない。`generic`：型引数を持つ `struct`。`missing_field`：要るフィールド `field` がない |
 | `constraint_not_met` | `name`、`type`、`constraint`、`form`（`param`・`type`） | エラー | [3.1](../03-items/01-functions.md)、[3.6](../03-items/06-traits.md) | 型引数に入る型が、制約（`Eq`・`Ord`・`Key`・トレイト）を満たさない。`Eq` を満たさない型に `impl Ord` を書いた。型引数を宣言した名前があるときは `form` が `param`。名前を書かずに制約がかかるとき（`sort_by_key` のキー、`x.cmp(y)`、`Trait::name()` の型、`impl Ord` の `Eq` など）は `form` が `type` で、`name` は空 |
 | `missing_impl_method` | `trait`、`name`、`type` | エラー | [3.6](../03-items/06-traits.md) | `impl` に、トレイトの本体のないメソッド・値のない関連定数・関連型がない |
 | `cannot_delegate` | `trait`、`name`、`reason` | エラー | [3.6](../03-items/06-traits.md) | `impl … by self.フィールド` で、フィールドに任せられないメソッド（`Option<Self>` のように `Self` を中に持つ型を引数・戻り値に使う・`self` を取らずに `Self` を返すのに型にほかのフィールドがある・`&mut` の引数がある・関連定数）を、トレイトにも `impl` にも本体なしのままにした。`reason` は `const`・`mut_param`・`self_inside`・`other_fields`・`no_field_type`（[3.6](../03-items/06-traits.md)）か、それ以外の理由の `other` で、文面を選ぶ |
@@ -85,25 +86,26 @@
 | `not_allowed_in_fn` | `what` | エラー | [3.1](../03-items/01-functions.md) | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド。[3.1](../03-items/01-functions.md)・[11.4](../11-stops-fibers/04-fibers.md)） |
 | `assign_in_fn` | `name` | エラー | [3.1](../03-items/01-functions.md) | `fn` の中での、モジュール変数・永続変数・ホスト変数への書き込み（`&mut` で渡すことを含む） |
 | `type_too_deep` | `limit`（整数） | エラー | [1.5](../01-lexical.md#15-予約語と名前の種類) | 型の入れ子が深すぎる |
-| `too_many_registers` | `limit` | エラー | host/01 | ラベル・`fn` 1 つが使うレジスタ（ローカル変数と、式の途中の値）が多すぎる（`limit` は 65536） |
+| `type_too_large` | `limit`（整数） | エラー | [4.3](../04-types/03-values.md) | 型を書き下した大きさ（`limit` は 256）か、`struct`・`enum` の既定値に入る値の個数（`limit` は 4096）が、上限を超えた |
+| `too_many_registers` | `limit` | エラー | [host/01](../../host/01-execution/README.md) | ラベル・`fn` 1 つが使うレジスタ（ローカル変数と、式の途中の値）が多すぎる（`limit` は 65536） |
 | `legacy_import` | なし | エラー | [1.5](../01-lexical.md#15-予約語と名前の種類)、[9.3](../09-modules/03-use.md) | 旧い書き方の `import` を書いた。`use` と書く |
-| `legacy_math_function` | `name`・`suggestion` | エラー | packages/math.md | パッケージ `math` の旧い関数（`math::abs_f` など）を、関数の形かメソッドの形（`x.abs_f()`）で呼んだ。`suggestion` の新しい書き方（数の型のメソッドか定数。[6.1](../06-expressions/01-overview.md)）で書く |
+| `legacy_math_function` | `name`・`suggestion` | エラー | [packages/math.md](../../packages/math.md) | パッケージ `math` の旧い関数（`math::abs_f` など）を、関数の形かメソッドの形（`x.abs_f()`）で呼んだ。`suggestion` の新しい書き方（数の型のメソッドか定数。[6.1](../06-expressions/01-overview.md)）で書く |
 | `operator_trait_constraint` | `trait` | エラー | [3.1](../03-items/01-functions.md)、[3.6](../03-items/06-traits.md) | 型引数の制約に書いた演算子のトレイト（`Add` など）に、結果の型 `Output` を書いていない |
 | `invalid_infix_fn` | `name` | エラー | [3.1](../03-items/01-functions.md) | `infix fn` の引数が既定値のない 2 つでない・戻り値の型がない・名前が文脈つきの語 |
-| `dialect_converter_missing` | `name` | エラー | host/20 | 方言の変換が設定にない |
-| `dialect_feature_disabled` | `name` | エラー | host/20 | feature `unstable-dialect` なしで、方言のファイルを使った |
-| `dialect_not_formattable` | `name` | エラー | host/20 | 方言のファイルを `format_source` に渡した（方言のファイルは、その変換が整える） |
-| `dialect_cycle` | `dialect`、`module` | エラー | host/20 | 方言 `dialect` の変換のモジュールが、`use` でたどると方言のファイルのモジュール `module` に着く |
-| `dialect_failed` | `dialect`、`reason`、`detail` | エラー | host/20 | 方言のファイルを変換できない（`reason` は `reserved_name`・`converter_not_found`・`no_lower`・`runtime_error`・`bad_result`・`lines_mismatch`。`detail` は `runtime_error` の実行時エラーの名前、ほかは空） |
-| `dialect_error` | `dialect`、`message` | エラー | host/20 | 方言の変換が返した誤り（`dialect::Problem`）。`message` は変換が書いた文面 |
-| `dialect_warning` | `dialect`、`message` | 警告 | host/20 | 方言の変換が返した警告（`dialect::Problem` の `severity` が `Warning`）。`message` は変換が書いた文面 |
+| `dialect_converter_missing` | `name` | エラー | [host/20](../../host/20-dialects.md) | 方言の変換が設定にない |
+| `dialect_feature_disabled` | `name` | エラー | [host/20](../../host/20-dialects.md) | feature `unstable-dialect` なしで、方言のファイルを使った |
+| `dialect_not_formattable` | `name` | エラー | [host/20](../../host/20-dialects.md) | 方言のファイルを `format_source` に渡した（方言のファイルは、その変換が整える） |
+| `dialect_cycle` | `dialect`、`module` | エラー | [host/20](../../host/20-dialects.md) | 方言 `dialect` の変換のモジュールが、`use` でたどると方言のファイルのモジュール `module` に着く |
+| `dialect_failed` | `dialect`、`reason`、`detail` | エラー | [host/20](../../host/20-dialects.md) | 方言のファイルを変換できない（`reason` は `reserved_name`・`converter_not_found`・`no_lower`・`runtime_error`・`bad_result`・`lines_mismatch`。`detail` は `runtime_error` の実行時エラーの名前、ほかは空） |
+| `dialect_error` | `dialect`、`message` | エラー | [host/20](../../host/20-dialects.md) | 方言の変換が返した誤り（`dialect::Problem`）。`message` は変換が書いた文面 |
+| `dialect_warning` | `dialect`、`message` | 警告 | [host/20](../../host/20-dialects.md) | 方言の変換が返した警告（`dialect::Problem` の `severity` が `Warning`）。`message` は変換が書いた文面 |
 | `call_without_value` | `name` | 警告 | [2.3](../02-lines.md#23-コマンドの戻り値を受ける)、[3.1](../03-items/01-functions.md)、[10.2](../10-labels.md#102-呼び出しcall) | 戻り値のないラベル・`fn`・メソッド・コマンドの値を受け取っている（受けた値は `()`）。ラムダ式の本体の最後の呼び出し（分岐の最後を含む）には出さない |
 | `missing_return` | `name` | エラー | [3.1](../03-items/01-functions.md)、[10.2](../10-labels.md#102-呼び出しcall) | 戻り値の型があるラベル・`fn` が、`return`（`fn` では末尾の式も）で返さずに末尾へ達しうる |
 | `missing_return_value` | `expected` | エラー | [3.1](../03-items/01-functions.md)、[10.2](../10-labels.md#102-呼び出しcall) | 戻り値の型があるラベル・`fn` の、値のない `return` |
 | `unexpected_return_value` | なし | エラー | [3.1](../03-items/01-functions.md)、[10.2](../10-labels.md#102-呼び出しcall) | 戻り値の型がないラベル・`fn` の、値のある `return` |
 | `unclosed_bracket` | `open` | エラー | [2.7](../02-lines.md#27-式の継続複数行の式) | 式の括弧が、閉じないまま、次の宣言かファイルの終わりに達した |
-| `deprecated_command_name` | `name`（書かれた名前）、`new`（今の名前、または代わりに書くもの） | 警告 | host/02-registry.md の 2.2 | 警告。コマンドを旧名（別名）で呼んだ、または非推奨のコマンドを呼んだ |
-| `repl_not_allowed` | `what`（`stable_id`・`once`・`save`・`persistent`・`const`・`private`・`label`・`jump`・`end`・`return`・`defer`・`spawn`・`join`・`join_next`・`recv`） | エラー | host/07-repl/ の 7.7 | REPL の入力に書けないもの。`return` は `fn` の外のもの |
+| `deprecated_command_name` | `name`（書かれた名前）、`new`（今の名前、または代わりに書くもの） | 警告 | [host の 2.2](../../host/02-registry.md#22-コマンドの名前) | 警告。コマンドを旧名（別名）で呼んだ、または非推奨のコマンドを呼んだ |
+| `repl_not_allowed` | `what`（`stable_id`・`once`・`save`・`persistent`・`const`・`private`・`label`・`jump`・`end`・`return`・`defer`・`spawn`・`join`・`join_next`・`recv`） | エラー | [host の 7.7](../../host/07-repl/07-errors.md) | REPL の入力に書けないもの。`return` は `fn` の外のもの |
 | `ambiguous_identity` | `name`、`candidates`（`モジュール::名前` の並び） | エラー | [2.5](../02-lines.md#25-identity-の宣言) | 複数の `use` 先に、同じ名前の identity がある |
 | `suspicious_assignment` | `written`（`=+` など）、`new`（`+=` など） | 警告 | [5.3](../05-statements/03-assign.md) | `=` の直後に前置の `+`・`-`、その後ろに空白のある代入（`x =+ 1`）。複合代入の打ち間違いに見える |
 | `lost_update` | `name`、`place` | 警告 | [5.4](../05-statements/04-conditions.md) | 場所 `place` から写した名前 `name` への書き込みが、元に入らず、後で読まれもしない |

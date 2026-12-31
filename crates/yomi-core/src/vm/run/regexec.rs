@@ -12,6 +12,13 @@ use crate::vm::run::exec::Step;
 use crate::vm::*;
 use typedexec::INTERRUPT_CHECK_INTERVAL;
 
+/// How deep the work that uses the host's stack may nest: the `fn`s run to their end from inside instructions (what
+/// `map`, `sort_by`, `==` and the like call), and the steps of iterators. Each is counted on its own.
+///
+/// The limit fits the smallest usual stack, 1 MiB (the main thread on Windows, wasm32): the heaviest level takes about 5 KB
+/// in an optimized build. It cannot be lower without stopping recursion that the default `max_call_depth` allows.
+const MAX_HOST_DEPTH: usize = 128;
+
 mod calls;
 mod cold;
 mod collect;
@@ -23,6 +30,8 @@ mod ops;
 mod regs;
 mod shared;
 pub(in crate::vm) mod typedexec;
+
+pub(in crate::vm::run) use ops::{keys_cost, list_cost, note_keys, size_cost};
 
 use cold::*;
 use ops::*;
@@ -58,11 +67,27 @@ impl<'a> Vm<'a> {
     #[inline]
     pub(in crate::vm) fn exec(&mut self, until: Option<usize>) -> Result<Inner, VmError> {
         // The flows of one `run` share its cost
-        let mut steps = self.fibers.spent;
+        let mut steps = self.fibers.spent + core::mem::take(&mut self.fibers.owed);
         if self.pc == 0 && until.is_none() && !self.dbg_single {
             steps = self.enter_typed(steps)?;
         }
         self.exec_from(until, steps)
+    }
+
+    /// Runs the `fn` just entered to its end, from inside an instruction, at the cost of `m` and on to it.
+    #[inline]
+    fn exec_nested(&mut self, m: &mut Meter) -> Result<(), VmError> {
+        let mut steps = m.steps;
+        if !self.dbg_single {
+            steps = self.enter_typed(steps)?;
+        }
+        match self.exec_from(None, steps)? {
+            Inner::SyncDone => {
+                m.steps = self.sync_cost;
+                Ok(())
+            }
+            _ => Err(self.err(VmErrorKind::CorruptProgram)),
+        }
     }
 
     /// Goes on from where a loop of a label starts in its typed form, at the cost `steps`.
@@ -292,6 +317,7 @@ impl<'a> Vm<'a> {
                         }
                         let v = own_or_clone(regs, *src, vars);
                         if self.program.global_holds[*g as usize].fns {
+                            charge!(size_cost(&v));
                             tri!(self.check_no_lambda(*g, &v));
                         }
                         let (shrink, grow) = replace_sized(&mut self.globals[*g as usize], v);
@@ -312,6 +338,7 @@ impl<'a> Vm<'a> {
                         let Some(t) = self.refs.get(*k as usize) else {
                             bad!()
                         };
+                        charge!(keys_cost(&t.idxs));
                         let v = tri!(crate::vm::run::refs::value_of(
                             (&self.fn_frames, regs),
                             &self.globals,
@@ -323,6 +350,7 @@ impl<'a> Vm<'a> {
                     }
                     RegOp::StoreRef { k, src } => {
                         let v = own_or_clone(regs, *src, vars);
+                        crate::value::take_copied();
                         let result = self.mutate_with(
                             PlaceRef::Ref(*k),
                             (&[], Action::Set),
@@ -330,11 +358,12 @@ impl<'a> Vm<'a> {
                             None,
                             Some(v),
                         );
+                        charge!(crate::value::take_copied() / 16);
                         let (shrink, grow) = tri!(result);
                         tri!(self.account(shrink, grow));
                     }
                     RegOp::PushRef { place, plan, start } => {
-                        tri!(self.push_ref_op(code, *place, *plan, *start));
+                        charge!(tri!(self.push_ref_op(code, *place, *plan, *start)));
                     }
                     RegOp::LoadField { dst, place, path } => {
                         let base = match place {
@@ -345,6 +374,7 @@ impl<'a> Vm<'a> {
                                 let Some(t) = self.refs.get(*k as usize) else {
                                     bad!()
                                 };
+                                charge!(keys_cost(&t.idxs));
                                 tri!(crate::vm::run::refs::value_of(
                                     (&self.fn_frames, regs),
                                     &self.globals,
@@ -532,7 +562,10 @@ impl<'a> Vm<'a> {
                         } else {
                             let x = oa.unwrap_or_else(|| regs[*a as usize].clone());
                             let y = ob.unwrap_or_else(|| regs[*b as usize].clone());
-                            self.values_eq(program, &x, &y)?
+                            let mut m = Meter { steps, limit_at };
+                            let eq = self.values_eq(&mut m, program, &x, &y)?;
+                            steps = m.steps;
+                            eq
                         };
                         let regs = &mut self.locals;
                         let ne = matches!(op, RegOp::Ne { .. });
@@ -623,6 +656,7 @@ impl<'a> Vm<'a> {
                     RegOp::JumpUnlessNeIK { a, k, to } => jump_if!(tri!(int(regs, *a)) == *k, to),
                     RegOp::JumpIfTrue { cond, to } => jump_if!(tri!(boolean(regs, *cond)), to),
                     RegOp::CheckDepth { a, limit } => {
+                        charge!(size_cost(&regs[*a as usize]));
                         if !regs[*a as usize].depth_within(u32::from(*limit)) {
                             fail!(VmErrorKind::too_deep());
                         }
@@ -645,6 +679,7 @@ impl<'a> Vm<'a> {
                             continue;
                         }
                         let (ob, oi) = (own(regs, *base, vars), own(regs, *index, vars));
+                        charge!(key_cost(val!(oi, *index)));
                         let v = crate::vm::run::build::index(val!(ob, *base), val!(oi, *index));
                         let v = tri!(v);
                         put(&mut self.locals[*dst as usize], v);
@@ -675,12 +710,16 @@ impl<'a> Vm<'a> {
                         greater,
                     } => {
                         let (ok, ob) = (own(regs, *key, vars), own(regs, *best, vars));
+                        charge!(cmp_cost(val!(ok, *key), val!(ob, *best)));
                         let o = if program.ord_impls.is_empty() {
                             tri!(compare_keys(val!(ok, *key), val!(ob, *best)))
                         } else {
                             let x = ok.unwrap_or_else(|| regs[*key as usize].clone());
                             let y = ob.unwrap_or_else(|| regs[*best as usize].clone());
-                            self.values_cmp(program, &x, &y)?
+                            let mut m = Meter { steps, limit_at };
+                            let o = self.values_cmp(&mut m, program, &x, &y)?;
+                            steps = m.steps;
+                            o
                         };
                         let regs = &mut self.locals;
                         let better = if *greater { o.is_gt() } else { o.is_lt() };
@@ -755,7 +794,12 @@ impl<'a> Vm<'a> {
                         end,
                     } => jump_if!(!tri!(self.for_next_at(*list, *idx, *var, *key)), end),
                     RegOp::MapCompact { map } => match &mut regs[*map as usize] {
-                        Value::Map(m) => m.compact_for_iteration(),
+                        Value::Map(m) => {
+                            // Counted also without holes: whether there are any is not part of the value
+                            let n = m.len() as u64 / 16;
+                            m.compact_for_iteration();
+                            charge!(n);
+                        }
                         _ => bad!(),
                     },
                     RegOp::ForMapNext {
@@ -893,7 +937,10 @@ impl<'a> Vm<'a> {
                         }
                     }
                     RegOp::ReturnFn { src } => match self.return_fn(program, *src) {
-                        Ok(true) => return Ok(Inner::SyncDone),
+                        Ok(true) => {
+                            self.sync_cost = steps;
+                            return Ok(Inner::SyncDone);
+                        }
                         Ok(false) => {
                             code = self.reg_code(program);
                             vars = code.vars as usize;
@@ -905,10 +952,14 @@ impl<'a> Vm<'a> {
                         Ok(Step::Next) => {
                             code = self.reg_code(program);
                             vars = code.vars as usize;
+                            let owed = core::mem::take(&mut self.fibers.owed);
+                            steps = steps.saturating_add(owed);
                         }
                         Ok(Step::Yield(inner)) => {
                             // The other flows of the same `run` go on from this cost
-                            if !matches!(inner, Inner::SyncDone) {
+                            if matches!(inner, Inner::SyncDone) {
+                                self.sync_cost = steps;
+                            } else {
                                 self.fibers.spent = steps;
                             }
                             return Ok(inner);

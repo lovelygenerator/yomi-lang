@@ -2,7 +2,9 @@
 
 安定度：`stable`（[host の 21.6](../host/21-stability.md#216-パッケージの安定度)）。
 
-色（RGBA）と、色の行列（4×5）、色の集合（パレット・グラデーション）を、値として作って読む。関数は、すべて、副作用・乱数・状態の変更がない。`use std::color` のあと、`color::rgb(1.0, 0.5, 0.0)` のように呼ぶ。メソッドの形（3.2）でつないで書ける（`c.with_alpha(0.5).to_hex()`）。
+色（RGBA）と、色の行列（4×5）、色の集合（パレット・グラデーション）を、値として作って読む。関数は、すべて、副作用・乱数・状態の変更がない。`use std::color` のあと、`color::rgb(1.0, 0.5, 0.0)` のように呼ぶ。メソッドの形（[language の 6.3](../language/06-expressions/03-calls.md)）でつないで書ける（`c.with_alpha(0.5).to_hex()`）。
+
+## 例
 
 ```
 use std::color
@@ -24,13 +26,13 @@ fn filter(t: float) -> color::Matrix {
 ## 規則
 
 - 色は sRGB の赤・緑・青と不透明度で、成分は `float`（0.0〜1.0）。不透明度は、乗算済みでない（色の成分に掛けていない）値である。 <!-- rule: pkg-color.srgb -->
-- 色を作る関数は、成分が範囲の外なら実行時エラー（`color.out_of_range`）。補間・行列の結果は、成分ごとに 0.0〜1.0 に収める（行き過ぎるイージングでも、色として正しい値になる）。結果が有限でなければ `NonFiniteFloat`（3.2）。 <!-- rule: pkg-color.out-of-range -->
+- 色を作る関数は、成分が範囲の外なら実行時エラー（`color.out_of_range`）。補間・行列の結果は、成分ごとに 0.0〜1.0 に収める（行き過ぎるイージングでも、色として正しい値になる）。結果が有限でなければ `NonFiniteFloat`（[language の 6.1](../language/06-expressions/01-overview.md)）。 <!-- rule: pkg-color.out-of-range -->
 - 角度は、ラジアン（`geom` と同じ）。 <!-- rule: pkg-color.radians -->
 - `float` の結果は、環境によらず同じである（累乗・立方根は `math` と同じソフトウェアの計算で求める）。 <!-- rule: pkg-color.deterministic -->
 - 色空間を選べる関数は、`color::Space` を受け取る。`Srgb` は保存した成分のまま、`LinearSrgb` は光の強さに比例する値（sRGB の伝達関数を外した値）、`Oklab` は見た目の差がそろう空間（Björn Ottosson の OKLab）で計算し、結果を sRGB に戻す。不透明度は、どの空間でもそのまま線形に補間する。 <!-- rule: pkg-color.space -->
-- **補足**：型と、組み立ての関数はパッケージのソース（host/03-packages.md の 3.1a）にあり、計算は Rust のコマンドで行う。状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。
+- **補足**：型と、組み立ての関数はパッケージのソース（[host の 3.1a](../host/03-packages.md#31a-パッケージのソース)）にあり、計算は Rust のコマンドで行う。状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。
 
-- **定数式**：`color::tints`・`color::shades`・`color::ramp`（個数を引数で受ける）と、パッケージの中だけで使う補間の関数を除くコマンドは、定数の問い合わせ型（host/02-registry.md の 2.3・2.4）で、`const` の右辺などの定数式と `const fn` の本体でも呼べる（[language の 3.3](../language/03-items/03-module-variables.md)・[language の 3.1](../language/03-items/01-functions.md)）。演算子（行列の `*`）とメソッドの形の呼び出しは、定数式には書けない（`color::apply(m, c)` のように関数の形で書く）。`color::WHITE`・`color::BLACK`・`color::TRANSPARENT` も定数式で読める。 <!-- rule: pkg-color.const-expr -->
+- **定数式**：`color::tints`・`color::shades`・`color::ramp`（個数を引数で受ける）と、パッケージの中だけで使う補間の関数を除くコマンドは、定数の問い合わせ型（[host の 2.3](../host/02-registry.md#23-コマンドの種類)・[2.4](../host/02-registry.md#24-登録の書き方)）で、`const` の右辺などの定数式と `const fn` の本体でも呼べる（[language の 3.3](../language/03-items/03-module-variables.md)・[language の 3.1](../language/03-items/01-functions.md)）。演算子（行列の `*`）とメソッドの形の呼び出しは、定数式には書けない（`color::apply(m, c)` のように関数の形で書く）。`color::WHITE`・`color::BLACK`・`color::TRANSPARENT` も定数式で読める。 <!-- rule: pkg-color.const-expr -->
 
 ```
 use std::color
@@ -102,7 +104,6 @@ const ON_BRAND = color::WHITE
 | `len(p: color::Palette)` | `int` | 色の数 |
 | `nearest(p: color::Palette, c: color::Color)` | `Option<int>` | `c` にいちばん近い色の番号（`Oklab` での距離。不透明度は数えない。同じ距離なら番号の小さいほう。空なら `None`） |
 
-
 ## 配色
 
 色相を回して、配色の色の並びを作る。色相は HSV の色相（`hsv`・`to_hsv` と同じ）で、彩度・明度・不透明度は元の色のまま。
@@ -126,11 +127,21 @@ const ON_BRAND = color::WHITE
 | `sample(g: color::Gradient, x: float)` | `color::Color` | 位置 `x` の色。最初の位置より前は最初の色、最後の位置より後は最後の色。それ以外は、`x` を含む 2 つの位置の間を `space` で補間する（同じ位置が並ぶときは、後のもの） |
 | `ramp(g: color::Gradient, n: int)` | `list<color::Color>` | 最初の位置から最後の位置までを等間隔に `n` 色（2 以上。両端を含む）取る。2 未満か 2^20 を超える数は `color.bad_count` |
 
-## Rust から使う
+## `gfx` からの移し替え（yomi-sketch）
+
+| 旧い書き方 | 新しい書き方 |
+| --- | --- |
+| `gfx::Color` | `color::Color`（`gfx` の図形・線・塗りの色もこの型） |
+| `gfx::rgb`・`rgba`・`rgb255`・`rgba255`・`gray`・`hex`・`with_alpha`・`to_rgba255`・`to_hex` | `color::` の同じ名前 |
+| `gfx::hsv`（色相は度） | `color::hsv`（色相はラジアン。度の値は `h.to_radians()` で渡す） |
+| `gfx::lerp_color` | `Lerp` のメソッド `a.lerp(b, t)` |
+| `gfx.color_out_of_range`・`gfx.invalid_hex` | `color.out_of_range`・`color.invalid_hex` |
+
+## ホスト（Rust）
 
 - 型は `yomi_std::color::{Color, Matrix, Row, Space, Palette, Gradient}`（`serde` で保存できる）。台本と同じ計算のメソッド（`Color::mix`・`Matrix::apply`・`Gradient::sample` など）を持ち、VM を動かさずに使える。 <!-- rule: pkg-color.rust.types -->
 - `Palette`・`Gradient` は、中身を公開しない。作るのは `Palette::new`・`Gradient::new`（不変条件を破れば `SetError`。`serde` で読むときも同じに確かめる）で、読むのは `get`・`at`・`len`・`iter`・`stops` などのメソッドと、`Palette` の `Index`（番号・名前）・`IntoIterator`。 <!-- rule: pkg-color.rust.opaque -->
-- `yomi_std::tween::Lerp` を実装する（tween.md の「Rust から使う」）。 <!-- rule: pkg-color.rust.lerp -->
+- `yomi_std::tween::Lerp` を実装する（[tween.md](tween.md) の「ホスト（Rust）」）。 <!-- rule: pkg-color.rust.lerp -->
 
 ## エラーコード
 
@@ -142,13 +153,3 @@ const ON_BRAND = color::WHITE
 | `color.empty_gradient` | `command` | `gradient` の位置が 1 つもない |
 | `color.unordered_stops` | `command`, `index` | `gradient` の位置が小さい順でない |
 | `color.bad_count` | `command`, `n` | `ramp` の数が 2 未満、`tints`・`shades` の数が 1 未満、またはどれかの数が 2^20 を超える |
-
-## `gfx` からの移し替え（yomi-sketch）
-
-| 旧い書き方 | 新しい書き方 |
-| --- | --- |
-| `gfx::Color` | `color::Color`（`gfx` の図形・線・塗りの色もこの型） |
-| `gfx::rgb`・`rgba`・`rgb255`・`rgba255`・`gray`・`hex`・`with_alpha`・`to_rgba255`・`to_hex` | `color::` の同じ名前 |
-| `gfx::hsv`（色相は度） | `color::hsv`（色相はラジアン。度の値は `h.to_radians()` で渡す） |
-| `gfx::lerp_color` | `Lerp` のメソッド `a.lerp(b, t)` |
-| `gfx.color_out_of_range`・`gfx.invalid_hex` | `color.out_of_range`・`color.invalid_hex` |

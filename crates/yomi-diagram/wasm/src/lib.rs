@@ -3,6 +3,7 @@
 //! Keeps the previous [`yomi_diagram::Layout`] across renders so small edits keep existing nodes in place
 //! (stable layout). Call `relayout()` to discard it and lay out from scratch.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 
 use serde_json::{Value as Json, json};

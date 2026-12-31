@@ -76,9 +76,9 @@ fn grow(mut n: int) -> int {
 - **書ける位置**：`let mut x`、構造体の分解の `let { mut hp, name as mut n } = c`（[5.1](01-overview.md)）、引数（`fn`・メソッド・トレイトの関数・ラベル・ラムダ式。`fn f(mut n: int)`・`label shop(mut gold: int)`・`|mut acc| …`）、`mut self`（[3.6](../03-items/06-traits.md)・[3.7](../03-items/07-impl.md)。`self` の写しを書き換える。呼び出し元は変わらない）、ループの変数（`for mut x in xs`・`for i, mut x in xs`・`xs.each { mut x =>`）、パターンの束縛（[7.1](../07-patterns.md)。`let (mut a, b) = t`・`Some(mut n) =>`・`mut n @ 1..=9`）。 <!-- rule: mut.positions -->
 - **書き換え**：代入・複合代入・フィールドと添字への代入、受け手を書き換えるメソッド（`push` などの組み込みのもの・`&mut self` のメソッド・反復子を進める `next` など。`@` の形を含む）、`&mut x` で渡すこと（[3.1](../03-items/01-functions.md)）。`mut` のない名前を書き換えると、エラー `assign_to_immutable`（引数 `name`、宣言の位置 `decl_line`・`decl_col`）。 <!-- rule: mut.writes -->
 - **使わない `mut`**：`mut` を付けたのに書き換えない名前は、警告 `unused_mut`（引数 `name`）。コンパイルエラーのある台本では出さない（エラーになった書き換えは、書き換えとして数えないため）。 <!-- rule: mut.unused -->
-- `yomi fix`（host/06-cli/ の 6.25）と LSP のクイックフィックス（[13.14](../13-diagnostics/14-list-consistency.md)）は、`assign_to_immutable` の宣言に `mut` を足し（`&` を書いた引数と `for` の `in` の後ろの `&` は、`&mut` にする）、`unused_mut` の `mut` を消す。 <!-- rule: mut.fix -->
+- `yomi fix`（[host の 6.25](../../host/06-cli/25-fix.md)）と LSP のクイックフィックス（[13.14](../13-diagnostics/14-list-consistency.md)）は、`assign_to_immutable` の宣言に `mut` を足し（`&` を書いた引数と `for` の `in` の後ろの `&` は、`&mut` にする）、`unused_mut` の `mut` を消す。 <!-- rule: mut.fix -->
 - **変わらないもの**：`save var`・`persistent var`・ホストの変数は、`mut` なしで書き換えられる（`fn` からは書けない。[3.1](../03-items/01-functions.md)）。`const` は書き換えられない（`assign_to_const`）。ラムダ式は、捕まえた外の変数を書き換えられない（`assign_in_lambda`。[3.1](../03-items/01-functions.md)）。ラムダ式の `mut` の引数は書き換えられる。 <!-- rule: mut.not-needed -->
-- REPL（host/07-repl/）の入力の最上位の `let` は、`mut` なしで書き換えられる（入力を重ねて試すため）。 <!-- rule: mut.repl -->
+- REPL（[host/07-repl/](../../host/07-repl/README.md)）の入力の最上位の `let` は、`mut` なしで書き換えられる（入力を重ねて試すため）。 <!-- rule: mut.repl -->
 - `mut` は、コンパイルのときだけの情報で、セーブの形と位置には入らない。 <!-- rule: mut.not-saved -->
 - 宣言だけをして、後で 1 度だけ代入する形（`let x;`）は持たない（[付録 A](../appendix-omitted.md)）。 <!-- rule: let.no-deferred-init -->
 
@@ -118,7 +118,7 @@ if bonus {
 | [`cannot_infer_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 空の `[]`・`None`・ラムダ式の引数・`fn` の型引数の型が決まらない |
 | [`destructure_not_struct`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `let { … } = 式` の右辺が `struct` でない |
 | [`duplicate_field`](../13-diagnostics/05-codes.md) | エラー | 同じフィールドの名前が重なっている（`struct`・バリアントの宣言、struct・バリアントのリテラル、構造体のパターンと分解） |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`invalid_command_use`](../13-diagnostics/05-codes.md) | エラー | 呼び出しの種類に合わない使い方 |
 | [`invalid_map_key`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `map` のキーにできない型 |
 | [`let_else_not_diverging`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `let … else` の `else` に、抜けない経路がある |
@@ -126,7 +126,7 @@ if bonus {
 | [`missing_return`](../13-diagnostics/05-codes.md) | エラー | 戻り値の型があるラベル・`fn` が、`return`（`fn` では末尾の式も）で返さずに末尾へ達しうる |
 | [`refutable_pattern`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `else` のない分解に、合わない場合があるパターンを書いた（`no_match`）、または、名前と `_` だけを書ける所に、ほかのパターンを書いた（`nested`） |
 | [`type_mismatch`](../13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |
-| [`unknown_field`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `struct`・バリアントに無いフィールド（読み出し・代入・リテラル・パターン |
+| [`unknown_field`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `struct`・バリアントに無いフィールド（読み出し・代入・リテラル・パターン。[6.1](../06-expressions/01-overview.md)、[6.2](../06-expressions/02-literals.md)） |
 | [`unused_mut`](../13-diagnostics/05-codes.md) | 警告 | `mut` を付けた名前を、書き換えていない（コンパイルエラーがあるときは出さない） |
 | [`unused_variable`](../13-diagnostics/07-codes-modules.md) | 警告 | `let` で宣言したローカル変数を、読んでいない |
 

@@ -1262,7 +1262,7 @@ impl Vm<'_> {
                             crate::value::take_copied();
                             let result = self.store_word(store, w);
                             let copied = crate::value::take_copied() / 16;
-                            if copied > 0 && store.charged {
+                            if copied > 0 {
                                 // The limit is checked before the next instruction
                                 let mut meter = Meter {
                                     steps: check_at - left + 1,

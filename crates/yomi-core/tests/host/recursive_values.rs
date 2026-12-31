@@ -144,3 +144,98 @@ fn display_of_a_value_is_the_notation_of_interpolation() {
     assert_eq!(v.to_string(), "(Some(3.0), a)");
     assert_eq!(v.to_repl_text(), "(Some(3.0), \"a\")");
 }
+
+/// Runs the body of `start`.
+fn run_body(items: &str, body: &str, config: VmConfig) -> Result<Yield, VmErrorKind> {
+    let r = registry();
+    let src = format!("{items}\nlabel start {{\n{body}\n  end\n}}\n");
+    let prog = compile_script(&src, "main", &r).unwrap();
+    let mut vm = Vm::new(&prog, &r, config).unwrap();
+    vm.run().map_err(|e| e.kind)
+}
+
+// @spec: limit.iter-depth
+#[test]
+fn the_steps_of_an_iterator_are_limited_in_depth() {
+    let body = |n: u32, step: &str| {
+        format!(
+            "  let mut it = (0..3).iter()\n  for _ in 0..{n} {{\n    it = it.{step}\n  }}\n  let _n = it.count()"
+        )
+    };
+    let too_deep = VmErrorKind::ValueTooDeep {
+        limit: MAX_VALUE_DEPTH,
+    };
+    for step in ["map(|x| x + 1)", "take(3)", "chain((0..1).iter())"] {
+        // The range itself is one level
+        let run = |n: u32| run_body("", &body(n, step), VmConfig::default());
+        assert_eq!(run(MAX_VALUE_DEPTH - 1), Ok(Yield::End), "{step}");
+        assert_eq!(run(MAX_VALUE_DEPTH), Err(too_deep.clone()), "{step}");
+        assert_eq!(run(100_000), Err(too_deep.clone()), "{step}");
+    }
+}
+
+// @spec: limit.size.iter
+#[test]
+fn an_iterator_that_holds_itself_twice_reaches_the_size_limit() {
+    for step in [
+        "it.chain(it)",
+        "it.zip(it).map(|p| p.0)",
+        "[it, it].iter().flat_map(|x| x)",
+    ] {
+        let body = format!(
+            "  let mut it = (0..2).iter()\n  for _ in 0..60 {{\n    it = {step}\n  }}\n  let _n = it.count()"
+        );
+        let kind = run_body("", &body, VmConfig::default()).unwrap_err();
+        assert!(
+            matches!(
+                kind,
+                VmErrorKind::ValueTooLarge | VmErrorKind::ValueTooDeep { .. }
+            ),
+            "{step}: {kind:?}"
+        );
+    }
+}
+
+// @spec: limit.host-stack
+#[test]
+fn work_on_the_stack_of_the_host_is_limited_whatever_the_call_depth() {
+    let lazy = "fn f(n: int) -> Iter<int> {\n  if n == 0 {\n    return (0..1).iter()\n  }\n  (0..1).iter().flat_map(|x| f(n - 1))\n}\n";
+    let nested = "fn g(n: int) -> int {\n  if n == 0 {\n    return 0\n  }\n  (0..1).iter().map(|x| g(n - 1)).fold(0, |a, b| a + b)\n}\n";
+    let next = "struct U {\n  n: int,\n}\nimpl Iterator for U {\n  type Item = int\n  fn next(&mut self) -> Option<int> {\n    let u = U { n: self.n - 1 }\n    Some(u.count())\n  }\n}\n";
+    // Builds without optimization use several times more stack
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || {
+            for depth in [256, 1_000_000] {
+                let config = || VmConfig::default().max_call_depth(depth);
+                for (items, call) in [
+                    (lazy, "f(100000).count()"),
+                    (nested, "g(100000)"),
+                    (next, "U { n: 100000 }.take(1).count()"),
+                ] {
+                    assert_eq!(
+                        run_body(items, &format!("  let _n = {call}"), config()),
+                        Err(VmErrorKind::CallDepthExceeded),
+                        "{call} {depth}"
+                    );
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn an_error_in_the_next_of_a_script_is_an_error_of_the_run() {
+    let items = "struct U {\n  n: int,\n}\nimpl Iterator for U {\n  type Item = int\n  fn next(&mut self) -> Option<int> {\n    Some(1 / self.n)\n  }\n}\n";
+    // Many variables in the caller, more than `next` has
+    let vars: String = (0..40).map(|i| format!("  let v{i} = {i}\n")).collect();
+    let used: Vec<String> = (0..40).map(|i| format!("v{i}")).collect();
+    let body = format!(
+        "{vars}  let _n = U {{ n: 0 }}.take(1).count()\n  let _all = [{}]",
+        used.join(", ")
+    );
+    let kind = run_body(items, &body, VmConfig::default()).unwrap_err();
+    assert_eq!(kind, VmErrorKind::DivisionByZero);
+}

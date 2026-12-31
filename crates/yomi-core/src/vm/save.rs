@@ -82,7 +82,7 @@ pub(super) const FORMAT_VERSION: u16 = 41;
 /// The revision of the format version: raised by one in the first change after a release that adds a field to a record or
 /// a variant to an enum. Bytes of an older revision are read with the values the added fields have when missing, and those
 /// of a newer one are refused. 0 again when the format version is raised.
-pub(super) const REVISION: u8 = 0;
+pub(super) const REVISION: u8 = 1;
 
 /// The list of shapes of type declarations (`name`, `signature`) reachable from the types of the saved variables
 /// (`roots`). Put into saves and persistent data. Types no saved variable can hold are left out, so the size does not
@@ -396,13 +396,14 @@ fn origin(o: Option<crate::vm::fiber::Origin>) -> Option<SavedOrigin> {
     })
 }
 
+/// The call site whose `Call` returns to `ret_pc`.
+fn call_site(lc: &LabelCode, ret_pc: usize) -> Option<usize> {
+    lc.calls.iter().position(|c| c.pc as usize + 1 == ret_pc)
+}
+
 /// The position of the call (or `join`) just before `ret_pc`.
 fn call_position(program: &Program, lc: &LabelCode, ret_pc: usize) -> Position {
-    let site = lc
-        .calls
-        .iter()
-        .position(|c| c.pc as usize + 1 == ret_pc)
-        .unwrap_or(0);
+    let site = call_site(lc, ret_pc).unwrap_or(0);
     Position {
         module: program.modules[lc.module as usize].clone(),
         label: lc.name.clone(),
@@ -535,6 +536,25 @@ impl<'a> Vm<'a> {
         program: Arc<Program>,
     ) -> Result<(Vm<'a>, LoadReport), ReloadError> {
         self.reload_inner(ProgRef::Shared(program))
+    }
+
+    /// When [`Vm::reload`] to `program` returns [`ReloadError::PositionLost`], the local variables that are used after the stop
+    /// point and have no value to go on with (`module::label::variable`; the `locals` of [`LoadError`]). Empty when the
+    /// position is kept or lost for another reason.
+    ///
+    /// Loads the state again, so call it only after a failure.
+    pub fn reload_lost_locals(&self, program: &Program) -> Vec<String> {
+        let mut cfg = self.cfg.clone();
+        cfg.load_policy = LoadPolicy::Strict;
+        let (Ok(bytes), Ok(persistent)) = (self.save(), self.save_persistent()) else {
+            return Vec::new();
+        };
+        cfg.persistent = Some(persistent);
+        let program = ProgRef::Borrowed(program);
+        match Vm::load_inner(program, self.registry.clone(), cfg, &bytes) {
+            Ok(_) => Vec::new(),
+            Err(e) => e.locals,
+        }
     }
 
     fn reload_inner(&self, program: ProgRef<'a>) -> Result<(Vm<'a>, LoadReport), ReloadError> {

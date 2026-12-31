@@ -74,13 +74,13 @@ fn bits<C: Coord>(v: &[C]) -> Vec<i64> {
 fn register_for<C: Coord>(reg: &mut PackageReg<'_, Spatial>, suffix: &str) {
     reg.query(
         &format!("spatial::pairs_within_{suffix}"),
-        |_: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, r: C| {
+        |ctx: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, r: C| {
             let cmd = "spatial::pairs_within";
             let (xs, ys) = (bits(&xs), bits(&ys));
             same_lengths(cmd, &xs, &ys, &[])?;
             let r = radius(cmd, r)?;
             let limit = r * r;
-            Ok::<_, CommandError>(pairs(&xs, &ys, r, |_, _, d| d <= limit))
+            with_found(ctx, |f| pairs(f, &xs, &ys, r, |_, _, d| d <= limit))
         },
     )
     .charge_by_size()
@@ -88,7 +88,7 @@ fn register_for<C: Coord>(reg: &mut PackageReg<'_, Spatial>, suffix: &str) {
     .internal();
     reg.query(
         &format!("spatial::overlaps_{suffix}"),
-        |_: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, rs: Vec<C>| {
+        |ctx: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, rs: Vec<C>| {
             let cmd = "spatial::overlaps";
             let (xs, ys) = (bits(&xs), bits(&ys));
             same_lengths(cmd, &xs, &ys, &[("rs", &bits(&rs))])?;
@@ -97,10 +97,12 @@ fn register_for<C: Coord>(reg: &mut PackageReg<'_, Spatial>, suffix: &str) {
                 .map(|&r| radius(cmd, r))
                 .collect::<Result<Vec<u128>, _>>()?;
             let cell = 2 * rs.iter().copied().max().unwrap_or(0);
-            Ok::<_, CommandError>(pairs(&xs, &ys, cell, |a, b, d| {
-                let s = rs[a] + rs[b];
-                d < s * s
-            }))
+            with_found(ctx, |f| {
+                pairs(f, &xs, &ys, cell, |a, b, d| {
+                    let s = rs[a] + rs[b];
+                    d < s * s
+                })
+            })
         },
     )
     .charge_by_size()
@@ -164,7 +166,7 @@ fn register_for<C: Coord>(reg: &mut PackageReg<'_, Spatial>, suffix: &str) {
     .internal();
     reg.query(
         &format!("spatial::rect_overlaps_{suffix}"),
-        |_: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, ws: Vec<C>, hs: Vec<C>| {
+        |ctx: &Ctx<Spatial>, xs: Vec<C>, ys: Vec<C>, ws: Vec<C>, hs: Vec<C>| {
             let cmd = "spatial::rect_overlaps";
             same_lengths(
                 cmd,
@@ -175,7 +177,9 @@ fn register_for<C: Coord>(reg: &mut PackageReg<'_, Spatial>, suffix: &str) {
             for i in 0..xs.len() {
                 size(cmd, ws[i], hs[i])?;
             }
-            Ok::<_, CommandError>(rect_pairs(&bits(&xs), &bits(&ys), &bits(&ws), &bits(&hs)))
+            with_found(ctx, |f| {
+                rect_pairs(f, &bits(&xs), &bits(&ys), &bits(&ws), &bits(&hs))
+            })
         },
     )
     .charge_by_size()
@@ -229,29 +233,83 @@ fn spans_overlap(a: i64, aw: i64, b: i64, bw: i64) -> bool {
     aw > 0 && bw > 0 && a < b + bw && b < a + aw
 }
 
+/// The pairs found so far, and the cost of the comparisons made to find them: many points in one place give a number of
+/// pairs, and of comparisons, that grows with the square of the points.
+struct Found<'a> {
+    pairs: Vec<Pair>,
+    /// Comparisons not charged yet (one unit for every 16).
+    compared: u64,
+    charge: &'a dyn Fn(u64) -> Result<(), CommandError>,
+    /// The most pairs that a value can hold. Once there are more, the search ends, and the VM refuses the result.
+    most: usize,
+}
+
+/// The size of a pair in a script (`Value::approx_bytes`).
+const PAIR_BYTES: usize = 40;
+
+/// Runs `find` with the charges and the size limit of a call.
+fn with_found(
+    ctx: &Ctx<Spatial>,
+    find: impl FnOnce(&mut Found<'_>) -> Result<(), CommandError>,
+) -> Result<Vec<Pair>, CommandError> {
+    let charge = |n| ctx.charge(n);
+    let mut found = Found {
+        pairs: Vec::new(),
+        compared: 0,
+        charge: &charge,
+        most: ctx.max_value_bytes() / PAIR_BYTES,
+    };
+    find(&mut found)?;
+    found.pairs.sort_unstable();
+    Ok(found.pairs)
+}
+
+impl Found<'_> {
+    /// Adds the cost of `n` comparisons about to be made.
+    fn compare(&mut self, n: usize) -> Result<(), CommandError> {
+        self.compared += n as u64;
+        let units = self.compared / 16;
+        self.compared %= 16;
+        (self.charge)(units)
+    }
+
+    fn push(&mut self, i: usize, j: usize) {
+        let (a, b) = (i.min(j) as i64, i.max(j) as i64);
+        self.pairs.push(Pair { a, b });
+    }
+
+    fn full(&self) -> bool {
+        self.pairs.len() > self.most
+    }
+}
+
 /// The pairs `(a, b)` (`a < b`) of overlapping rectangles, in ascending order. Sweeps along `x`: the rectangles sorted by
 /// their left edge, keeping those whose right edge is still ahead.
-fn rect_pairs(xs: &[i64], ys: &[i64], ws: &[i64], hs: &[i64]) -> Vec<Pair> {
+fn rect_pairs(
+    found: &mut Found<'_>,
+    xs: &[i64],
+    ys: &[i64],
+    ws: &[i64],
+    hs: &[i64],
+) -> Result<(), CommandError> {
     let mut order: Vec<usize> = (0..xs.len()).filter(|&i| ws[i] > 0 && hs[i] > 0).collect();
     order.sort_unstable_by_key(|&i| (xs[i], i));
     let right = |i: usize| xs[i] as i128 + ws[i] as i128;
     let mut active: Vec<usize> = Vec::new();
-    let mut out = Vec::new();
     for &i in &order {
+        found.compare(active.len())?;
         active.retain(|&j| right(j) > xs[i] as i128);
         for &j in &active {
             if spans_overlap(ys[i], hs[i], ys[j], hs[j]) {
-                let (a, b) = if i < j { (i, j) } else { (j, i) };
-                out.push(Pair {
-                    a: a as i64,
-                    b: b as i64,
-                });
+                found.push(i, j);
             }
+        }
+        if found.full() {
+            break;
         }
         active.push(i);
     }
-    out.sort_unstable();
-    out
+    Ok(())
 }
 
 fn radius<C: Coord>(cmd: &str, r: C) -> Result<u128, CommandError> {
@@ -274,11 +332,12 @@ fn dist2(x1: i64, y1: i64, x2: i64, y2: i64) -> Option<u128> {
 /// The pairs `(a, b)` (`a < b`) whose points are at most `reach` apart on each axis and for which `keep(a, b, distance²)`
 /// holds, in ascending order.
 fn pairs(
+    found: &mut Found<'_>,
     xs: &[i64],
     ys: &[i64],
     reach: u128,
     keep: impl Fn(usize, usize, u128) -> bool,
-) -> Vec<Pair> {
+) -> Result<(), CommandError> {
     // The points sorted by their cell (and index): the points of a row of three neighbouring cells are a contiguous
     // range, found by binary search, so no table is made
     let cell = i128::try_from(reach.max(1)).unwrap_or(i128::MAX);
@@ -288,7 +347,6 @@ fn pairs(
         .map(|i| (key(xs[i]), key(ys[i]), i as u32))
         .collect();
     order.sort_unstable();
-    let mut out = Vec::new();
     let mut start = 0;
     while start < order.len() {
         let (cx, cy, _) = order[start];
@@ -298,6 +356,7 @@ fn pairs(
             let lo = order.partition_point(|&(x, y, _)| (x, y) < (nx, y0));
             let hi = order.partition_point(|&(x, y, _)| (x, y) <= (nx, y1));
             for &(_, _, a) in &order[start..end] {
+                found.compare(hi - lo)?;
                 let a = a as usize;
                 for &(_, _, b) in &order[lo..hi] {
                     let b = b as usize;
@@ -305,18 +364,17 @@ fn pairs(
                         && let Some(d) = dist2(xs[a], ys[a], xs[b], ys[b])
                         && keep(a, b, d)
                     {
-                        out.push(Pair {
-                            a: a as i64,
-                            b: b as i64,
-                        });
+                        found.push(a, b);
                     }
+                }
+                if found.full() {
+                    return Ok(());
                 }
             }
         }
         start = end;
     }
-    out.sort_unstable();
-    out
+    Ok(())
 }
 
 #[cfg(test)]
@@ -332,6 +390,19 @@ mod tests {
             (s % (2 * spread as u64 + 1)) as i64 - spread
         };
         (0..n).map(|_| (next(), next())).unzip()
+    }
+
+    /// The pairs of a search without limits.
+    fn all(find: impl FnOnce(&mut Found<'_>) -> Result<(), CommandError>) -> Vec<Pair> {
+        let mut found = Found {
+            pairs: Vec::new(),
+            compared: 0,
+            charge: &|_| Ok(()),
+            most: usize::MAX,
+        };
+        find(&mut found).unwrap();
+        found.pairs.sort_unstable();
+        found.pairs
     }
 
     fn brute(xs: &[i64], ys: &[i64], keep: impl Fn(usize, usize, u128) -> bool) -> Vec<Pair> {
@@ -373,7 +444,11 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(rect_pairs(&xs, &ys, &ws, &hs), expected, "seed {seed}");
+            assert_eq!(
+                all(|f| rect_pairs(f, &xs, &ys, &ws, &hs)),
+                expected,
+                "seed {seed}"
+            );
         }
     }
 
@@ -397,7 +472,7 @@ mod tests {
             let (xs, ys) = points(300, spread, seed);
             let r = r as u128;
             assert_eq!(
-                pairs(&xs, &ys, r, |_, _, d| d <= r * r),
+                all(|f| pairs(f, &xs, &ys, r, |_, _, d| d <= r * r)),
                 brute(&xs, &ys, |_, _, d| d <= r * r),
                 "seed {seed}"
             );
@@ -405,7 +480,7 @@ mod tests {
             let reach = 2 * rs.iter().copied().max().unwrap_or(0);
             let overlap = |a: usize, b: usize, d: u128| d < (rs[a] + rs[b]) * (rs[a] + rs[b]);
             assert_eq!(
-                pairs(&xs, &ys, reach, overlap),
+                all(|f| pairs(f, &xs, &ys, reach, overlap)),
                 brute(&xs, &ys, overlap),
                 "seed {seed}"
             );

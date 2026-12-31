@@ -641,6 +641,7 @@ fn compare(
 
 /// Writes the golden files of the paths (`--update`). Files that hold the same content are left alone; `.golden` files of
 /// paths that were not explored are removed.
+#[expect(clippy::disallowed_methods, reason = "deletes `*.golden` only")]
 fn update(
     project: &Project<'_>,
     report: &ExploreReport,
@@ -676,7 +677,7 @@ fn update(
         if std::fs::read_to_string(&file).is_ok_and(|old| old == text) {
             continue;
         }
-        std::fs::write(&file, text)?;
+        yomi_resolver::files::replace(&file, text.as_bytes())?;
         result.written.push(path.name.clone());
     }
     for name in golden_names(dir)? {

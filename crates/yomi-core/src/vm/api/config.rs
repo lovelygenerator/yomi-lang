@@ -49,7 +49,12 @@ pub struct VmConfig {
     /// an operation goes through (`spec/host/01-execution/`, 1.9). `None` means no limit.
     pub max_cost_per_run: Option<u64>,
     /// The maximum depth of calls in scripts. Label `call`s (call stack frames) and `fn` calls (including recursion) are
-    /// counted together. Trying to go beyond this is a runtime error (`CallDepthExceeded`).
+    /// counted together. Trying to go beyond this is a runtime error (`CallDepthExceeded`). The default is 256.
+    ///
+    /// These calls do not use the host's stack, except functions run from inside an instruction (passed to `map`, `fold` and
+    /// the like, or methods of `impl Iterator`, `Display`, `Eq` and `Ord`). Those, and nested iterators, stop at 128 levels
+    /// whatever this is, with the same error. Run the VM on a thread with a stack of 1 MiB or more; a debug build needs
+    /// about 16 MiB for scripts that recurse that deep.
     pub max_call_depth: u32,
     /// The maximum number of fibers alive at the same time, the main flow included (`spawn` beyond it is the runtime error
     /// `TooManyFibers`). The default is 256.

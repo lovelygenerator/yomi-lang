@@ -84,13 +84,19 @@ fn temp_path(path: &Path, n: usize) -> PathBuf {
 }
 
 /// Writes all contents to temporary files, then renames them. On failure, removes the temporary files.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a link is replaced, not written through"
+)]
 pub(crate) fn write_all_files(
     files: &[(PathBuf, String)],
 ) -> Result<(), (PathBuf, std::io::Error)> {
     let mut temps: Vec<(PathBuf, PathBuf)> = Vec::new();
     for (i, (path, content)) in files.iter().enumerate() {
         let tmp = temp_path(path, i);
-        let result = std::fs::write(&tmp, content).and_then(|()| {
+        // A link put there beforehand is removed, not written through
+        let _ = std::fs::remove_file(&tmp);
+        let result = yomi_resolver::files::write_new(&tmp, content.as_bytes()).and_then(|()| {
             // Keep the permissions of the original file
             match std::fs::metadata(path) {
                 Ok(m) => std::fs::set_permissions(&tmp, m.permissions()),

@@ -4,10 +4,10 @@ Bevy のゲームに Yomi の台本を組み込む。Bevy の 0.20 だけを対�
 
 - 台本の実行（`Vm`）は、エンティティの `Component`（`YomiRunner`）が持つ。台本 1 本の実行が、エンティティ 1 つ。会話・クエスト・NPC を、同時に複数動かせる。
 - 台本のコマンドと再開のやりとりは、Bevy のメッセージ（`MessageWriter`・`MessageReader`）で行う。
-- 台本のファイル（`.yomi`）は、Bevy の `Asset` として読み込む。ファイルが変わると、実行中の台本を `Vm::reload`（host/01-execution/）で差し替える。
+- 台本のファイル（`.yomi`）は、Bevy の `Asset` として読み込む。ファイルが変わると、実行中の台本を `Vm::reload`（[host/01-execution/](../01-execution/README.md)）で差し替える。
 - 本文の表示・選択肢の UI など、ジャンル別の部品は含めない（ホストのゲームが作る）。
-- `yomi-sketch` のスケッチを描く部分は、モジュール `yomi_bevy::sketch` として常に含める（10.11）。
-- `yomi_bevy` のモジュールごとの決まりは、10.11 から先の節に 1 つずつ置く。
+- `yomi-sketch` のスケッチを描く部分は、モジュール `yomi_bevy::sketch` として常に含める（[10.11](11-sketch.md)）。
+- `yomi_bevy` のモジュールごとの決まりは、[10.11](11-sketch.md) から先の節に 1 つずつ置く。
 
 ## 節
 

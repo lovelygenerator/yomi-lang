@@ -48,7 +48,7 @@ dep_arg     = ( "since" | "note" ) "=" string_literal ;
 - 非推奨の項目を使うと、その位置に警告 `deprecated_item`（引数 `name` は項目のパス、`since`・`note` は書いたときだけ）。使うのは、呼び出し（`fn`・メソッド・関連関数・`call` するラベル）、関数の値としての参照、定数・モジュール変数の読み書き、型・トレイトとしての使用（型注釈・構造体のリテラル・`dyn`・制約・`impl トレイト for` のトレイト）、型の別名の使用。 <!-- rule: attr.deprecated.warning -->
 - どのモジュールから使っても出す。非推奨の項目自身の中と、ほかの非推奨の項目の中では出さない。`use` の行では出さない（`use` した名前を使う位置で出す）。同じ位置の同じ項目は 1 回だけ出す。 <!-- rule: attr.deprecated.every-module -->
 - トレイトの中のメソッドに付けると、そのトレイトの `impl` のメソッドの呼び出しにも出す。 <!-- rule: attr.deprecated.trait-method -->
-- 依存のパッケージ（host/03-packages.md の 3.1a）の中の警告は、ほかの警告と同じく出さない。`yomi.toml` の `[lints]`（host/06-cli/ の 6.22）で `allow` にできる。 <!-- rule: attr.deprecated.dependencies -->
+- 依存のパッケージ（[host の 3.1a](../../host/03-packages.md#31a-パッケージのソース)）の中の警告は、ほかの警告と同じく出さない。`yomi.toml` の `[lints]`（[host の 6.22](../../host/06-cli/22-project.md)）で `allow` にできる。 <!-- rule: attr.deprecated.dependencies -->
 - 意味は変わらない（警告だけ）。 <!-- rule: attr.deprecated.no-meaning -->
 
 ### `#[non_exhaustive]` の規則
@@ -62,8 +62,8 @@ dep_arg     = ( "since" | "note" ) "=" string_literal ;
 ### 道具
 
 - `yomi fmt`（[15 章](../15-format.md)）は、属性の行を宣言と同じ字下げにそろえ、`#[deprecated(since = "…", note = "…")]` の形（`since` が先、`=` の前後に空白 1 つ、`,` の後に空白 1 つ）に整える。`note` だけのときは `#[deprecated = "…"]`、どちらもないときは `#[deprecated]`。 <!-- rule: attr.fmt -->
-- エディタ（host/17-editor.md）は、`deprecated_item` の診断に非推奨の印（取り消し線）を付け、補完の候補にも非推奨の印を付け、ホバーに `since` と `note` を出す。 <!-- rule: attr.editor -->
-- パッケージのソースの属性は、宣言ファイル（host/02-registry.md の 2.8）にソースの文字列のまま書き出す。 <!-- rule: attr.decls-file -->
+- エディタ（[host/17-editor.md](../../host/17-editor.md)）は、`deprecated_item` の診断に非推奨の印（取り消し線）を付け、補完の候補にも非推奨の印を付け、ホバーに `since` と `note` を出す。 <!-- rule: attr.editor -->
+- パッケージのソースの属性は、宣言ファイル（[host の 2.8](../../host/02-registry.md#28-宣言ファイル)）にソースの文字列のまま書き出す。 <!-- rule: attr.decls-file -->
 
 ### 診断
 

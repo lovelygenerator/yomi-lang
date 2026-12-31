@@ -56,7 +56,8 @@ loaded from wait.save
 - `call` にも ID を付けられます（`call shop(30) #buy`）。呼び出した先で止まっているセーブは、呼び出し元のどの `call` へ戻るかも持っているので、`call` の引数を直す台本では、`call` にも ID が要ります。
 - ID のない停止点と `call` には、`yomi assign-ids 台本.script.yomi` が、自動の ID を書き足します。`--check` なら、書かずに、足りない行を報告します。
 - 本文の差し替え表（翻訳）は、`yomi texts update 台本.script.yomi 表.texts` で、直した台本に合わせて書き直せます。直した行の訳はキーを付け替えて残し、原文が変わった訳は `yomi texts check` が `stale`（古い訳）として知らせます。AI エージェントに訳を頼むときは、MCP の `texts_entries`（本文ごとのキー・原文・訳・状態）と `texts_update`（書き直した表を返す。ファイルは書かない）が使えます。
-- 変数を足したときは、既定値で補います。型を変えたときは、移行のファイル（`名前.migrations.yomi`）を書きます。決まりは、[host/04-save/](../spec/host/04-save/README.md) と [language/14-migrate.md](../spec/language/14-migrate.md) にあります。
+- ラベルのローカル変数（`let`・`for`）は、止まった所の後で読むものだけを合わせます。後ろに `let` を足しても、後で読まない変数を消しても、位置は保たれます。後で読む変数を止まった所の前に足すと、セーブに値がないので、位置を失います（`position_lost`。変数の名前も出ます）。編集中の差し替え（ホットリロード）も同じです。
+- `save var` を足したときは、既定値で補います。型を変えたときは、移行のファイル（`名前.migrations.yomi`）を書きます。決まりは、[host/04-save/](../spec/host/04-save/README.md) と [language/14-migrate.md](../spec/language/14-migrate.md) にあります。
 - `save var` には、名前のある `fn`（`save var on_rest: fn(int) -> int = heal`）・ラベル（`save var next: label() = town`）と、流れやチャネルの手札（`save var bgm: Option<Fiber<()>> = None`）も置けます。`fn` とラベルは名前で保存するので、名前を変えたときは、移行のファイルに `rename fn v1::game::heal -> game::recover`・`rename label v1::game::town -> game::village` と書きます（止まっているラベルの名前を変えたときも同じです）。書かなかったときや消したときは、型が変わった変数と同じ扱いになります。ラムダ式は置けません（名前がなく、セーブから戻せないため）。
 - `struct`・`enum` に既定値のあるフィールドやバリアントを足したとき、宣言の順を変えたときは、ロードが値を名前で今の形に合わせます（`LoadReport::adapted_types`）。フィールドを消したときは `drop 型.フィールド`、フィールドやバリアントの名前を変えたときは `rename`、型の作りを変えたときは `convert type` を、移行のファイルに型ごとに書きます。変数がいくつその型を含んでいても、1 回で済みます。
 - ホストが宣言した変数も、凍結スキーマと移行の対象です。ホストの型（`#[derive(YomiType)]`）は、旧い名前を `#[yomi(alias = "旧い名前")]` で、足したフィールドの既定値を `#[yomi(default)]`（`Default` の値）か `#[yomi(default = "関数のパス")]` で書きます。

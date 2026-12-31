@@ -9,6 +9,8 @@
 
 use crate::prelude::*;
 
+use alloc::collections::BTreeSet;
+
 use yomi_core::{CommandError, Ctx, Package, PackageReg, Value, YomiType};
 
 /// The result of `event::wait` (the type `event::Outcome` in scripts).
@@ -85,6 +87,7 @@ fn check_args(names: &[String], timeout: Option<f64>) -> Result<(), CommandError
     if names.is_empty() {
         return Err(CommandError::with_code("event.no_names", []));
     }
+    let mut seen = BTreeSet::new();
     for (i, name) in names.iter().enumerate() {
         if name.is_empty() {
             return Err(CommandError::with_code(
@@ -92,7 +95,7 @@ fn check_args(names: &[String], timeout: Option<f64>) -> Result<(), CommandError
                 [("index", i.into())],
             ));
         }
-        if names[..i].contains(name) {
+        if !seen.insert(name) {
             return Err(CommandError::with_code(
                 "event.duplicate_name",
                 [("name", name.as_str().into())],

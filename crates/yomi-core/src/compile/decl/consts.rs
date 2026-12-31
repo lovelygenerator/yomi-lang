@@ -335,6 +335,9 @@ impl Compiler<'_> {
         }
         let before = self.diags.len();
         let v = self.const_value(&d.value, declared.as_ref())?;
+        if !self.count_const(v.approx_bytes(), d.value.pos()) {
+            return None;
+        }
         let ty = match declared {
             Some(t) => t,
             None => {
@@ -344,6 +347,9 @@ impl Compiler<'_> {
                     if self.diags.len() == before {
                         self.error(d.value.pos(), DiagCode::CannotInferType, vec![]);
                     }
+                    return None;
+                }
+                if self.too_large(&t, d.value.pos()) {
                     return None;
                 }
                 t

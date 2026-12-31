@@ -92,9 +92,9 @@ fn save_with_mismatched_locals_returns_to_label_start() {
     let mut vm = Vm::new(&v1, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let bytes = vm.save().unwrap();
-    // Editing the script changed the order of local variables
+    // The save has no value for a local variable read later
     let v2 = compile_script(
-        "label start {\n  let k = 1\n  let m = 10\n  値 ${m} #p1\n}\n",
+        "label start {\n  let k = 1\n  let m = 10\n  値 ${m} #p1\n  次 ${k}\n}\n",
         "main",
         &reg,
     )

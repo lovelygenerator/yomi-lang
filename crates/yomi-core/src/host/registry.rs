@@ -23,7 +23,10 @@ use alloc::sync::Arc;
 
 use crate::host::package::{CommandError, Env, Package, PackageEntry, PackageReg};
 use crate::syntax::keywords::is_reserved;
-use crate::value::{Identity, MAX_TYPE_DEPTH, Ty, TypeDecl, TypeKind, Value, find_type};
+use crate::value::{
+    Identity, MAX_DEFAULT_VALUES, MAX_TYPE_DEPTH, TOO_LARGE, Ty, TypeDecl, TypeKind, Value,
+    find_type,
+};
 
 /// The reference to the registry that a `Vm` (and a `Repl`) holds: borrowed from the host, or shared through an `Arc`
 /// ([`Vm::new_shared`](crate::Vm::new_shared)).

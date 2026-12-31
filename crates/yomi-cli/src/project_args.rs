@@ -100,6 +100,7 @@ pub(super) fn run_members(members: &[project::Project]) -> ExitCode {
     };
     let mut worst = 0u8;
     for m in members {
+        #[expect(clippy::disallowed_methods, reason = "starts `yomi` itself")]
         let code = std::process::Command::new(&exe)
             .args(&args)
             .arg("--manifest-path")

@@ -10,7 +10,7 @@ use free::free_names;
 pub(crate) use crate::base::ops::Hof;
 use crate::syntax::ast::{CondTerm, IfCond, Lambda, PathElem, Pattern};
 use crate::value::FnValue;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 
 /// The name of a lambda's `fn` (appears as the location of runtime errors).
 pub(in crate::compile) use crate::program::LAMBDA_NAME;
@@ -114,6 +114,10 @@ pub(in crate::compile) struct FnLive {
     stmt_start: (u32, u32),
     /// Where a local variable was rewritten (slot, number).
     writes: Vec<(u32, u32)>,
+    /// The hidden `list` of each `for` currently entered (its `idx` is the next slot).
+    pub(in crate::compile) fors: Vec<u32>,
+    /// The variables in scope with a value at each stop point and `call`, by number.
+    pub(in crate::compile) held: BTreeMap<u32, Vec<u32>>,
 }
 
 /// One stop point or `call`.
@@ -214,18 +218,21 @@ impl Compiler<'_> {
     /// ([`Compiler::fn_live_check`] finds those).
     ///
     /// Returns whether the statement of the stop point read local variables holding iterators before it (the arguments
-    /// computed again on load would need them), and the number to look up in the result of `fn_live_check` (0 when no
-    /// variable holding an iterator is in scope).
+    /// computed again on load would need them), and the number to look up in the result of `fn_live_check` and in
+    /// `FnLive::held`.
     pub(in crate::compile) fn fn_stop(&mut self, pos: Pos) -> (bool, u32) {
         let read = self
             .cur
             .as_ref()
             .is_some_and(|c| c.live.uses.iter().any(|&(_, u, _)| u > c.live.stmt_start.0));
         let cands = self.fn_locals_in_scope();
-        if cands.is_empty() {
-            return (read, 0);
-        }
         let c = self.ctx();
+        let in_scope = c.scopes.iter().flat_map(|s| s.values());
+        let mut held: Vec<u32> = in_scope.map(|(x, _)| *x).collect();
+        held.extend(c.live.fors.iter().flat_map(|&x| [x, x + 1]));
+        // A variable declared in the statement of the stop point (`let x = @f()`) has no value yet
+        let before = c.live.stmt_start.1;
+        held.retain(|x| *x < before);
         let l = &mut c.live;
         l.seq += 1;
         l.stops.push(FnStop {
@@ -234,6 +241,7 @@ impl Compiler<'_> {
             cands,
             loops: l.open.clone(),
         });
+        l.held.insert(l.seq, held);
         (read, l.seq)
     }
 

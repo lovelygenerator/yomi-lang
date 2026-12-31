@@ -6,6 +6,10 @@ use crate::value::saved::Code;
 use crate::compile::*;
 use crate::value::{EnumValue, StructValue};
 
+/// The most bytes (by the estimate of [`Value::approx_bytes`]) that constants and initial values make together. The same as
+/// what the variables of a run may hold by default (`VmConfig::max_total_bytes`).
+pub(in crate::compile) const MAX_CONST_BYTES: usize = 64 * 1024 * 1024;
+
 impl Compiler<'_> {
     /// A constant initial value (literals, and expressions of only literals; values of `list`, `Some`, `None`, `struct` and
     /// `enum` built only from constants can be written). `hint` is the declared type (decides the type of `[]` and `None`).
@@ -20,13 +24,59 @@ impl Compiler<'_> {
             // A `const fn` call has no value yet: this pass is not the last, and what it reports here may be wrong
             self.const_stand_in = true;
             self.diags.truncate(before);
-            return v.or_else(|| hint.map(|t| t.default_in(&self.types)));
+            return match (v, hint) {
+                (None, Some(t)) => Some(self.default_const(t, e.pos())),
+                (v, _) => v,
+            };
         }
         // If no diagnostic was emitted inside, the whole expression is not a constant
         if v.is_none() && self.diags.len() == before && !used_failed {
             self.error(e.pos(), DiagCode::NotConstant, vec![]);
         }
         v
+    }
+
+    /// [`Self::const_rec`] for a part of a larger value. What is written there is as large as the source; a name or a call
+    /// can stand for much more, and is counted.
+    pub(in crate::compile) fn const_part(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
+        let v = self.const_rec(e, hint)?;
+        let written = matches!(
+            e,
+            Expr::Int(..)
+                | Expr::Float(..)
+                | Expr::Str(..)
+                | Expr::Tuple(..)
+                | Expr::List(..)
+                | Expr::Map(..)
+                | Expr::StructLit(..)
+                | Expr::Some(..)
+        );
+        (written || self.count_const(v.approx_bytes(), e.pos())).then_some(v)
+    }
+
+    /// Counts `bytes` toward the values that constants and initial values make together. `false`: over the limit (reported).
+    pub(in crate::compile) fn count_const(&mut self, bytes: usize, pos: Pos) -> bool {
+        if let Some(left) = self.const_bytes_left.checked_sub(bytes) {
+            self.const_bytes_left = left;
+            return true;
+        }
+        self.error(
+            pos,
+            DiagCode::ConstTooLarge,
+            vec![("limit", DiagArg::Int(MAX_CONST_BYTES as i64))],
+        );
+        false
+    }
+
+    /// The default value of a type, counted with the constants.
+    pub(in crate::compile) fn default_const(&mut self, ty: &Ty, pos: Pos) -> Value {
+        let values = ty.default_values(&self.types, &mut HashMap::default());
+        // A number takes 8 bytes, and what holds others 24
+        if self.count_const(values as usize * 24, pos) {
+            ty.default_in(&self.types)
+        } else {
+            Value::Unit
+        }
     }
 
     /// An `if` expression as a constant: the condition and the values must be constants, and the blocks hold no statements.
@@ -169,7 +219,7 @@ impl Compiler<'_> {
         }
         let mut args = Vec::new();
         for (a, w) in vr.args.iter().zip(want) {
-            let v = self.const_rec(a, Some(w))?;
+            let v = self.const_part(a, Some(w))?;
             if !v.matches_in(w, &self.types) {
                 self.type_mismatch(a.pos(), &w.name(), &v.ty().name());
                 return None;
@@ -254,7 +304,7 @@ impl Compiler<'_> {
                     match p {
                         StrPart::Text(t, ..) => out.push_str(t),
                         StrPart::Interp(x, ..) => {
-                            let v = self.const_rec(x, None)?;
+                            let v = self.const_part(x, None)?;
                             out.push_str(&v.to_text());
                         }
                     }
@@ -268,7 +318,7 @@ impl Compiler<'_> {
                     return None;
                 };
                 let inner = if ok { t } else { e };
-                let v = self.const_rec(&args[0], Some(inner))?;
+                let v = self.const_part(&args[0], Some(inner))?;
                 if !v.matches_in(inner, &self.types) {
                     self.type_mismatch(args[0].pos(), &inner.name(), &v.ty().name());
                     return None;
@@ -288,7 +338,7 @@ impl Compiler<'_> {
                     Some(Ty::Option(t)) => Some((**t).clone()),
                     _ => None,
                 };
-                let v = self.const_rec(inner, inner_hint.as_ref())?;
+                let v = self.const_part(inner, inner_hint.as_ref())?;
                 Some(Value::some(v))
             }
             Expr::Tuple(items, p) => {
@@ -310,7 +360,7 @@ impl Compiler<'_> {
                 let mut out = Vec::new();
                 for (i, it) in items.iter().enumerate() {
                     let h = elems.map(|ts| &ts[i]);
-                    let v = self.const_rec(it, h)?;
+                    let v = self.const_part(it, h)?;
                     if let Some(t) = h
                         && !v.matches_in(t, &self.types)
                     {
@@ -332,7 +382,7 @@ impl Compiler<'_> {
                 }
                 let mut out = Vec::new();
                 for it in items {
-                    let v = self.const_rec(it, elem.as_ref())?;
+                    let v = self.const_part(it, elem.as_ref())?;
                     if let Some(t) = &elem
                         && !v.matches_in(t, &self.types)
                     {
@@ -354,8 +404,8 @@ impl Compiler<'_> {
                 }
                 let mut out: Vec<(Value, Value)> = Vec::new();
                 for (k, v) in entries {
-                    let kv = self.const_rec(k, kt.as_ref())?;
-                    let vv = self.const_rec(v, vt.as_ref())?;
+                    let kv = self.const_part(k, kt.as_ref())?;
+                    let vv = self.const_part(v, vt.as_ref())?;
                     for (item, want, at) in [(&kv, &kt, k), (&vv, &vt, v)] {
                         if let Some(t) = want
                             && !item.matches_in(t, &self.types)
@@ -383,7 +433,7 @@ impl Compiler<'_> {
                 let mut values: Vec<Option<Value>> = vec![None; decls.len()];
                 for (src, di) in plan {
                     let want = &decls[di].1;
-                    let v = self.const_rec(&fields[src].value, Some(want))?;
+                    let v = self.const_part(&fields[src].value, Some(want))?;
                     if let Value::Int(x) = &v
                         && let Some(r) = self.registry.field_range_of(&decl.name, &decls[di].0)
                     {

@@ -154,8 +154,8 @@ fn reload_resolves_by_rank_when_the_ids_and_texts_are_gone() {
 #[test]
 fn reload_fails_with_position_lost_when_a_local_changes_type() {
     let reg = registry();
-    let a = "label start {\n  let x = 1\n  一 #a\n  二 #b\n}\n";
-    let b = "label start {\n  let x = \"s\"\n  一 #a\n  二 #b\n}\n";
+    let a = "label start {\n  let x = 1\n  一 #a\n  二 ${x} #b\n}\n";
+    let b = "label start {\n  let x = \"s\"\n  一 #a\n  二 ${x} #b\n}\n";
     let p1 = compile_script(a, "main", &reg).unwrap();
     let p2 = compile_script(b, "main", &reg).unwrap();
     let vm = at_two(&p1, &reg);
@@ -170,8 +170,8 @@ fn reload_fails_with_position_lost_when_a_local_changes_type() {
 #[test]
 fn reload_fails_with_position_lost_under_the_lenient_policy_too() {
     let reg = registry();
-    let a = "label start {\n  let x = 1\n  一 #a\n  二 #b\n}\n";
-    let b = "label start {\n  let x = \"s\"\n  一 #a\n  二 #b\n}\n";
+    let a = "label start {\n  let x = 1\n  一 #a\n  二 ${x} #b\n}\n";
+    let b = "label start {\n  let x = \"s\"\n  一 #a\n  二 ${x} #b\n}\n";
     let p1 = compile_script(a, "main", &reg).unwrap();
     let p2 = compile_script(b, "main", &reg).unwrap();
     let cfg = VmConfig::default().load_policy(LoadPolicy::Lenient);
@@ -197,8 +197,7 @@ fn reload_errors_have_stable_codes() {
     resumed.resume(Input::Return(Value::Unit)).unwrap();
     assert_eq!(resumed.reload(&p1).err().unwrap().code(), "not_stopped");
     let vm = at_two(&p1, &reg);
-    let moved =
-        "save var n: int = 0\nlabel start {\n  let x = 1\n  一行目 #one\n  二行目 #two\n}\n";
+    let moved = "save var n: int = 0\nlabel start {\n  let x = 1\n  一行目 #one\n  二行目 #two\n  三行目 ${x}\n}\n";
     let p2 = compile_script(moved, "main", &reg).unwrap();
     assert_eq!(vm.reload(&p2).err().unwrap().code(), "position_lost");
     let retyped = V1

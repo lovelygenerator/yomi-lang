@@ -1,6 +1,6 @@
 # 21. 安定の範囲
 
-この章は、`yomi-core`・`yomi-std` の Rust の公開 API と、パッケージ（台本から使うコマンド・型）のうち、どこまでを版の約束（semver）の対象にするかを定める。ほかのクレート（`yomi-present`・`yomi-sketch`・`yomi-ui`・`yomi-store`・`yomi-bevy`・`yomi-runs`・`yomi-otel`・`yomi-resolver`）の Rust の API は、各章に従う。パッケージの安定度（21.6）は、これらのクレートのパッケージにも付ける。
+この章は、`yomi-core`・`yomi-std` の Rust の公開 API と、パッケージ（台本から使うコマンド・型）のうち、どこまでを版の約束（semver）の対象にするかを定める。ほかのクレート（`yomi-present`・`yomi-sketch`・`yomi-ui`・`yomi-store`・`yomi-bevy`・`yomi-runs`・`yomi-otel`・`yomi-resolver`）の Rust の API は、各章に従う。パッケージの安定度（[21.6](#216-パッケージの安定度)）は、これらのクレートのパッケージにも付ける。
 
 ## 21.1 層
 
@@ -8,8 +8,8 @@
 
 | 層 | 約束 | 使い方 |
 | --- | --- | --- |
-| 安定 | semver で約束する（21.2） | クレートのルート（`yomi_core::Vm` など）と、21.3 の表の安定のモジュール |
-| 不安定 | 約束しない。どの版でも変わりうる | `yomi_core::tools` の下と、21.3 の表の不安定の feature。rustdoc に「不安定」と書く |
+| 安定 | semver で約束する（[21.2](#212-版の約束)） | クレートのルート（`yomi_core::Vm` など）と、[21.3](#213-yomi-core-の層) の表の安定のモジュール |
+| 不安定 | 約束しない。どの版でも変わりうる | `yomi_core::tools` の下と、[21.3](#213-yomi-core-の層) の表の不安定の feature。rustdoc に「不安定」と書く |
 | 内部 | 利用者は使わない | rustdoc に出さない名前（`#[doc(hidden)]`。`yomi_core::__private` など） |
 
 - **補足**：安定の型に、不安定のメソッドがあるときは、そのメソッドの rustdoc に「不安定」と書いてある。
@@ -51,7 +51,7 @@
 | --- | --- | --- |
 | 実行 | `Vm`・`VmConfig`・`Yield`・`Input`・`VmError`・`FnEntry`・`LabelEntry`・`HostData`・`InterruptHandle`・`Clock`・`Rng` | [1 章](01-execution/README.md) |
 | 登録 | `Registry`・`Package`・`PackageReg`・`Ctx`・`FromValue`・`IntoValue`・`YomiType`（derive）・`CommandDecl`・`VarHandle` | [2 章](02-registry.md)・[3 章](03-packages.md) |
-| 値と型 | `Value`・`Ty`・`TypeDecl` と、その中身の型（21.4） | [2 章](02-registry.md) |
+| 値と型 | `Value`・`Ty`・`TypeDecl` と、その中身の型（[21.4](#214-値と型の表現)） | [2 章](02-registry.md) |
 | セーブ | `Snapshot`・`LoadPolicy`・`LoadReport`・`LoadError`・`StopRecord`・`StopHistory`・`SaveHeader`・`DataKind` | [4 章](04-save/README.md) |
 | 差し替え表 | `TextTable`・`TextIssue` | [5 章](05-texts.md) |
 | プログラム | `Program`・`compile`・`CompileOptions`・`Source`・`SourceKind`・`ProgramCache`・`ProgramTooLarge` | [1 章](01-execution/README.md)・[18 章](18-compiled.md) |
@@ -113,7 +113,7 @@
 
 | 安定度 | 約束 |
 | --- | --- |
-| `stable` | 21.2 の安定の層と同じく約束する |
+| `stable` | [21.2](#212-版の約束) の安定の層と同じく約束する |
 | `experimental` | 約束しない。1.0 の後も、マイナー版で変わりうる。変わったものは `CHANGELOG.md` に書く |
 
 | クレート | `stable` | `experimental` |

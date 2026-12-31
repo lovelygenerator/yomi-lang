@@ -6,7 +6,7 @@ exclude = ["crates/yomi-bevy"]
 
 [workspace.package]
 # 中心の組（yomi-core・yomi-derive・yomi-std）の版。ほかのクレートは自分の Cargo.toml に版を書く。
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -15,18 +15,19 @@ publish = true
 
 # ワークスペースの中のクレートどうしの依存。中心の組（core・derive・std）は同じ版で一緒に公開し、組の中の依存は `=` で固定する
 # （yomi-std の yomi-core への依存は yomi-std の Cargo.toml に書く）。ほかのクレートからの依存は `^`（マイナー版まで）にする。
+# 使う側が、その版で足した API や直しを要るときは、パッチ版まで書く（yomi-core・yomi-present・yomi-ui・yomi-resolver・yomi-runs の 0.5.1）。
 [workspace.dependencies]
 # コンパイラ（feature `compiler`）は、使うクレートが有効にする（実行だけのホストが外せるように）
-yomi-core = { path = "crates/yomi-core", version = "0.5", default-features = false }
-yomi-derive = { path = "crates/yomi-derive", version = "=0.5.0" }
+yomi-core = { path = "crates/yomi-core", version = "0.5.1", default-features = false }
+yomi-derive = { path = "crates/yomi-derive", version = "=0.5.1" }
 yomi-std = { path = "crates/yomi-std", version = "0.5" }
-yomi-present = { path = "crates/yomi-present", version = "0.5" }
+yomi-present = { path = "crates/yomi-present", version = "0.5.1" }
 yomi-store = { path = "crates/yomi-store", version = "0.5" }
 yomi-sketch = { path = "crates/yomi-sketch", version = "0.5" }
-yomi-ui = { path = "crates/yomi-ui", version = "0.5" }
-yomi-runs = { path = "crates/yomi-runs", version = "0.5" }
+yomi-ui = { path = "crates/yomi-ui", version = "0.5.1" }
+yomi-runs = { path = "crates/yomi-runs", version = "0.5.1" }
 yomi-contract = { path = "crates/yomi-contract", version = "0.5" }
-yomi-resolver = { path = "crates/yomi-resolver", version = "0.5" }
+yomi-resolver = { path = "crates/yomi-resolver", version = "0.5.1" }
 yomi-text-metrics = { path = "crates/yomi-text-metrics", version = "0.1" }
 yomi-diagram = { path = "crates/yomi-diagram", version = "0.1" }
 
@@ -36,3 +37,5 @@ missing_docs = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# On in the sources of the crates that touch files (`#![cfg_attr(not(test), warn(…))]`), not in tests and examples
+disallowed_methods = "allow"

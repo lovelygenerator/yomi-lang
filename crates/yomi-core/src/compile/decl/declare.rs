@@ -478,9 +478,9 @@ impl Compiler<'_> {
                     Some(v) if v.matches_in(ty, &self.types) => Some(v),
                     Some(v) => {
                         self.type_mismatch(e.pos(), &ty.name(), &v.ty().name());
-                        Some(ty.default_in(&self.types))
+                        Some(self.default_const(ty, e.pos()))
                     }
-                    None => Some(ty.default_in(&self.types)),
+                    None => Some(self.default_const(ty, e.pos())),
                 },
                 (Some(_), None) => Some(Value::Unit),
                 (None, _) => None,
@@ -697,9 +697,9 @@ impl Compiler<'_> {
             Some(init) if init.matches_in(&ty, &self.types) => init,
             Some(init) => {
                 self.type_mismatch(v.init.pos(), &ty.name(), &init.ty().name());
-                ty.default_in(&self.types)
+                self.default_const(&ty, v.init.pos())
             }
-            None => ty.default_in(&self.types),
+            None => self.default_const(&ty, v.init.pos()),
         };
         let slot = self.globals.len() as u32;
         let module = self.cur_mod as u32;

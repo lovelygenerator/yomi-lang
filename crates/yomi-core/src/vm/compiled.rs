@@ -8,7 +8,7 @@ use crate::host::registry::Registry;
 use crate::program::Program;
 
 /// Only the same version of yomi reads a compiled program, so there are no steps from older format versions.
-const FORMAT: Format = Format::new(b"YOMC", 15, 0, 15, &[]);
+const FORMAT: Format = Format::new(b"YOMC", 16, 0, 16, &[]);
 /// The version of yomi a compiled program can be read by.
 const YOMI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -57,9 +57,7 @@ impl Program {
     /// `RegistryMismatch` (the registry's declarations differ), or `Corrupt` (the body cannot be read or does not hold
     /// together).
     pub fn from_bytes(bytes: &[u8], registry: &Registry) -> Result<Program, LoadError> {
-        let corrupt = || LoadError {
-            kind: LoadErrorKind::Corrupt,
-        };
+        let corrupt = || LoadError::new(LoadErrorKind::Corrupt);
         let parts = read_container(bytes, &FORMAT)?;
         if parts.schema_version != 0 || parts.body.schema_hash != 0 || !parts.body.schema.is_empty()
         {
@@ -74,16 +72,14 @@ impl Program {
         let (version, rest) = rest.split_at(len);
         let version = core::str::from_utf8(version).map_err(|_| corrupt())?;
         if version != YOMI_VERSION {
-            return Err(LoadError {
-                kind: LoadErrorKind::VersionMismatch(version.to_string()),
-            });
+            return Err(LoadError::new(LoadErrorKind::VersionMismatch(
+                version.to_string(),
+            )));
         }
         let (fingerprint, rest) = rest.split_first_chunk::<8>().ok_or_else(corrupt)?;
         let fingerprint = u64::from_le_bytes(*fingerprint);
         if fingerprint != registry.fingerprint() {
-            return Err(LoadError {
-                kind: LoadErrorKind::RegistryMismatch,
-            });
+            return Err(LoadError::new(LoadErrorKind::RegistryMismatch));
         }
         let (mut program, left): (Program, _) =
             postcard::take_from_bytes(rest).map_err(|_| corrupt())?;

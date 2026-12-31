@@ -480,3 +480,24 @@ fn the_calls_of_parts_in_blocks_are_listed_with_their_constant_arguments() {
         expected.map(|(name, at, value)| (name.to_string(), at, value))
     );
 }
+
+// @spec: pkg-ui.show.overlay-cost
+#[test]
+fn putting_and_removing_a_tree_costs_the_number_of_trees_shown() {
+    let reg = registry();
+    let shown = |n: usize| {
+        let src = format!(
+            "use ui\nlabel start {{\n    for i in 0..{n} {{\n        @ui::overlay(\"${{i}}\", ui::text(\"a\"))\n    }}\n    @ui::say(\"\")\n    for i in 0..10 {{\n        @ui::overlay(\"0\", ui::text(\"b\"))\n        @ui::remove(\"none\")\n    }}\n    @ui::say(\"\")\n    end\n}}\n"
+        );
+        let p = program(&src, &reg);
+        let mut vm = start(&p, &reg);
+        stop(&mut vm);
+        // 20 commands, with 200 for each when 3,200 trees are shown
+        let small = VmConfig::default().max_cost_per_run(Some(2000));
+        let (mut vm, _) = Vm::load(&p, &reg, small, &vm.save().unwrap()).unwrap();
+        vm.resume(Input::Return(Value::Unit)).unwrap();
+        vm.run().map(|_| ()).map_err(|e| e.kind.code().to_string())
+    };
+    assert_eq!(shown(10), Ok(()));
+    assert_eq!(shown(3200), Err("cost_limit_exceeded".to_string()));
+}

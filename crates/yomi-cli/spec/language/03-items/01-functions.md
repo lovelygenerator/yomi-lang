@@ -51,7 +51,7 @@ param   = ( [ "mut" ] identifier | "_" ) ":" [ "&" ] type [ "=" expression ]   (
 
 ### 本体
 
-- **本体に書けるもの**は、計算のための文だけ：`let`・代入・`if`・`while`・`for`・`match`・`break`・`continue`・`return`・書き換えるメソッドの文（`xs.push(x)`・`@hero.damage(3)` など）・`fn` の呼び出し。値を返す最後の行（下の「末尾の式」）も書ける。書けない文は、コンパイルエラー（`not_allowed_in_fn`。引数 `what` は、`choice`・`call`・`end`、副作用型・停止型のコマンドは `@` を付けた名前）。副作用のない問い合わせコマンド（乱数つき問い合わせ型を含む。host/02-registry.md の 2.3）と組み込み関数（`random`・`random_float`・`visited` を含む）は、式の中で呼べる。`random` は PRNG の状態を進めるが、その状態は、いつもの `random` と同じく、セーブ・ロールバックの対象であり、決定的に同じ列を返すので、`fn` の中で呼んでよい。 <!-- rule: fn.body-statements -->
+- **本体に書けるもの**は、計算のための文だけ：`let`・代入・`if`・`while`・`for`・`match`・`break`・`continue`・`return`・書き換えるメソッドの文（`xs.push(x)`・`@hero.damage(3)` など）・`fn` の呼び出し。値を返す最後の行（下の「末尾の式」）も書ける。書けない文は、コンパイルエラー（`not_allowed_in_fn`。引数 `what` は、`choice`・`call`・`end`、副作用型・停止型のコマンドは `@` を付けた名前）。副作用のない問い合わせコマンド（乱数つき問い合わせ型を含む。[host の 2.3](../../host/02-registry.md#23-コマンドの種類)）と組み込み関数（`random`・`random_float`・`visited` を含む）は、式の中で呼べる。`random` は PRNG の状態を進めるが、その状態は、いつもの `random` と同じく、セーブ・ロールバックの対象であり、決定的に同じ列を返すので、`fn` の中で呼んでよい。 <!-- rule: fn.body-statements -->
 - **変数の見え方**：`fn` の中から、モジュール変数（`save var`・`persistent var`）とホスト宣言の変数を**読める**。**書けない**（代入・複合代入・フィールド・添字・`push` などの更新・`&mut` で渡すこと。エラー `assign_in_fn`。引数 `name` は書かれた変数の名前）。書けるのは、`fn` 自身のローカル変数と引数（書き換える引数を通して、呼び出し元の場所）だけ。呼び出し元のローカル変数は見えない（`unknown_name`）。 <!-- rule: fn.visible-variables -->
 - **`infix fn`**：`infix fn 名前(a: A, b: B) -> R` と宣言した `fn` は、`a 名前 b` と中置でも呼べる（[6.3](../06-expressions/03-calls.md) の「中置の呼び出し」）。引数は既定値のない 2 つで、戻り値の型が要る（違えば `invalid_infix_fn`。引数 `name`）。名前に文脈つきの語（[1.5](../01-lexical.md#15-予約語と名前の種類)）は使えない（`invalid_infix_fn`）。型引数は持てる。`pub const infix fn` の順に書く。ふつうの呼び出し・メソッドの形でも呼べる。 <!-- rule: fn.infix -->
 - **メソッド形式と `?`**：`fn` は、第 1 引数の型の値から `x.f(…)` の形でも呼べる（[6.1](../06-expressions/01-overview.md)）。戻り値が `Option<U>` の `fn` の本体では、`?` で `None` を早く返せる（[6.1](../06-expressions/01-overview.md)）。 <!-- rule: fn.method-form -->
@@ -88,15 +88,15 @@ param   = ( [ "mut" ] identifier | "_" ) ":" [ "&" ] type [ "=" expression ]   (
 
 ### 再帰と実行の量
 
-- **再帰**（相互再帰を含む）を許す。呼び出しの深さは、ラベルの `call` と合わせて数え、`max_call_depth`（既定 256。host/01-execution/ の 1.9）を超えると、実行時エラー（`CallDepthExceeded`）。`fn` の中の命令も、仕事の量の上限（`max_cost_per_run`）に数える。`fn` の中のローカル変数も、変数の大きさの合計の上限（`max_total_bytes`）に数える（`mut` でも `&mut` でもない引数は数えない。host/01-execution/ の 1.9）。 <!-- rule: fn.recursion -->
-- `fn` の呼び出しは、1 回の `run` の中で終わる（停止点を持てない）。そのため、`fn` の呼び出しの途中の状態（フレーム・ローカル変数）は、セーブ・スナップショットに入らない。`fn` の宣言や本体を変えても、セーブの位置の解決（ハッシュ・指紋の突き合わせ。host/04-save/ の 4.4）には影響しない。停止点の引数の中の `fn` の呼び出しは、ロードで引数を作り直すときに、いまの台本の `fn` で再び呼ばれる。 <!-- rule: fn.no-stops -->
+- **再帰**（相互再帰を含む）を許す。呼び出しの深さは、ラベルの `call` と合わせて数え、`max_call_depth`（既定 256。[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）を超えると、実行時エラー（`CallDepthExceeded`）。`fn` の中の命令も、仕事の量の上限（`max_cost_per_run`）に数える。`fn` の中のローカル変数も、変数の大きさの合計の上限（`max_total_bytes`）に数える（`mut` でも `&mut` でもない引数は数えない。[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）。 <!-- rule: fn.recursion -->
+- `fn` の呼び出しは、1 回の `run` の中で終わる（停止点を持てない）。そのため、`fn` の呼び出しの途中の状態（フレーム・ローカル変数）は、セーブ・スナップショットに入らない。`fn` の宣言や本体を変えても、セーブの位置の解決（ハッシュ・指紋の突き合わせ。[host の 4.4](../../host/04-save/04-position.md)）には影響しない。停止点の引数の中の `fn` の呼び出しは、ロードで引数を作り直すときに、いまの台本の `fn` で再び呼ばれる。 <!-- rule: fn.no-stops -->
 
 ### 既定値と名前つきの引数
 
 - **既定値**：引数に `= 式` を付けると、呼び出しで省いたときの値になる（`fn give(item: str, count: int = 1)`）。式は定数式（[3.2](02-constants.md) の「定数」）だけで、型は引数の型に合わなければならない（`type_mismatch`。定数でなければ `not_constant`）。既定値のある引数のあとに、既定値のない引数は書けない（`required_after_default`。引数 `name`・`arg`）。 <!-- rule: fn.args.default -->
 - **名前つきの引数**：呼び出しで `名前: 式` と書くと、その名前の引数に渡す（`give("薬草", count: 3)`）。位置で渡す引数を先に、名前つきの引数をあとに書く。名前つきの引数は、宣言の順に並べる（途中を飛ばしてよい）。 <!-- rule: fn.args.named -->
 - 誤りは、次の診断になる（引数 `name` は呼び出し先、`arg` は引数の名前）：ない名前（`unknown_argument`）、同じ引数を 2 度（`duplicate_argument`）、宣言の順でない（`argument_out_of_order`）、名前つきのあとに位置の引数（`positional_after_named`）、既定値のない引数を省いた（`missing_argument`）。省いた引数がなく、名前つきの引数もない呼び出しで、数が合わなければ、これまでどおり `arg_count`。 <!-- rule: fn.args.errors -->
-- 使える呼び出しは、`fn`、引数を持つラベルの `call`（[10.2](../10-labels.md#102-呼び出しcall)）、ホストのコマンド（`@` の副作用型・停止型と、式の中の問い合わせ型。既定値と引数の名前は、登録で付ける。host/02-registry.md）。組み込み関数（[12.8](../12-builtins/08-functions.md)）・メソッド・糖衣構文には、名前つきの引数を渡せない（`unknown_argument`）。 <!-- rule: fn.args.where-usable -->
+- 使える呼び出しは、`fn`、引数を持つラベルの `call`（[10.2](../10-labels.md#102-呼び出しcall)）、ホストのコマンド（`@` の副作用型・停止型と、式の中の問い合わせ型。既定値と引数の名前は、登録で付ける。[host/02-registry.md](../../host/02-registry.md)）。組み込み関数（[12.8](../12-builtins/08-functions.md)）・メソッド・糖衣構文には、名前つきの引数を渡せない（`unknown_argument`）。 <!-- rule: fn.args.where-usable -->
 - 省いた引数は、呼び出しのときに既定値で埋めてから渡す。呼ばれる側から見ると、すべての引数が渡されたのと同じ。 <!-- rule: fn.args.filled-at-call -->
 
 ### 書き換える引数（`&mut`）
@@ -129,7 +129,7 @@ label start {
 - **式の中**：書き換える引数を取る呼び出しも、式のどこにでも書ける（`let left = take(&mut bag, 3) + 1`）。式は左から右へ評価するので、同じ式の中のほかの読み書きの順は決まっている。 <!-- rule: mut-ref.in-expr -->
 - **補足**：`fn` は停止点を持たないので、書き換える引数は、停止点・セーブ・スナップショットをまたがない（セーブの形式に影響しない）。
 - **組み込みのメソッド**：`list`・`map` の書き換えるメソッド（`push`・`pop`・`remove` など。[5.1](../05-statements/01-overview.md)）も、受け手を `&mut self` で受けるメソッドで、この節の規則に従う。 <!-- rule: mut-ref.builtin-methods -->
-- **コマンド**：ホストの副作用型・問い合わせ型のコマンドも、書き換える引数を持てる（host/02-registry.md の 2.4）。呼び出しの規則は `fn` と同じ。 <!-- rule: mut-ref.commands -->
+- **コマンド**：ホストの副作用型・問い合わせ型のコマンドも、書き換える引数を持てる（[host の 2.4](../../host/02-registry.md#24-登録の書き方)）。呼び出しの規則は `fn` と同じ。 <!-- rule: mut-ref.commands -->
 
 ### 診断
 
@@ -148,7 +148,7 @@ label start {
 | [`const_fn_violation`](../13-diagnostics/05-codes.md) | エラー | `const fn` の本体に、定数のときに計算できないものを書いた |
 | [`constraint_not_met`](../13-diagnostics/05-codes.md) | エラー | 型引数に入る型が、制約（`Eq`・`Ord`・`Key`・トレイト）を満たさない |
 | [`duplicate_argument`](../13-diagnostics/05-codes.md) | エラー | 同じ引数を 2 度渡している |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`fn_not_saveable`](../13-diagnostics/05-codes.md) | エラー | モジュールの変数・REPL の `let` に置けない値（ラムダ式・反復子など。[3.3](03-module-variables.md) の「置ける値」） |
 | [`generic_fn_value`](../13-diagnostics/05-codes.md) | エラー | 型引数を持つ `fn`・トレイトのメソッドを、型引数を書かずに関数の値にした（`fn` はターボフィッシュで型引数をすべて書けば値にできる） |
 | [`invalid_const_fn`](../13-diagnostics/05-codes.md) | エラー | `const fn` を書けない場所（トレイトの宣言）に書いた、または型引数を持たせた |
@@ -166,7 +166,7 @@ label start {
 | [`mut_ref_not_place`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `&mut` のあとや、書き換える受け手（`&mut self`）の位置に、場所（変数・フィールド・添字・タプルの要素）でない式を書いた（`name` は呼び出し先） |
 | [`mut_ref_required`](../13-diagnostics/05-codes.md) | エラー | 書き換える引数（`&mut`）に、`&mut` を付けずに渡した（`name` は呼び出し先、`arg` は引数の名前か、名前がなければ 1 から数えた位置） |
 | [`never_returns`](../13-diagnostics/05-codes.md) | エラー | 戻り値の型が `!` の `fn`・ラベルに、`return` があるか、末尾に達しうる |
-| [`not_allowed_in_fn`](../13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド |
+| [`not_allowed_in_fn`](../13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド。[3.1](../03-items/01-functions.md)・[11.4](../11-stops-fibers/04-fibers.md)） |
 | [`not_callable`](../13-diagnostics/05-codes.md) | エラー | 関数の型でない式の値を `(…)` で呼んだ |
 | [`not_constant`](../13-diagnostics/05-codes.md) | エラー | 定数式でない初期値・`const` の右辺・引数の既定値 |
 | [`operator_trait_constraint`](../13-diagnostics/05-codes.md) | エラー | 型引数の制約に書いた演算子のトレイト（`Add` など）に、結果の型 `Output` を書いていない |
@@ -182,7 +182,7 @@ label start {
 | [`unclosed_bracket`](../13-diagnostics/05-codes.md) | エラー | 式の括弧が、閉じないまま、次の宣言かファイルの終わりに達した |
 | [`unknown_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 知らない型の名前（宣言されていないトレイトの名前、宣言の型引数でない `where` 句の名前も） |
 | [`unsupported_element_type`](../13-diagnostics/05-codes.md) | エラー | 要素の型（キーを返す関数では、キーの型）がメソッドに合わない |
-| [`unused_block_value`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 関数のブロック・`fn` の本体・ブロック式で、最後でない項目に式を書いた（末尾の式でない式の行 |
+| [`unused_block_value`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 関数のブロック・`fn` の本体・ブロック式で、最後でない項目に式を書いた（末尾の式でない式の行。[3.1](../03-items/01-functions.md)） |
 | [`unused_type_param`](../13-diagnostics/05-codes.md) | エラー | `struct`・`enum` の型引数がフィールド・引数の型に現れない（`impl` の型の型引数を書かないときも） |
 
 ### Rust との違い

@@ -382,6 +382,9 @@ pub struct Mark {
     pub at: f64,
 }
 
+/// The least size of a [`Mark`] or a [`Slot`] in a script, without its name.
+const ITEM_BYTES: usize = 40;
+
 /// One named tween in a [`Layout`] (`tween::Slot`).
 #[derive(Debug, Clone, PartialEq, YomiType, Serialize, Deserialize)]
 #[yomi(namespace = "tween")]
@@ -519,7 +522,12 @@ impl Layout {
             tracks: self.tracks,
             ..Layout::empty(0.0)
         };
-        for k in 0..n {
+        let plays = if self.slots.is_empty() && self.marks.is_empty() {
+            0
+        } else {
+            n
+        };
+        for k in 0..plays {
             let shift = self.span * k as f64;
             out.slots.extend(self.slots.iter().map(|s| Slot {
                 at: s.at + shift,
@@ -606,14 +614,28 @@ impl Layout {
     /// The marks after `t0` and at or before `t1`, in time order (the order they were added for equal times). Marks of a
     /// timeline repeated without end are counted for every repeat.
     pub fn marks_between(&self, t0: f64, t1: f64) -> Vec<Mark> {
-        if t1 <= t0 {
-            return Vec::new();
+        self.marks_while(t0, t1, |_| Ok::<_, core::convert::Infallible>(true))
+            .unwrap_or_else(|e| match e {})
+    }
+
+    /// [`Self::marks_between`] that asks `go_on` before each repeat, with the number of repeats done. When it says `false`,
+    /// the marks found so far are the result.
+    pub(super) fn marks_while<E>(
+        &self,
+        t0: f64,
+        t1: f64,
+        mut go_on: impl FnMut(usize) -> Result<bool, E>,
+    ) -> Result<Vec<Mark>, E> {
+        if t1 <= t0 || self.marks.is_empty() {
+            return Ok(Vec::new());
         }
         let mut out: Vec<Mark> = Vec::new();
         let inside = |at: f64| t0 < at && at <= t1;
         if self.looped && self.span > 0.0 {
             let mut k = (t0 / self.span).floor().max(0.0);
-            while k * self.span <= t1 {
+            let mut done = 0;
+            while k * self.span <= t1 && go_on(done)? {
+                done += 1;
                 for m in &self.marks {
                     let at = k * self.span + m.at;
                     if inside(at) {
@@ -623,13 +645,29 @@ impl Layout {
                         });
                     }
                 }
+                // Past 2^53 the repeats cannot be told apart
+                if k + 1.0 == k {
+                    break;
+                }
                 k += 1.0;
             }
         } else {
             out.extend(self.marks.iter().filter(|m| inside(m.at)).cloned());
         }
         out.sort_by(|a, b| a.at.total_cmp(&b.at));
-        out
+        Ok(out)
+    }
+
+    /// The least size of its tweens and marks in a script (`Value::approx_bytes`).
+    pub(super) fn least_bytes(&self) -> usize {
+        let slots = self.slots.iter().map(|s| ITEM_BYTES + s.name.len());
+        slots.sum::<usize>() + self.marks_bytes()
+    }
+
+    /// The least size of its marks in a script.
+    pub(super) fn marks_bytes(&self) -> usize {
+        let marks = self.marks.iter().map(|m| ITEM_BYTES + m.name.len());
+        marks.sum()
     }
 
     /// The length of one play (`None` without end).
@@ -644,13 +682,11 @@ impl Layout {
 
     /// The names of the tweens, without duplicates, in the order they were first added.
     pub fn names(&self) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for s in &self.slots {
-            if !out.contains(&s.name) {
-                out.push(s.name.clone());
-            }
-        }
-        out
+        let mut seen = alloc::collections::BTreeSet::new();
+        (self.slots.iter())
+            .filter(|s| seen.insert(&s.name))
+            .map(|s| s.name.clone())
+            .collect()
     }
 }
 

@@ -149,6 +149,7 @@ compile-error diag_型引数の関連型を持つ_struct_の診断
 compile-error diag_型引数を置かれた位置の型から決める
 compile-error diag_埋め込みの字下げと位置
 compile-error diag_多くの型の先の反復子
+compile-error diag_大きすぎる型と定数
 compile-error diag_契約の条件の副作用
 compile-error diag_存在しないラベル
 compile-error diag_安定IDが重なっている

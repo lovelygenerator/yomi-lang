@@ -2,6 +2,12 @@
 
 Changes to the `yomi-wasm` crate. Up to and including 0.5.0, all the crates shared one version, and their changes are listed in the repository's `CHANGELOG.md` (some changes of 0.5.0 are here instead). From then on, `yomi-wasm` has its own version.
 
+## 0.5.1 (2026-12-31)
+
+### Added
+
+- `YomiError.locals`: the names of the variables that made the position lost, on an error of a load or a reload.
+
 ## 0.5.0 (2026-12-29)
 
 ### Added

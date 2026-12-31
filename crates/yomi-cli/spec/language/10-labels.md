@@ -139,7 +139,7 @@ label start {
 - **`yield` 文**：ブロックを受け取るラベルの本体（`if`・`while`・`for`・`match`・`choice` の選択肢の中を含む）にだけ書ける。それ以外のラベルに書くとエラー（`yield_outside_yields_label`）。`fn`・ラムダ式・値のブロック・ブロック引数の中では、`not_allowed_in_fn`・`not_allowed_in_value_block`（引数 `what` は `yield`）。`yield(式, …)` の数と型は、`yields` と合わなければエラー（`arg_count`・`arg_type_mismatch`。`name` は `yield`）。`yield` は、呼び出し元のブロックを実行し、ブロックの終わりで、`yield` の次へ進む。何回でも（0 回でも）実行できる。ブロックは値を返さない（`yield` は式に書けない）。 <!-- rule: yields.yield-stmt -->
 - **呼び出し**：ブロックを受け取るラベルは、`call 名前(引数) {` で行を終え、次の行から `}` の行までをブロックとして呼ぶ（`let`・代入の右辺の `call` も同じ）。値を受け取るときは `{ 名前, … =>`（数は `yields` と同じで、違えば `arg_count`。型は `yields` の型。注釈は書けない）。ブロックを受け取るラベルをブロックなしで呼ぶとエラー（`missing_label_block`。引数 `name`）、ほかのラベルにブロックを書くとエラー（`unexpected_label_block`。引数 `name`）。ブロックは 1 行には書けない。 <!-- rule: yields.call -->
 - **ブロックの中身**：ラベルの本体と同じ行の分類（[2.1](02-lines.md#21-判定の順序)）で読む（停止点・`choice`・`call` などを書ける）。ブロックは呼び出し元のコードで、呼び出し元のラベルのローカル変数と引数を読み書きできる。ブロックの値の名前と、中の `let` は、ブロックの中だけで使える。`end` は書ける。`return`、ブロックの外の `while`・`for` への `break`・`continue` は書けない（`not_allowed_in_label_block`。引数 `what` は `return`・`break`・`continue`）。 <!-- rule: yields.block-body -->
-- **停止点**：ブロックの中の停止点は、呼び出し元のラベルの停止点である。位置の指紋は、呼び出し元のラベルのものとして扱う（host/04-save/）。同じラベルを何か所から呼んでも、停止点は増えない。 <!-- rule: yields.stops -->
+- **停止点**：ブロックの中の停止点は、呼び出し元のラベルの停止点である。位置の指紋は、呼び出し元のラベルのものとして扱う（[host/04-save/](../host/04-save/README.md)）。同じラベルを何か所から呼んでも、停止点は増えない。 <!-- rule: yields.stops -->
 - **入れ子と再帰**：ブロックの中で、ほかの（同じでもよい）ブロックを受け取るラベルを呼べる。ブロックを受け取るラベルの中から、`call` で自分を呼んでもよい。`yield` で実行されるのは、そのラベルを呼んだ `call` のブロックである。 <!-- rule: yields.nested -->
 - 呼び出しの深さ（`max_call_depth`）は、`call` と同じに数える。ブロックの実行は、深さを 1 つ増やす。 <!-- rule: yields.depth -->
 
@@ -152,7 +152,7 @@ label start {
 | [`arg_count`](13-diagnostics/05-codes.md) | エラー | 引数の数が合わない |
 | [`arg_type_mismatch`](13-diagnostics/05-codes.md) | エラー | 呼び出しの引数の型が合わない |
 | [`missing_label_block`](13-diagnostics/07-codes-modules.md) | エラー | ブロックを受け取るラベルを、ブロックなしで呼んだ |
-| [`not_allowed_in_fn`](13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド |
+| [`not_allowed_in_fn`](13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド。[3.1](03-items/01-functions.md)・[11.4](11-stops-fibers/04-fibers.md)） |
 | [`not_allowed_in_label_block`](13-diagnostics/07-codes-modules.md) | エラー | `call` のブロックの中に `return`・`yield`・外への `break`・`continue`・`defer` を書いた |
 | [`not_allowed_in_value_block`](13-diagnostics/06-codes-types-exprs.md) | エラー | 値のブロックに、停止点になる文・`spawn`・`join`・`recv`・`defer` を書いた |
 | [`unexpected_label_block`](13-diagnostics/07-codes-modules.md) | エラー | ブロックを受け取らないラベルの `call` に、ブロックを書いた |
@@ -172,7 +172,7 @@ label start {
 
 - `return` は、`fn` と、ラベルの中で使える。`fn` の中の `return` は、`fn` の呼び出し元へ戻り、`fn` の戻り値の型について、ラベルと同じ検査をする（[language の 3.1](03-items/01-functions.md)）。 <!-- rule: label-return.where -->
 - ラベルに戻り値の型があれば、`return` は式を取らなければならず（`missing_return_value`）、型が合わなければエラー（`type_mismatch`）。戻り値の型がなければ、式を取らない（`unexpected_return_value`）。 <!-- rule: label-return.value -->
-- 呼び出し元がない（コールスタックが空）ときの `return`（値なし）は、実行時は `end` と同じに扱う。戻り値の型を持つラベルは `call` でしか入れず、ロードも呼び出し元のないままそのラベルを始め直さない（host/04-save/ の 4.6 の「位置を失ったとき」）ので、値つきの `return` が、呼び出し元なしで実行されることはない。 <!-- rule: label-return.empty-stack -->
+- 呼び出し元がない（コールスタックが空）ときの `return`（値なし）は、実行時は `end` と同じに扱う。戻り値の型を持つラベルは `call` でしか入れず、ロードも呼び出し元のないままそのラベルを始め直さない（[host の 4.6](../host/04-save/06-load.md) の「位置を失ったとき」）ので、値つきの `return` が、呼び出し元なしで実行されることはない。 <!-- rule: label-return.empty-stack -->
 
 ### end と、ラベルの末尾
 
@@ -215,9 +215,9 @@ end_stmt = "end" ;
 
 台本は、ホストが指定した開始ラベルから始まる。
 
-- 台本の開始ラベルは、ホストが指定する（`VmConfig::start`。host/01-execution/ の 1.9）。`モジュール::ラベル` と書く。モジュールが 1 つだけのときは、ラベルの名前だけでもよい。 <!-- rule: entry.host-start -->
-- 開始ラベルが引数を持つときは、すべての引数に既定値がなければならない（既定値で始める）。既定値のない引数があれば、VM を作るときの実行時エラー（`arg_count`）、ブロックを受け取るラベル（[10.3](10-labels.md#103-ブロックを受け取るラベル)）は `entry_not_callable`。引数を渡して始めるときは、ホストが `start_label` を使う（host/01-execution/ の 1.4b）。 <!-- rule: entry.args-defaults -->
-- 名前が `start` のラベルが開始ラベル（コンパイルの設定の `entry_labels` にあるもの。`entry_labels` を渡さないときは、名前が `start` のラベル。host/01-execution/）で、既定値のない引数を持つか、ブロックを受け取る（[10.3](10-labels.md#103-ブロックを受け取るラベル)）なら、警告 `start_label_not_startable`（引数 `name`、`reason`：`arguments`・`yields`）。既定の開始ラベル（`start`）のまま VM を作ると、エラーになるため。ほかの名前のラベルは、ホストが `start_label` で引数を渡して始めることがあるので、警告しない。 <!-- rule: entry.start-name -->
+- 台本の開始ラベルは、ホストが指定する（`VmConfig::start`。[host の 1.9](../host/01-execution/09-limits.md#19-実行の上限)）。`モジュール::ラベル` と書く。モジュールが 1 つだけのときは、ラベルの名前だけでもよい。 <!-- rule: entry.host-start -->
+- 開始ラベルが引数を持つときは、すべての引数に既定値がなければならない（既定値で始める）。既定値のない引数があれば、VM を作るときの実行時エラー（`arg_count`）、ブロックを受け取るラベル（[10.3](10-labels.md#103-ブロックを受け取るラベル)）は `entry_not_callable`。引数を渡して始めるときは、ホストが `start_label` を使う（[host の 1.4b](../host/01-execution/04-run-resume.md#14b-待機中ラベルを始めるラベルへ移るfn-を呼ぶ)）。 <!-- rule: entry.args-defaults -->
+- 名前が `start` のラベルが開始ラベル（コンパイルの設定の `entry_labels` にあるもの。`entry_labels` を渡さないときは、名前が `start` のラベル。[host/01-execution/](../host/01-execution/README.md)）で、既定値のない引数を持つか、ブロックを受け取る（[10.3](10-labels.md#103-ブロックを受け取るラベル)）なら、警告 `start_label_not_startable`（引数 `name`、`reason`：`arguments`・`yields`）。既定の開始ラベル（`start`）のまま VM を作ると、エラーになるため。ほかの名前のラベルは、ホストが `start_label` で引数を渡して始めることがあるので、警告しない。 <!-- rule: entry.start-name -->
 
 ### 診断
 
@@ -277,9 +277,9 @@ label start {
   - 引数は、位置で、すべて書く（数が違えば `arg_count`、型が違えば `arg_type_mismatch`、名前つきの引数は `unknown_argument`）。ブロックは渡せない（`unexpected_label_block`）。 <!-- rule: label-value.call.args -->
   - 場所の値がラベルの型でなければ、エラー（`type_mismatch`）。場所の式は、引数より先に計算する。 <!-- rule: label-value.call.type -->
 - `fn` の中では、値を読む・渡す・返すことはできるが、`call`・`spawn` はできない（`not_allowed_in_fn`）。 <!-- rule: label-value.in-fn -->
-- **置ける場所**：名前のある `fn` の値と同じで、`save var`・`persistent var`・`const` にも置ける（[3.3](03-items/03-module-variables.md)）。セーブには `モジュール::ラベル` の名前で入る。ロードで、その名前のラベルがない・型が合わないときの扱いも、`fn` の値と同じ（host/04-save/ の 4.3）。 <!-- rule: label-value.where -->
+- **置ける場所**：名前のある `fn` の値と同じで、`save var`・`persistent var`・`const` にも置ける（[3.3](03-items/03-module-variables.md)）。セーブには `モジュール::ラベル` の名前で入る。ロードで、その名前のラベルがない・型が合わないときの扱いも、`fn` の値と同じ（[host の 4.3](../host/04-save/03-body.md)）。 <!-- rule: label-value.where -->
 - `==`・`!=`・`map` のキー・`${}` には使えない（[4.3](04-types/03-values.md)）。 <!-- rule: label-value.no-compare -->
-- 値にしたラベルは、呼ばれているものとして数える（`label_falls_through` の警告を出さない）。ラベルの遷移の一覧（host/13-source-map.md の 13.9）では、値の呼び出しの行き先を、値として使われていて型が同じラベルのすべてとする。 <!-- rule: label-value.counts-as-called -->
+- 値にしたラベルは、呼ばれているものとして数える（`label_falls_through` の警告を出さない）。ラベルの遷移の一覧（[host の 13.9](../host/13-source-map.md#139-ラベルの遷移の一覧programlabel_transitions)）では、値の呼び出しの行き先を、値として使われていて型が同じラベルのすべてとする。 <!-- rule: label-value.counts-as-called -->
 
 ### 診断
 

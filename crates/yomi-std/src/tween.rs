@@ -13,7 +13,7 @@ mod ease;
 pub use anim::{Layout, Lerp, Mark, Player, Pos, Slot, Timeline, Timing, Track, TweenError};
 pub use ease::{BadEase, Ease, UnknownEase};
 
-use yomi_core::{CommandError, DiagArg, Package, PackageReg, Value};
+use yomi_core::{CommandError, Ctx, DiagArg, Package, PackageReg, Value};
 
 /// The `tween` package. It has no state.
 pub struct Tween;
@@ -181,11 +181,19 @@ fn register_layouts(reg: &mut PackageReg<'_, Tween>) {
     })
     .internal()
     .charge_by_size();
-    reg.query_const("tween::layout_cycle", |layout: Layout, n: i64| {
-        let l = layout.cycle(n).map_err(|e| error("tween::cycle", e))?;
-        finite(l.span)?;
-        Ok::<_, CommandError>(l)
-    })
+    reg.query(
+        "tween::layout_cycle",
+        |ctx: &Ctx<Tween>, layout: Layout, n: i64| {
+            // No more copies than are enough for the VM to refuse the result for its size
+            let n = match layout.least_bytes() {
+                0 => n,
+                one => n.min((ctx.max_value_bytes() / one) as i64 + 1),
+            };
+            let l = layout.cycle(n).map_err(|e| error("tween::cycle", e))?;
+            finite(l.span)?;
+            Ok::<_, CommandError>(l)
+        },
+    )
     .internal()
     .charge_by_size();
     reg.query_const("tween::layout_cycle_forever", |layout: Layout| {
@@ -210,9 +218,18 @@ fn register_layouts(reg: &mut PackageReg<'_, Tween>) {
     })
     .internal()
     .charge_by_size();
-    reg.query_const("tween::layout_marks", |layout: Layout, t0: f64, t1: f64| {
-        layout.marks_between(t0, t1)
-    })
+    reg.query(
+        "tween::layout_marks",
+        |ctx: &Ctx<Tween>, layout: Layout, t0: f64, t1: f64| {
+            let one = layout.marks_bytes();
+            // The first repeat can give no marks. Enough for the VM to refuse the result for its size
+            let most = ctx.max_value_bytes() / one.max(1) + 2;
+            layout.marks_while(t0, t1, |done| {
+                ctx.charge(one as u64 / 16)?;
+                Ok::<_, CommandError>(done <= most)
+            })
+        },
+    )
     .internal()
     .charge_by_size();
     reg.query_const("tween::layout_span", |layout: Layout| {

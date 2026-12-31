@@ -1,5 +1,12 @@
+//! A store in a directory. It may be in a project that others wrote, so nothing is written through a symbolic link.
+
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the place of this crate that writes"
+)]
+
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -164,17 +171,21 @@ impl Store for DirStore {
     }
 
     fn append_journal(&mut self, key: &RunKey, lines: &[String]) -> io::Result<()> {
-        use std::io::Write;
         fs::create_dir_all(self.group_dir(&key.group))?;
         let mut text = String::new();
         for l in lines {
             text.push_str(l);
             text.push('\n');
         }
+        let file = self.file(key, "journal");
+        if fs::symlink_metadata(&file).is_ok_and(|m| m.is_symlink()) {
+            let message = format!("{}: a symbolic link is not written to", file.display());
+            return Err(io::Error::new(ErrorKind::InvalidInput, message));
+        }
         let mut f = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(self.file(key, "journal"))?;
+            .open(file)?;
         f.write_all(text.as_bytes())
     }
 
@@ -207,7 +218,13 @@ impl Store for DirStore {
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
-    fs::write(&tmp, bytes)?;
+    // What a crash left, or a link that others put there
+    remove_if_exists(Path::new(&tmp))?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?
+        .write_all(bytes)?;
     fs::rename(&tmp, path)
 }
 
@@ -392,5 +409,40 @@ impl Entry {
             self.saved_at,
         )
         .with_trace(self.trace))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    // @spec: runs-dir-store.no-links
+    #[test]
+    fn nothing_is_written_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = dir.path().join("kept");
+        fs::write(&kept, "kept").unwrap();
+        let mut store = DirStore::open(dir.path().join("store")).unwrap();
+        let group = store.default_group().clone();
+        let key = RunKey {
+            group: group.clone(),
+            seq: 1,
+        };
+        let root = dir.path().join("store");
+        fs::create_dir_all(store.group_dir(&group)).unwrap();
+        for file in [
+            root.join("persistent.bin"),
+            root.join("persistent.bin.tmp"),
+            store.group_dir(&group).join("next_seq.tmp"),
+            store.file(&key, "journal"),
+        ] {
+            std::os::unix::fs::symlink(&kept, file).unwrap();
+        }
+        store.save_persistent(b"new").unwrap();
+        assert_eq!(store.next_seq(&group).unwrap(), 1);
+        let refused = store.append_journal(&key, &["line".to_string()]);
+        assert_eq!(refused.unwrap_err().kind(), ErrorKind::InvalidInput);
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "kept");
+        assert_eq!(store.load_persistent().unwrap().unwrap(), b"new");
     }
 }

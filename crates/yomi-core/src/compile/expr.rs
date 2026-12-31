@@ -53,7 +53,12 @@ impl Compiler<'_> {
     }
 
     fn expr_expected(&mut self, e: &Expr, hint: Option<&Ty>) -> Typed {
-        let (ty, id) = self.expr_unchecked(e, hint);
+        let (mut ty, id) = self.expr_unchecked(e, hint);
+        if let Some(t) = &ty
+            && self.too_large(t, e.pos())
+        {
+            ty = None;
+        }
         if let Some(Ty::Dyn(_)) = hint {
             return self.dyn_expected((ty, id), hint, e.pos());
         }

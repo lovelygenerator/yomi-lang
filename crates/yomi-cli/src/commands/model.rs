@@ -346,7 +346,7 @@ pub fn run_diagram<O: Write, E: Write>(
     let text = render(&chart, format);
     match &opts.out {
         Some(path) => {
-            if let Err(e) = std::fs::write(path, text) {
+            if let Err(e) = yomi_resolver::files::output(path, text.as_bytes()) {
                 let mut a = one("path", modules::shown(path));
                 a.set("reason", e.to_string());
                 let _ = writeln!(

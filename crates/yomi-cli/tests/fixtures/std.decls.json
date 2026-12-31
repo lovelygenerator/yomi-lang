@@ -7563,7 +7563,6 @@
     },
     {
       "aliases": [],
-      "constant": true,
       "internal": true,
       "kind": "query",
       "name": "tween::layout_cycle",
@@ -7625,7 +7624,6 @@
     },
     {
       "aliases": [],
-      "constant": true,
       "internal": true,
       "kind": "query",
       "name": "tween::layout_marks",

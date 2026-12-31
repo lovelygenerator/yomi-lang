@@ -2,15 +2,47 @@
 
 安定度：`stable`（[host の 21.6](../host/21-stability.md#216-パッケージの安定度)）。
 
-乱数を使う部品：範囲の整数・小数・固定小数点・確率の判定・重みつきの抽選・重ならない抽選・正規分布・系列を選べる並べ替えと抽選と、鍵から決まった要素を選ぶ関数と、値として持つ生成器 `rand::Rng`。`key_index` のほかは乱数つき問い合わせ型コマンド（host/02-registry.md の 2.3）か、それを呼ぶパッケージのソース（host/03-packages.md の 3.1a）の `fn` で、`key_index` は問い合わせ型コマンド。どれも式の中・`fn` の中で呼べる（組み込み関数の `random` と同じ）。`use std::rand` のあと、`rand::weighted(ws)` のように呼ぶ。
+乱数を使う部品：範囲の整数・小数・固定小数点・確率の判定・重みつきの抽選・重ならない抽選・正規分布・系列を選べる並べ替えと抽選と、鍵から決まった要素を選ぶ関数と、値として持つ生成器 `rand::Rng`。`key_index` のほかは乱数つき問い合わせ型コマンド（[host の 2.3](../host/02-registry.md#23-コマンドの種類)）か、それを呼ぶパッケージのソース（[host の 3.1a](../host/03-packages.md#31a-パッケージのソース)）の `fn` で、`key_index` は問い合わせ型コマンド。どれも式の中・`fn` の中で呼べる（組み込み関数の `random` と同じ）。`use std::rand` のあと、`rand::weighted(ws)` のように呼ぶ。
+
+## 例
+
+```yomi
+use std::rand
+
+const DROPS: list<str> = ["薬草", "鉄の剣", "金貨"]
+const WEIGHTS: list<int> = [70, 25, 5]
+
+fn drop_item() -> str {
+    return DROPS[rand::weighted(WEIGHTS, stream: "drop")]
+}
+
+fn critical() -> bool {
+    return rand::ratio(1, 16, stream: "battle")
+}
+
+fn spread() -> fixed {
+    let x: fixed = rand::between(-1.5, 1.5, stream: "spawn")
+    return x
+}
+
+fn dodge(rate: fixed) -> bool {
+    return rand::chance(rate, stream: "battle")
+}
+
+fn deal() -> list<str> {
+    let mut deck = ["剣", "盾", "薬草", "鍵"]
+    @rand::shuffle(&mut deck, stream: "deck")
+    return deck
+}
+```
 
 ## 規則
 
-- 乱数を引く関数は、最後の引数 `stream: str = ""` で、使う乱数の系列を選ぶ。空文字列なら主の系列（組み込み関数の `random`・`xs.shuffle()` と同じ系列）、ほかは名前つきの系列（host/03-packages.md の 3.3）。名前つきで渡せる（`rand::between(1, 6, stream: "drop")`）。 <!-- rule: pkg-rand.stream -->
-- 系列の名前は 1〜64 バイト。外れれば実行時エラー（`InvalidRandomStream`）。系列の数は 64 まで（`TooManyRandomStreams`。host/01-execution/ の 1.5）。 <!-- rule: pkg-rand.stream-name -->
+- 乱数を引く関数は、最後の引数 `stream: str = ""` で、使う乱数の系列を選ぶ。空文字列なら主の系列（組み込み関数の `random`・`xs.shuffle()` と同じ系列）、ほかは名前つきの系列（[host の 3.3](../host/03-packages.md#33-コマンドから見える状態)）。名前つきで渡せる（`rand::between(1, 6, stream: "drop")`）。 <!-- rule: pkg-rand.stream -->
+- 系列の名前は 1〜64 バイト。外れれば実行時エラー（`InvalidRandomStream`）。系列の数は 64 まで（`TooManyRandomStreams`。[host の 1.5](../host/01-execution/05-errors.md)）。 <!-- rule: pkg-rand.stream-name -->
 - 整数の範囲への割り当ては、組み込み関数の `random` と同じ（Lemire の方法。[language の 12.8](../language/12-builtins/08-functions.md)）。結果は環境によらず同じ。 <!-- rule: pkg-rand.int-range -->
 - 引数が規則を破るときは、乱数を引かずに実行時エラーにする（系列の状態は進まない）。 <!-- rule: pkg-rand.no-draw-on-error -->
-- `weighted`・`sample` は、`charge_by_size` の印を持ち、引数と結果の `list` の要素の数 ÷ 16 の合計を、`run` の仕事の量に足す（host/02-registry.md の 2.4）。 <!-- rule: pkg-rand.cost -->
+- `weighted`・`sample` は、`charge_by_size` の印を持ち、引数と結果の `list` の要素の数 ÷ 16 の合計を、`run` の仕事の量に足す（[host の 2.4](../host/02-registry.md#24-登録の書き方)）。`sample` は、引いた数 ÷ 4 も足す。 <!-- rule: pkg-rand.cost -->
 - `between`・`weighted`・`unit`・`normal`・`shuffle`・`choose`・`pick_by_key` は、パッケージのソースの `fn`。`between` は、下の「トレイト `rand::Uniform`」で `int`・`float`・`fixed` に、`weighted` は「トレイト `rand::Weight`」で `int`・`float`・`fixed` の重みに、`unit`・`normal` は「トレイト `rand::Real`」で `float`・`fixed` に使える。`shuffle`・`choose`・`pick_by_key` は、`between`・`key_index` を呼ぶ。`stream` が空の `shuffle(&mut xs)`・`choose(xs)` は、組み込みの `xs.shuffle()`・`xs.choose()` と同じ乱数の引き方で、同じ結果になる。 <!-- rule: pkg-rand.generic -->
 - 状態スライス・永続スライスは、持たない（`State = ()`、`Persistent = ()`）。`RULES_VERSION` は 1。 <!-- rule: pkg-rand.stateless -->
 
@@ -72,7 +104,7 @@ fn roll(mut s: Dice, sides: int) -> Dice {
 
 `between` の型引数の制約。パッケージのソースで宣言し、`int`・`float`・`fixed` に実装する。
 
-```yomi
+```
 trait Uniform {
     fn uniform(min: Self, max: Self, stream: str) -> Self    // min 以上 max 以下の値
     fn uniform_from(rng: &mut rand::Rng, min: Self, max: Self) -> Self    // 値として持つ生成器から引く
@@ -85,7 +117,7 @@ trait Uniform {
 
 `unit`・`normal` の型引数の制約。パッケージのソースで宣言し、`float` と `fixed` に実装する。
 
-```yomi
+```
 trait Real {
     fn unit(stream: str) -> Self                          // 0 以上 1 未満の値
     fn gaussian(mean: Self, sd: Self, stream: str) -> Self    // 正規分布の値
@@ -98,48 +130,16 @@ trait Real {
 
 `weighted` の型引数の制約。パッケージのソースで宣言し、`int`・`float`・`fixed` に実装する。
 
-```yomi
+```
 trait Weight {
     fn pick(weights: list<Self>, stream: str) -> int    // 重みに比例して選んだ添字
     fn pick_from(rng: &mut rand::Rng, weights: list<Self>) -> int
 }
 ```
 
-## 例
-
-```yomi
-use std::rand
-
-const DROPS: list<str> = ["薬草", "鉄の剣", "金貨"]
-const WEIGHTS: list<int> = [70, 25, 5]
-
-fn drop_item() -> str {
-    return DROPS[rand::weighted(WEIGHTS, stream: "drop")]
-}
-
-fn critical() -> bool {
-    return rand::ratio(1, 16, stream: "battle")
-}
-
-fn spread() -> fixed {
-    let x: fixed = rand::between(-1.5, 1.5, stream: "spawn")
-    return x
-}
-
-fn dodge(rate: fixed) -> bool {
-    return rand::chance(rate, stream: "battle")
-}
-
-fn deal() -> list<str> {
-    let mut deck = ["剣", "盾", "薬草", "鍵"]
-    @rand::shuffle(&mut deck, stream: "deck")
-    return deck
-}
-```
-
 ## エラーコード
 
-コードの扱いは、math.md の「エラーコード」と同じ。
+コードの扱いは、[math.md](math.md) の「エラーコード」と同じ。
 
 | コード | 引数 | 意味 |
 | --- | --- | --- |

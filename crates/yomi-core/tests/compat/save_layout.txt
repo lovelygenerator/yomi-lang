@@ -1,4 +1,4 @@
-[save 41.0]
+[save 41.1]
 SavedRecord
   label:Shared<str>
   kind:u8
@@ -27,6 +27,7 @@ SavedLocal
   name:String
   ty:u32
   value:SavedValue
+  held:u8=0
 LocalScope
   fiber:u32
   depth:u32

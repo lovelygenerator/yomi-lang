@@ -7,7 +7,7 @@ Yomi 言語のコア（解析・型検査・VM・セーブ）です。Yomi は�
 - 台本を自分で動かすホスト（毎フレームなど）は、ラベルを引数つきで始め（`Vm::start_label`。末尾で `Yield::Returned`）、`fn` を呼んで値を受け取れます（`Vm::call_fn`。止まっている間も呼べます）。`Vm::jump_label` は、今の停止点を捨ててラベルを始めます（どの停止点からでもラベルへ移る画面のボタンなど）。名前は前もって一度だけ解決できます（`Program::label_entry`・`fn_entry` と `start_label_entry`・`jump_label_entry`・`call_fn_entry`）。
 - 台本の位置に戻るツールのために、本文（1 文字ずつ）・停止点・ホストのコマンドの呼び出し（引数の定数の値つき）・ラベルと `fn` の呼び出しと宣言（引数がどの引数をそのまま渡すかつき）・ラベルの遷移（`jump`・`call`・`spawn`）・identity の宣言・文字列リテラル（1 文字ずつ）を、ソースの位置に対応づけられます（`Program::bodies`・`Vm::stop_position`・`Program::command_calls`・`Program::unit_calls`・`Program::units`・`Program::label_transitions`・`Program::identities`・`Program::string_literals`）。
 - コンパイルしたプログラムをバイト列に書き出し（`Program::to_bytes`）、読み込めます（`Program::from_bytes`）。台本を前もってコンパイルして配れます。コンパイラは feature `compiler`（既定で有効）にあり、コンパイル済みのプログラムを動かすだけのホストは `default-features = false, features = ["std"]` でコンパイラをビルドから外せます。
-- 標準ライブラリなし：既定の feature `std` を外すと、`no_std` + `alloc` でビルドできます（`thumbv7em-none-eabihf` など、アトミックの比較交換を持つ環境）。台本・セーブ・コンパイル済みのプログラムの振る舞いは変わりません。
+- 標準ライブラリなし：既定の feature `std` を外すと、`no_std` + `alloc` でビルドできます（`thumbv7em-none-eabihf` など、アトミックの比較交換を持つ環境）。台本・セーブ・コンパイル済みのプログラムの振る舞いは変わりません。上限の既定値は PC 向けなので、機器のメモリに合わせて下げます（[マイコンで動かす](https://github.com/lovelygenerator/yomi-lang/blob/main/guide/13-microcontrollers.md)）。
 - feature `messages` を有効にすると、`yomi_core::messages::Messages` で、診断・実行時エラー・ロードのエラーを英語・日本語の文面にできます（組み込みのパッケージは、それぞれの feature `messages` でコマンドエラーの文面を足します）。
 - feature `fmt` を有効にすると、`yomi_core::tools::format::format_source` で台本を 1 通りの書式に整形できます（feature `editor` も有効にします）。
 - feature `editor` を有効にすると、`yomi_core::tools::editor::Workspace` で、メモリ上の台本に対するエディタの問い合わせ（補完・ホバー・引数の案内・インレイヒント・定義・参照・名前の変更・宣言の木・コードアクション）に答えられます。位置は 1 始まりの行と文字の列です。

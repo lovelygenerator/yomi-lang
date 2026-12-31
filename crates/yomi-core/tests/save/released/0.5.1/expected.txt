@@ -1,0 +1,32 @@
+0 ようこそ
+0 買い物をしますか
+1 作業 1 を始めた
+0 [「買う」, 「やめる」] | [Some(buy), Some(quit)]
+1 作業 1 を終えた
+0 名前
+2 待っていた作業は 100
+0 こんにちは ゆい
+0 薬 は 30
+0 いらっしゃい 14 回目
+0 小さなゲーム 1
+0 小さなゲーム 3
+0 反復子を持ったまま 7
+0 次は 33
+0 届いた 部品1
+0 終わり 1 旗 67
+gold = 7
+bag = [Item { name: 薬, price: 30 }]
+stock = map { 薬: 3 }
+mood = Mood::Busy { by: 客, until: 14 }
+best = Some(Item { name: 薬, price: 30 })
+last = Err(品切れ)
+pair = (あ, 1.5)
+rate = 0.25
+talk = <label>
+shown = Item { name: 旗, price: 0 }
+plays = 1
+step = 1
+best = 0
+locked = false
+title = 無題
+history 14

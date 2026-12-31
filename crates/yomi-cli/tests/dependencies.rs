@@ -1012,3 +1012,96 @@ fn the_dialect_of_a_dependency_converts_the_files_of_the_project() {
         "{err}"
     );
 }
+
+/// A `git` URL that looks like an option of git is not read as one, so checking a project does not run a command it names.
+#[test]
+fn a_git_url_is_not_read_as_an_option() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let home = root.join("home");
+    write(&root.join("quest/main.yomi"), "label start {\n    end\n}\n");
+    for reference in ["tag = \"v1\"", "rev = \"0123456\""] {
+        write(
+            &root.join("quest/yomi.toml"),
+            &format!(
+                "[project]\nname = \"quest\"\nversion = \"0.1.0\"\n\n[dependencies]\neasing = {{ git = \"--upload-pack=echo ran > ../../../../ran;\", {reference} }}\n"
+            ),
+        );
+        let out = yomi(&root.join("quest"), &home, &["check", "main.yomi"]);
+        assert!(!out.status.success());
+        let err = text(&out.stderr) + &text(&out.stdout);
+        assert!(err.contains("easing"), "{err}");
+        assert!(!err.contains("not found"), "a shell ran: {err}");
+    }
+}
+
+// @spec: dep-lock.source
+#[test]
+fn a_lock_file_whose_commit_is_not_a_commit_is_refused_and_nothing_is_deleted() {
+    let dir = workspace();
+    let home = dir.path().join("home");
+    let quest = dir.path().join("quest");
+    let kept = dir.path().join("kept/important.txt");
+    write(&kept, "keep");
+    let easing = dir.path().join("easing");
+    // Names that git takes as commits, and that would be paths out of the cache
+    git(&easing, &["branch", "a"]);
+    assert_eq!(yomi(&quest, &home, &["fetch"]).status.code(), Some(0));
+    let lock = std::fs::read_to_string(quest.join("yomi.lock")).unwrap();
+    let commit = git(&easing, &["rev-parse", "HEAD"]).trim().to_string();
+    for bad in [
+        "a",
+        "",
+        "../../../../kept",
+        &commit[..12],
+        "あいうえおかきくけこ",
+    ] {
+        write(&quest.join("yomi.lock"), &lock.replace(&commit, bad));
+        let out = yomi(&quest, &home, &["check"]);
+        assert_eq!(out.status.code(), Some(1), "{bad}");
+        let err = text(&out.stderr);
+        assert!(
+            err.contains("yomi.lock") && !err.contains("panicked"),
+            "{bad}: {err}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "keep");
+}
+
+// @spec: dep-lock.no-links
+#[cfg(unix)]
+#[test]
+fn a_lock_file_that_is_a_link_is_replaced_and_not_written_through() {
+    let dir = workspace();
+    let home = dir.path().join("home");
+    let quest = dir.path().join("quest");
+    let outside = dir.path().join("outside");
+    for before in [None, Some("mine")] {
+        if let Some(t) = before {
+            write(&outside, t);
+        }
+        let _ = std::fs::remove_file(quest.join("yomi.lock"));
+        std::os::unix::fs::symlink(&outside, quest.join("yomi.lock")).unwrap();
+        let _ = yomi(&quest, &home, &["update"]);
+        assert_eq!(std::fs::read_to_string(&outside).ok().as_deref(), before);
+    }
+}
+
+#[test]
+fn a_hook_of_git_does_not_change_the_repository_that_dependencies_use() {
+    let dir = workspace();
+    let quest = dir.path().join("quest");
+    let index = dir.path().join("index-of-the-project");
+    write(&index, "not touched");
+    let out = Command::new(env!("CARGO_BIN_EXE_yomi"))
+        .arg("check")
+        .current_dir(&quest)
+        .env("YOMI_CLI_LANG", "en")
+        .env("YOMI_HOME", dir.path().join("home"))
+        .env("GIT_DIR", quest.join(".git"))
+        .env("GIT_INDEX_FILE", &index)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(std::fs::read_to_string(&index).unwrap(), "not touched");
+}

@@ -32,6 +32,7 @@
 //! For `yomi_core::tools::explore::explore` (feature `dev` of `yomi-core`), [`test_answers`] and [`test_answers_with_events`] give the answers to try at the stop
 //! commands of these packages (`input.*` and `event::wait`). Add the answers for the host's own commands to them.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![no_std]
 #![forbid(unsafe_code)]
 

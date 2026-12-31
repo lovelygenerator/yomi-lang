@@ -29,6 +29,7 @@
 //! It generates the implementations of `YomiType`, `YomiDecl`, `IntoValue` and `FromValue` (with absolute paths
 //! `::yomi_core::…`).
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 
 mod gen_code;

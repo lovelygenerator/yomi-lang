@@ -42,7 +42,6 @@ impl Package for Work {
         reg.query("work::plain", |_: &Ctx<Work>, s: String| s);
         reg.query("work::nested", |_: &Ctx<Work>, v: Option<Nested>| v)
             .charge_by_size();
-        reg.query("work::nested_plain", |_: &Ctx<Work>, v: Option<Nested>| v);
         reg.query("work::boxed", |_: &Ctx<Work>, s: String| (s, 0i64))
             .charge_by_size();
     }
@@ -99,7 +98,7 @@ fn instructions_cost_one_each() {
     assert!(b - a <= 4, "{a} {b}");
 }
 
-// @spec: limit.cost.when-added limit.cost.rounding
+// @spec: limit.cost.when-added limit.cost.rounding limit.cost.size
 #[test]
 fn list_operations_add_elements_over_16() {
     let contains = "    let b = xs.contains(-1)";
@@ -160,7 +159,8 @@ fn sized_commands_add_their_input_and_output() {
     };
     // 1600 bytes in, 1600 bytes out: 100 + 100
     assert_eq!(cost(&src("echo", 1600)) - cost(&src("echo", 0)), 200);
-    assert_eq!(cost(&src("plain", 1600)), cost(&src("plain", 0)));
+    // Without the mark, the size of the string (24 + 1600) ÷ 128 each time
+    assert_eq!(cost(&src("plain", 1600)) - cost(&src("plain", 0)), 24);
     // Strings inside a tuple count too
     assert_eq!(cost(&src("boxed", 1600)) - cost(&src("boxed", 0)), 200);
 }
@@ -170,20 +170,23 @@ fn sized_commands_add_their_input_and_output() {
 fn sized_commands_count_the_strings_and_elements_inside_every_kind_of_value() {
     let text = |n: usize| format!("\"{}\"", "a".repeat(n));
     let ints = |n: usize| format!("[{}]", vec!["1"; n].join(", "));
-    // What the mark adds to the cost of the same call
-    let added = |xs: String, m: String, r: String| {
-        let of = |f: &str| {
+    // What the call adds to the cost of making the value
+    let call = |xs: String, m: String, r: String| {
+        let of = |call: &str| {
             cost(&format!(
-                "use work\nlabel start {{\n    let a: list<Option<str>> = {xs}\n    let b: map<str, list<int>> = {m}\n    let c: Result<work::Load, str> = {r}\n    let r = work::{f}(Some((a, b, c)))\n    できた\n}}\n"
+                "use work\nlabel start {{\n    let a: list<Option<str>> = {xs}\n    let b: map<str, list<int>> = {m}\n    let c: Result<work::Load, str> = {r}\n    let r = {call}(Some((a, b, c)))\n    できた\n}}\n"
             ))
         };
-        of("nested") - of("nested_plain")
+        of("work::nested") - of("Some")
     };
     let some = |n: usize| format!("[Some({})]", text(n));
     let map = |k: usize, n: usize| format!("map {{ {}: {} }}", text(k), ints(n));
     let ok = |n: usize| format!("Ok(work::Load::Text({}))", text(n));
+    // An empty one costs its size ÷ 128, which is 1 in and 1 out
+    let empty = call(some(0), map(0, 0), ok(0)) - 2;
+    let added = |xs, m, r| call(xs, m, r) - empty;
     // Two elements (one of the list, one of the map) are under 16
-    assert_eq!(added(some(0), map(0, 0), ok(0)), 0);
+    assert_eq!(added(some(0), map(0, 0), ok(0)), 2);
     // In and out: 2 × (bytes ÷ 16)
     assert_eq!(added(some(1600), map(0, 0), ok(0)), 200);
     assert_eq!(added(some(0), map(1600, 0), ok(0)), 200);
@@ -194,9 +197,9 @@ fn sized_commands_count_the_strings_and_elements_inside_every_kind_of_value() {
     );
     // All the strings are added before the division: 8 + 8 = 16
     assert_eq!(added(some(8), map(8, 0), ok(0)), 2);
-    // The elements: 1 + 1 + 13 = 15, and 1 + 1 + 158 = 160
-    assert_eq!(added(some(0), map(0, 13), ok(0)), 0);
-    assert_eq!(added(some(0), map(0, 158), ok(0)), 20);
+    // The size ÷ 128 is more than the elements ÷ 16 (15 and 160 of them) when the values around them count
+    assert_eq!(added(some(0), map(0, 13), ok(0)), 2 * 2);
+    assert_eq!(added(some(0), map(0, 158), ok(0)), 2 * 11);
 }
 
 /// Test helper: compiles one script module, with the warnings.
@@ -270,18 +273,14 @@ fn reading_one_element_or_the_length_adds_nothing() {
 // @spec: limit.cost.rounding
 #[test]
 fn methods_that_make_lists_add_what_they_go_through() {
-    for expr in [
-        "xs.take(3)",
-        "xs.zip(xs)",
-        "xs.enumerate()",
-        "xs.unique()",
-        "xs.split_at(3)",
-        "xs[0..]",
-    ] {
+    for expr in ["xs.take(3)", "xs.unique()", "xs.split_at(3)", "xs[0..]"] {
         assert_eq!(growth(expr), 80, "{expr}");
     }
-    // The lists made count too
-    assert_eq!(growth("xs.chunks(2)"), 160);
+    // Pairs made: ÷ 4
+    assert_eq!(growth("xs.zip(xs)"), 320);
+    assert_eq!(growth("xs.enumerate()"), 320);
+    // The lists made count too: 80 for each of the two, and the 640 lists ÷ 4
+    assert_eq!(growth("xs.chunks(2)"), 320);
     assert_eq!(growth("[xs].flatten()"), 80);
     // A part costs its own length, not that of the whole list
     assert_eq!(growth("xs[0..160]"), 0);

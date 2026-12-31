@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The depth of a type that leads to one with too many parts ([`Ty::is_too_large`]).
+pub(crate) const TOO_LARGE: u32 = u32::MAX;
+
 /// Counts nesting depths ([`Ty::depth_in`]), remembering the depth of each `struct` and `enum` already followed, so that a
 /// type reached from many places is followed once.
 pub(super) struct DepthWalk<'a> {
@@ -36,7 +39,12 @@ impl DepthWalk<'_> {
                 let mut inner = 0;
                 let mut met = usize::MAX;
                 for part in t.parts_in(self.types) {
-                    let (d, m) = self.depth(&part, from + 1);
+                    // Type arguments that double at every step
+                    let (d, m) = if part.is_too_large() {
+                        (TOO_LARGE, 0)
+                    } else {
+                        self.depth(&part, from + 1)
+                    };
                     inner = inner.max(d);
                     met = met.min(m);
                 }
@@ -46,7 +54,7 @@ impl DepthWalk<'_> {
                 if met > me {
                     self.done.insert(t.clone(), 1 + inner);
                 }
-                (1 + inner, met)
+                (inner.saturating_add(1), met)
             }
             Ty::List(_)
             | Ty::Option(_)
@@ -62,7 +70,7 @@ impl DepthWalk<'_> {
                     inner = inner.max(d);
                     met = met.min(m);
                 }
-                (1 + inner, met)
+                (inner.saturating_add(1), met)
             }
             _ => (1, usize::MAX),
         }

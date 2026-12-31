@@ -12,7 +12,7 @@ fn tidy(line: str) -> str {
 }
 ```
 
-`str` は、次の組み込みのメソッドを持つ。名前と働きは Rust の `str` に合わせる。長さと位置は、Rust と同じく UTF-8 のバイトで数え（`"あ".len()` は 3）、探す・比べるのは、コードポイントの並びとして行う（正規化しない）。見た目の文字（書記素クラスタ）で数えるときは、`s.graphemes().count()` か、`std::text` の `text::len`・`text::find`・`text::rfind`・`text::slice`（packages/text.md）を使う。
+`str` は、次の組み込みのメソッドを持つ。名前と働きは Rust の `str` に合わせる。長さと位置は、Rust と同じく UTF-8 のバイトで数え（`"あ".len()` は 3）、探す・比べるのは、コードポイントの並びとして行う（正規化しない）。見た目の文字（書記素クラスタ）で数えるときは、`s.graphemes().count()` か、`std::text` の `text::len`・`text::find`・`text::rfind`・`text::slice`（[packages/text.md](../../packages/text.md)）を使う。
 
 | メソッド | 戻り値 | 働き |
 | --- | --- | --- |
@@ -47,8 +47,8 @@ fn tidy(line: str) -> str {
 - `get` の引数に書く範囲は、端を省いた形（`a..`・`..b`・`..`）も書ける（切り出しの添字と同じ）。 <!-- rule: str.get-open-range -->
 - 探す・区切る・比べるメソッド（`contains`・`starts_with`・`ends_with`・`find`・`rfind`・`split`・`splitn`・`strip_prefix`・`strip_suffix`・`replace` の `from`）の引数には、`str` のほか `char` も渡せる（`s.split(',')`。その 1 文字の文字列と同じ）。 <!-- rule: str.pattern-args -->
 - **切り出し**：`s[a..b]`・`s[a..=b]`・`s[a..]`・`s[..b]`・`s[..]` は、バイトの位置 `a` から `b` の手前（`..=` は `b` まで）の部分の `str`（Rust と同じ。範囲の書き方はリストの切り出しと同じ。[6.6](../06-expressions/06-ranges.md)）。両端が `0 <= a <= b <= s.len()` にあり、文字の境目（`s.is_char_boundary`）でなければ、実行時エラー（`str_index`。引数 `index` は外れた端、`len` は `s.len()`）。`s[i]`（1 つの添字）は持たない（Rust と同じ。`invalid_operation`。1 文字は `s.chars()` で取る）。`find` の結果で切るのが基本の形（`let Some(i) = s.find("=") else { … }` のあと `s[..i]`・`s[i + 1..]`）。 <!-- rule: str.slice -->
-- 結果が値の大きさの上限（host/01-execution/ の 1.9）を超える `replace`・`repeat` は、作る前に `value_too_large` にする。 <!-- rule: str.size-limit -->
-- `push_str` は、受け手を書き換える組み込みのメソッド（`&mut self`。[3.1](../03-items/01-functions.md) の「書き換える引数」）で、受け手は代入できる場所（変数・フィールド・添字。場所でなければ `mut_ref_not_place`）。`x` は `str`（違えば `type_mismatch`。数などは `"${n}"` で渡す）。文の書き方は、`list` を更新するメソッドと同じ（[5.3](../05-statements/03-assign.md)）。値を返さないので、値を受ける位置に書くと `call_without_value`。受け手の文字列をほかの値と共有していなければ、写さずに末尾へ足す。共有していれば写してから足す（ほかの値は変わらない）。足したあとの大きさが値の大きさの上限を超えるなら、足す前に `value_too_large`。仕事の量は、足した部分の大きさに応じて加える（host/01-execution/ の 1.9）。ループで文字列を組み立てるときは、`s = "${s}${x}"`（毎回全体を写す）でなく、`s.push_str(x)` か、`list<str>` に `push` して `join` する。 <!-- rule: str.push-str -->
+- 結果が値の大きさの上限（[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）を超える `replace`・`repeat` は、作る前に `value_too_large` にする。 <!-- rule: str.size-limit -->
+- `push_str` は、受け手を書き換える組み込みのメソッド（`&mut self`。[3.1](../03-items/01-functions.md) の「書き換える引数」）で、受け手は代入できる場所（変数・フィールド・添字。場所でなければ `mut_ref_not_place`）。`x` は `str`（違えば `type_mismatch`。数などは `"${n}"` で渡す）。文の書き方は、`list` を更新するメソッドと同じ（[5.3](../05-statements/03-assign.md)）。値を返さないので、値を受ける位置に書くと `call_without_value`。受け手の文字列をほかの値と共有していなければ、写さずに末尾へ足す。共有していれば写してから足す（ほかの値は変わらない）。足したあとの大きさが値の大きさの上限を超えるなら、足す前に `value_too_large`。仕事の量は、足した部分の大きさに応じて加える（[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）。ループで文字列を組み立てるときは、`s = "${s}${x}"`（毎回全体を写す）でなく、`s.push_str(x)` か、`list<str>` に `push` して `join` する。 <!-- rule: str.push-str -->
 - ほかの型のメソッドと同じく、組み込みのメソッドは、同じ名前の `fn`（メソッド形式の呼び出し）より先に選ぶ。 <!-- rule: str.shadowed-by-fn -->
 
 ### 診断

@@ -37,7 +37,7 @@ inherent_const = [ visibility ] "const" identifier [ ":" type ] "=" expression [
 
 **固有の `impl`**（トレイトの名前を書かない `impl`）は、型にメソッドと関連関数を直接付ける。
 
-- **書ける型**：同じモジュール（パッケージのソースを含む。host/03-packages.md の 3.1a）で宣言した `struct`・`enum`。組み込みの型・ホストが登録した型・ほかのモジュールの型には書けない（`invalid_impl_target`。引数 `type`、`reason` は `inherent`）。それらの型には、トレイトの `impl`（[3.6](06-traits.md)）か、メソッド形式の呼び出し（[6.3](../06-expressions/03-calls.md)）で書く。 <!-- rule: impl.types -->
+- **書ける型**：同じモジュール（パッケージのソースを含む。[host の 3.1a](../../host/03-packages.md#31a-パッケージのソース)）で宣言した `struct`・`enum`。組み込みの型・ホストが登録した型・ほかのモジュールの型には書けない（`invalid_impl_target`。引数 `type`、`reason` は `inherent`）。それらの型には、トレイトの `impl`（[3.6](06-traits.md)）か、メソッド形式の呼び出し（[6.3](../06-expressions/03-calls.md)）で書く。 <!-- rule: impl.types -->
 - `impl` は、モジュールの最上位にだけ書ける（`declaration_not_allowed`）。1 つの型に、固有の `impl` を複数書いてよい。 <!-- rule: impl.top-level -->
 - **型引数**：型引数を持つ型には、`impl<T> Stack<T> { … }` と、型の型引数をすべて名前で書く（[3.6](06-traits.md) の `impl_target` と同じ）。制約は `impl<T: Ord> Stack<T>` と書き、中のすべての `fn` に掛かる。`fn` は、さらに自分の型引数を持てる（[4.4](../04-types/04-generics.md)）。 <!-- rule: impl.type-params -->
 - **1 行の本体**：`impl Point { fn x(&self) -> int { self.x } const ZERO: int = 0 }` のように、本体を 1 行に書ける。項目の区切りはトレイトの `impl` と同じ（[3.6](06-traits.md) の「1 行の本体」）。 <!-- rule: impl.one-line-body -->
@@ -59,11 +59,11 @@ inherent_const = [ visibility ] "const" identifier [ ":" type ] "=" expression [
 | コード | 重大度 | 意味 |
 | --- | --- | --- |
 | [`declaration_not_allowed`](../13-diagnostics/07-codes-modules.md) | エラー | ラベルの中に書けない宣言（`save var`・`persistent var`・`label` など）、型引数を持つ `impl` の関連定数 |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`generic_fn_value`](../13-diagnostics/05-codes.md) | エラー | 型引数を持つ `fn`・トレイトのメソッドを、型引数を書かずに関数の値にした（`fn` はターボフィッシュで型引数をすべて書けば値にできる） |
 | [`invalid_impl_target`](../13-diagnostics/05-codes.md) | エラー | `type`：実装できない型（`Iter`・関数の型・`dyn`・タプル・`Range`）に `impl` を書いた |
 | [`private_item`](../13-diagnostics/07-codes-modules.md) | エラー | 使えないところから、非公開の（`pub` のない、または `pub(…)` で使えるところを限った）宣言を使った |
-| [`pub_not_allowed`](../13-diagnostics/07-codes-modules.md) | エラー | `pub` を書けないところに書いた（`what` は `reexport`（再公開できない `use` |
+| [`pub_not_allowed`](../13-diagnostics/07-codes-modules.md) | エラー | `pub` を書けないところに書いた（`what` は `reexport`（再公開できない `use`。`std::f64::consts` そのもの）・`impl`・`trait_method`・`trait_impl_method`・`variant`（enum のバリアント）・`variant_field`（バリアントのフィールド）・`script`（ブロックの埋め込み。[3.8](../03-items/08-embed.md)）） |
 | [`unexpected_token`](../13-diagnostics/05-codes.md) | エラー | 思いがけない字句 |
 
 ### Rust との違い

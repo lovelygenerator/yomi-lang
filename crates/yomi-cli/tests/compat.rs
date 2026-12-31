@@ -135,7 +135,7 @@ fn compat_explores_on_from_each_save_and_reports_runtime_errors() {
 #[test]
 fn compat_fails_on_lost_positions_and_warns_with_allow_lost_positions() {
     let dir = released();
-    // Another stop point before the first one: the saved positions cannot be found by hash
+    // A question before the first one, whose answer the first one asks with: the save there has no value for it
     std::fs::write(
         dir.path().join("main.yomi"),
         SHOP.replace(
@@ -146,12 +146,18 @@ fn compat_fails_on_lost_positions_and_warns_with_allow_lost_positions() {
     .unwrap();
     let out = yomi(dir.path(), &["compat", "--json"]);
     let r = json(&out);
-    assert_eq!(r["positions_lost"], 2, "{r}");
+    assert_eq!(r["positions_lost"], 1, "{r}");
     assert_eq!(r["saves"][0]["error"], "position_lost", "{r}");
     assert_eq!(out.status.code(), Some(1), "{r}");
+    let out = yomi(dir.path(), &["compat"]);
+    assert!(
+        text(&out.stderr).contains("main::start::m"),
+        "{}",
+        text(&out.stderr)
+    );
     let out = yomi(dir.path(), &["compat", "--allow-lost-positions", "--json"]);
     let r = json(&out);
-    assert_eq!(r["positions_lost"], 2, "{r}");
+    assert_eq!(r["positions_lost"], 1, "{r}");
     assert_eq!(r["saves"][0]["resolved_by"], "label_start", "{r}");
     assert_eq!(out.status.code(), Some(0), "{r}");
     let out = yomi(dir.path(), &["compat", "--allow-lost-positions"]);

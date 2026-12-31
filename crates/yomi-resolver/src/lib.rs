@@ -25,9 +25,12 @@
 //! Problems are codes with arguments ([`project::Issue`]), without texts. Nothing is kept for the process and nothing is
 //! printed. `yomi.lock` and taken git dependencies are written by [`deps::resolve`] only.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 
 pub mod deps;
+#[doc(hidden)]
+pub mod files;
 pub mod modules;
 pub mod project;
 pub mod workspace;

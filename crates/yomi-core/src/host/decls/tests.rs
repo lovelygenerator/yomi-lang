@@ -259,6 +259,19 @@ fn field_errors_are_located_errors() {
         e.kind,
         DeclErrorKind::Registry(RegistryError::RecursiveType(_))
     ));
+    // Types whose default values double
+    let types: Vec<String> = (0..30)
+        .map(|i| {
+            let ty = if i == 0 { "int".to_string() } else { format!("a::X{}", i - 1) };
+            format!("{{\"name\":\"a::X{i}\",\"kind\":\"struct\",\"fields\":[{{\"name\":\"y\",\"type\":\"({ty}, {ty})\"}}]}}")
+        })
+        .collect();
+    let e =
+        Registry::from_decls(&minimal(&format!(",\"types\":[{}]", types.join(",")))).unwrap_err();
+    assert!(matches!(
+        e.kind,
+        DeclErrorKind::Registry(RegistryError::TypeTooLarge(_))
+    ));
     // Effect commands need a package
     let e = Registry::from_decls(&minimal(
         ",\"commands\":[{\"name\":\"a::b\",\"kind\":\"effect\"}]",

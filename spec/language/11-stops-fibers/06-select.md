@@ -68,14 +68,14 @@ select_else = "else" "=>" ( block | statement ) [ "," ] ;
 - **ホストから見た形**：腕の停止点は、それぞれ別の流れの停止点（`Yield::Stop`）である。ホストは、ほかの流れの停止点と同じく、その流れの番号で答える。答えた腕が準備できた腕になり、戻り値がパターンに入る。 <!-- rule: select.command.host-view -->
 - **引数**：コマンドの引数は、停止点を作るときに、ほかの腕の受け手・引数の後で、書いた順に求める。引数の中の `Fiber::current()`・`Fiber::parent()` は、`select` を書いた流れのものである。引数式がラベルのローカル変数を読むときは、`select` に入ったときの値になる。 <!-- rule: select.command.arguments -->
 - **ガード**：ガード条件が `false` の腕は、引数を求めず、停止点も作らない。 <!-- rule: select.command.guard -->
-- **選ばれなかった腕**：腕が 1 つ選ばれると、残りのコマンドの腕の停止点を取り消す。ホストは `vm.cancelled_fibers()`（host/01-execution/ の 1.4）で知る。`select` を書いた流れが取り消されたときも、同じく取り消す。 <!-- rule: select.command.losers -->
+- **選ばれなかった腕**：腕が 1 つ選ばれると、残りのコマンドの腕の停止点を取り消す。ホストは `vm.cancelled_fibers()`（[host の 1.4](../../host/01-execution/04-run-resume.md#14-run-と-resume-の規則)）で知る。`select` を書いた流れが取り消されたときも、同じく取り消す。 <!-- rule: select.command.losers -->
 - **ホストが取り消した腕**：ホストが `vm.cancel_fiber` で腕の流れを取り消すと、その腕は選ばれなくなる。 <!-- rule: select.command.host-cancel -->
 - **実行時エラー**：引数や戻り値の実行時エラーは、`select` を書いた流れのエラーになる。 <!-- rule: select.command.errors -->
 - **数の上限**：腕の流れは、待っている間、動いている流れの数の上限（`max_fibers`）に数える。 <!-- rule: select.command.limit -->
 
 ### セーブ
 
-- `select` で待っている状態は、`join`・`recv` と同じくセーブの位置として扱う（host/04-save/ の 4.3・4.4）。待ち対象の一覧はセーブに含まれ、位置が解決できない流れは、その流れだけ始めたラベルの先頭から始め直す。 <!-- rule: select.save -->
+- `select` で待っている状態は、`join`・`recv` と同じくセーブの位置として扱う（[host の 4.3](../../host/04-save/03-body.md)・[4.4](../../host/04-save/04-position.md)）。待ち対象の一覧はセーブに含まれ、位置が解決できない流れは、その流れだけ始めたラベルの先頭から始め直す。 <!-- rule: select.save -->
 - 停止型コマンドの腕の停止点も、セーブに含まれる。ロードのとき、`select` の腕の並びや待ちの形が変わっていれば、`select` を書いた流れを始め直し、腕の停止点は取り消す。 <!-- rule: select.save.command-arms -->
 
 ### 制限
@@ -95,11 +95,11 @@ select_else = "else" "=>" ( block | statement ) [ "," ] ;
 | [`channel_closed`](../13-diagnostics/08-runtime-codes.md) | エラー | 閉じたチャネルへの `send` 腕が選ばれた |
 | [`deadlock`](../13-diagnostics/08-runtime-codes.md) | エラー | 行き詰まり |
 | [`deprecated_syntax`](../13-diagnostics/07-codes-modules.md) | 警告 | 非推奨の書き方（1.0 の前になくなる）を使った |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`invalid_command_use`](../13-diagnostics/05-codes.md) | エラー | 停止型でないコマンド・`fn` を腕に書いた（`reason` は `select_arm`） |
 | [`join_next_not_local`](../13-diagnostics/07-codes-modules.md) | エラー | `join_next` の一覧が、ローカル変数（とそのフィールド）でない |
 | [`not_allowed_in_defer`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `defer` の本体に書けない文（止まる・待つ・呼ぶ・本体の外へ抜ける文、`?`、入れ子の `defer`） |
-| [`not_allowed_in_fn`](../13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド |
+| [`not_allowed_in_fn`](../13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド。[3.1](../03-items/01-functions.md)・[11.4](../11-stops-fibers/04-fibers.md)） |
 | [`not_allowed_in_value_block`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 値のブロックに、停止点になる文・`spawn`・`join`・`recv`・`defer` を書いた |
 | [`refutable_pattern`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `else` のない分解に、合わない場合があるパターンを書いた（`no_match`）、または、名前と `_` だけを書ける所に、ほかのパターンを書いた（`nested`） |
 | [`repl_not_allowed`](../13-diagnostics/05-codes.md) | エラー | REPL の入力に書けないもの |

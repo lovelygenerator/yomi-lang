@@ -137,6 +137,10 @@ record! {
         pub ty: u32,
         pub value: SavedValue,
     }
+    added {
+        /// Whether the variable held a value at the position (0: not known, 1: it did, 2: it did not).
+        pub held: u8 = 0,
+    }
 }
 
 record! {

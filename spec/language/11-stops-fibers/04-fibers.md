@@ -65,7 +65,7 @@ label start {
   - **ブロックの `spawn`**（非推奨。1.0 の前になくなる。書くと警告 `deprecated_syntax`（引数 `what` は `spawn_block`）。ブロックをラベルにして `spawn 名前(引数)` で始める）：`spawn { … }` で、名前つきラベルを作らずに新しい流れを始められる（1 行の `{ 文; 文 }` も複数行も可）。ブロックの中で読む外側のローカル変数は、始めたときの値をコピーして不変の引数として渡す（`save var` やモジュール項目はそのまま読める。外側の `let mut` の書き換えは伝わらない）。戻り値の型 `T` はブロック内の `return` から推論する（`return` がなければ `Fiber<()>`。複数の `return` で型が違えば `type_mismatch`）。ブロック引数の仮引数（`spawn { x => … }`）と、外側のループへの `break`・`continue` は書けない。 <!-- rule: fiber.spawn.block-form -->
   - `spawn` した流れはそのまま続く。新しい流れは、いま動いている流れが止まったあとで動く（下の「切り替え」）。 <!-- rule: fiber.spawn.runs-later -->
 - **`Fiber<T>` のメソッド**：
-  - `f.join() -> Result<T, JoinError>`：その流れが終わるまで、呼んだ流れを待たせる。終わっていれば `Ok(戻り値)`、取り消されていれば `Err(JoinError::Cancelled)`、実行時エラーで終わっていれば `Err(JoinError::Failed(コード))`（下の「失敗」）。すでに終わっていれば待たない。`join h` とも書ける。書ける位置は、下の「待ちの書き方」。`fn`・ラムダ式・値のブロック・REPL の入力の規則は `spawn` と同じ（`what` は `join`）。`join` はホストには見えない（`Yield` を返さない）が、セーブの位置として扱う（host/04-save/ の 4.4）。自分自身の手札を `join` すると、終わらない待ちになる（実行時エラー `deadlock`。`reason` は `self_join`）。 <!-- rule: fiber.join -->
+  - `f.join() -> Result<T, JoinError>`：その流れが終わるまで、呼んだ流れを待たせる。終わっていれば `Ok(戻り値)`、取り消されていれば `Err(JoinError::Cancelled)`、実行時エラーで終わっていれば `Err(JoinError::Failed(コード))`（下の「失敗」）。すでに終わっていれば待たない。`join h` とも書ける。書ける位置は、下の「待ちの書き方」。`fn`・ラムダ式・値のブロック・REPL の入力の規則は `spawn` と同じ（`what` は `join`）。`join` はホストには見えない（`Yield` を返さない）が、セーブの位置として扱う（[host の 4.4](../../host/04-save/04-position.md)）。自分自身の手札を `join` すると、終わらない待ちになる（実行時エラー `deadlock`。`reason` は `self_join`）。 <!-- rule: fiber.join -->
   - `f.cancel()`：その流れと、その流れが始めた流れ（そこから始めた流れを含む）を取り消す（下の「取り消しの範囲」）。止まっている停止点・`join` の待ちは消える。終わった流れ・取り消した流れには何もしない。動いている流れが自分の手札で呼ぶと、その場で流れが終わる（`return` と同じだが、`join` は `Err(JoinError::Cancelled)`。`fn` の中で呼んだときも、`fn` の `defer` を動かして終わる）。取り消された流れは、着いている `defer` を内側のフレームから動かしてから終わり、ほかの流れが取り消したときは、それが済んでから取り消した流れが続く（[5.6](../05-statements/06-defer.md) の「defer」）。 <!-- rule: fiber.cancel -->
   - `f.is_done() -> bool`：終わった・取り消された・失敗したなら `true`。 <!-- rule: fiber.is-done -->
 - **取り消しの範囲**：`cancel` は、始めた流れにも及ぶ。
@@ -196,16 +196,16 @@ label start {
   }
   ```
   台本の終わり・`jump_label` などで流れがなくなったあとの手札は、取り消した流れの手札と同じ（`is_done()` は `true`、`join` は `Err(JoinError::Cancelled)`）。`==`・`!=` で比べられず、`map` のキーにできず、`${}` に書けない（`invalid_operation`）。リテラルは書けず、`impl` も書けない。
-- **切り替え**：流れは、ホストの停止点（`choice`・停止型のコマンド）・`join`・`recv`（[11.5](05-channels.md)）・`select`（[11.6](06-select.md)）・流れの終わりでだけ切り替わる。式や文の途中では切り替わらない。いまの流れが止まったら、動ける流れ（始めたがまだ動いていない・ホストが再開した・`join` の相手が終わった・`recv` のチャネルに値が入ったか閉じた・`select` の腕のいずれかが準備できた）のうち、番号（host/01-execution/ の 1.2 の `FiberId`）の最も小さいものを動かす。動ける流れがなくなったら、`run` が戻る。 <!-- rule: fiber.switch -->
+- **切り替え**：流れは、ホストの停止点（`choice`・停止型のコマンド）・`join`・`recv`（[11.5](05-channels.md)）・`select`（[11.6](06-select.md)）・流れの終わりでだけ切り替わる。式や文の途中では切り替わらない。いまの流れが止まったら、動ける流れ（始めたがまだ動いていない・ホストが再開した・`join` の相手が終わった・`recv` のチャネルに値が入ったか閉じた・`select` の腕のいずれかが準備できた）のうち、番号（[host の 1.2](../../host/01-execution/02-yield.md) の `FiberId`）の最も小さいものを動かす。動ける流れがなくなったら、`run` が戻る。 <!-- rule: fiber.switch -->
 - **コルーチン・`yield` との違い**：Lua や Python のコルーチンのように、ファイバーの中から `yield` で中断して呼び出し側が手動で再開する仕組みではない。Yomi の `yield` 文はブロックを受け取るラベル専用（[10.3](../10-labels.md#103-ブロックを受け取るラベル)）であり、ファイバーの切り替えには使わない。流れの切り替えは停止点・`join`・`recv`・`select`・流れの終わりで VM が自動で行い、値の受け渡しにはチャネル（[11.5](05-channels.md)）や `join` を使う。
 - **終わり**：流れのラベルの末尾・呼び出し元のない `return` で、その流れが終わり、戻り値が `join` に渡る。`end` は、どの流れで実行しても、台本全体を終わらせる（`Yield::End`）。本流が、ラベルの末尾か呼び出し元のない `return` で終わるときは、ほかの流れを、後から始めた順にすべて取り消し、それぞれの `defer` が動いてから、台本が終わる（`Yield::End`・`Yield::Returned`）。`end` で終わるときは、ほかの流れを取り消すが、どの流れの `defer` も動かない（[5.6](../05-statements/06-defer.md)）。 <!-- rule: fiber.end -->
 - **失敗**：本流でない流れで実行時エラー（[13.8](../13-diagnostics/08-runtime-codes.md)）が起きると、その流れだけが終わる。ほかの流れは続き、それまでの `save var` への書き込みは残る。 <!-- rule: fiber.failure -->
   - 失敗した流れは、`cancel` と同じく、着いている `defer` を内側のフレームから動かしてから終わる。失敗した流れが始めた流れは、取り消さずに続ける。`defer` の本体でさらにエラーになったら、その本体の残りを捨てて、外側の `defer` へ進む。 <!-- rule: fiber.failure.defers -->
   - **`JoinError`**：`join` の `Err` の中身で、組み込みの `enum`（`Cancelled`・`Failed(str)`）。`Failed` の値は、実行時エラーのコード（`index_out_of_range` など）。エラーが重なったときは最初のもの。取り消された流れの `defer` で起きたエラーでは、`Cancelled` のまま。 <!-- rule: fiber.join-error -->
-  - ホストは、`join` されたかどうかに関わらず、失敗したすべての流れを `vm.failed_fibers()` で受け取る（host/01-execution/ の 1.4）。 <!-- rule: fiber.failure.host -->
+  - ホストは、`join` されたかどうかに関わらず、失敗したすべての流れを `vm.failed_fibers()` で受け取る（[host の 1.4](../../host/01-execution/04-run-resume.md#14-run-と-resume-の規則)）。 <!-- rule: fiber.failure.host -->
   - 次の実行時エラーは、どの流れで起きても台本全体を止める：本流のエラー（ホストが本流を移すときに動く、捨てた本流の `defer` のエラーは除く。[5.6](../05-statements/06-defer.md)）、`deadlock`、`cost_limit_exceeded`（仕事の量は `run` 全体で数える）、`memory_limit_exceeded`（変数の合計）、`interrupted`、`corrupt_program`。 <!-- rule: fiber.failure.whole-run -->
 - **スコープ（`scope`）**（非推奨。1.0 の前になくなる。書くと警告 `deprecated_syntax`（引数 `what` は `scope`）。手札を変数に受け、`defer h.cancel()` で終わらせるか `join` で待つ）：`scope { … }` の中で直接 `spawn` した流れのうち、まだ終わっていないものは、その `scope` を抜けるとき（末尾・`break`・`continue`・`return`・`?`・親の流れの `cancel` のいずれでも）に、始めた順と逆の順で自動で `cancel` する（各流れの `defer` も動く。`for` や `if` の中で `spawn` したものも含む）。終わりを待ちたいときは、スコープの中で明示的に `join` または `select` を書く。`fn`・ラムダ式・値のブロック・`defer` の本体・REPL の入力には書けない（`what` は `scope`）。 <!-- rule: fiber.scope -->
-- **上限**：同時に生きている（終わっていない）流れの数は `VmConfig::max_fibers`（host/01-execution/ の 1.9。本流を含む）まで。超える `spawn` は実行時エラー `too_many_fibers`（引数 `limit`）。呼び出しの深さは流れごとに数える。 <!-- rule: fiber.limit -->
+- **上限**：同時に生きている（終わっていない）流れの数は `VmConfig::max_fibers`（[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)。本流を含む）まで。超える `spawn` は実行時エラー `too_many_fibers`（引数 `limit`）。呼び出しの深さは流れごとに数える。 <!-- rule: fiber.limit -->
 - **行き詰まり**：動ける流れがなく、停止点で待つ流れもない（すべての流れが `join`・`recv`・`select` で待っている）ときは、実行時エラー `deadlock`。引数 `reason` は、`recv`（`select` の `recv` 腕を含む）で待つ流れがなければ `waiting`、あれば `recv`（本流を含むときは `recv_main`）。`receiving` は、閉じていないチャネルの `recv` で待っている流れの番号（本流は 0）を `, ` でつないだもの（なければ `none`）。`close` の書き忘れは、`defer` で防げる（[5.1](../05-statements/01-overview.md)）。 <!-- rule: fiber.deadlock -->
 
 ### 診断
@@ -221,7 +221,7 @@ label start {
 | [`fn_not_saveable`](../13-diagnostics/05-codes.md) | エラー | モジュールの変数・REPL の `let` に置けない値（ラムダ式・反復子など。[3.3](../03-items/03-module-variables.md) の「置ける値」） |
 | [`invalid_operation`](../13-diagnostics/06-codes-types-exprs.md) | エラー | この型には使えない演算 |
 | [`join_next_not_local`](../13-diagnostics/07-codes-modules.md) | エラー | `join_next` の一覧が、ローカル変数（とそのフィールド）でない |
-| [`not_allowed_in_fn`](../13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド |
+| [`not_allowed_in_fn`](../13-diagnostics/05-codes.md) | エラー | `fn` の本体に書けない文（`choice`・`call`・`spawn`・`join`・`recv`・`end`・`yield`・副作用型か停止型のコマンド。[3.1](../03-items/01-functions.md)・[11.4](../11-stops-fibers/04-fibers.md)） |
 | [`not_allowed_in_value_block`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 値のブロックに、停止点になる文・`spawn`・`join`・`recv`・`defer` を書いた |
 | [`repl_not_allowed`](../13-diagnostics/05-codes.md) | エラー | REPL の入力に書けないもの |
 | [`spawn_in_expression`](../13-diagnostics/07-codes-modules.md) | エラー | 式の途中の `spawn` |

@@ -44,16 +44,16 @@ fn swap<A, B>(p: Pair<A, B>) -> Pair<B, A> {
   - `Lerp`（`Lerp<float>`）：`float` の割合で補間できる型（`int`・`float`・`fixed` と、`impl Lerp` した型。[3.6](../03-items/06-traits.md)）。本体で、`a.lerp(b, x)` を呼べる。`Lerp<fixed>`：`fixed` の割合で補間できる型（`int`・`fixed` と、`impl Lerp<fixed>` した型）。本体で、`a.lerp(b, t)`（`t` は `fixed`）を呼べる。 <!-- rule: constraint.lerp -->
   - `Display`：`impl Display` した型（[3.6](../03-items/06-traits.md)）。本体で、`x.fmt()` を呼べる（`${}` は制約がなくても書ける）。 <!-- rule: constraint.display -->
   - `Default`：既定の値を作れる型（組み込みで実装した型、すべてのフィールドに既定値がある `struct`、`impl Default` した型。[3.6](../03-items/06-traits.md)）。本体で、`T::default()` を呼べる。 <!-- rule: constraint.default -->
-  - `Serializable`：JSON にでき、JSON から読める型（packages/json.md）。`Key` と同じく、型の形で決まり、実装できない（`impl Serializable for …` は `structural_trait_impl`）。`dyn Serializable` は書けない（`invalid_dyn`。`reason` は `structural`）。本体で、`json::to_string` などの型引数に渡せる。満たす型は次のとおり。満たさない型を渡すと `constraint_not_met`。
+  - `Serializable`：JSON にでき、JSON から読める型（[packages/json.md](../../packages/json.md)）。`Key` と同じく、型の形で決まり、実装できない（`impl Serializable for …` は `structural_trait_impl`）。`dyn Serializable` は書けない（`invalid_dyn`。`reason` は `structural`）。本体で、`json::to_string` などの型引数に渡せる。満たす型は次のとおり。満たさない型を渡すと `constraint_not_met`。
     - `int`・`float`・`fixed`・`bool`・`str`・`char`・`()`。 <!-- rule: constraint.serializable.scalars -->
     - 要素が満たす `list<T>`・タプル・`Option<T>`・`Result<T, E>`。キーが `str` か `int` で、値が満たす `map<K, V>`。 <!-- rule: constraint.serializable.containers -->
-    - すべてのフィールド（バリアントの引数）が満たし、ホストが隠したフィールド（Rust で `pub` だけを付けていないフィールドと `#[yomi(private)]` のフィールド。host/02-registry.md の 2.5）を持たない `struct`・`enum`（台本・パッケージのソース・ホストが登録したもの。`Range` を含む）。自分自身を含む型（`enum Tree { Leaf, Node(list<Tree>) }`）も、この規則で満たす。 <!-- rule: constraint.serializable.fields -->
+    - すべてのフィールド（バリアントの引数）が満たし、ホストが隠したフィールド（Rust で `pub` だけを付けていないフィールドと `#[yomi(private)]` のフィールド。[host の 2.5](../../host/02-registry.md#25-rust-の型と-yomi-の型の対応)）を持たない `struct`・`enum`（台本・パッケージのソース・ホストが登録したもの。`Range` を含む）。自分自身を含む型（`enum Tree { Leaf, Node(list<Tree>) }`）も、この規則で満たす。 <!-- rule: constraint.serializable.fields -->
     - 満たさない：関数の型・`Iter<T>`・`Identity`・`dyn Trait`・それを含む型、ホストが隠したフィールドを持つ型。台本・パッケージのソースの非公開のフィールド（[3.4](../03-items/04-structs-enums.md)）は、妨げにならない（Rust の `#[derive(Serialize)]` と同じく、すべてのフィールドを読み書きする）。 <!-- rule: constraint.serializable.not -->
   - 演算子のトレイト（`Add`・`Sub`・`Mul`・`Div`・`Rem`・`Neg`・`BitAnd`・`BitOr`・`BitXor`・`Shl`・`Shr`・`Not`・`Pos`。[3.6](../03-items/06-traits.md)）は、Rust と同じ形で制約に書ける：`T: Add<Output = T>`・`T: Mul<float, Output = T>`・`T: Neg<Output = T>`。
     - 二項の 10 個は、`<` の後ろに右辺の型（`Rhs`）を書ける。省くと、その型引数自身（`Self`）。単項の 3 つ（`Neg`・`Not`・`Pos`）は、右辺の型を書けない（`arg_count`）。 <!-- rule: constraint.operator.rhs -->
     - 結果の型 `Output` は、必ず書く（Yomi は `T::Output` の形の型を持たないため）。書かなければ `operator_trait_constraint`（引数 `trait`）。`Rhs`・`Output` には、型引数を含む型を書ける（`T: Add<U, Output = T>`）。 <!-- rule: constraint.operator.output -->
     - 本体では、制約に書いた演算子を、その型引数の値に使える（`a + b` の結果の型は `Output`）。`+=` などの複合代入も、`Output` が左辺の型と同じなら使える。制約に書いていない演算子は、型引数の値に使えない（`invalid_operation`）。 <!-- rule: constraint.operator.body -->
-    - 制約を満たすかは、呼び出しで型引数に入る型について、その演算が型の検査を通るか（組み込みの演算、台本の `impl`、ホストが登録した演算子。[6.1](../06-expressions/01-overview.md)・[12.9](../12-builtins/09-traits.md)、host/02-registry.md の 2.4）で決める。右辺の型・結果の型も一致しなければならない（`constraint_not_met`）。 <!-- rule: constraint.operator.met -->
+    - 制約を満たすかは、呼び出しで型引数に入る型について、その演算が型の検査を通るか（組み込みの演算、台本の `impl`、ホストが登録した演算子。[6.1](../06-expressions/01-overview.md)・[12.9](../12-builtins/09-traits.md)、[host の 2.4](../../host/02-registry.md#24-登録の書き方)）で決める。右辺の型・結果の型も一致しなければならない（`constraint_not_met`）。 <!-- rule: constraint.operator.met -->
     - 実行では、値が実行時に持つ型で演算を選ぶ（型ごとに展開しない）。 <!-- rule: constraint.operator.dispatch -->
   - **`where` 句**：制約は、宣言の `{` の前に `where T: 制約 + 制約, U: 制約` とも書ける（Rust と同じ。`fn biggest<T>(xs: list<T>) -> T where T: Ord {`）。意味は `<T: …>` に書いたときと同じで、両方に書けば合わせる。`where` は文脈つきの語（[1.5](../01-lexical.md#15-予約語と名前の種類)）。名前は、その宣言の型引数でなければならない（違えば `unknown_type`）。末尾のカンマを許す。`fn` のほか、`impl` の宣言（`impl<T> Box<T> where T: Ord {`。[3.6](../03-items/06-traits.md)・[3.7](../03-items/07-impl.md)）と、固有の `impl` の中の `fn`（[3.7](../03-items/07-impl.md)）にも書ける。`where` で始まる行を宣言の次の行に置くと、`{` で終わる行までを 1 つの宣言として読む（`fn f<T>(x: T) -> T` / `where` / `    T: Ord,` / `{`）。標準書式は、宣言と同じ行に ` where T: 制約, U: 制約` と書く形（型引数の順。[15 章](../15-format.md)）。 <!-- rule: generic.where-clause -->
   - **引数の `impl Trait`**：引数の型に `impl 制約 + 制約` と書くと、その制約を持つ名前のない型引数を宣言したのと同じ（`fn show(x: impl Describe) -> str` は `fn show<T: Describe>(x: T) -> str`。Rust と同じ）。制約には、上の組み込みのトレイトと利用者のトレイト（型引数つきも。`impl Convert<int>`）を書ける。`impl` を書いた引数ごとに別の型引数になる。`fn` と固有の `impl` の中の `fn`（[3.7](../03-items/07-impl.md)）の引数に書ける。戻り値・変数・フィールドなど、ほかの位置の `impl` は `unexpected_token`（`dyn` を使う）。診断・表示では、型引数の名前の代わりに書いた形（`impl Describe`）で示す。 <!-- rule: generic.impl-trait-arg -->
@@ -123,7 +123,7 @@ type_arg  = type | "_" ;
 - **値を作る**：struct のリテラル（`Pair { a: 1, b: "x" }`）と、バリアント（`Tree::Node(1, [])`・`Tree::Leaf`）の型引数は、フィールド・引数の値と、位置の型（[6.1](../06-expressions/01-overview.md) の `None` と同じ位置）から決める。決まらなければ `cannot_infer_type`（`let t = Tree::Leaf` など）。定数式（[3.2](../03-items/02-constants.md)）の中では、位置の型だけから決める（`const P: Pair<int, str> = Pair { … }`。型注釈がなければ `cannot_infer_type`）。型名に型引数を付けて値を作る書き方は持たない。 <!-- rule: generic-type.values -->
 - パターン・フィールドの読み出し・代入・分解の `let` は、型引数を入れたフィールドの型で調べる。 <!-- rule: generic-type.field-types -->
 - `${}` の文字列は、型引数を付けない型名で書く（`Pair { a: 1, b: x }`・`Tree::Leaf`）。 <!-- rule: generic-type.to-string -->
-- ホストが登録する型（host/02-registry.md の 2.5）は、フィールド・バリアントの引数の型に使う型引数を持てない。パッケージが登録する型は、台本の型の検査だけに使う、名前だけの型引数を持てる（`store::Table<Hero>`。値には入らない。2.5）。トレイトの実装は、台本の側で書ける（[3.6](../03-items/06-traits.md)）。 <!-- rule: generic-type.host-types -->
+- ホストが登録する型（[host の 2.5](../../host/02-registry.md#25-rust-の型と-yomi-の型の対応)）は、フィールド・バリアントの引数の型に使う型引数を持てない。パッケージが登録する型は、台本の型の検査だけに使う、名前だけの型引数を持てる（`store::Table<Hero>`。値には入らない。[host の 2.5](../../host/02-registry.md#25-rust-の型と-yomi-の型の対応)）。トレイトの実装は、台本の側で書ける（[3.6](../03-items/06-traits.md)）。 <!-- rule: generic-type.host-types -->
 
 ### 診断
 
@@ -134,13 +134,13 @@ type_arg  = type | "_" ;
 | [`arg_count`](../13-diagnostics/05-codes.md) | エラー | 引数の数が合わない |
 | [`cannot_infer_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 空の `[]`・`None`・ラムダ式の引数・`fn` の型引数の型が決まらない |
 | [`constraint_not_met`](../13-diagnostics/05-codes.md) | エラー | 型引数に入る型が、制約（`Eq`・`Ord`・`Key`・トレイト）を満たさない |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`generic_fn_value`](../13-diagnostics/05-codes.md) | エラー | 型引数を持つ `fn`・トレイトのメソッドを、型引数を書かずに関数の値にした（`fn` はターボフィッシュで型引数をすべて書けば値にできる） |
 | [`invalid_dyn`](../13-diagnostics/05-codes.md) | エラー | `self` 以外の位置に `Self` を使うトレイト（`reason` が `self_type`）、関連関数を持つトレイト（`associated_fn`）、型引数を持つメソッドを持つトレイト（`generic_method`）、関連型の型を書いていないトレイト（`associated_type`。引数 `name`）、演算子のトレイト（`operator`）、`Key`・`Serializable`（`structural`）を `dyn` にした |
 | [`invalid_map_key`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `map` のキーにできない型 |
 | [`invalid_operation`](../13-diagnostics/06-codes-types-exprs.md) | エラー | この型には使えない演算 |
 | [`operator_trait_constraint`](../13-diagnostics/05-codes.md) | エラー | 型引数の制約に書いた演算子のトレイト（`Add` など）に、結果の型 `Output` を書いていない |
-| [`recursive_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 既定値を作るのに自分自身が要る型の宣言（`struct A { a: A }` など |
+| [`recursive_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 既定値を作るのに自分自身が要る型の宣言（`struct A { a: A }` など。`list`・`map`・`Option` を通す再帰と、`enum` の最初でないバリアントの再帰は許す） |
 | [`structural_trait_impl`](../13-diagnostics/05-codes.md) | エラー | 型の形で決まるトレイト（`Key`・`Serializable`）を `impl` で実装しようとした |
 | [`type_mismatch`](../13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |
 | [`unexpected_token`](../13-diagnostics/05-codes.md) | エラー | 思いがけない字句 |

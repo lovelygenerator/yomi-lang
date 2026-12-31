@@ -2,6 +2,23 @@
 
 Changes to the `yomi-cli` crate. Up to and including 0.5.0, all the crates shared one version, and their changes are listed in the repository's `CHANGELOG.md` (some changes of 0.5.0 are here instead). From then on, `yomi-cli` has its own version.
 
+## 0.5.1 (2026-12-31)
+
+### Security
+
+- **A project from someone else could make `yomi check` overwrite a file outside it** through a git dependency that holds a symbolic link (fixed in `yomi-resolver`).
+- The SQL of `store.migrations` can no longer open other files: `ATTACH` and `VACUUM INTO` fail. They could make and change files outside the project, also in `yomi test` and `yomi store schema`.
+- `yomi test --update`, `yomi runs` and the files named by `--output`, `--out`, `--html` and `:save` are no longer written through a symbolic link: the link is replaced by the file. Devices and pipes such as `/dev/stdout` are written to as before.
+- **A `yomi.lock` from someone else could delete a directory outside the project or write a file there** (fixed in `yomi-resolver`).
+- **A short script could end the process, run without end or use up the memory, also in `yomi check` and in an editor** (fixed in `yomi-core`).
+- Commands that write files of the project (`fmt`, `fix`, `assign-ids`, `build`, `new`, `schema`, …) no longer write through a symbolic link that was put at the name of their temporary or new file.
+- The `runs_*` tools of `yomi mcp` no longer fetch dependencies or write `yomi.lock`, like the other tools.
+- **A `yomi.toml` from someone else could run a command** through the `git` URL of a dependency (fixed in `yomi-resolver`). Do not run 0.5.0 on a project you do not trust; update to this version.
+
+### Added
+
+- `:load` and `:reload` of `yomi run`, and `yomi compat`, name the variables that made a position lost.
+
 ## 0.5.0 (2026-12-29)
 
 ### Added

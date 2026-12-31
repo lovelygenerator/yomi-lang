@@ -528,7 +528,7 @@ dependencies = [
 
 [[package]]
 name = "yomi-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "hashbrown",
  "libm",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "yomi-derive"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "yomi-embedded-example"
@@ -563,11 +563,12 @@ dependencies = [
 
 [[package]]
 name = "yomi-std"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "jiff",
  "libm",
  "regex",
+ "regex-automata",
  "serde",
  "serde_json",
  "spin",

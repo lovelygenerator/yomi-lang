@@ -116,7 +116,8 @@ impl Compiler<'_> {
         let args: Vec<Option<Ty>> = t.args.iter().map(|a| self.ty_rec(a)).collect();
         let args: Vec<Ty> = args.into_iter().collect::<Option<_>>()?;
         let map: Vec<(&str, &Ty)> = params.iter().map(String::as_str).zip(&args).collect();
-        Some(ty.put_params(&map))
+        let ty = ty.put_params(&map);
+        (!self.too_large(&ty, t.pos)).then_some(ty)
     }
 
     /// Resolves an alias of module `midx` in that module (with its own type parameters).

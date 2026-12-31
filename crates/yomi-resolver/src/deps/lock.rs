@@ -58,6 +58,9 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, Locked>, (usize, String)> {
 fn parse_source(source: &str) -> Option<(String, GitRef, String)> {
     let rest = source.strip_prefix("git+")?;
     let (rest, commit) = rest.rsplit_once('#')?;
+    if !super::git::is_commit(commit) {
+        return None;
+    }
     let (url, query) = rest.rsplit_once('?')?;
     let reference = if let Some(t) = query.strip_prefix("tag=") {
         GitRef::Tag(t.to_string())

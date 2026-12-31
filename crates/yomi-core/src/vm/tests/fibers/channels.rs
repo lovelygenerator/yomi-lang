@@ -200,3 +200,41 @@ label start {
     loaded.resume(Input::Return(Value::Unit)).unwrap();
     assert_eq!(trace(&mut loaded), vec![t("out 2", 0)]);
 }
+
+#[test]
+fn a_replay_stands_at_the_fiber_the_host_made_current() {
+    let src = "\
+label w() {
+  w1
+  w2
+}
+label start {
+  let mut it = [1, 2, 3].iter()
+  spawn w()
+  a ${it.next().unwrap_or(0)}
+  b ${it.next().unwrap_or(0)}
+  c ${it.next().unwrap_or(0)}
+}
+";
+    let reg = registry();
+    let prog = compile_ok(src);
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    let mut checked = 0;
+    while matches!(vm.run().unwrap(), Yield::Stop { .. }) {
+        let waiting = vm.fibers();
+        for &fiber in waiting.iter().chain(waiting.iter().rev()) {
+            vm.bring_to_front(fiber);
+            let bytes = vm.save().unwrap();
+            let (loaded, report) = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap();
+            assert!(
+                !matches!(report.replay, Some(ReplayResult::Checkpoint { .. })),
+                "{report:?}"
+            );
+            assert_eq!(loaded.current(), vm.current());
+            assert_eq!(loaded.waiting(), vm.waiting());
+            checked += 1;
+        }
+        vm.resume(Input::Return(Value::Unit)).unwrap();
+    }
+    assert!(checked >= 8, "{checked}");
+}

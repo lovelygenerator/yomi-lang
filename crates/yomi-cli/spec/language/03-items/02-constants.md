@@ -39,7 +39,7 @@ const NAMES: list<str> = ["a", "b"]
   save var effect: fn(int) -> int = half
   ```
 - 名前は、同じモジュールの変数・ラベル・`fn`・型などと、同じ表に入る（`duplicate_name`）。 <!-- rule: const.name-table -->
-- **定数のコマンド**：ホストが定数の問い合わせ型コマンドとして登録したコマンド（host/02-registry.md の 2.4）は、定数式の中で呼べる。呼べる形は `パッケージ名::名前(…)` と、`use パッケージ名::*` のあとの `名前(…)` と、最初の引数をレシーバーにしたメソッドの形の `値.名前(…)`（`c.mix(color::WHITE, 0.5)`。同じ名前の `fn`・メソッド・トレイトの関数が見えるときは、メソッドの形は使えない）。引数は定数式で、名前つきの引数と既定値はふつうの呼び出しと同じに使える。コマンドが失敗すれば `const_eval_failed`（引数 `error` は、コマンドのエラーのコード。`color.invalid_hex` など）。結果は、値の大きさと入れ子の深さの上限（host/01-execution/ の 1.9）を確かめる（超えれば `const_eval_failed`。`error` は `value_too_large`・`value_too_deep`）。std では、`color` の大部分のコマンドが定数（packages/color.md）。 <!-- rule: const.const-commands -->
+- **定数のコマンド**：ホストが定数の問い合わせ型コマンドとして登録したコマンド（[host の 2.4](../../host/02-registry.md#24-登録の書き方)）は、定数式の中で呼べる。呼べる形は `パッケージ名::名前(…)` と、`use パッケージ名::*` のあとの `名前(…)` と、最初の引数をレシーバーにしたメソッドの形の `値.名前(…)`（`c.mix(color::WHITE, 0.5)`。同じ名前の `fn`・メソッド・トレイトの関数が見えるときは、メソッドの形は使えない）。引数は定数式で、名前つきの引数と既定値はふつうの呼び出しと同じに使える。コマンドが失敗すれば `const_eval_failed`（引数 `error` は、コマンドのエラーのコード。`color.invalid_hex` など）。結果は、値の大きさと入れ子の深さの上限（[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）を確かめる（超えれば `const_eval_failed`。`error` は `value_too_large`・`value_too_deep`）。std では、`color` の大部分のコマンドが定数（[packages/color.md](../../packages/color.md)）。 <!-- rule: const.const-commands -->
 
 ### 定数の関数（`const fn`）
 
@@ -73,7 +73,8 @@ fn wait(t: Timer = after(10)) { … }
   - トレイトのメソッドの呼び出し、演算子のトレイトの実装（[12.9](../12-builtins/09-traits.md)）、`impl Eq` の `eq`・`impl Ord` の `cmp` を使う比較（`what` は `trait`）。 <!-- rule: const-fn.no.trait-methods -->
   - `fn` の値（ラムダ式、`fn` の名前を値として使うこと。`what` は `fn_value`。ラムダ式の `name` は `|…|`）。 <!-- rule: const-fn.no.fn-values -->
 - ローカル変数・代入・`if`・`match`・`while`・`for`・`loop`・`break`・`continue`・`return`・再帰は使える。 <!-- rule: const-fn.allowed -->
-- **定数式での計算**：コンパイルのときの計算は、実行と同じ意味で行う。上限は `VmConfig` の既定値（仕事の量・呼び出しの深さ・1 つの値の大きさ。host/01-execution/ の 1.9）と同じで、定数式の中の呼び出しごとに数える。実行時エラーになれば、コンパイルエラー（`const_eval_failed`。引数 `error` は実行時エラーのコード。`cost_limit_exceeded`・`call_depth_exceeded` を含む。[13.8](../13-diagnostics/08-runtime-codes.md)）。`const` が `const fn` を通して自分自身を読むときは、`const_cycle`（[3.3](03-module-variables.md)）。`const fn` の呼び出しの入れ子と、`const fn` の結果を使う `const` の連なりが 64 段を超えると、`const_eval_failed`（`error` は `too_deep`）。 <!-- rule: const-fn.eval -->
+- **定数式での計算**：コンパイルのときの計算は、実行と同じ意味で行う。上限は `VmConfig` の既定値（仕事の量・呼び出しの深さ・1 つの値の大きさ。[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）と同じ。仕事の量は、1 回のコンパイルの中のすべての呼び出しの合計で数え（同じ引数の同じ呼び出しは 1 回と数える）、ほかは呼び出しごとに数える。実行時エラーになれば、コンパイルエラー（`const_eval_failed`。引数 `error` は実行時エラーのコード。`cost_limit_exceeded`・`call_depth_exceeded` を含む。[13.8](../13-diagnostics/08-runtime-codes.md)）。`const` が `const fn` を通して自分自身を読むときは、`const_cycle`（[3.3](03-module-variables.md)）。`const fn` の呼び出しの入れ子と、`const fn` の結果を使う `const` の連なりが 64 段を超えると、`const_eval_failed`（`error` は `too_deep`）。 <!-- rule: const-fn.eval -->
+- **定数の大きさの合計**：1 回のコンパイルで、定数と初期値のために作る値の大きさは、合わせて 64 MiB（67,108,864 バイト）まで。超えると、エラー（`const_too_large`）。大きさは値の論理の大きさ（[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）で、`const` の値と、定数式の中で名前か呼び出しが表す値を、使うたびに数える。変数の合計の上限（`max_total_bytes`）の既定値と同じ数である。 <!-- rule: const.total-size -->
 - **補足**：`const fn` の本体を変えると、それを使う `const`・初期値・既定値も変わる（`const` と同じ。セーブに入った `save var` の値は変わらない）。
 
 ### 診断
@@ -86,11 +87,12 @@ fn wait(t: Timer = after(10)) { … }
 | [`call_depth_exceeded`](../13-diagnostics/08-runtime-codes.md) | エラー | 呼び出しの深さ（`call` の入れ子・再帰）が上限を超えた |
 | [`cannot_infer_type`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 空の `[]`・`None`・ラムダ式の引数・`fn` の型引数の型が決まらない |
 | [`const_cycle`](../13-diagnostics/05-codes.md) | エラー | `const` どうしが循環している |
-| [`const_eval_failed`](../13-diagnostics/05-codes.md) | エラー | `const` の計算（`const fn` の呼び出しを含む |
+| [`const_eval_failed`](../13-diagnostics/05-codes.md) | エラー | `const` の計算（`const fn` の呼び出しを含む。[3.1](../03-items/01-functions.md)）が実行時エラーになる |
 | [`const_fn_violation`](../13-diagnostics/05-codes.md) | エラー | `const fn` の本体に、定数のときに計算できないものを書いた |
+| [`const_too_large`](../13-diagnostics/05-codes.md) | エラー | 定数と初期値の値が、合わせて大きすぎる |
 | [`cost_limit_exceeded`](../13-diagnostics/08-runtime-codes.md) | エラー | 仕事の量の上限を超えた |
 | [`declaration_not_allowed`](../13-diagnostics/07-codes-modules.md) | エラー | ラベルの中に書けない宣言（`save var`・`persistent var`・`label` など）、型引数を持つ `impl` の関連定数 |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`invalid_const_fn`](../13-diagnostics/05-codes.md) | エラー | `const fn` を書けない場所（トレイトの宣言）に書いた、または型引数を持たせた |
 | [`not_constant`](../13-diagnostics/05-codes.md) | エラー | 定数式でない初期値・`const` の右辺・引数の既定値 |
 | [`too_deep`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 式の入れ子が深すぎる |

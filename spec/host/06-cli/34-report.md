@@ -12,8 +12,8 @@ yomi report [<台本>] [--root <ディレクトリ>] [--decls <宣言ファイ�
 | --- | --- |
 | `<台本>` | 起動ファイル。なければ、`yomi.toml` の `modules.entry`。それもなければ、プロジェクト全体を検査・整形・テストし、起動ファイルの要る項目は「確かめていない」にする |
 | `--root <ディレクトリ>` | モジュール・契約のファイル・`schema/` を探すディレクトリ（なければ、`yomi.toml` の `modules.root`、それもなければ、台本のあるディレクトリ） |
-| `--decls <宣言ファイル>` | ホストのコマンドの宣言（6.17 と同じ）。なければ、`yomi.toml` の `host.decls` |
-| `--max-states <数>` | `test`・`verify` の探索で調べる状態の数の上限。既定は 6.17 と同じ。旧版のセーブの確認は 6.28 の既定のまま |
+| `--decls <宣言ファイル>` | ホストのコマンドの宣言（[6.17](17-test.md) と同じ）。なければ、`yomi.toml` の `host.decls` |
+| `--max-states <数>` | `test`・`verify` の探索で調べる状態の数の上限。既定は [6.17](17-test.md) と同じ。旧版のセーブの確認は [6.28](28-compat.md) の既定のまま |
 | `--json` | 結果を、一覧の代わりに JSON で標準出力に出す（下） |
 | `--html <ファイル>` | 結果を、図つきの 1 つの HTML の報告としてこのファイルにも書く（下）。標準出力の結果は変えない |
 
@@ -24,16 +24,16 @@ yomi report [<台本>] [--root <ディレクトリ>] [--decls <宣言ファイ�
 | `check` | [6.4](04-check.md) の検査 | エラーがある | 警告がある | — |
 | `format` | [6.13](13-fmt.md) の `--check` | 整形できないファイルがある | 整形が要るファイルがある | — |
 | `tests` | [6.17](17-test.md) の `#[test]` | 失敗したテストがある | — | テストがない |
-| `paths` | 6.17 の分岐の探索と golden | 実行時エラー・答えられない停止点・golden の不一致・古い golden がある。探索を始められない | 進行不能の状態・新しい経路・探索に現れない golden がある、または打ち切った | 起動ファイルがない |
-| `coverage` | 6.17 と 6.27 の探索のどちらかが着いた所 | — | 入らなかったラベル・着かなかった停止点・選ばれなかった選択肢がある | 起動ファイルがない、または探索できなかった |
+| `paths` | [6.17](17-test.md) の分岐の探索と golden | 実行時エラー・答えられない停止点・golden の不一致・古い golden がある。探索を始められない | 進行不能の状態・新しい経路・探索に現れない golden がある、または打ち切った | 起動ファイルがない |
+| `coverage` | [6.17](17-test.md) と [6.27](27-verify.md) の探索のどちらかが着いた所 | — | 入らなかったラベル・着かなかった停止点・選ばれなかった選択肢がある | 起動ファイルがない、または探索できなかった |
 | `contracts` | [6.27](27-verify.md) の契約（契約の属性を含む） | 破れた規則がある。契約のファイルに誤りがある | 打ち切った | 契約がない。起動ファイルがない |
-| `saves` | [6.28](28-compat.md) の旧版のセーブの見本 | 6.28 の失敗がある | — | セーブの見本がない |
+| `saves` | [6.28](28-compat.md) の旧版のセーブの見本 | [6.28](28-compat.md) の失敗がある | — | セーブの見本がない |
 
 - 項目は、いつも 7 つを上の順に出す。 <!-- rule: cli-report.seven-items -->
 - `check` が失敗したら、残りの項目は動かさず、`none` にする。 <!-- rule: cli-report.check-failed -->
 - 実行時エラーのうち、契約の属性の破れ（`requires_failed`・`ensures_failed`・`invariant_failed`）は `contracts` に、ほかは `paths` に数える。`verify` だけが見つけた実行時エラーも `paths` に数える。同じ所の同じエラーは 1 つにまとめる。 <!-- rule: cli-report.contract-errors -->
 
-- `coverage` の要約の数では、`#[explore(skip)]` のラベルの中は着いた所に数える。そのようなラベルがあれば、その数も要約に出す（6.17 の `skipped_labels`）。 <!-- rule: cli-report.coverage-skip -->
+- `coverage` の要約の数では、`#[explore(skip)]` のラベルの中は着いた所に数える。そのようなラベルがあれば、その数も要約に出す（[6.17](17-test.md) の `skipped_labels`）。 <!-- rule: cli-report.coverage-skip -->
 
 ### 総合の判定
 
@@ -56,18 +56,18 @@ yomi report [<台本>] [--root <ディレクトリ>] [--decls <宣言ファイ�
 ```
 
 - `project` は、`yomi.toml` の `project.name`、なければ起動ファイルの名前。 <!-- rule: cli-report.json.project -->
-- `checks` は、7 つの項目。`summary` と `problems`（見る所の全部。1 つが 1 つの文字列）は、表示言語（6.1）の文で、言い回しは定めない。 <!-- rule: cli-report.json.checks -->
+- `checks` は、7 つの項目。`summary` と `problems`（見る所の全部。1 つが 1 つの文字列）は、表示言語（[6.1](01-common.md)）の文で、言い回しは定めない。 <!-- rule: cli-report.json.checks -->
 - `results` は、`yomi test`・`yomi verify`・`yomi compat` の `--json` の結果。動かしていないものと、結果が出なかったものは `null`。 <!-- rule: cli-report.json.results -->
 
 ### HTML の報告
 
-- `--html` のファイルには、1 つの HTML の文書（外のファイルを読まない）を書く。中身は、先頭から、総合の判定、項目の一覧、見る所の全部、破れた規則・エラー・答えられない停止点・進行不能の経路の図（[6.31](31-diagram.md) の `path`。20 個まで）、ラベルの図に着いた所を重ねた図（6.31 の `coverage`）、テストごとの結果。図は SVG で埋め込む。 <!-- rule: cli-report.html.single-document -->
-- 文は、表示言語（6.1）で書く。細かな作り（見出し・並び・色）は定めない。 <!-- rule: cli-report.html.language -->
+- `--html` のファイルには、1 つの HTML の文書（外のファイルを読まない）を書く。中身は、先頭から、総合の判定、項目の一覧、見る所の全部、破れた規則・エラー・答えられない停止点・進行不能の経路の図（[6.31](31-diagram.md) の `path`。20 個まで）、ラベルの図に着いた所を重ねた図（[6.31](31-diagram.md) の `coverage`）、テストごとの結果。図は SVG で埋め込む。 <!-- rule: cli-report.html.single-document -->
+- 文は、表示言語（[6.1](01-common.md)）で書く。細かな作り（見出し・並び・色）は定めない。 <!-- rule: cli-report.html.language -->
 - 失敗があっても書く。ファイルに書けないときは、`html-write-failed` を出して、終了コード 1。 <!-- rule: cli-report.html.always-written -->
 
 ### 終了コード
 
-判定が `fail` なら 1、`pass`・`attention` なら 0。引数の誤りは 2（6.9）。
+判定が `fail` なら 1、`pass`・`attention` なら 0。引数の誤りは 2（[6.9](09-exit-codes.md)）。
 
 ### 関連
 

@@ -14,7 +14,7 @@ Yomi は、Rust のアプリケーションに組み込む、途中で止めて�
 | [dsl/](dsl/) | DSL の仕様。コア言語の上の専用の構文で、ファイル名（`名前.DSL名.yomi`）で選ぶ。台本DSL（`script`）の行と糖衣の展開、契約ファイル（`contract`） |
 | [en/](en/README.md) | 英語の要約。コア言語と台本DSLの各章の要約と例（English summaries of the core language and the script DSL） |
 | [host/](host/) | ホスト連携仕様。`Yield` / `Input`、コマンド登録表、`Package`、状態、セーブの形式、本文の差し替え、コマンドライン、REPL、分岐の探索、デバッグ、Bevy との連携、休眠する実行、ソースとの対応 |
-| [packages/](packages/) | パッケージ仕様（各章の冒頭に安定度。host/21-stability.md の 21.6）。yomi-std の `flow` `math` `text` `json` `input` `event` `tween` `spatial` `rand` `grid` `log` `metrics` `regex` `geom` `color` `time` `noise` `heap` `hash` と、yomi-present（停止点ごとに描き直すシーンの演出）の `audio` `image` `screen` と、yomi-store（保存先の表を台本の `struct` で読み書きする）の `store` と、yomi-sketch（毎フレーム描く使い方）の `gfx` `frame` `play`（ゲームのテスト）と、yomi-ui（HUD や画面を部品の木で組む）の `ui`。用途別（会話の表示など）のコマンドは、ホストのアプリケーションが登録する（Yomi の側のライブラリには置かない） |
+| [packages/](packages/) | パッケージ仕様（各章の冒頭に安定度。[host の 21.6](host/21-stability.md#216-パッケージの安定度)）。yomi-std の `flow` `math` `text` `json` `input` `event` `tween` `spatial` `rand` `grid` `log` `metrics` `regex` `geom` `color` `time` `noise` `heap` `hash` と、yomi-present（停止点ごとに描き直すシーンの演出）の `audio` `image` `screen` と、yomi-store（保存先の表を台本の `struct` で読み書きする）の `store` と、yomi-sketch（毎フレーム描く使い方）の `gfx` `frame` `play`（ゲームのテスト）と、yomi-ui（HUD や画面を部品の木で組む）の `ui`。用途別（会話の表示など）のコマンドは、ホストのアプリケーションが登録する（Yomi の側のライブラリには置かない） |
 
 大きな章（言語の 3〜6・9・11〜13 章、ホスト連携の 1・4・6・7・10 章）はディレクトリに分けてあり、`README.md` に章の前書きと節の一覧、節ごとのファイルに本文がある。
 
@@ -94,6 +94,6 @@ Yomi は、Rust のアプリケーションに組み込む、途中で止めて�
 ## 書き方
 
 - 文法は EBNF で書く。記法は [language/00-intro.md の 0.2](language/00-intro.md#02-ebnf-の記法) に示す。
-- 節は「要約 → 例 → 構文 → 規則 → 診断 → Rust との違い → 関連」の順に書く（[language/00-intro.md の 0.1](language/00-intro.md#01-この仕様書の読み方)）。
+- `language/` の節は「要約 → 例 → 構文 → 規則 → 診断 → Rust との違い → 関連」の順に書く（[language/00-intro.md の 0.1](language/00-intro.md#01-この仕様書の読み方)）。ほかの部は、構文の代わりに Rust の宣言・コマンドの書式・関数の表を、診断の代わりにエラーと終了コードを置く。
 - ほかの節は、番号だけでなくリンクで参照する。
 - 規則は「〜する」「〜はエラー」「〜は警告」の形で書く。

@@ -976,8 +976,6 @@ pub(crate) struct Store {
     pub op: Option<ArithOp>,
     pub src: u8,
     pub kind: Kind,
-    /// The copies it makes are part of the cost.
-    pub charged: bool,
     /// As in [`Load`].
     pub keep: Option<u8>,
 }

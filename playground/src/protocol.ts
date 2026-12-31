@@ -12,7 +12,7 @@ export interface YomiDiagnostic {
   severity: "error" | "warning"; code: string; message: string; module: string; line: number; col: number;
 }
 /** A `YomiError` (or another error) thrown in a worker. */
-export interface Failure { message: string; kind?: string; code?: string; diagnostics?: YomiDiagnostic[] }
+export interface Failure { message: string; kind?: string; code?: string; diagnostics?: YomiDiagnostic[]; locals?: string[] }
 
 /** A stop of `Run.next` that a person answers. */
 export interface Ask { command: string; args: unknown[]; fiber: number }
@@ -83,8 +83,8 @@ export type Response = { id: number; value: unknown } | { id: number; failure: F
 export interface Setup { wasm: WebAssembly.Module }
 
 export function failureOf(e: unknown): Failure {
-  const { message, kind, code, diagnostics } = e as Failure;
-  return { message: message ?? String(e), kind, code, diagnostics };
+  const { message, kind, code, diagnostics, locals } = e as Failure;
+  return { message: message ?? String(e), kind, code, diagnostics, locals };
 }
 
 /** Answers the requests to this worker with `handle`, one after another, once the WASM module is there. */

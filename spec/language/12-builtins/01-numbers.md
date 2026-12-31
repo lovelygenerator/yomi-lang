@@ -16,7 +16,7 @@ fn stats(hp: int, rate: float, step: fixed) -> str {
 - 関数の多重定義はない（同じ名前の `fn` は `duplicate_name`。[3.1](../03-items/01-functions.md)）。型によって働きが同じものは、型によらず同じ名前のメソッドにする。 <!-- rule: num.no-overloading -->
 - 戻り値の型は、表に書いたもののほかは、受け手と同じ型。受け手と同じ型の引数は、暗黙の変換をしない（`int` を `float` のメソッドに渡すと `type_mismatch`）。`float`・`fixed` の位置の整数リテラルは、[4.1](../04-types/01-overview.md) のとおり、その型のリテラルとして読む（`x.max(0)`・`x.clamp(0, 1)`）。 <!-- rule: num.return-type -->
 - 受け手が整数リテラルなら `int`、小数のリテラルなら `float`（[4.1](../04-types/01-overview.md)。`2.abs()`・`1.5.floor()`）。単項の `-` は呼び出しより優先順位が低いので、`-2.abs()` は `-(2.abs())`（Rust と同じ）。 <!-- rule: num.literal-receiver -->
-- `float` の計算（`powf`・`sqrt`・`hypot`・三角関数・逆三角関数・`exp`・`ln`）は、環境（OS・CPU）によらず同じ値になるよう、どの環境でも同じソフトウェアの計算で求める。`fixed` のメソッドのうち、表の「`fixed` の計算」が「`libm`」のもの（`sin`・`cos`・`atan2`・`powf`・`powi`・`tan`・`asin`・`acos`・`atan`・`exp`・`ln`・`log2`・`log10`・`log`・`cbrt`・`to_radians`・`to_degrees`）は、引数を `float` にして `float` と同じ計算をし、結果を最も近い `fixed`（同じ近さなら内部の整数が偶数のほう）に丸める。結果が数にならないか `fixed` の範囲の外（`ln` の 0 以下、`asin` の -1〜1 の外を含む）なら `fixed_overflow`。その結果は、同じ版の Yomi なら環境によらず同じだが、版をまたいで同じになるとは約束しない（host/01-execution/ の 1.7）。「整数」のもの（`hypot`・`remap`・`checked_*` など）は、内部の整数だけで計算する（`float` を通さない）。結果は、版や環境によらずビット単位で同じ。`lerp` の割合 `x` は `float` の値をそのまま正確に使う（`x` を `float` の計算で求めたなら、その値は `float` の約束に従う）。「—」は `fixed` の受け手を持たないもの。 <!-- rule: num.float-determinism -->
+- `float` の計算（`powf`・`sqrt`・`hypot`・三角関数・逆三角関数・`exp`・`ln`）は、環境（OS・CPU）によらず同じ値になるよう、どの環境でも同じソフトウェアの計算で求める。`fixed` のメソッドのうち、表の「`fixed` の計算」が「`libm`」のもの（`sin`・`cos`・`atan2`・`powf`・`powi`・`tan`・`asin`・`acos`・`atan`・`exp`・`ln`・`log2`・`log10`・`log`・`cbrt`・`to_radians`・`to_degrees`）は、引数を `float` にして `float` と同じ計算をし、結果を最も近い `fixed`（同じ近さなら内部の整数が偶数のほう）に丸める。結果が数にならないか `fixed` の範囲の外（`ln` の 0 以下、`asin` の -1〜1 の外を含む）なら `fixed_overflow`。その結果は、同じ版の Yomi なら環境によらず同じだが、版をまたいで同じになるとは約束しない（[host の 1.7](../../host/01-execution/07-determinism.md#17-決定性)）。「整数」のもの（`hypot`・`remap`・`checked_*` など）は、内部の整数だけで計算する（`float` を通さない）。結果は、版や環境によらずビット単位で同じ。`lerp` の割合 `x` は `float` の値をそのまま正確に使う（`x` を `float` の計算で求めたなら、その値は `float` の約束に従う）。「—」は `fixed` の受け手を持たないもの。 <!-- rule: num.float-determinism -->
 
 | メソッド | 受け手 | 戻り値 | `fixed` の計算 | 意味 |
 | --- | --- | --- | --- | --- |
@@ -63,7 +63,7 @@ fn stats(hp: int, rate: float, step: fixed) -> str {
 | `x.remap(from_lo, from_hi, to_lo, to_hi)` | `float`・`fixed` | 同じ型 | 整数 | `x` を、`from_lo`〜`from_hi` の範囲から `to_lo`〜`to_hi` の範囲へ写す。`fixed` は正確に計算し、`to_lo` からの差を 0 の方へ切り捨てる。結果が範囲外なら `fixed_overflow`。`from_lo == from_hi` は実行時エラー（`empty_remap_range`。引数 `from` は `${}` の書き方の文字列） |
 
 - `float` の `signum` は持たない。Rust の `f64::signum` は `0.0` に `1.0` を返し（`-0.0` を区別するため）、`-0.0` を持たない Yomi では `int`・`fixed` の `signum` と食い違うため。`float` は `x.min(0.0)` などの比べで書く。 <!-- rule: num.no-float-signum -->
-- 円周率などの定数は、`float::PI`・`fixed::PI` など（[4.1](../04-types/01-overview.md)）か、`std::f64::consts::PI` など（[4.1](../04-types/01-overview.md)）。パッケージ `math` の旧い関数 `math::pi()` などは、エラーで新しい書き方を案内する（packages/math.md）。 <!-- rule: num.pi-constants -->
+- 円周率などの定数は、`float::PI`・`fixed::PI` など（[4.1](../04-types/01-overview.md)）か、`std::f64::consts::PI` など（[4.1](../04-types/01-overview.md)）。パッケージ `math` の旧い関数 `math::pi()` などは、エラーで新しい書き方を案内する（[packages/math.md](../../packages/math.md)）。 <!-- rule: num.pi-constants -->
 - 受け手の型にないメソッドは、ほかのメソッドと同じく、可視の関数を探し（上の「メソッド形式の呼び出し」の解決の順）、なければ `unknown_method`。 <!-- rule: num.fallback-to-fn -->
 
 ### 定数
@@ -78,7 +78,7 @@ fn stats(hp: int, rate: float, step: fixed) -> str {
 | コード | 重大度 | 意味 |
 | --- | --- | --- |
 | [`division_by_zero`](../13-diagnostics/08-runtime-codes.md) | エラー | 0 で割った（`int` でも `float` でも） |
-| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く |
+| [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`empty_remap_range`](../13-diagnostics/08-runtime-codes.md) | エラー | `x.remap(…)` の `from_lo` と `from_hi` が等しい |
 | [`fixed_overflow`](../13-diagnostics/08-runtime-codes.md) | エラー | `fixed` の演算の結果が `fixed` の範囲に収まらない |
 | [`float_out_of_range`](../13-diagnostics/08-runtime-codes.md) | エラー | `to_int` の結果が `int` の範囲に収まらない |

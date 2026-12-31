@@ -53,8 +53,8 @@
 | `invalid_map_key` | `type` | エラー | [4.1](../04-types/01-overview.md) | `map` のキーにできない型。キーにできるのは、`int`・`fixed`・`str`・`bool`・`char`・`Identity`・タプルと、それらだけでできた `struct`・`enum`。`float`・`list`・`map`・`Option` と、それを含む型、`impl Eq` した型（[3.6](../03-items/06-traits.md)）と、それを含む型は、キーにできない（[4.3](../04-types/03-values.md)） |
 | `name_not_callable` | `name` | エラー | [6.1](../06-expressions/01-overview.md)、[6.2](../06-expressions/02-literals.md) | 関数でない名前を `名前(…)` の形で呼んだ（関数の型でない変数・ラベルの名前を呼ぶ、引数のない `enum` のバリアントに `( )` を付けるなど） |
 | `dyn_pattern_type` | `type` | エラー | [7.1](../07-patterns.md)、[3.6](../03-items/06-traits.md) | 型のパターンを、型が `dyn` の対象のいちばん外のほかに書いた。型のパターンの型が、トレイトを実装していない、または型引数を持つ |
-| `iter_held_in_loop` | `type` | 警告 | [6.6](../06-expressions/06-ranges.md) | 反復子（`Iter`）を持つローカル変数を、ループの外で作った（またはループが回している）まま、ループの中の停止点のあとで使う。そこでのセーブは、回るたびにロードのための入力が 1 つ増える（host/04-save/ の 4.3） |
-| `str_unit_changed` | `method`・`new` | 警告 | [6.1](../06-expressions/01-overview.md)、host/06 | `yomi fix --migrate` のときだけ出す。`str` の `len`・`chars`・`find`・`rfind` の呼び出し（数える単位が、見た目の文字からバイトに、`chars` の要素が `str` から `char` に変わった）。`new` は書き換え先（`graphemes().count()`・`graphemes()`・`text::find`・`text::rfind`） |
+| `iter_held_in_loop` | `type` | 警告 | [6.6](../06-expressions/06-ranges.md) | 反復子（`Iter`）を持つローカル変数を、ループの外で作った（またはループが回している）まま、ループの中の停止点のあとで使う。そこでのセーブは、回るたびにロードのための入力が 1 つ増える（[host の 4.3](../../host/04-save/03-body.md)） |
+| `str_unit_changed` | `method`・`new` | 警告 | [6.1](../06-expressions/01-overview.md)、[host/06](../../host/06-cli/README.md) | `yomi fix --migrate` のときだけ出す。`str` の `len`・`chars`・`find`・`rfind` の呼び出し（数える単位が、見た目の文字からバイトに、`chars` の要素が `str` から `char` に変わった）。`new` は書き換え先（`graphemes().count()`・`graphemes()`・`text::find`・`text::rfind`） |
 | `too_deep` | `limit`（整数） | エラー | [4.1](../04-types/01-overview.md) | 式の入れ子が深すぎる |
 | `expr_too_long` | `limit`（整数） | エラー | [4.1](../04-types/01-overview.md) | 式の項が多すぎる（連鎖が長すぎる） |
 | `block_too_deep` | `limit` | エラー | [5.1](../05-statements/01-overview.md)、[11.1](../11-stops-fibers/01-choice.md) | ブロックの入れ子が深すぎる（`label`・`if`・`else`・`while`・`choice` を、それぞれ 1 段に数える） |

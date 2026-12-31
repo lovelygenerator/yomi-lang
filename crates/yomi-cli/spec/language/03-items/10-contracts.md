@@ -1,6 +1,6 @@
 ## 3.10 契約（`#[requires]`・`#[ensures]`・`#![invariant]`）
 
-`fn`・ラベル・メソッドに入るときと戻るときに成り立つ条件と、モジュールの停止点ごとに成り立つ条件を、属性で書く。条件は `bool` の Yomi の式で、実行のときに確かめ、`yomi verify`（host/06-cli/27-verify.md）で分岐を探索して確かめる。`#[requires]`・`#[ensures]` は、Rust の（nightly の）contracts と同じ形である。
+`fn`・ラベル・メソッドに入るときと戻るときに成り立つ条件と、モジュールの停止点ごとに成り立つ条件を、属性で書く。条件は `bool` の Yomi の式で、実行のときに確かめ、`yomi verify`（[host/06-cli/27-verify.md](../../host/06-cli/27-verify.md)）で分岐を探索して確かめる。`#[requires]`・`#[ensures]` は、Rust の（nightly の）contracts と同じ形である。
 
 ```yomi
 #![invariant(gold >= 0)]
@@ -55,7 +55,7 @@ inner_attribute  = "#![" "invariant" "(" expression ")" "]" ;
 - `#[requires]`：呼ばれるたびに、引数を受け取った直後、本体の最初の文の前。どの方法で入っても確かめる（`fn`・メソッドの呼び出し、関数の値としての呼び出し、ラベルの `call`・`spawn`・開始、ホストからの開始・呼び出し）。 <!-- rule: contract.when.requires -->
 - `#[ensures]`：呼んだ側へ戻るとき（`return`、本体の終わり）だけ。`end` で実行全体を終えるとき、ほかのラベルへ移るとき、実行時エラーのときは確かめない。停止点は出口に数えない。 <!-- rule: contract.when.ensures -->
 - `#![invariant]`：そのモジュールのコードが停止点で止まる直前（選択肢を出す前を含む）と、終わり（`end`、開始のラベルの本体の終わり）の直前に。モジュールのすべての `#![invariant]` を書いた順に確かめる。 <!-- rule: contract.when.invariant -->
-- 確かめるのは、`VmConfig::contracts`（host/01-execution/）が `Check`（既定）のときだけ。`Skip` のときは条件も `old(…)` も評価しない。どちらでも、破れないかぎり実行の結果は同じ（上の「条件の式」の制限による）。 <!-- rule: contract.when.config -->
+- 確かめるのは、`VmConfig::contracts`（[host/01-execution/](../../host/01-execution/README.md)）が `Check`（既定）のときだけ。`Skip` のときは条件も `old(…)` も評価しない。どちらでも、破れないかぎり実行の結果は同じ（上の「条件の式」の制限による）。 <!-- rule: contract.when.config -->
 
 ### 破れたとき
 
@@ -65,7 +65,7 @@ inner_attribute  = "#![" "invariant" "(" expression ")" "]" ;
   - `name`：`#[requires]`・`#[ensures]` は項目のパス（`main::buy`、メソッドは `main::Sq::scale`）、`#![invariant]` はモジュールの名前。 <!-- rule: contract.failure.name -->
   - `condition`：条件の式の文（書いたまま。`#[ensures]` は `|r|` を除いた本体）。 <!-- rule: contract.failure.condition -->
   - `decl_line`・`decl_col`：条件の属性の位置。 <!-- rule: contract.failure.position -->
-  - `values`：条件に関わる値の名前と値。`#[requires]` は引数（`self` を含む）、`#[ensures]` は戻り値（`return`）と、その条件に書いた `old(…)` の値（名前は、その項目の `old(…)` を書いた順に数えた `old#1`・`old#2`…）、`#![invariant]` は条件が読んだモジュール変数。値はデバッグの表示（host/01-execution/）。 <!-- rule: contract.failure.values -->
+  - `values`：条件に関わる値の名前と値。`#[requires]` は引数（`self` を含む）、`#[ensures]` は戻り値（`return`）と、その条件に書いた `old(…)` の値（名前は、その項目の `old(…)` を書いた順に数えた `old#1`・`old#2`…）、`#![invariant]` は条件が読んだモジュール変数。値はデバッグの表示（[host/01-execution/](../../host/01-execution/README.md)）。 <!-- rule: contract.failure.values -->
 
 ### `trait`
 
@@ -74,14 +74,14 @@ inner_attribute  = "#![" "invariant" "(" expression ")" "]" ;
 
 ### セーブ
 
-- 止まっているラベルのフレームは、`old(…)` の値を隠れた局所変数として持ち、セーブ・スナップショットに入る（host/04-save/）。セーブの形式は変わらない。 <!-- rule: contract.save.old-values -->
+- 止まっているラベルのフレームは、`old(…)` の値を隠れた局所変数として持ち、セーブ・スナップショットに入る（[host/04-save/](../../host/04-save/README.md)）。セーブの形式は変わらない。 <!-- rule: contract.save.old-values -->
 - ロード・ホットリロードで、そのラベルの `#[ensures]` の `old(…)` の数や並びが変わり、値をフレームに戻せないときは、その値を持たない（ロードは失敗しない）。そのフレームの出口では、その `old(…)` を含む `#[ensures]` を確かめない。 <!-- rule: contract.save.old-changed -->
 
 ### 道具
 
 - `yomi fmt`（[15 章](../15-format.md)）は、条件を書いたまま保ち、属性の行を宣言と同じ字下げにそろえる。 <!-- rule: contract.fmt -->
-- エディタ（host/17-editor.md）は、宣言のホバーに条件を出し、`#[requires]`・`#[ensures]` の中で宣言の引数を、`#[ensures]` の中で `old` を補完する。 <!-- rule: contract.editor -->
-- `yomi verify` は、契約のファイルがなくても、台本に契約の属性があれば動き、破れを探索の実行時エラーとして報告する（host/06-cli/27-verify.md）。 <!-- rule: contract.verify -->
+- エディタ（[host/17-editor.md](../../host/17-editor.md)）は、宣言のホバーに条件を出し、`#[requires]`・`#[ensures]` の中で宣言の引数を、`#[ensures]` の中で `old` を補完する。 <!-- rule: contract.editor -->
+- `yomi verify` は、契約のファイルがなくても、台本に契約の属性があれば動き、破れを探索の実行時エラーとして報告する（[host/06-cli/27-verify.md](../../host/06-cli/27-verify.md)）。 <!-- rule: contract.verify -->
 
 ### 診断
 

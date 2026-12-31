@@ -30,6 +30,16 @@ struct Parts {
     frames: Vec<Frame>,
     in_block: bool,
     by: ResolvedBy,
+    at: At,
+}
+
+/// Where a flow waits in its label.
+#[derive(Clone, Copy)]
+enum At {
+    /// The `ordinal`-th stop point.
+    Stop(u32),
+    /// The call site of a `join`, `recv`, `send` or `select`.
+    Call(usize),
 }
 
 impl Vm<'_> {
@@ -102,6 +112,7 @@ impl Vm<'_> {
                 (FiberId(e.fiber), end)
             })
             .collect();
+        f.ends_bytes = f.ends.values().map(End::bytes).sum();
     }
 
     /// Goes back to the start of the label of the save's position: a fiber starts again from the label it was started
@@ -253,6 +264,7 @@ impl Vm<'_> {
         body: &SaveBody,
         compat: &Compat<'_>,
         trust: bool,
+        lost: &mut LostLocals,
     ) -> Result<Vec<FiberLoad>, LoadError> {
         let mut placed = Vec::with_capacity(body.fibers.flows.len());
         for fb in &body.fibers.flows {
@@ -283,7 +295,7 @@ impl Vm<'_> {
                 from: fb.from,
             };
             let parts = if trust {
-                restore_parts(program, fb, compat)?
+                restore_parts(program, fb, compat, lost)?
             } else {
                 None
             };
@@ -329,7 +341,8 @@ impl Vm<'_> {
                     .is_empty()
                     .then(|| {
                         let in_block = vec![false; fb.frames.len() + 1];
-                        restore_frames(program, &fb.frames, l, &in_block, compat)
+                        let lost = &mut LostLocals::default();
+                        restore_frames(program, &fb.frames, (l, None), &in_block, compat, lost)
                     })
                     .flatten()
                     .map(|(frames, _)| frames);
@@ -482,25 +495,31 @@ fn place_flow(program: &Program, fb: &FlowBody, p: Parts, flow: &mut Flow) -> Op
             (None, None) => None,
         }
     };
-    if let Some(w) = waits {
-        let (site, by) = resolve_call(code, &fb.position, &fb.calls)?;
-        let call = &code.calls[site];
-        if call.target != crate::program::JOIN_SITE {
-            return None;
+    match (p.at, waits) {
+        (At::Call(site), Some(w)) => {
+            flow.pc = code.calls[site].pc as usize + 1;
+            flow.wait = w;
         }
-        // The items are those of the arms: another `select` does not take them
-        if !fb.selecting.is_empty() && by != ResolvedBy::Hash {
-            return None;
-        }
-        flow.pc = call.pc as usize + 1;
-        flow.wait = w;
-        return Some(weakest(by, p.by));
+        (At::Stop(ordinal), _) => flow.wait = Wait::Stopped { ordinal },
+        (At::Call(_), None) => return None,
     }
-    let (Some(ordinal), by) = resolve(code, &fb.position, &fb.prints) else {
-        return None;
-    };
-    flow.wait = Wait::Stopped { ordinal };
-    Some(weakest(by, p.by))
+    Some(p.by)
+}
+
+/// Finds where a flow waited in its label.
+fn waiting_at(code: &LabelCode, fb: &FlowBody) -> Option<(At, ResolvedBy)> {
+    let stopped = fb.joining.is_none()
+        && fb.receiving.is_none()
+        && fb.sending.is_none()
+        && fb.selecting.is_empty();
+    if stopped {
+        let (ordinal, by) = resolve(code, &fb.position, &fb.prints);
+        return Some((At::Stop(ordinal?), by));
+    }
+    let (site, by) = resolve_call(code, &fb.position, &fb.calls)?;
+    // The items are those of the arms: another `select` does not take them
+    let same = fb.selecting.is_empty() || by == ResolvedBy::Hash;
+    (same && code.calls[site].target == crate::program::JOIN_SITE).then_some((At::Call(site), by))
 }
 
 /// The label and arguments a fiber was started with, if the label still exists and the arguments still fit.
@@ -539,6 +558,7 @@ fn restore_parts(
     program: &Program,
     fb: &FlowBody,
     compat: &Compat<'_>,
+    lost: &mut LostLocals,
 ) -> Result<Option<Parts>, LoadError> {
     let Some(label) = find_label(program, &fb.position.module, &fb.position.label) else {
         return Ok(None);
@@ -560,16 +580,21 @@ fn restore_parts(
             return fail(LoadErrorKind::Corrupt);
         }
     }
+    let Some((at, at_by)) = waiting_at(code, fb) else {
+        return Ok(None);
+    };
+    let site = match at {
+        At::Stop(ordinal) => &code.stops[ordinal as usize].locals,
+        At::Call(i) => &code.calls[i].locals,
+    };
     let locals = if in_block[n] {
         Some(Vec::new())
     } else {
-        restore_locals(program, code, &fb.locals, compat)
+        restore_locals(program, code, site, &fb.locals, compat, lost)
     };
-    let Some(mut locals) = locals else {
-        return Ok(None);
-    };
-    let Some((mut frames, by)) = restore_frames(program, &fb.frames, label, &in_block, compat)
-    else {
+    let top = (label, Some(site));
+    let frames = restore_frames(program, &fb.frames, top, &in_block, compat, lost);
+    let (Some(mut locals), Some((mut frames, by))) = (locals, frames) else {
         return Ok(None);
     };
     let label_of = |frames: &[Frame], i: usize| frames.get(i).map_or(label, |f| f.label);
@@ -599,6 +624,7 @@ fn restore_parts(
         locals,
         frames,
         in_block: in_block[n],
-        by,
+        by: weakest(at_by, by),
+        at,
     }))
 }

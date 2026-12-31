@@ -1,6 +1,6 @@
 ## 3.11 テスト（`#[test]`）
 
-`#[test]` を付けた `fn` とラベルはテストである。`yomi test`（host/06-cli/ の 6.17）が、分岐の探索の前に走らせる。中では組み込み関数 `assert`・`assert_eq`・`assert_ne`（[12.8](../12-builtins/08-functions.md)）で値を確かめる。`fn` は、停止点のない計算（当たり判定・ダメージの式・盤の操作など）を、例を挙げて確かめるために使う。ラベルは、毎フレーム動くゲームを始め、入力を与えて進め、時点ごとの状態を確かめるために使う。
+`#[test]` を付けた `fn` とラベルはテストである。`yomi test`（[host の 6.17](../../host/06-cli/17-test.md)）が、分岐の探索の前に走らせる。中では組み込み関数 `assert`・`assert_eq`・`assert_ne`（[12.8](../12-builtins/08-functions.md)）で値を確かめる。`fn` は、停止点のない計算（当たり判定・ダメージの式・盤の操作など）を、例を挙げて確かめるために使う。ラベルは、毎フレーム動くゲームを始め、入力を与えて進め、時点ごとの状態を確かめるために使う。
 
 ```yomi
 fn toggle(on: list<bool>, i: int) -> list<bool> {
@@ -55,7 +55,7 @@ test_attr = "test" [ "(" "seed" "=" int_literal ")" ] ;
 - テストの `fn` とラベルは、引数・型引数を持たず、戻り値の型を書かない（`()` を返す）。`const fn` でもなく、ブロックを受け取るラベル（`yields`）でもない。違えば `invalid_test_fn`（引数 `name` は `fn` かラベルの名前、`reason` は `params`・`type_params`・`return`・`const`・`yields` のどれか）。 <!-- rule: test-attr.shape -->
 - テストの `fn` は、ふつうの `fn` と同じく、ほかの `fn` から呼べる。`pub` を付けてもよい。どこからも呼ばれなくても、使われていない項目の警告は出さない。 <!-- rule: test-attr.fn-callable -->
 - テストのラベルも、ふつうのラベルと同じく呼べる。どこからも呼ばれなくても、`label_falls_through`（[10.4](../10-labels.md)）の警告を出さない。 <!-- rule: test-attr.label-callable -->
-- 走らせ方（host/06-cli/ の 6.17）：
+- 走らせ方（[host の 6.17](../../host/06-cli/17-test.md)）：
   - プロジェクトのモジュール（依存のパッケージ（[9.5](../09-modules/05-visibility.md)）のモジュールを除く）の、すべてのテストを、モジュールの名前の順、同じモジュールの中では宣言の順に走らせる。 <!-- rule: test-attr.which-run -->
   - どのテストも、自分の種の乱数の状態から始める。モジュール変数は初期値である。`fn` のテストの中では書き換えられず（`fn` の規則のまま。[3.1](01-functions.md)）、ラベルのテストの中では書き換えられる。テストの間で状態は残らない。 <!-- rule: test-attr.fresh-state -->
   - 実行時エラーなく戻れば成功、実行時エラー（`assertion_failed` を含む）で止まれば失敗。`fn` は停止点を持たない（[3.1](01-functions.md)）ので、`fn` のテストはいつも 1 回の実行で終わる。 <!-- rule: test-attr.result -->
@@ -63,7 +63,7 @@ test_attr = "test" [ "(" "seed" "=" int_literal ")" ] ;
   - ラベルのテストの間に、コマンドが警告（[host の 1.4](../../host/01-execution/04-run-resume.md) の `command_warnings`）を残したら、失敗にする。 <!-- rule: test-attr.command-warning -->
   - ラベルのテストの停止点には、[packages/play.md](../../packages/play.md) の決まりで答える。`sketch::play` のコマンドでゲームのフレームを進め、`flow::wait` は実際には待たずに仮想の時計で終わらせ（残りの短いものから）、答えられない停止点に着けば失敗にする。 <!-- rule: test-attr.label-answers -->
   - `#![invariant]`（[3.10](10-contracts.md)）は、テストの間も停止点ごとに確かめる。 <!-- rule: test-attr.invariant -->
-  - 仕事の量・呼び出しの深さ・値の大きさの上限（host/01-execution/ の 1.9）は、テストごとに数える。 <!-- rule: test-attr.limits -->
+  - 仕事の量・呼び出しの深さ・値の大きさの上限（[host の 1.9](../../host/01-execution/09-limits.md#19-実行の上限)）は、テストごとに数える。 <!-- rule: test-attr.limits -->
 
 ### 診断
 
@@ -88,4 +88,4 @@ test_attr = "test" [ "(" "seed" "=" int_literal ")" ] ;
 - 属性の書き方：[3.9](09-attributes.md)
 - 契約（入るとき・戻るときの条件）：[3.10](10-contracts.md)
 - ゲームのフレームを進めるコマンド：[packages/play.md](../../packages/play.md)
-- `yomi test`：host/06-cli/ の 6.17
+- `yomi test`：[host の 6.17](../../host/06-cli/17-test.md)

@@ -17,7 +17,7 @@ cargo install yomi-cli
 yomi version
 ```
 
-Rust がないときは、[Releases](https://github.com/lovelygenerator/yomi-lang/releases) にある、ビルド済みの実行ファイル（0.5.0 から）を PATH の通った所に置きます。
+Rust がないときは、[Releases](https://github.com/lovelygenerator/yomi-lang/releases) にある、ビルド済みの実行ファイル（0.5.1 から）を PATH の通った所に置きます。
 
 ## プロジェクトを作って動かす
 

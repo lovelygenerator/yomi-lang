@@ -299,6 +299,11 @@ impl SavedValue {
 
     /// Turns a saved value back, finding the `fn`s of function values with `find` (by name, given the captured values).
     /// `None` if broken, or if a function value cannot be found.
+    pub(crate) fn holds_sender(&self) -> bool {
+        let sender = |n: &SavedNode| matches!(n, SavedNode::Channel { send: true, .. });
+        self.0.iter().any(sender)
+    }
+
     pub(crate) fn decode_named(&self, find: &FindCode) -> Option<Value> {
         self.decode_inner(FnIn::Named(find))
     }

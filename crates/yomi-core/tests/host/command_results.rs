@@ -1,5 +1,6 @@
 //! A command's return value follows the rules of script values (`spec/host/02-registry.md`, 2.4): floats are finite with
-//! `-0.0` read as `0.0`, and strings count toward the size limit, inside every kind of nesting.
+//! `-0.0` read as `0.0`, and the size limit holds for strings inside every kind of
+//! nesting and for the value as a whole.
 
 use yomi_core::{
     CommandError, Ctx, Package, PackageReg, Registry, Source, Value, Vm, VmConfig, VmErrorKind,
@@ -26,6 +27,9 @@ impl Package for Out {
                 Ok(("a".repeat(n as usize),))
             },
         );
+        reg.query("out::numbers", |_: &Ctx<Out>, n: i64| -> Vec<i64> {
+            (0..n).collect()
+        });
     }
 }
 
@@ -71,4 +75,17 @@ fn strings_inside_a_tuple_count_toward_the_size_limit() {
     assert!(run(src, VmConfig::default()).is_ok());
     let small = VmConfig::default().max_value_bytes(1024);
     assert_eq!(run(src, small).err(), Some(VmErrorKind::ValueTooLarge));
+}
+
+// @spec: limit.value-bytes
+#[test]
+fn a_list_over_the_size_limit_is_a_runtime_error() {
+    // Not put in a variable: the size is checked when the command returns
+    let of = |n: usize| {
+        let src = format!("use out\nlabel start {{\n    let n = out::numbers({n}).len()\n}}\n");
+        run(&src, VmConfig::default().max_value_bytes(1024)).err()
+    };
+    // 24 bytes, and 8 for each element
+    assert_eq!(of(125), None);
+    assert_eq!(of(126), Some(VmErrorKind::ValueTooLarge));
 }

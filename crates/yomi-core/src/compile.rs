@@ -31,8 +31,8 @@ use crate::syntax::foreign_words::{Use, foreign_word};
 use crate::syntax::keywords::is_reserved;
 use crate::syntax::parser::{IdentMap, parse_with_kind, scan_identities};
 use crate::value::{
-    Constraint, Identity, MAX_TYPE_DEPTH, Ty, TypeDecl, TypeKind, TypeParam, Value, VariantDecl,
-    find_type, finite_float,
+    Constraint, Identity, MAX_DEFAULT_VALUES, MAX_TYPE_DEPTH, MAX_TYPE_PARTS, TOO_LARGE, Ty,
+    TypeDecl, TypeKind, TypeParam, Value, VariantDecl, find_type, finite_float,
 };
 
 /// Compiles the sources (modules of the core language and scripts, the save migration file and frozen schemas) into one

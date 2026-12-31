@@ -10,7 +10,7 @@ path_start = identifier | "self" | "Self" ;                              (* `sel
 
 - パッケージ・モジュール・型の中の名前は、`::` でたどって書く。`.` は、値のフィールドとメソッド（メソッド形式の呼び出しを含む。[6.3](../06-expressions/03-calls.md)）にだけ使う。
   - パッケージの関数・コマンド：`text::to_int(s)`・`@audio::play("bgm")` <!-- rule: path.package-fn -->
-  - パッケージのソースのラベル・`fn`（host/03-packages.md の 3.1a）：`call log::span("支払い") {` <!-- rule: path.package-source -->
+  - パッケージのソースのラベル・`fn`（[host の 3.1a](../../host/03-packages.md#31a-パッケージのソース)）：`call log::span("支払い") {` <!-- rule: path.package-source -->
   - モジュールのラベル・変数・`fn`・定数・型：`call ch1::start()`・`ch1::favor`・`ch1::Item` <!-- rule: path.module-item -->
   - ホストが宣言した変数・登録した型：`ui::text_speed`・`game::Chara` <!-- rule: path.host-item -->
   - 型の関連関数・メソッド（[3.7](../03-items/07-impl.md)）：`Item::new("薬草")`・`ch1::Item::new("薬草")`・`Self::new("薬草")` <!-- rule: path.assoc-fn -->

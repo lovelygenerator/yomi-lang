@@ -1,6 +1,7 @@
 //! The `yomi` command. Input and output with the terminal are confined to this file, [`dispatch`], [`project_args`] and the
 //! help that [`cli`] prints.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![forbid(unsafe_code)]
 
 mod cli;

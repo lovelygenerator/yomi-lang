@@ -141,6 +141,10 @@ fn registration_errors_display_as_sentences_with_names_per_kind() {
             "type nesting too deep in a::T",
         ),
         (
+            RegistryError::TypeTooLarge(s("a::T")),
+            "type a::T is too large",
+        ),
+        (
             RegistryError::InvalidTypeDecl(s("a::T")),
             "invalid type declaration: a::T",
         ),

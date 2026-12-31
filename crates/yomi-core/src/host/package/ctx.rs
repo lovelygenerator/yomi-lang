@@ -147,7 +147,9 @@ impl<'a, P: Package> Ctx<'a, P> {
 
     /// Adds `units` to the cost of the run (`spec/host/01-execution/`, 1.9) for work done inside the command. `Err` when
     /// the cost goes over the limit of the run; return it (`?`) and the run stops with `CostLimitExceeded`. A command
-    /// adds the expected amount before doing large work, so that it does not start work that the limit does not allow.
+    /// adds the expected amount before doing large work, so that it does not start work that the limit does not allow. The
+    /// sizes of the arguments and the result are added without it; work that grows faster than they do (comparing pairs,
+    /// searching the state) is not. One unit is about 10 ns of work.
     pub fn charge(&self, units: u64) -> Result<(), CommandError> {
         self.cost.charge(units)
     }

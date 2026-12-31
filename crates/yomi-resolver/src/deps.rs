@@ -478,7 +478,7 @@ fn write_lock(
                 vec![],
             )]);
         }
-        if let Err(e) = std::fs::write(lock_path, &new_lock) {
+        if let Err(e) = crate::files::replace(lock_path, new_lock.as_bytes()) {
             return Err(vec![Problem::new(
                 lock_path,
                 "",
@@ -803,6 +803,10 @@ fn tree_heads(line: &str, at: usize, found: &mut dyn FnMut(usize, &str)) {
 
 /// Writes the modules of the dependencies under `dir` (`dir/<name>/<module path>`), replacing the directories of the
 /// dependencies there.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a name is a checked package name; a link itself is deleted"
+)]
 pub fn vendor(loaded: &Loaded, dir: &Path) -> std::io::Result<()> {
     for name in loaded.packages.keys() {
         let target = dir.join(name);
@@ -815,7 +819,7 @@ pub fn vendor(loaded: &Loaded, dir: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(path, &f.source)?;
+        crate::files::replace(&path, f.source.as_bytes())?;
     }
     Ok(())
 }

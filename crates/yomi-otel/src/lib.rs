@@ -43,6 +43,7 @@
 //! use this crate's `IdGenerator`. With the feature `runs`, `RunsObserver` does this for every run of `yomi-runs` and keeps
 //! the context in the index.
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 #[cfg(feature = "metrics")]

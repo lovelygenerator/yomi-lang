@@ -9,7 +9,43 @@ impl Vm<'_> {
         self.fibers.last_channel = next.ok_or(VmErrorKind::MemoryLimitExceeded)?;
         let id = ChannelId(self.fibers.last_channel);
         self.fibers.channels.insert(id, ch);
+        self.account(0, CHANNEL_BYTES)?;
         Ok(id)
+    }
+
+    /// Forgets the channels that no value holds, once enough were made.
+    fn forget_channels(&mut self) {
+        if self.holds_hidden() {
+            return;
+        }
+        let near =
+            (self.cfg.max_total_bytes).is_some_and(|max| self.total + 2 * CHANNEL_BYTES > max);
+        if near || self.fibers.channels.len() >= self.fibers.channels_kept.max(ENDS_KEPT) {
+            self.look_for_channels();
+        }
+    }
+
+    /// Forgets the channels that no value holds now, with the values waiting in them.
+    fn look_for_channels(&mut self) {
+        let held = self.held();
+        let mut work = held.work() + self.fibers.channels.len() * 4;
+        let mut gone = 0;
+        self.fibers.channels.retain(|c, ch| {
+            let kept = held.channels.contains(c);
+            if !kept {
+                gone += ch.bytes();
+            }
+            kept
+        });
+        for ch in self.fibers.channels.values_mut() {
+            if ch.broadcast {
+                work += ch.subscribers.len() * 4;
+                ch.subscribers.retain(|s| held.channels.contains(s));
+            }
+        }
+        self.fibers.owe(work);
+        self.fibers.channels_kept = self.fibers.channels.len() * 2;
+        let _ = self.account(gone, 0);
     }
 
     /// `channel()` / `channel(cap)` / `broadcast()` / `broadcast(cap)`: a new open channel, as `(Sender, Receiver)`.
@@ -29,15 +65,7 @@ impl Vm<'_> {
                 });
             }
         };
-        if self.fibers.channels.len() >= ENDS_KEPT {
-            let held = self.held().channels;
-            self.fibers.channels.retain(|c, _| held.contains(c));
-            for ch in self.fibers.channels.values_mut() {
-                if ch.broadcast {
-                    ch.subscribers.retain(|s| held.contains(s));
-                }
-            }
-        }
+        self.forget_channels();
         let (send_id, recv_id) = if broadcast {
             let sub_id = self.alloc_channel(Channel {
                 queue: VecDeque::new(),
@@ -94,6 +122,8 @@ impl Vm<'_> {
         }
         if ch.broadcast {
             let subs = ch.subscribers.clone();
+            self.fibers.owe(subs.len().saturating_mul(4));
+            let (mut dropped, mut bytes) = (0, 0);
             for sub_id in subs {
                 let Some(sub) = self.fibers.channels.get_mut(&sub_id) else {
                     continue;
@@ -101,18 +131,17 @@ impl Vm<'_> {
                 if sub.closed {
                     continue;
                 }
-                let mut dropped = 0usize;
                 if let Some(cap) = sub.capacity
                     && sub.queue.len() >= cap as usize
                 {
-                    dropped = sub.queue.pop_front().map_or(0, |v| v.approx_bytes());
+                    dropped += sub.queue.pop_front().map_or(0, |v| v.approx_bytes());
                     sub.lagged = sub.lagged.saturating_add(1);
                 }
                 let v = value.clone();
-                let bytes = v.approx_bytes();
+                bytes += v.approx_bytes();
                 sub.queue.push_back(v);
-                self.account(dropped, bytes)?;
             }
+            self.account(dropped, bytes)?;
             return Ok(Ok(()));
         }
         if let Some(cap) = ch.capacity
@@ -125,6 +154,23 @@ impl Vm<'_> {
         ch.queue.push_back(value);
         self.account(0, bytes)?;
         Ok(Ok(()))
+    }
+
+    /// [`Self::send_to_channel`] from a script: what waits in the channels that no value holds does not count against the
+    /// limit of the total size.
+    fn send_from_script(
+        &mut self,
+        id: ChannelId,
+        value: Value,
+    ) -> Result<Result<(), Value>, VmErrorKind> {
+        match self.send_to_channel(id, value) {
+            // The value is in the channel already
+            Err(VmErrorKind::MemoryLimitExceeded) if !self.holds_hidden() => {
+                self.look_for_channels();
+                self.account(0, 0).map(Ok)
+            }
+            sent => sent,
+        }
     }
 
     /// Closes channel `id` (and all its subscribers when `id` is a broadcast channel).
@@ -140,6 +186,7 @@ impl Vm<'_> {
             }
             None => return,
         };
+        self.fibers.owe(subs.len().saturating_mul(4));
         for sub_id in subs {
             if let Some(sub) = self.fibers.channels.get_mut(&sub_id) {
                 sub.closed = true;
@@ -170,7 +217,7 @@ impl Vm<'_> {
         let Value::Sender(c) = handle else {
             return Err(VmErrorKind::CorruptProgram);
         };
-        match self.send_to_channel(*c, value)? {
+        match self.send_from_script(*c, value)? {
             Ok(()) => Ok(Ok(())),
             Err(value) => Ok(Err(Wait::Sending { channel: *c, value })),
         }
@@ -188,11 +235,12 @@ impl Vm<'_> {
             return Err(VmErrorKind::CorruptProgram);
         };
         match op {
-            ChanOp::TrySend => match self.send_to_channel(*c, arg)? {
+            ChanOp::TrySend => match self.send_from_script(*c, arg)? {
                 Ok(()) => Ok(Value::Bool(true)),
                 Err(_) => Ok(Value::Bool(false)),
             },
             ChanOp::Subscribe => {
+                self.forget_channels();
                 let Some(ch) = self.fibers.channels.get(c) else {
                     return Err(VmErrorKind::NotBroadcastChannel);
                 };

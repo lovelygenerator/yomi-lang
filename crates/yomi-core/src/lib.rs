@@ -85,6 +85,7 @@
 //! The names at the root of the crate and the modules `messages`, `reference` and `text` are the stable API, covered
 //! by semver. Everything under [`tools`] is unstable: it can change in any version (`spec/host/21-stability.md`).
 
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
 #![no_std]
 #![forbid(unsafe_code)]
 // Helpers shared by the compiler and the rest are spread over the crate. Without the compiler, some are left unused; the

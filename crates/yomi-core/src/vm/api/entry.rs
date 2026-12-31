@@ -259,12 +259,18 @@ impl<'a> Vm<'a> {
         }
         self.cur_fn = None;
         self.sync_value = None;
+        if r.is_err() {
+            self.sync_cost = self.fibers.spent;
+        }
         self.fibers.spent = 0;
+        self.fibers.owed = 0;
         self.locals.truncate(start);
         self.pc = pc;
         self.state = state;
         self.rng = rng;
         self.total = total;
+        // The `fn` may have made channels or sent to one
+        self.total_valid = self.fibers.channels.is_empty();
         // A broken program may have changed what is not put back: the VM cannot go on
         if matches!(&r, Err(e) if e.kind == VmErrorKind::CorruptProgram) {
             self.state = State::Poisoned;

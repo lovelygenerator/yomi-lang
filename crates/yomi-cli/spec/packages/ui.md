@@ -6,7 +6,7 @@ HUD や画面（セーブ・設定・マップなど）を、部品の木で組�
 
 `yomi-std` の標準パッケージではない。台本では `use ui` と書く（[language の 9.3](../language/09-modules/03-use.md)）。`yomi_ui::register` は、`color`・`geom`・`time`（[color.md](color.md)・[geom.md](geom.md)・[time.md](time.md)）と `gfx`（[gfx.md](gfx.md)）、feature `frame` なら `frame`（[frame.md](frame.md)）がまだ登録されていなければ、先に登録する。標準パッケージや `yomi-sketch` もまとめて登録するホストは、それらを先に登録する。
 
-## 使い方
+## 例
 
 ```
 use ui
@@ -49,6 +49,67 @@ label start {
 - **持たないもの**：部品は、押したときに動く関数を持たない。何が押されたかは、`ui::show` の戻り値の `id` で分かる。関数の値を含まないので、見せている間もセーブできる。
 - 子の列は最後の引数なので、ブロック引数（[language の 8.1](../language/08-block-args.md)）で書ける。ブロックの中では、`ui` の関数を `ui::` を付けずに書ける。 <!-- rule: pkg-ui.tree.block-args -->
 - 部品を変える関数（`padding`・`anchor` など）は、第 1 引数が部品で、メソッドの形（`node.padding(8)`）で書ける。元の部品は変えず、変えた部品を返す。 <!-- rule: pkg-ui.tree.modifiers -->
+
+## 型
+
+```
+struct ui::Node {
+  kind: ui::Kind, children: list<ui::Node>,          // 部品の種類, 子
+  id: Option<str>,                                   // 出来事に入る名前
+  gap: float, align: Option<ui::Align>,              // 子の間, 子のそろえ
+  anchor: Option<ui::Anchor>, offset: gfx::Point,    // 置く点, ずらす量
+  margin: gfx::Insets, padding: Option<gfx::Insets>, // 外側の余白, 内側の余白
+  width: Option<float>, height: Option<float>,
+  min_width: Option<float>, min_height: Option<float>,
+  max_width: Option<float>, max_height: Option<float>,
+  grow: float, enabled: bool, focus_order: int,
+  action: Option<str>, style: Option<str>,
+  selected: bool, tooltip: Option<str>,
+}
+enum ui::Kind {
+  Row, Column, Grid(int), Stack, Panel, Scroll, Spacer,
+  Text(str, float, color::Color, ui::Align),         // 文字, 大きさ, 色, 行のそろえ
+  Image(str, Option<geom::Rect>, Option<gfx::Insets>, color::Color, float), // 名前, 切り出す範囲, 9 スライスの縁, 掛ける色, 不透明度
+  Gauge(float, float),                               // 値, 最大
+  Button, Check(bool, str),                          // （Check）入りか, 文字
+  Slider(float, float, float, float, bool),          // 値, 最小, 最大, 刻み, 引いている間も返すか
+  Area,
+  Picker(list<str>, int),                            // 選択肢, 選んでいる番号
+  Dialog,
+  Popover(str),                                      // そばに置く部品の id
+  Radio(list<str>, int, int),                        // 選択肢, 選んでいる番号, 列の数
+  Tabs(list<str>, int), Dropdown(list<str>, int),    // 選択肢, 選んでいる番号
+  Palette(list<(str, str)>, int, int),               // 画像の名前と説明, 選んでいる番号, 列の数
+  TextInput(str, str), TextArea(str, str, int),      // 文字, 空のときの文字, （TextArea）行の数
+  Calendar(time::Date, Option<time::Date>, bool, list<str>), // 月, 選んでいる日, 月曜始まりか, 曜日の名前
+  DatePicker(time::Date, bool, list<str>),           // 日付, 月曜始まりか, 曜日の名前
+  ColorPicker(color::Color, list<color::Color>),     // 色, よく使う色
+  Canvas(list<gfx::Shape>, list<str>),               // 図形, 受け取るキー
+  Pan(float, float, float),                          // 倍率, 最小, 最大
+  Graph(ui::Dir, float),                             // 段の進む向き, 段の間
+  Link(str, str, str, bool, bool),                   // 始まりと終わりの id, 文字, 矢じりがあるか, 破線か
+}
+enum ui::Event {
+  Pressed(str),                                      // 押した button・area、Enter を押した text_input の id
+  Changed(str, float),                               // 変えた check（0 か 1）・slider・pan（倍率）・picker・radio・tabs・dropdown・palette（番号）の id と値
+  Edited(str, str),                                  // 変えた text_input・text_area の id と、変わった後の文字
+  Dated(str, time::Date),                            // 選んだ calendar・date_picker の id と日付
+  Colored(str, color::Color),                        // 選んだ color_picker の id と色
+  Touched(str, ui::Touch, gfx::Point),               // canvas の id と、したこと、位置
+  Key(str, str),                                     // canvas の id と、押したキーの名前
+  Dismissed,                                         // 戻る。popover の外を押す
+}
+struct ui::Tick {                                    // feature frame
+  dt: float, input: frame::Input, events: list<ui::Event>, // 秒数, 残りの入力, 部品の出来事
+}
+enum ui::Dir { Right, Left, Down, Up }                // 右へ, 左へ, 下へ, 上へ
+enum ui::Touch { Down, Move, Up }                    // 押した, 引いた, 放した
+enum ui::Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight }
+enum ui::Align { Start, Center, End, Stretch }       // 左か上, 中央, 右か下, いっぱい
+```
+
+- **補足**：台本では、`Node` を直接作らず、上の関数で作る。
+- `Align` の `Stretch` は、文字の行のそろえでは `Start` と同じ。 <!-- rule: pkg-ui.types.align-stretch -->
 
 ## 部品を作る
 
@@ -159,6 +220,138 @@ label start {
 - **`tooltip`** は、部品の下（収まらなければ上）に、いちばん手前に描く。見た目の名前は `tooltip`。画面の半分の幅で折り返す。 <!-- rule: pkg-ui.look.tooltip -->
 - **状態の変わり目**では、色が 0.12 秒で移る（ホストが、時間を渡さないか、長さを変えたときを除く）。 <!-- rule: pkg-ui.look.transition -->
 - **`dialog`** の後ろの部品がフォーカスを持っていたら、`dialog` がなくなったときに、フォーカスを返す。 <!-- rule: pkg-ui.look.dialog-focus -->
+
+## 見せる
+
+| コマンド | 種類 | 引数 | 戻り値 | 意味 |
+| --- | --- | --- | --- | --- |
+| `ui::show` | 停止型 | `node: ui::Node` | `ui::Event` | 木を見せて、押す・変える・戻るのどれかまで止まる |
+| `ui::frame` | 停止型 | `node: ui::Node` | `ui::Tick` | 木を見せて、次のフレームまで止まる。経過時間・残りの入力・部品の出来事を返す（下の「毎フレーム見せる」）。feature `frame` のあるホストだけ |
+| `ui::answer` | 停止型 | `event: ui::Event` | なし | テスト（`#[test]` のラベル）で、見せている木に出来事を 1 つ起こし、1 フレーム進める（下の「テスト」） |
+| `ui::overlay` | 副作用 | `id: str`, `node: ui::Node` | なし | 木を重ねて、続ける。外すまで残る。同じ `id` があれば、重なりの順を変えずに差し替える |
+| `ui::toast` | 副作用 | `s: str`, `seconds: float = 2.0` | なし | 短い知らせを、画面の下の中央に、いちばん手前に `seconds` 秒だけ出す。前の知らせが出ていれば、入れ替わる。操作には答えない |
+| `ui::theme` | 副作用 | `name: str` | なし | 見た目の組（テーマ）を切り替える。`dark`（既定）・`light`・`framed`（二重の枠と `▶`）のほかは、ホストが決めた名前。知らない名前は、既定になる |
+| `ui::remove` | 副作用 | `id: str` | なし | 重ねた木を外す。なければ、何もしない |
+| `ui::clear` | 副作用 | なし | なし | 重ねた木と知らせを、すべて外す |
+
+- `ui::show` は、木を 1 回見せて 1 つの出来事を返す。画面を続けるには、`loop` の中で呼ぶ。続けて見せた木に同じ `id` の部品があれば、フォーカスと送りの位置を引き継ぐ。 <!-- rule: pkg-ui.show.one-event -->
+- **つまみ**は、引いている間は出来事を返さず、放したときに、値が変わっていれば 1 回だけ `Changed` を返す。矢印キーでは、1 回押すごとに返す。 <!-- rule: pkg-ui.show.slider -->
+- **`text_input`・`text_area`** は、文字が変わるたびに、変わった後の全体を `Edited` で返す。台本が見せる次の木の `value` が、画面の文字になる（受け付けない文字は、`value` を変えなければ入らない）。`text_input` で `Enter` を押すと、`Pressed(id)` を返す。`text_area` では改行になる。カーソルは、左右の矢印・`Home`・`End`・押した位置で動く（`text_area` は、上下の矢印でも）。`Backspace`・`Delete` で消す。変換中の文字は、カーソルの位置に下線つきで出る。範囲の選択とコピー・貼り付けはない。 <!-- rule: pkg-ui.show.text-input -->
+- **`dropdown`** は、上下の矢印で選び、決定で確定する。 <!-- rule: pkg-ui.show.dropdown -->
+- **`calendar`・`date_picker`** は `Dated`、**`color_picker`** は `Colored` を返す。`color_picker` は、引いている間も返す。 <!-- rule: pkg-ui.show.date-color -->
+- **`canvas`** は、押したときに `Touched(id, Down, 位置)`、引いて位置が変わるたびに `Move`、放したときに `Up` を返す。位置は、部品の左上からの px で、部品の中に収める。`keys` があれば、フォーカスがある間、書いたキーを `Key(id, キー)` で返す（下の「`canvas` のキー」）。`keys` がなければ、フォーカスは持たない。 <!-- rule: pkg-ui.show.canvas -->
+- **`picker`** は、矢印キーと決定（次へ）、左 1/3 を押す（前へ）、ほかを押す（次へ）で、`Changed(id, 番号)` を返す。選択肢が 1 つなら、何も返さない。 <!-- rule: pkg-ui.show.picker -->
+- **`pan`** は、引く（ボタンの上からでもよい。8 px 動くと、ボタンは押されない）と縦横に、ホイールで縦に動く。下にある部品への操作はさえぎる。キーでフォーカスを動かすと、フォーカスの部品が見える所まで動く。位置は、`scroll` と同じに、続けて見せた木に引き継ぐ。 <!-- rule: pkg-ui.show.pan -->
+- `pan` の `min` が `max` より小さければ、ホイールは、動かす代わりに `Changed(id, 新しい倍率)` を返す（100 px で約 1.22 倍。`min` と `max` の間に収める）。台本が次の木の `zoom` に渡すと、ポインタの下の所を動かさずに、倍率が変わる。ボタンなどで変えたときは、まん中を保つ。重ねた木では、出来事が台本に返らないので、変わらない。 <!-- rule: pkg-ui.show.pan-min-max -->
+- 重ねた木を押しても、台本には出来事が返らない。ホストが、`ui::action` の名前を受け取って決める。 <!-- rule: pkg-ui.show.overlay-silent -->
+- コスト：`ui::overlay`・`ui::remove` は、重ねた木の数 ÷ 16 を、`run` の仕事の量に足す（[host の 1.9](../host/01-execution/09-limits.md#19-実行の上限)）。 <!-- rule: pkg-ui.show.overlay-cost -->
+- `ui::show`・`ui::frame`・`ui::overlay` は、木を確かめる。次のどれかなら、止まらず・重ねず、実行時エラーになる（末尾の「エラーコード」）：1 つの木の中で `id` が重なる、大きさ・余白・間・重みが負、数が有限でない、`cols` が 1 より小さい、`alpha` が 0.0〜1.0 の外、`slider` の `min` が `max` より大きい、選んでいる番号の選択肢がない、`popover` の `anchor` の部品がない、`text_area` の `rows` が 1 より小さい、`pan` の `zoom`・`min` が 0 以下か、`min` が `max` より大きい、`link` が `graph` の子でない、`link` の端の `id` が同じ `graph` の子にない、日付がない（2 月 30 日など）、`weekdays` が 7 つでない、`canvas` の `keys` に `Tab`・`Escape` がある。 <!-- rule: pkg-ui.show.tree-checked -->
+- **ホストの責務**：標準の割り当て（ホストは変えてよい）：矢印・十字ボタン・左スティック（倒すたびに 1 回）で、その向きの部品へ。`Tab`・`Shift+Tab` で、次・前の部品へ。`Enter`・`Space`・ゲームパッドの下のボタンで押す。`Escape`・右のボタンで `Dismissed`。文字の入力にフォーカスがある間、`Space` と左右の矢印は、文字の入力に使う。矢印・`Backspace`・`Delete` は、押し続けると繰り返す。
+
+### `canvas` のキー
+
+```
+use ui
+use sketch::gfx
+
+save var x: float = 0.0
+
+label start {
+  loop {
+    match @ui::show(ui::canvas("room", [gfx::rect(x * 32.0, 0, 32, 32)], keys: ["ArrowLeft", "ArrowRight"]).size(320, 32)) {
+      ui::Event::Key(_, key) => { x += if key == "ArrowRight" { 1.0 } else { -1.0 } }
+      ui::Event::Dismissed => { return }
+      _ => {}
+    }
+  }
+}
+```
+
+- `keys` と `id` のある `canvas` は、フォーカスを持つ。フォーカスがどこにもなければ、フォーカスの順で最初の 1 つが持つ。 <!-- rule: pkg-ui.keys.canvas-focus -->
+- フォーカスがある間、`keys` のキーは `Key` を返し、フォーカスの移動や決定には使わない。ほかのキーは、標準の割り当てのとおりに働く。出るには `Tab`。 <!-- rule: pkg-ui.keys.returned -->
+- ポインタでボタンなどを押しても、フォーカスは `canvas` に残る。開いた一覧や暦を閉じると、`canvas` に戻る。文字の入力を押すと、そちらへ移る。 <!-- rule: pkg-ui.keys.pointer-focus -->
+- 十字ボタンと左スティック（倒すたびに 1 回）は、その向きの矢印のキー、ゲームパッドの下のボタンと `NumpadEnter` は `Enter` として返す。矢印は、押し続けると繰り返す。変換中のキーは返さない。 <!-- rule: pkg-ui.keys.pad -->
+- `Tab` と `Escape` は、`keys` に書けない（`ui.reserved_key`）。画面から出るためのキーだからである。 <!-- rule: pkg-ui.keys.reserved -->
+- 標準のテーマでは、`canvas` のフォーカスに輪郭を付けない（見た目の名前は `canvas`）。 <!-- rule: pkg-ui.keys.focus-outline -->
+- 重ねた木（`ui::overlay`）には、キーは届かない。 <!-- rule: pkg-ui.keys.overlay -->
+
+### 毎フレーム見せる（`ui::frame`）
+
+動き続けるもの（歩き回るマップ・アクション）を、部品と一緒に見せる。
+
+```
+use ui
+use sketch::gfx
+
+save var x: float = 0.0
+
+label walk() -> bool {
+  loop {
+    let t = @ui::frame(ui::panel(gap: 8) {
+      canvas("map", [gfx::circle(x, 40, 12)], keys: ["ArrowLeft", "ArrowRight"]).size(400, 80)
+      button("quit", "やめる")
+    })
+    if t.events.contains(ui::Event::Pressed("quit")) { return false }
+    if t.input.keys_down.contains("ArrowRight") { x += 120.0 * t.dt }
+    if t.input.keys_down.contains("ArrowLeft") { x -= 120.0 * t.dt }
+    if x > 400.0 { return true }
+  }
+}
+```
+
+- `ui::Tick` の `dt` は、前のフレームからの秒数。`events` は、そのフレームに部品にしたことを、起きた順に持つ（なければ空）。`input` は、部品が使わなかった入力（[frame.md](frame.md) の `frame::Input`）。 <!-- rule: pkg-ui.frame.tick -->
+- 履歴に残さない（[host の 2.4](../host/02-registry.md) の `no_history`）。フォーカス・送りの位置は、`ui::show` と同じに引き継ぐ。 <!-- rule: pkg-ui.frame.no-history -->
+- キーは、部品にフォーカスがあるか、手前に開いたもの（`dialog`・`popover`・一覧・暦）があるときだけ、部品が使う。どちらでもなければ、`Tab` のほかは台本に渡し、矢印でフォーカスは動かない。`keys` のある `canvas` のフォーカスは、ないのと同じに扱う。 <!-- rule: pkg-ui.frame.keys -->
+- フォーカスのある部品で `Escape` を押すと、フォーカスを外す（`Dismissed` は返さない）。`Dismissed` を返すのは、手前に `dialog`・`popover` があるときだけである。 <!-- rule: pkg-ui.frame.escape -->
+- ポインタで部品を押しても、フォーカスは移らない（文字の入力と、`keys` のある `canvas` だけに移る）。 <!-- rule: pkg-ui.frame.pointer-focus -->
+- フォーカスのある `canvas` の `keys` のキーは、`dialog` の中でも、`events` と `input` の両方に入る（同じ向きの十字ボタン・左スティックも）。1 歩ずつ動かすなら `Key`、押している間動かすなら `keys_down` を使う。 <!-- rule: pkg-ui.frame.canvas-keys -->
+
+`input` から除くもの：
+
+| 部品が使うとき | 除くもの |
+| --- | --- |
+| いつも | `Tab` |
+| 部品にフォーカスがある、または手前に開いたものがある（フォーカスのある `canvas` の `keys` は除かない） | 矢印・`Enter`・`NumpadEnter`・`Space`・`Escape`、十字ボタンとゲームパッドの下・右のボタン、左スティック |
+| 文字の入力にフォーカスがある | 上に加えて、すべてのキーと、打った文字・変換中の文字 |
+| 部品の上で、左ボタンを押した | 左ボタン |
+| `scroll`・`pan` が、ホイールで動く | ホイール |
+
+- 除いたキー・ボタンは、離すまで `*_down` にも入れない。離した知らせ（`*_released`）とポインタの位置は、いつも渡す。 <!-- rule: pkg-ui.frame.consumed-keys -->
+- 重ねた木の部品の上で押したボタンとホイールも、除く。 <!-- rule: pkg-ui.frame.overlay-buttons -->
+
+### テスト
+
+`#[test]` のラベル（[play.md](play.md)）では、`play::frame`・`play::frames`・`play::recorded` の入力が、見せている木にも、画面と同じに働く。`ui::answer` は、部品の場所によらずに、出来事を直接起こす。
+
+```
+use sketch::play
+use sketch::frame
+use ui
+
+save var x: float = 0.0
+
+label walk() -> bool {
+  loop {
+    let tick = @ui::frame(ui::button("quit", "終える"))
+    if tick.input.keys_down.contains("ArrowRight") { x += 120.0 * tick.dt }
+    if tick.events.contains(ui::Event::Pressed("quit")) { return false }
+  }
+}
+
+#[test]
+label quitting_gives_false {
+  let f = spawn walk()
+  @play::frames(30, frame::Input { keys_down: ["ArrowRight"], .. })
+  assert(x > 59.0)
+  @ui::answer(ui::Event::Pressed("quit"))
+  let result = f.join()
+  assert_eq(result, Ok(false))
+}
+```
+
+- 部品は、1280 × 720 の画面に、文字の大きさの見積もりで並べる。ホイールは、1 で 100 px 動く。 <!-- rule: pkg-ui.test.layout -->
+- `ui::answer` は、`1/60` 秒の入力のない 1 フレームを進める。`ui::show` はその出来事で再開し、`ui::frame` の `events` はその出来事 1 つになる。木で起きない出来事なら、見せている停止点の実行時エラー（`ui.unknown_id`）になる。 <!-- rule: pkg-ui.test.answer -->
+- `ui::show`・`ui::frame` で待っている流れがなければ、`ui::answer` の停止点の実行時エラー（`ui.nothing_shown`）になる。 <!-- rule: pkg-ui.test.no-waiter -->
 
 ## 例：タブ・切り替え・確かめの窓
 
@@ -280,198 +473,6 @@ label start {
 }
 ```
 
-## 見せる
-
-| コマンド | 種類 | 引数 | 戻り値 | 意味 |
-| --- | --- | --- | --- | --- |
-| `ui::show` | 停止型 | `node: ui::Node` | `ui::Event` | 木を見せて、押す・変える・戻るのどれかまで止まる |
-| `ui::frame` | 停止型 | `node: ui::Node` | `ui::Tick` | 木を見せて、次のフレームまで止まる。経過時間・残りの入力・部品の出来事を返す（下の「毎フレーム見せる」）。feature `frame` のあるホストだけ |
-| `ui::answer` | 停止型 | `event: ui::Event` | なし | テスト（`#[test]` のラベル）で、見せている木に出来事を 1 つ起こし、1 フレーム進める（下の「テスト」） |
-| `ui::overlay` | 副作用 | `id: str`, `node: ui::Node` | なし | 木を重ねて、続ける。外すまで残る。同じ `id` があれば、重なりの順を変えずに差し替える |
-| `ui::toast` | 副作用 | `s: str`, `seconds: float = 2.0` | なし | 短い知らせを、画面の下の中央に、いちばん手前に `seconds` 秒だけ出す。前の知らせが出ていれば、入れ替わる。操作には答えない |
-| `ui::theme` | 副作用 | `name: str` | なし | 見た目の組（テーマ）を切り替える。`dark`（既定）・`light`・`framed`（二重の枠と `▶`）のほかは、ホストが決めた名前。知らない名前は、既定になる |
-| `ui::remove` | 副作用 | `id: str` | なし | 重ねた木を外す。なければ、何もしない |
-| `ui::clear` | 副作用 | なし | なし | 重ねた木と知らせを、すべて外す |
-
-- `ui::show` は、木を 1 回見せて 1 つの出来事を返す。画面を続けるには、`loop` の中で呼ぶ。続けて見せた木に同じ `id` の部品があれば、フォーカスと送りの位置を引き継ぐ。 <!-- rule: pkg-ui.show.one-event -->
-- **つまみ**は、引いている間は出来事を返さず、放したときに、値が変わっていれば 1 回だけ `Changed` を返す。矢印キーでは、1 回押すごとに返す。 <!-- rule: pkg-ui.show.slider -->
-- **`text_input`・`text_area`** は、文字が変わるたびに、変わった後の全体を `Edited` で返す。台本が見せる次の木の `value` が、画面の文字になる（受け付けない文字は、`value` を変えなければ入らない）。`text_input` で `Enter` を押すと、`Pressed(id)` を返す。`text_area` では改行になる。カーソルは、左右の矢印・`Home`・`End`・押した位置で動く（`text_area` は、上下の矢印でも）。`Backspace`・`Delete` で消す。変換中の文字は、カーソルの位置に下線つきで出る。範囲の選択とコピー・貼り付けはない。 <!-- rule: pkg-ui.show.text-input -->
-- **`dropdown`** は、上下の矢印で選び、決定で確定する。 <!-- rule: pkg-ui.show.dropdown -->
-- **`calendar`・`date_picker`** は `Dated`、**`color_picker`** は `Colored` を返す。`color_picker` は、引いている間も返す。 <!-- rule: pkg-ui.show.date-color -->
-- **`canvas`** は、押したときに `Touched(id, Down, 位置)`、引いて位置が変わるたびに `Move`、放したときに `Up` を返す。位置は、部品の左上からの px で、部品の中に収める。`keys` があれば、フォーカスがある間、書いたキーを `Key(id, キー)` で返す（下の「`canvas` のキー」）。`keys` がなければ、フォーカスは持たない。 <!-- rule: pkg-ui.show.canvas -->
-- **`picker`** は、矢印キーと決定（次へ）、左 1/3 を押す（前へ）、ほかを押す（次へ）で、`Changed(id, 番号)` を返す。選択肢が 1 つなら、何も返さない。 <!-- rule: pkg-ui.show.picker -->
-- **`pan`** は、引く（ボタンの上からでもよい。8 px 動くと、ボタンは押されない）と縦横に、ホイールで縦に動く。下にある部品への操作はさえぎる。キーでフォーカスを動かすと、フォーカスの部品が見える所まで動く。位置は、`scroll` と同じに、続けて見せた木に引き継ぐ。 <!-- rule: pkg-ui.show.pan -->
-- `pan` の `min` が `max` より小さければ、ホイールは、動かす代わりに `Changed(id, 新しい倍率)` を返す（100 px で約 1.22 倍。`min` と `max` の間に収める）。台本が次の木の `zoom` に渡すと、ポインタの下の所を動かさずに、倍率が変わる。ボタンなどで変えたときは、まん中を保つ。重ねた木では、出来事が台本に返らないので、変わらない。 <!-- rule: pkg-ui.show.pan-min-max -->
-- 重ねた木を押しても、台本には出来事が返らない。ホストが、`ui::action` の名前を受け取って決める。 <!-- rule: pkg-ui.show.overlay-silent -->
-- `ui::show`・`ui::frame`・`ui::overlay` は、木を確かめる。次のどれかなら、止まらず・重ねず、実行時エラーになる（末尾の「エラーコード」）：1 つの木の中で `id` が重なる、大きさ・余白・間・重みが負、数が有限でない、`cols` が 1 より小さい、`alpha` が 0.0〜1.0 の外、`slider` の `min` が `max` より大きい、選んでいる番号の選択肢がない、`popover` の `anchor` の部品がない、`text_area` の `rows` が 1 より小さい、`pan` の `zoom`・`min` が 0 以下か、`min` が `max` より大きい、`link` が `graph` の子でない、`link` の端の `id` が同じ `graph` の子にない、日付がない（2 月 30 日など）、`weekdays` が 7 つでない、`canvas` の `keys` に `Tab`・`Escape` がある。 <!-- rule: pkg-ui.show.tree-checked -->
-- **ホストの責務**：標準の割り当て（ホストは変えてよい）：矢印・十字ボタン・左スティック（倒すたびに 1 回）で、その向きの部品へ。`Tab`・`Shift+Tab` で、次・前の部品へ。`Enter`・`Space`・ゲームパッドの下のボタンで押す。`Escape`・右のボタンで `Dismissed`。文字の入力にフォーカスがある間、`Space` と左右の矢印は、文字の入力に使う。矢印・`Backspace`・`Delete` は、押し続けると繰り返す。
-
-### `canvas` のキー
-
-```
-use ui
-use sketch::gfx
-
-save var x: float = 0.0
-
-label start {
-  loop {
-    match @ui::show(ui::canvas("room", [gfx::rect(x * 32.0, 0, 32, 32)], keys: ["ArrowLeft", "ArrowRight"]).size(320, 32)) {
-      ui::Event::Key(_, key) => { x += if key == "ArrowRight" { 1.0 } else { -1.0 } }
-      ui::Event::Dismissed => { return }
-      _ => {}
-    }
-  }
-}
-```
-
-- `keys` と `id` のある `canvas` は、フォーカスを持つ。フォーカスがどこにもなければ、フォーカスの順で最初の 1 つが持つ。 <!-- rule: pkg-ui.keys.canvas-focus -->
-- フォーカスがある間、`keys` のキーは `Key` を返し、フォーカスの移動や決定には使わない。ほかのキーは、標準の割り当てのとおりに働く。出るには `Tab`。 <!-- rule: pkg-ui.keys.returned -->
-- ポインタでボタンなどを押しても、フォーカスは `canvas` に残る。開いた一覧や暦を閉じると、`canvas` に戻る。文字の入力を押すと、そちらへ移る。 <!-- rule: pkg-ui.keys.pointer-focus -->
-- 十字ボタンと左スティック（倒すたびに 1 回）は、その向きの矢印のキー、ゲームパッドの下のボタンと `NumpadEnter` は `Enter` として返す。矢印は、押し続けると繰り返す。変換中のキーは返さない。 <!-- rule: pkg-ui.keys.pad -->
-- `Tab` と `Escape` は、`keys` に書けない（`ui.reserved_key`）。画面から出るためのキーだからである。 <!-- rule: pkg-ui.keys.reserved -->
-- 標準のテーマでは、`canvas` のフォーカスに輪郭を付けない（見た目の名前は `canvas`）。 <!-- rule: pkg-ui.keys.focus-outline -->
-- 重ねた木（`ui::overlay`）には、キーは届かない。 <!-- rule: pkg-ui.keys.overlay -->
-
-### 毎フレーム見せる（`ui::frame`）
-
-動き続けるもの（歩き回るマップ・アクション）を、部品と一緒に見せる。
-
-```
-use ui
-use sketch::gfx
-
-save var x: float = 0.0
-
-label walk() -> bool {
-  loop {
-    let t = @ui::frame(ui::panel(gap: 8) {
-      canvas("map", [gfx::circle(x, 40, 12)], keys: ["ArrowLeft", "ArrowRight"]).size(400, 80)
-      button("quit", "やめる")
-    })
-    if t.events.contains(ui::Event::Pressed("quit")) { return false }
-    if t.input.keys_down.contains("ArrowRight") { x += 120.0 * t.dt }
-    if t.input.keys_down.contains("ArrowLeft") { x -= 120.0 * t.dt }
-    if x > 400.0 { return true }
-  }
-}
-```
-
-- `ui::Tick` の `dt` は、前のフレームからの秒数。`events` は、そのフレームに部品にしたことを、起きた順に持つ（なければ空）。`input` は、部品が使わなかった入力（[frame.md](frame.md) の `frame::Input`）。 <!-- rule: pkg-ui.frame.tick -->
-- 履歴に残さない（[host の 2.4](../host/02-registry.md) の `no_history`）。フォーカス・送りの位置は、`ui::show` と同じに引き継ぐ。 <!-- rule: pkg-ui.frame.no-history -->
-- キーは、部品にフォーカスがあるか、手前に開いたもの（`dialog`・`popover`・一覧・暦）があるときだけ、部品が使う。どちらでもなければ、`Tab` のほかは台本に渡し、矢印でフォーカスは動かない。`keys` のある `canvas` のフォーカスは、ないのと同じに扱う。 <!-- rule: pkg-ui.frame.keys -->
-- フォーカスのある部品で `Escape` を押すと、フォーカスを外す（`Dismissed` は返さない）。`Dismissed` を返すのは、手前に `dialog`・`popover` があるときだけである。 <!-- rule: pkg-ui.frame.escape -->
-- ポインタで部品を押しても、フォーカスは移らない（文字の入力と、`keys` のある `canvas` だけに移る）。 <!-- rule: pkg-ui.frame.pointer-focus -->
-- フォーカスのある `canvas` の `keys` のキーは、`dialog` の中でも、`events` と `input` の両方に入る（同じ向きの十字ボタン・左スティックも）。1 歩ずつ動かすなら `Key`、押している間動かすなら `keys_down` を使う。 <!-- rule: pkg-ui.frame.canvas-keys -->
-
-`input` から除くもの：
-
-| 部品が使うとき | 除くもの |
-| --- | --- |
-| いつも | `Tab` |
-| 部品にフォーカスがある、または手前に開いたものがある（フォーカスのある `canvas` の `keys` は除かない） | 矢印・`Enter`・`NumpadEnter`・`Space`・`Escape`、十字ボタンとゲームパッドの下・右のボタン、左スティック |
-| 文字の入力にフォーカスがある | 上に加えて、すべてのキーと、打った文字・変換中の文字 |
-| 部品の上で、左ボタンを押した | 左ボタン |
-| `scroll`・`pan` が、ホイールで動く | ホイール |
-
-- 除いたキー・ボタンは、離すまで `*_down` にも入れない。離した知らせ（`*_released`）とポインタの位置は、いつも渡す。 <!-- rule: pkg-ui.frame.consumed-keys -->
-- 重ねた木の部品の上で押したボタンとホイールも、除く。 <!-- rule: pkg-ui.frame.overlay-buttons -->
-
-### テスト
-
-`#[test]` のラベル（[play.md](play.md)）では、`play::frame`・`play::frames`・`play::recorded` の入力が、見せている木にも、画面と同じに働く。`ui::answer` は、部品の場所によらずに、出来事を直接起こす。
-
-```
-use sketch::play
-use sketch::frame
-use ui
-
-save var x: float = 0.0
-
-label walk() -> bool {
-  loop {
-    let tick = @ui::frame(ui::button("quit", "終える"))
-    if tick.input.keys_down.contains("ArrowRight") { x += 120.0 * tick.dt }
-    if tick.events.contains(ui::Event::Pressed("quit")) { return false }
-  }
-}
-
-#[test]
-label quitting_gives_false {
-  let f = spawn walk()
-  @play::frames(30, frame::Input { keys_down: ["ArrowRight"], .. })
-  assert(x > 59.0)
-  @ui::answer(ui::Event::Pressed("quit"))
-  let result = f.join()
-  assert_eq(result, Ok(false))
-}
-```
-
-- 部品は、1280 × 720 の画面に、文字の大きさの見積もりで並べる。ホイールは、1 で 100 px 動く。 <!-- rule: pkg-ui.test.layout -->
-- `ui::answer` は、`1/60` 秒の入力のない 1 フレームを進める。`ui::show` はその出来事で再開し、`ui::frame` の `events` はその出来事 1 つになる。木で起きない出来事なら、見せている停止点の実行時エラー（`ui.unknown_id`）になる。 <!-- rule: pkg-ui.test.answer -->
-- `ui::show`・`ui::frame` で待っている流れがなければ、`ui::answer` の停止点の実行時エラー（`ui.nothing_shown`）になる。 <!-- rule: pkg-ui.test.no-waiter -->
-
-## 型
-
-```
-struct ui::Node {
-  kind: ui::Kind, children: list<ui::Node>,          // 部品の種類, 子
-  id: Option<str>,                                   // 出来事に入る名前
-  gap: float, align: Option<ui::Align>,              // 子の間, 子のそろえ
-  anchor: Option<ui::Anchor>, offset: gfx::Point,    // 置く点, ずらす量
-  margin: gfx::Insets, padding: Option<gfx::Insets>, // 外側の余白, 内側の余白
-  width: Option<float>, height: Option<float>,
-  min_width: Option<float>, min_height: Option<float>,
-  max_width: Option<float>, max_height: Option<float>,
-  grow: float, enabled: bool, focus_order: int,
-  action: Option<str>, style: Option<str>,
-  selected: bool, tooltip: Option<str>,
-}
-enum ui::Kind {
-  Row, Column, Grid(int), Stack, Panel, Scroll, Spacer,
-  Text(str, float, color::Color, ui::Align),         // 文字, 大きさ, 色, 行のそろえ
-  Image(str, Option<geom::Rect>, Option<gfx::Insets>, color::Color, float), // 名前, 切り出す範囲, 9 スライスの縁, 掛ける色, 不透明度
-  Gauge(float, float),                               // 値, 最大
-  Button, Check(bool, str),                          // （Check）入りか, 文字
-  Slider(float, float, float, float, bool),          // 値, 最小, 最大, 刻み, 引いている間も返すか
-  Area,
-  Picker(list<str>, int),                            // 選択肢, 選んでいる番号
-  Dialog,
-  Popover(str),                                      // そばに置く部品の id
-  Radio(list<str>, int, int),                        // 選択肢, 選んでいる番号, 列の数
-  Tabs(list<str>, int), Dropdown(list<str>, int),    // 選択肢, 選んでいる番号
-  Palette(list<(str, str)>, int, int),               // 画像の名前と説明, 選んでいる番号, 列の数
-  TextInput(str, str), TextArea(str, str, int),      // 文字, 空のときの文字, （TextArea）行の数
-  Calendar(time::Date, Option<time::Date>, bool, list<str>), // 月, 選んでいる日, 月曜始まりか, 曜日の名前
-  DatePicker(time::Date, bool, list<str>),           // 日付, 月曜始まりか, 曜日の名前
-  ColorPicker(color::Color, list<color::Color>),     // 色, よく使う色
-  Canvas(list<gfx::Shape>, list<str>),               // 図形, 受け取るキー
-  Pan(float, float, float),                          // 倍率, 最小, 最大
-  Graph(ui::Dir, float),                             // 段の進む向き, 段の間
-  Link(str, str, str, bool, bool),                   // 始まりと終わりの id, 文字, 矢じりがあるか, 破線か
-}
-enum ui::Event {
-  Pressed(str),                                      // 押した button・area、Enter を押した text_input の id
-  Changed(str, float),                               // 変えた check（0 か 1）・slider・pan（倍率）・picker・radio・tabs・dropdown・palette（番号）の id と値
-  Edited(str, str),                                  // 変えた text_input・text_area の id と、変わった後の文字
-  Dated(str, time::Date),                            // 選んだ calendar・date_picker の id と日付
-  Colored(str, color::Color),                        // 選んだ color_picker の id と色
-  Touched(str, ui::Touch, gfx::Point),               // canvas の id と、したこと、位置
-  Key(str, str),                                     // canvas の id と、押したキーの名前
-  Dismissed,                                         // 戻る。popover の外を押す
-}
-struct ui::Tick {                                    // feature frame
-  dt: float, input: frame::Input, events: list<ui::Event>, // 秒数, 残りの入力, 部品の出来事
-}
-enum ui::Dir { Right, Left, Down, Up }                // 右へ, 左へ, 下へ, 上へ
-enum ui::Touch { Down, Move, Up }                    // 押した, 引いた, 放した
-enum ui::Anchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight }
-enum ui::Align { Start, Center, End, Stretch }       // 左か上, 中央, 右か下, いっぱい
-```
-
-- **補足**：台本では、`Node` を直接作らず、上の関数で作る。
-- `Align` の `Stretch` は、文字の行のそろえでは `Start` と同じ。 <!-- rule: pkg-ui.types.align-stretch -->
-
 ## 状態スライス
 
 ```rust
@@ -571,7 +572,7 @@ for sample in samples::all(&host) {
 | `Sample::check(scale, pixel) -> Vec<Miss>` | 描いた結果を確かめる。`scale` は掛けた倍率、`pixel(x, y)` は、画面の左上から数えた画素の色（RGBA、sRGB） |
 | `Miss` | 約束と違う所。約束（`rule`）、場所（`at`。倍率を掛ける前の px）、画素の色（`found`）を持ち、`Display` で 1 行の文になる |
 
-- 確かめるのは、色の決まる点（図形の縁から離れた点）と、文字のあるべき範囲・ないはずの範囲だけである。上の「ホストが決めること」の違いでは、失敗しない。 <!-- rule: pkg-ui.check.points -->
+- 確かめるのは、色の決まる点（図形の縁から離れた点）と、文字のあるべき範囲・ないはずの範囲だけである。上の「ホストの責務」の違いでは、失敗しない。 <!-- rule: pkg-ui.check.points -->
 - 文字は、フォントによらず確かめられるように、画素が地の色と違うかだけを見る。`measure` を実装したホストは、描くときと同じフォントを使う。 <!-- rule: pkg-ui.check.text -->
 
 ## エラーコード
