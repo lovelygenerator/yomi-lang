@@ -1116,7 +1116,7 @@ impl Compiler<'_> {
         let mut p = p.clone();
         p.constraints.retain(|c| match c {
             Constraint::Op { rhs, output, .. } => {
-                rhs.as_ref().is_none_or(&decided) && decided(output)
+                rhs.as_ref().is_none_or(decided) && decided(output)
             }
             Constraint::Assoc { ty, .. } => decided(ty),
             Constraint::Trait(full) => self.trait_index(full).is_none_or(|t| {

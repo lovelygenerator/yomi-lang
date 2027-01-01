@@ -72,8 +72,8 @@ fn interrupt_stops_an_iterator_that_is_used_up_without_calling_a_function() {
     for body in [
         format!("let it = {range}\n  let n = it.count()"),
         format!("let it = {range}.step_by(3).enumerate()\n  let n = it.last()"),
-        format!("let n = {range}.skip(8000000000000000).first()"),
-        format!("let n = {range}.nth(8000000000000000)"),
+        format!("let n = {range}.skip(4000000000).first()"),
+        format!("let n = {range}.nth(4000000000)"),
     ] {
         let src = format!("label start {{\n  {body}\n}}\n");
         let program = compile_script(&src, "main", &reg).unwrap();

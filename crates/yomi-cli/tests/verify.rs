@@ -507,7 +507,8 @@ contract main for main {
 #[test]
 fn rules_never_tried_are_listed_and_fail_only_when_asked() {
     let script = with_an_untried_rule("verify-untried");
-    let dir = format!("{}/", script.parent().unwrap().display());
+    // Paths are shown with `/` on Windows too
+    let dir = format!("{}/", script.parent().unwrap().display()).replace('\\', "/");
     let out = verify(&script, &[]);
     let text = String::from_utf8_lossy(&out.stdout).replace(&dir, "");
     assert_eq!(out.status.code(), Some(0), "{text}");

@@ -490,8 +490,9 @@ fn a_load_that_goes_back_to_the_checkpoint_says_so() {
     let save = save.to_str().unwrap();
     let path = file.to_str().unwrap();
     std::fs::write(&file, script("[1, 2]")).unwrap();
-    run("en", path, &[], &format!("\n:save {save}\n:quit\n"));
-    let o = run("en", path, &[], &format!(":load {save}\n:quit\n"));
+    let run = |stdin: &str| yomi(&["--lang", "en", "run", path], stdin);
+    run(&format!("\n:save {save}\n:quit\n"));
+    let o = run(&format!(":load {save}\n:quit\n"));
     assert_eq!(o.stdout, format!("one\nloaded from {save}\ntwo\n"));
     // The line between the two stop points takes another answer: the replay comes to another place
     std::fs::write(
@@ -499,7 +500,7 @@ fn a_load_that_goes_back_to_the_checkpoint_says_so() {
         script("[1, 2]").replace("    let it", "    @ui::say(\"new\")\n    let it"),
     )
     .unwrap();
-    let o = run("en", path, &[], &format!(":load {save}\n:quit\n"));
+    let o = run(&format!(":load {save}\n:quit\n"));
     assert_eq!(o.code, 0, "{}", o.stderr);
     let lines: Vec<&str> = o.stdout.lines().collect();
     assert_eq!(lines.len(), 4, "{}", o.stdout);
