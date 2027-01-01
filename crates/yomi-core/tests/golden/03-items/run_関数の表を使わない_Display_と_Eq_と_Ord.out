@@ -1,0 +1,9 @@
+停止 ui::say("L1.0")
+停止 ui::say("[L1.0]")
+停止 ui::say("L1.0")
+停止 ui::say("true")
+停止 ui::say("false")
+停止 ui::say("true")
+停止 ui::say("[L2.0, L1.0]")
+停止 ui::say("false")
+終了

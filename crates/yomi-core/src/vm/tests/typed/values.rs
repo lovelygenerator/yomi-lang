@@ -252,3 +252,55 @@ label start {{ result = all(2) }}
     let e = check(&src, 120).expect_err("it fails");
     assert_eq!(e.kind, VmErrorKind::DivisionByZero);
 }
+
+/// The size counted for a `mut` parameter whose last read moves it out: of each kind of value, with the loop that asks
+/// for the typed form in the `fn` or in its caller, called directly and through a method.
+#[test]
+fn moved_mut_parameters_leave_no_size_behind() {
+    // Its type, an argument, a write to it, and an `int` read from it at the end
+    const KINDS: [(&str, &str, &str, &str); 7] = [
+        ("list<int>", "[1, 2]", "x[0] += 1", "x[0]"),
+        ("list<int>", "[1, 2]", "x.push(3)", "x.len()"),
+        ("list<str>", "[\"a\"]", "x.push(\"b\")", "x[0].len()"),
+        (
+            "map<str, int>",
+            "map { \"k\": 1 }",
+            "x[\"k\"] += 1",
+            "x[\"k\"]",
+        ),
+        ("Named", "Named { n: 1, s: \"a\" }", "x.n += 1", "x.n"),
+        ("V", "V { x: 1, y: 2.0 }", "x.x += 1", "x.x"),
+        ("Option<int>", "Some(1)", "x = Some(2)", "x.unwrap_or(0)"),
+    ];
+    let head = DECLS.lines().take(2).collect::<Vec<_>>().join("\n");
+    for (ty, arg, write, read) in KINDS {
+        for (in_callee, body) in [
+            (
+                true,
+                format!("for _ in 0..1 {{ {write} }}\n  return {read}"),
+            ),
+            (
+                true,
+                format!("for _ in 0..1 {{ {write} }}\n  let r = {read}\n  return r"),
+            ),
+            (false, format!("{write}\n  return {read}")),
+        ] {
+            for caller in [
+                format!("return f({arg})"),
+                format!("return [1, 2].fold(0, |a, n| a + n + f({arg}))"),
+                format!("let mut t = 0\n  for i in 0..3 {{ t += f({arg}) + i }}\n  return t"),
+            ] {
+                if !in_callee && caller.starts_with("return f(") {
+                    continue;
+                }
+                let src = format!(
+                    "{head}\nsave var result: int = 0\nfn f(mut x: {ty}) -> int {{\n  {body}\n}}\nfn step() -> int {{\n  {caller}\n}}\nlabel start {{\n  result = step()\n  end\n}}\n"
+                );
+                let r = check(&src, 30);
+                assert!(matches!(r, Ok(Value::Int(1..))), "{r:?}\n{src}");
+                let p = compile_ok(&src, &Registry::new());
+                assert_eq!(run_label(&p, &VmConfig::default()).1, 8, "{src}");
+            }
+        }
+    }
+}

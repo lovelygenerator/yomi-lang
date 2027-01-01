@@ -50,7 +50,7 @@ fn tick(enemies: &mut list<Enemy>, st: &mut State, dt: float) {
 ```
 
 - **場所**：書き換える引数に渡せる場所と同じ（[3.1](../03-items/01-functions.md) の「渡せる場所」。代入できない場所は代入と同じ診断、場所でない式は `mut_ref_not_place`）。場所の添字・キーは、文を始めるとき（`while` では条件を評価するたび）に 1 度だけ評価する。 <!-- rule: mut-bind.places -->
-- **束縛した名前**：`mut` も `*` も付けずに、書き換える引数と同じに読み書きする（`t -= dt`・`e.items.push(1)`）。`&mut e` でほかの `fn` に渡せて、`&mut self` のメソッドを呼べる。使えるのは、`if` 側のブロック・アーム・ループの本体の中（条件の `let` の後ろの条件と、アームの条件では、読める）。 <!-- rule: mut-bind.name -->
+- **束縛した名前**：`mut` も `*` も付けずに、書き換える引数と同じに読み書きする（`t -= dt`・`e.items.push(1)`）。`&mut e` でほかの `fn` に渡せて、`&mut self` のメソッドを呼べる。使えるのは、`if` 側のブロック・アーム・ループの本体の中（条件の `let` の後ろの条件と、アームの条件では、読める）。`|` の選択肢で束縛する名前は、どの選択肢でも同じ位置（同じ番目のフィールド・要素）の場所でなければならない（`S::C { h } | S::D { h }` で、`h` が `C` では 1 番目、`D` では 2 番目のフィールドなら `mut_ref_conflict`。引数 `what` は `alternatives`）。違う位置なら、アームを分ける。 <!-- rule: mut-bind.name -->
 - **持ち出せない**：名前をほかの変数・フィールドに入れると、その時点の値の写しになる。ラムダ式が捕捉しても写しになる。 <!-- rule: mut-bind.no-escape -->
 - **止まらない**：本体に、停止点（停止型のコマンド・`choice`・`select` など）・`call`・`spawn`・待ち（`join`・`recv` など）・`yield` を書けない（`stop_in_mut_head`。引数 `what`）。`jump`・`end`・`return` で抜けるのはよい。`else` 側は本体ではないので、止まれる。 <!-- rule: mut-bind.no-stop -->
 - **重なる場所への書き込み**：本体で、先頭の場所と重なる場所（[3.1](../03-items/01-functions.md) の「重なり」）を、束縛した名前を通さずに書き換えるときは、次の決まりに従う。読むのはいつでもよい。1 つのパターンで束縛した名前どうし（`[a, .., b]`・`Two(a, b)`）は重ならない。
@@ -78,7 +78,7 @@ fn weaken(enemies: &mut list<int>) {
 | [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |
 | [`invalid_let_condition`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 条件の `let` を、条件の一番外の `&&` の項でない所（`( )` の中・`||` の項・式の途中）に書いた |
 | [`lost_update`](../13-diagnostics/05-codes.md) | 警告 | 場所から写した名前への、後で読まれない書き込み |
-| [`mut_ref_conflict`](../13-diagnostics/05-codes.md) | エラー | 先頭の `&mut` の場所と重なる場所を、本体で書き換えた（`what` は `head`） |
+| [`mut_ref_conflict`](../13-diagnostics/05-codes.md) | エラー | 先頭の `&mut` の場所と重なる場所を、本体で書き換えた（`what` は `head`）。`|` の選択肢で、同じ名前が違う位置の場所を指した（`what` は `alternatives`） |
 | [`mut_ref_not_place`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `&mut` の後ろが場所でない |
 | [`stop_in_mut_head`](../13-diagnostics/05-codes.md) | エラー | 先頭に `&mut 場所` を書いた文の本体で止まる |
 | [`type_mismatch`](../13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |

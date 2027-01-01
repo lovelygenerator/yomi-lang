@@ -163,3 +163,84 @@ fn migrations_name_only_their_own_package() {
     let codes: Vec<DiagCode> = errs.iter().map(|d| d.code).collect();
     assert!(codes.contains(&DiagCode::MigrateForeignPackage), "{errs:?}");
 }
+
+// @spec: migrate.package-scope migrate.convert-type.lambda
+#[test]
+fn a_package_and_the_scripts_convert_their_own_types_over_several_versions() {
+    let src = |tag: &str, box_: &str| {
+        [
+            format!(
+                "use kit::store\nstruct Pen {{ {tag}: int }}\nsave var pen: Pen = Pen {{ {tag}: 1 }}\n\nlabel start {{\n    @game::say(\"a\")\n    @game::say(\"${{pen}} ${{store::cup}}\")\n}}\n"
+            ),
+            format!(
+                "pub struct Cup {{ pub {box_}: int }}\npub save var cup: Cup = Cup {{ {box_}: 2 }}\n"
+            ),
+        ]
+    };
+    let pen = |n: u32, f: &str| {
+        let body = format!(
+            "\nmodule main {{\n    struct Pen {{ {f}: int }}\n    save var pen: main::Pen\n}}\n"
+        );
+        (
+            SourceKind::Schema,
+            format!("schema/v{n}.schema.yomi"),
+            frozen(n, &body),
+        )
+    };
+    let cup = |n: u32, f: &str| {
+        let body = format!(
+            "\nmodule kit::store {{\n    struct Cup {{ {f}: int }}\n    save var cup: kit::store::Cup\n}}\n"
+        );
+        (
+            SourceKind::Schema,
+            format!("kit::schema/v{n}.schema.yomi"),
+            frozen(n, &body),
+        )
+    };
+    let steps = |path: &str, v: [&str; 3]| {
+        format!(
+            "migrate 2 {{\n    convert type v1::{path} -> v2::{path} = |p| v2::{path} {{ {1}: p.{0} + 10 }}\n}}\nmigrate 3 {{\n    convert type v2::{path} -> {path} = |p| {path} {{ {2}: p.{1} * 2 }}\n}}\n",
+            v[0], v[1], v[2]
+        )
+    };
+    let reg = registry();
+    let build = |[main, store]: [String; 2], extra: Vec<(SourceKind, String, String)>| {
+        let mut sources = vec![
+            Source::core("main", main.as_str()),
+            Source::core("kit::store", store.as_str()),
+        ];
+        sources.extend(
+            extra
+                .iter()
+                .map(|(k, n, t)| Source::new(*k, n.as_str(), t.as_str())),
+        );
+        let opts = CompileOptions::default().package("kit");
+        yomi_core::compile(&sources, &reg, &opts)
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .0
+    };
+    let old = saved(&build(src("a", "x"), Vec::new()));
+    let new = build(
+        src("c", "z"),
+        vec![
+            (
+                SourceKind::Migrations,
+                "save.migrations.yomi".to_string(),
+                steps("main::Pen", ["a", "b", "c"]),
+            ),
+            pen(1, "a"),
+            pen(2, "b"),
+            (
+                SourceKind::Migrations,
+                "kit::save.migrations.yomi".to_string(),
+                steps("kit::store::Cup", ["x", "y", "z"]),
+            ),
+            cup(1, "x"),
+            cup(2, "y"),
+        ],
+    );
+    let cfg = VmConfig::default().start("main::start");
+    let (vm, _) = Vm::load(&new, &reg, cfg, &old).unwrap();
+    let shown: Vec<String> = vm.variables().iter().map(|v| v.value.to_string()).collect();
+    assert_eq!(shown, ["Pen { c: 22 }", "Cup { z: 24 }"]);
+}

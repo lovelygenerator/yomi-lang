@@ -3,6 +3,7 @@
 pub(super) mod aliases;
 pub(in crate::compile) mod assoc_types;
 pub(super) mod const_command;
+pub(in crate::compile) mod const_dyn;
 pub(super) mod const_eval;
 pub(super) mod const_fn;
 pub(super) mod consts;

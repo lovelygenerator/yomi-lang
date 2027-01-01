@@ -62,6 +62,7 @@ quoted_text   = "「" { body_char | body_escape | interpolation } "」"
 - 同じモジュールで宣言した identity は、`use` 先の同じ名前の identity より優先する（曖昧にならない）。 <!-- rule: script-identity.own-first -->
 - `use` 先の identity の名前が、自分のモジュールの変数・ラベルの名前と同じでも、エラーにしない。identity として読まれるのは、行頭が `名前「`（または `名前 "`）の形のときだけ。 <!-- rule: script-identity.name-clash -->
 - 再公開した identity（`pub use cast::{門番, 案内}`。[language の 9.5](../../language/09-modules/05-visibility.md)）も、`use` したモジュールで、名前だけで話し手になる。 <!-- rule: script-identity.re-exported -->
+- `use` の書き方と場所は、話し手の読み方を変えない。`crate::`・`super::`・`self::` で始まるパス、`as` の別名（`use game::cast as c` の `c::門番「…」`）、再公開したモジュール（`facade` の `pub use game::cast` を使う `use facade::cast`）でも、話し手になる。本体の中の `use` のものは、その `use` より後の行で話し手になる。 <!-- rule: script-identity.use-forms -->
 - 表示名は、差し替え表で、引用行の `Identity` の `name` だけ訳せる（[host の 5.2a](../../host/05-texts.md#52a-identity-の表示名とコマンドの訳せる引数)）。 <!-- rule: script-identity.display-name -->
 - 話し手に書くことも、identity を使うことに数える。`use` した名前を話し手にだけ書いても `unused_import` にならず（[language の 9.3](../../language/09-modules/03-use.md)）、非公開の identity を話し手に書くと `private_item`（[language の 9.5](../../language/09-modules/05-visibility.md)）。 <!-- rule: script-identity.counts-as-use -->
 

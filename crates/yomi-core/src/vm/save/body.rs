@@ -175,6 +175,23 @@ record! {
 }
 
 record! {
+    /// What a stop point showed when saved: a load gives it again instead of computing it
+    /// (`spec/host/04-save/06-load.md`, "停止点の引数を戻す").
+    pub(super) struct Shown {
+        /// The arguments before a text table replaces them.
+        pub(super) args: Vec<SavedValue>,
+        /// The values of `${expr}` for each body.
+        pub(super) values: Vec<Vec<String>>,
+        /// For a choice, the numbers of the listed options in the order written (empty otherwise).
+        pub(super) options: Vec<u32>,
+    }
+    held {
+        /// Only for arguments that cannot be computed again (a reload shows what the new scripts compute).
+        pub(super) compute_first: bool,
+    }
+}
+
+record! {
     /// The body of a save (position, type declarations, module variables, local variables, call stack, random generator,
     /// history, packages' state, and so on).
     pub(super) struct SaveBody {
@@ -219,6 +236,10 @@ record! {
         pub(super) replay: Option<Box<replay::ReplayBody>>,
         /// The fibers (format version 23).
         pub(super) fibers: FibersBody,
+    }
+    added {
+        /// What the stop point of `position` shows (`None` while idle, in `state_key`, and in saves of revision 1 or older).
+        pub(super) shown: Option<Shown> = None,
     }
     held {
         /// The schema version of the scripts when saved (in the header).
@@ -291,6 +312,10 @@ record! {
         /// The number of the last fiber when its label was entered.
         pub(super) from: u32,
     }
+    added {
+        /// What its stop point shows (as `SaveBody::shown`; `None` when it does not wait at a stop point).
+        pub(super) shown: Option<Shown> = None,
+    }
 }
 
 record! {
@@ -347,7 +372,20 @@ pub(super) fn each_root(r: &mut Option<RootBody>, f: &mut TypedEach<'_>) -> bool
         .is_none_or(|r| r.args.iter_mut().all(|v| f(v, None)))
 }
 
+pub(super) fn each_shown(s: &mut Option<Shown>, f: &mut TypedEach<'_>) -> bool {
+    s.as_mut()
+        .is_none_or(|s| s.args.iter_mut().all(|v| f(v, None)))
+}
+
 impl SaveBody {
+    /// Makes the load compute the arguments of the stop points, where they can be.
+    pub(in crate::vm) fn compute_shown(&mut self) {
+        let flows = self.fibers.flows.iter_mut().map(|f| &mut f.shown);
+        for s in flows.chain([&mut self.shown]).flatten() {
+            s.compute_first = true;
+        }
+    }
+
     /// Calls `f` on every value of the body, the checkpoint's included, until it returns `false`.
     pub(super) fn each_value(&mut self, f: &mut dyn FnMut(&mut SavedValue) -> bool) -> bool {
         self.vars
@@ -366,6 +404,7 @@ impl SaveBody {
             && self.history.iter_mut().all(|r| {
                 r.args.iter_mut().all(|v| f(v, None)) && r.ret.as_mut().is_none_or(|v| f(v, None))
             })
+            && each_shown(&mut self.shown, f)
             && self.fibers.each_value(&tys, f)
             && self
                 .replay
@@ -477,6 +516,7 @@ impl FibersBody {
         each_root(&mut self.cur_root, f)
             && self.flows.iter_mut().all(|x| {
                 each_root(&mut x.root, f)
+                    && each_shown(&mut x.shown, f)
                     && each_local(&mut x.locals, tys, f)
                     && each_frame(&mut x.frames, tys, f)
                     && x.sending.as_mut().is_none_or(|(_, v)| f(v, None))

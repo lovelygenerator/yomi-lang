@@ -181,6 +181,83 @@ fn declaration_files_keep_constant_queries() {
     );
 }
 
+/// The errors of compiling `src` with a registry that has only the declarations of `registry`.
+#[cfg(feature = "json")]
+fn declared_only(src: &str) -> Vec<String> {
+    errors_with(
+        &Registry::from_decls(&registry().export_decls()).unwrap(),
+        src,
+    )
+}
+
+#[cfg(feature = "json")]
+fn errors_with(decls: &Registry, src: &str) -> Vec<String> {
+    let (Ok((_, all)) | Err(all)) =
+        yomi_core::compile(&[Source::core("main", src)], decls, &Default::default());
+    all.iter()
+        .filter(|d| d.severity == yomi_core::Severity::Error)
+        .map(|d| format!("{}:{} {} {:?}", d.line, d.col, d.code.as_str(), d.args))
+        .collect()
+}
+
+#[cfg(all(feature = "json", feature = "unstable-dialect"))]
+// @spec: decls.constant-dialect-registry decls.constant-added dialect-config.registry
+#[test]
+fn constant_queries_are_computed_by_the_dialect_registry_or_are_the_initial_value_when_added() {
+    let json = registry().export_decls();
+    let src = |value: &str| {
+        format!("use num\nconst A: int = {value}\nlabel start {{\n    @ui::show(A)\n}}\n")
+    };
+    let mut decls = Registry::from_decls(&json).unwrap();
+    decls.set_dialect_registry(registry());
+    let e = errors_with(&decls, &src("10 / (num::twice(3) - 6)"));
+    assert!(e[0].contains("division_by_zero"), "{e:?}");
+    assert_eq!(errors_with(&decls, &src("10 / num::twice(3)")), [""; 0]);
+    let mut added = Registry::new();
+    added.add_decls(&json).unwrap();
+    let e = errors_with(&added, &src("10 / num::twice(3)"));
+    assert!(e[0].contains("division_by_zero"), "{e:?}");
+}
+
+#[cfg(feature = "json")]
+// @spec: decls.constant decls.constant-unknown
+#[test]
+fn a_declaration_file_computes_const_fns_and_reports_only_what_it_knows() {
+    let with = |decls: &str| {
+        declared_only(&format!(
+            "use num\n{decls}\nlabel start {{\n    @ui::show(A)\n}}\n"
+        ))
+    };
+    // A `const fn` needs no function of the host
+    let square = "const fn square(n: int) -> int { n * n }\n";
+    assert_eq!(with(&format!("{square}const A: int = square(12)")), [""; 0]);
+    let e = with(&format!(
+        "{square}const A: int = square(9223372036854775807)"
+    ));
+    assert!(
+        e[0].contains("const_eval_failed") && e[0].contains("integer_overflow"),
+        "{e:?}"
+    );
+    let e = with("const fn again(n: int) -> int { again(n + 1) }\nconst A: int = again(0)");
+    assert!(e[0].contains("call_depth_exceeded"), "{e:?}");
+    // The value of a constant query is not known, so that nothing computed from it is reported as a failure
+    for decls in [
+        "const A: int = 10 / num::twice(3)",
+        "const A = 1 << (num::twice(3) - 1)",
+        "const B = num::twice(3)\nconst A: int = 10 / B",
+        "const fn f(n: int) -> int { 10 / num::twice(n) }\nconst A: int = f(3)",
+        "const fn f(n: int) -> int { 10 / n }\nconst A: int = f(num::twice(3))",
+        "const fn f(n: int) -> int { 10 / n }\nconst B = f(num::twice(3))\nconst A = 7 % B",
+    ] {
+        assert_eq!(with(decls), [""; 0], "{decls}");
+    }
+    // The types are still checked, and what does not depend on a query is computed
+    let e = with("const A: str = num::twice(3)");
+    assert!(e[0].contains("type_mismatch"), "{e:?}");
+    let e = with("const B = num::twice(3)\nconst A: int = 10 / 0");
+    assert!(e.iter().any(|e| e.contains("division_by_zero")), "{e:?}");
+}
+
 #[test]
 fn tuple_struct_values_and_field_reads_are_constant() {
     let decls = "struct Dim(int)\nstruct Pad { x: Dim, y: Dim = Dim(2) }\nconst D = Dim(num::twice(3))\nconst P = Pad { x: D, .. }\nconst S = P.x.0 + P.y.0";

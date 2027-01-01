@@ -29,7 +29,7 @@
 | `fixed_literal_out_of_range` | `value` | エラー | [4.1](../04-types/01-overview.md) | `fixed` として読むリテラルが、`fixed` の範囲の外。`value` は書いたリテラル |
 | `brace_kind_mismatch` | `name`、`expected`（`struct`・`block`・`variant_fields`・`variant_args`・`not_struct`） | エラー | [8.1](../08-block-args.md)・[3.4](../03-items/04-structs-enums.md) | `名前 { … }` の中身が、名前の指すものと合わない（型なら struct のリテラル、それ以外ならブロック引数）。名前つきのフィールドを持つバリアントを `( )` や名前だけで書いた（`variant_fields`）、名前のないバリアントを `{ … }` で書いた（`variant_args`）、struct でない型（`enum`・組み込みの型・`Iter` など）を `{ … }` のリテラルで書いた（`not_struct`） |
 | `block_argument_in_head` | `name` | エラー | [8.1](../08-block-args.md) | `let … else` の右辺に、`( )` で囲まずに複数行のブロック引数を書いた（`name` は呼び出し先） |
-| `assign_in_lambda` | `name` | エラー | [6.1](../06-expressions/01-overview.md) | ラムダ式の値のブロックで、引数（書き換える引数を除く）か捕捉した変数に代入・更新した |
+| `assign_in_lambda` | `name` | エラー | [6.1](../06-expressions/01-overview.md) | ラムダ式の値のブロックで、引数（書き換える引数を除く）か捕捉した変数に代入・更新した。停止型コマンドの腕の引数（[11.6](../11-stops-fibers/06-select.md)）で、ラベルのローカル変数を書き換えた |
 | `mut_ref_not_place` | `name` | エラー | [6.1](../06-expressions/01-overview.md)、[3.1](../03-items/01-functions.md)、[5.4](../05-statements/04-conditions.md) | `&mut` のあとや、書き換える受け手（`&mut self`）の位置に、場所（変数・フィールド・添字・タプルの要素）でない式を書いた（`name` は呼び出し先） |
 | `recursive_type` | `name` | エラー | [4.1](../04-types/01-overview.md) | 既定値を作るのに自分自身が要る型の宣言（`struct A { a: A }` など。`list`・`map`・`Option` を通す再帰と、`enum` の最初でないバリアントの再帰は許す） |
 | `cannot_infer_type` | なし | エラー | [4.1](../04-types/01-overview.md)、[3.1](../03-items/01-functions.md) | 空の `[]`・`None`・ラムダ式の引数・`fn` の型引数の型が決まらない |

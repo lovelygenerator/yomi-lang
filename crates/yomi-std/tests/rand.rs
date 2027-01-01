@@ -316,6 +316,23 @@ fn split_generators_differ_from_the_original_also_when_nested() {
     assert_eq!(run_all(src, 0), ["0"]);
 }
 
+// @spec: pkg-rand.rng.jump pkg-rand.rng.jump-twice
+#[test]
+fn jumped_generators_give_the_sequences_of_the_standard_jump() {
+    let src = "use std::rand\nlabel start {\n  let map = rand::Rng::new(7)\n  let mut loot = map\n  loot.jump()\n  let mut deck = loot\n  deck.jump()\n  let mut twice = map\n  twice.jump()\n  twice.jump()\n  @ui::show(\"${deck == twice} ${loot == map}\")\n  @ui::show(\"${loot.between(int::MIN, int::MAX)} ${deck.between(int::MIN, int::MAX)}\")\n}\n";
+    // Computed from the published algorithm, apart from the crate used
+    let first = [
+        17_670_575_670_617_547_464_u64,
+        10_818_930_515_478_721_286_u64,
+    ];
+    let shown = first.map(|n| n.cast_signed().to_string()).join(" ");
+    assert_eq!(run_all(src, 0), ["true false".to_string(), shown]);
+    let mut host = yomi_std::rand::Rng::new(7);
+    host.jump();
+    let mut core = yomi_core::Rng::try_from(host).unwrap();
+    assert_eq!(core.next_u64(), first[0]);
+}
+
 // @spec: pkg-rand.rng.eq-and-save pkg-rand.no-draw-on-error
 #[test]
 fn rng_value_is_saved_and_reports_bad_arguments_without_moving() {
@@ -447,4 +464,54 @@ fn a_random_query_is_called_like_a_query_and_not_in_a_constant() {
     )
     .unwrap_err();
     assert_eq!(found[0].code.as_str(), "not_constant");
+}
+
+// @spec: pkg-rand.rng.next-bits
+#[test]
+fn next_bits_are_the_bits_of_the_host_generator() {
+    let src = "use std::rand\nlabel start {\n  let mut rng = rand::Rng::new(7)\n  let a = rng.next_bits()\n  let b = rng.next_bits().unsigned_rem(6)\n  @ui::show(\"${a} ${b} ${rng.next_bits()}\")\n}\n";
+    let mut core = yomi_core::Rng::from_seed(7);
+    let a = core.next_u64().cast_signed();
+    let b = core.next_u64() % 6;
+    let c = core.next_u64().cast_signed();
+    assert_eq!(run_all(src, 0), [format!("{a} {b} {c}")]);
+}
+
+// @spec: random-draws.what random-draws.package-line
+#[test]
+fn draws_from_the_generators_of_the_vm_are_told_from_those_of_a_value() {
+    let src = r#"use std::rand
+
+fn from_state(rng: rand::Rng) -> int {
+    let mut rng = rng
+    let mut xs = [1, 2, 3]
+    rng.shuffle(&mut xs)
+    let slot = rng.next_bits().unsigned_rem(6)
+    return rng.between(1, 6) + slot + rng.sample(3, 1).len()
+}
+
+fn from_vm(xs: list<int>) -> int {
+    let mut ys = xs
+    rand::shuffle(&mut ys)
+    if rand::chance(0.5) { return 0 }
+    return rand::between(1, 6)
+}
+"#;
+    let reg = registry();
+    let p = compile(src, &reg);
+    let draws = |name: &str| {
+        let f = p.fn_entry(name).unwrap();
+        (p.random_draws(&f, &reg).into_iter())
+            .map(|d| format!("{} {}:{}", d.name, d.unit, d.line))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(draws("from_state"), Vec::<String>::new());
+    assert_eq!(
+        draws("from_vm"),
+        [
+            "rand::between_int from_vm:13",
+            "rand::chance from_vm:14",
+            "rand::between_int from_vm:15"
+        ]
+    );
 }

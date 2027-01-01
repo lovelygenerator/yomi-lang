@@ -34,9 +34,12 @@
 //!   the extension, or by `// @module: name` on the first line if present). The expectation is `<name>/expected.out`. It
 //!   runs from `main::start`. Diagnostics and runtime errors are prefixed with the module name (`main:3:5 code ...`).
 //!
+//! `YOMI_GOLDEN_ONLY=<name of a case>` limits the tests to that case.
+//!
 //! To rewrite the expectations: `BLESS=1 cargo test -p yomi-core --test golden` (after checking the output by eye).
 
 mod common;
+mod golden_same;
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -71,6 +74,10 @@ struct Case {
     migrations: Vec<(String, String)>,
     /// `(path, content)` of the files under `schema/` in a directory case.
     schemas: Vec<(String, String)>,
+    /// Goes on from a save made at each stop point, in a new VM (`golden_same`).
+    reload: bool,
+    /// Declarations added to the registry (`golden_same`).
+    decls: Option<String>,
 }
 
 /// The files and directories of the cases. They are grouped in directories by the chapter of the spec that the case
@@ -158,6 +165,8 @@ fn all_cases() -> Vec<Case> {
                 texts: fs::read_to_string(p.join("table.texts")).ok(),
                 migrations,
                 schemas,
+                reload: false,
+                decls: None,
             });
         } else if p.extension().is_some_and(|x| x == "yomi") {
             let (name, kind) = file_kind(&p);
@@ -175,10 +184,15 @@ fn all_cases() -> Vec<Case> {
                 name,
                 migrations: Vec::new(),
                 schemas: Vec::new(),
+                reload: false,
+                decls: None,
             });
         }
     }
     cases.sort_by(|a, b| a.name.cmp(&b.name));
+    if let Ok(only) = std::env::var("YOMI_GOLDEN_ONLY") {
+        cases.retain(|c| c.name == only);
+    }
     cases
 }
 
@@ -358,7 +372,11 @@ fn show_diag(d: &Diagnostic, multi: bool) -> String {
 
 /// Compiles and runs a script and turns it into an output string.
 fn render(case: &Case) -> String {
-    let reg = registry(&case.sources);
+    let mut reg = registry(&case.sources);
+    if let Some(decls) = &case.decls {
+        reg.add_decls(decls).unwrap();
+    }
+    let reg = reg;
     let multi = case.multi;
     let mut out = String::new();
     let prog = match compile_case(case, &reg) {
@@ -439,6 +457,7 @@ fn render(case: &Case) -> String {
         reg: &reg,
         multi,
         lang_at,
+        reload: case.reload.then_some((&prog, cfg.clone())),
     };
     let mut snapshot = None;
     let ended = player.play(
@@ -491,16 +510,18 @@ struct Player<'a> {
     multi: bool,
     /// The number of the stop point at which to set the text table (`// @lang-at`).
     lang_at: Option<usize>,
+    /// Goes on from a save at each stop point: the program, and the settings to load with.
+    reload: Option<(&'a Program, VmConfig)>,
 }
 
-impl Player<'_> {
+impl<'a> Player<'a> {
     /// Runs to the end (or to a runtime error). `true` if it ended normally.
     ///
     /// A VM that is already stopped (after a rollback) starts from that stop point. At the `snap_at`-th (0-based) stop point,
     /// puts the snapshot and the number of choices used so far into `snapshot`.
     fn play(
         &self,
-        vm: &mut Vm<'_>,
+        vm: &mut Vm<'a>,
         choices: &[i64],
         snap_at: Option<usize>,
         snapshot: &mut Option<(yomi_core::Snapshot, usize)>,
@@ -550,6 +571,23 @@ impl Player<'_> {
                         }
                     }
                     stops += 1;
+                    if let Some((prog, cfg)) = &self.reload {
+                        let cfg = cfg.clone().persistent_data(vm.save_persistent().unwrap());
+                        let saved = match vm.save() {
+                            Ok(saved) => saved,
+                            Err(e) => {
+                                writeln!(out, "セーブできない {}", e.kind.code()).unwrap();
+                                return false;
+                            }
+                        };
+                        *vm = match Vm::load(prog, reg, cfg, &saved) {
+                            Ok((vm, _)) => vm,
+                            Err(e) => {
+                                writeln!(out, "ロードできない {e}").unwrap();
+                                return false;
+                            }
+                        };
+                    }
                     let ret = match name.as_str() {
                         // Returns twice the argument
                         "game::roll" => match &shown[0].parse::<i64>() {

@@ -1,0 +1,11 @@
+// @spec: type-decl.discriminant const-fn.where-callable
+const fn three() -> int {
+    3
+}
+
+enum Same {
+    A = three(),
+    B = 3,
+    C = three() + 1,
+    D = 4,
+}

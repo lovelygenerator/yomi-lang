@@ -69,6 +69,12 @@ impl Compiler<'_> {
     /// Turns a type name (`TyName`) into a type. If the number of type arguments or an undeclared name is wrong, emits a
     /// diagnostic and returns `None`.
     pub(in crate::compile) fn ty_rec(&mut self, t: &TyName) -> Option<Ty> {
+        if let Some(me) = &self.body_self
+            && t.name == "Self"
+            && t.args.is_empty()
+        {
+            return Some(me.clone());
+        }
         // Check the number of type arguments
         let arity = |this: &mut Self, want: usize| -> bool {
             if t.args.len() == want {
@@ -85,6 +91,19 @@ impl Compiler<'_> {
             );
             false
         };
+        if let Some((m, _)) = crate::compile::delegate::seen_from(&t.name) {
+            let written = t.args.first()?;
+            let here = core::mem::replace(&mut self.cur_mod, m);
+            let n = self.diags.len();
+            let ty = self.ty_rec(written);
+            self.diags.truncate(n);
+            self.cur_mod = here;
+            if ty.is_none() {
+                let shown = crate::syntax::canon::ty(written);
+                self.name_error(t.pos, DiagCode::UnknownType, &shown);
+            }
+            return ty;
+        }
         match t.name.as_str() {
             "!" => {
                 self.error(t.pos, DiagCode::MisplacedNeverType, vec![]);
@@ -452,13 +471,14 @@ impl Compiler<'_> {
                 continue;
             }
             let idx = self.types.len() as u32;
-            let module = self.decl_prefix();
+            let full = self.decl_name(&d.name);
+            self.type_modules.insert(full.clone(), self.cur_mod);
             // Checked when the contents are read (the associated types of the traits are known then)
             let outer = self.enter_type_params(&d.type_params, false);
             let mut params = core::mem::replace(&mut self.type_params, outer);
             params.retain(|p| !p.name.contains("::"));
             self.types.push(TypeDecl {
-                name: format!("{module}::{}", d.name).into(),
+                name: full.as_str().into(),
                 params,
                 kind: match d.kind {
                     TypeDeclKind::Struct(_) => TypeKind::Struct { fields: Vec::new() },
@@ -470,7 +490,6 @@ impl Compiler<'_> {
                 projections: Vec::new(),
             });
             if !d.private_fields.is_empty() {
-                let full = format!("{module}::{}", d.name);
                 for (f, at) in &d.private_fields {
                     self.field_pub_at
                         .insert((full.clone(), f.clone()), (self.cur_mod, *at));
@@ -557,7 +576,6 @@ impl Compiler<'_> {
                                 .map(|fs| fs.iter().map(|(n, _)| n.as_str().into()).collect()),
                         });
                     }
-                    self.discriminants_of(idx, variants);
                     TypeKind::Enum { variants: out }
                 }
             };
@@ -666,18 +684,31 @@ impl Compiler<'_> {
         out
     }
 
+    /// Decides the discriminants of the `enum`s of the current module (`slots` as for [`Self::resolve_type_decls`]). They can
+    /// use `const`s, so these are declared before.
+    pub(in crate::compile) fn decide_discriminants(&mut self, ast: &Module, slots: &[Option<u32>]) {
+        for (d, idx) in ast.types.iter().zip(slots) {
+            if let (TypeDeclKind::Enum(variants), Some(idx)) = (&d.kind, idx) {
+                self.discriminants_of(*idx, variants);
+            }
+        }
+    }
+
     /// Decides the discriminants written as `Name = value` (the others are the previous one plus 1, the first 0).
     #[inline(never)]
     fn discriminants_of(&mut self, idx: u32, variants: &[crate::syntax::ast::VariantAst]) {
         if variants.iter().all(|v| v.disc.is_none()) {
             return;
         }
+        let stand_in = core::mem::replace(&mut self.const_stand_in, false);
+        let unknown = core::mem::replace(&mut self.const_unknown, false);
         let mut out: Vec<i64> = Vec::new();
-        let mut next = 0i64;
+        // `None` after the greatest `int`
+        let mut next = Some(0i64);
         for v in variants {
             let n = match &v.disc {
                 Some(e) => match self.const_value(e, Some(&Ty::Int)) {
-                    Some(Value::Int(n)) => n,
+                    Some(Value::Int(n)) => Some(n),
                     Some(other) => {
                         self.type_mismatch(e.pos(), "int", &other.ty().name());
                         next
@@ -686,16 +717,26 @@ impl Compiler<'_> {
                 },
                 None => next,
             };
-            if out.contains(&n) {
-                self.error(
+            // What is reported from a value that is not known yet may be wrong
+            let known = !self.const_stand_in && !self.const_unknown;
+            match n {
+                None if known && v.disc.is_none() => {
+                    let failure = crate::vm::VmErrorKind::IntegerOverflow;
+                    self.const_failed(v.pos, failure, Value::Int(0));
+                }
+                Some(n) if known && out.contains(&n) => self.error(
                     v.pos,
                     DiagCode::DuplicateDiscriminant,
                     vec![("name", s(&v.name)), ("value", DiagArg::Int(n))],
-                );
+                ),
+                _ => {}
             }
+            let n = n.unwrap_or(0);
             out.push(n);
-            next = n.wrapping_add(1);
+            next = n.checked_add(1);
         }
+        self.const_stand_in |= stand_in;
+        self.const_unknown |= unknown;
         self.discriminants.insert(idx, out);
     }
 
@@ -947,6 +988,12 @@ impl Compiler<'_> {
                 .trait_index(trait_name)
                 .and_then(|t| self.assoc_of(ty, t, name))
                 .is_some_and(|got| got == *want),
+            // The type's own `eq` decides, whatever its fields hold
+            Constraint::Eq
+                if matches!(ty, Ty::Struct(..) | Ty::Enum(..)) && self.implements(ty, "Eq") =>
+            {
+                true
+            }
             _ => self.plain_meets(&self.params_put(ty, c), c),
         }
     }
@@ -998,33 +1045,7 @@ impl Compiler<'_> {
             if self.implied_by_super(&p.constraints, c) {
                 continue;
             }
-            let c = &match c {
-                Constraint::Op { name, rhs, output } => Constraint::Op {
-                    name: name.clone(),
-                    rhs: rhs.as_ref().map(|t| t.put_params(&pairs)),
-                    output: output.put_params(&pairs),
-                },
-                Constraint::Assoc {
-                    trait_name,
-                    name,
-                    ty,
-                } => Constraint::Assoc {
-                    trait_name: trait_name.clone(),
-                    name: name.clone(),
-                    ty: ty.put_params(&pairs),
-                },
-                // `C: Convert<T>` with `T` decided
-                Constraint::Trait(full) => match self.trait_index(full) {
-                    Some(t) if self.is_open_instance(t) => {
-                        let (base, args) = self.traits[t].base.clone().expect("インスタンス");
-                        let args: Vec<Ty> = args.iter().map(|a| a.put_params(&pairs)).collect();
-                        let i = self.trait_instance(base, args);
-                        Constraint::Trait(self.traits[i].name.clone())
-                    }
-                    _ => c.clone(),
-                },
-                other => other.clone(),
-            };
+            let c = &self.put_in_constraint(c, &pairs);
             let mut used = Vec::new();
             ty.collect_user(&mut used);
             if !self.types_ready && (!used.is_empty() || matches!(c, Constraint::Trait(_))) {
@@ -1041,9 +1062,70 @@ impl Compiler<'_> {
             if !self.meets(ty, c) {
                 self.constraint_error(pos, Some(&p.name), ty, c);
                 ok = false;
+            } else if matches!(c, Constraint::Op { .. }) {
+                self.note_op_tables(&p.name, ty, c, pos);
             }
         }
         ok
+    }
+
+    /// The constraint `c` with the types of `pairs` put in for the type parameters it names.
+    pub(in crate::compile) fn put_in_constraint(
+        &mut self,
+        c: &Constraint,
+        pairs: &[(&str, &Ty)],
+    ) -> Constraint {
+        match c {
+            Constraint::Op { name, rhs, output } => Constraint::Op {
+                name: name.clone(),
+                rhs: rhs.as_ref().map(|t| t.put_params(pairs)),
+                output: output.put_params(pairs),
+            },
+            Constraint::Assoc {
+                trait_name,
+                name,
+                ty,
+            } => Constraint::Assoc {
+                trait_name: trait_name.clone(),
+                name: name.clone(),
+                ty: ty.put_params(pairs),
+            },
+            // `C: Convert<T>` with `T` decided
+            Constraint::Trait(full) => match self.trait_index(full) {
+                Some(t) if self.is_open_instance(t) => {
+                    let (base, args) = self.traits[t].base.clone().expect("インスタンス");
+                    let args: Vec<Ty> = args.iter().map(|a| a.put_params(pairs)).collect();
+                    let i = self.trait_instance(base, args);
+                    Constraint::Trait(self.traits[i].name.clone())
+                }
+                _ => c.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+
+    /// The type parameter `p` with only the constraints whose types are all decided by `map` (`A` has no default in
+    /// `fn f<A, T: Mul<A, Output = T> = float>`: each call checks it).
+    pub(in crate::compile) fn decided_bounds(
+        &self,
+        p: &TypeParam,
+        map: &[(String, Ty)],
+    ) -> TypeParam {
+        let pairs: Vec<(&str, &Ty)> = map.iter().map(|(n, t)| (n.as_str(), t)).collect();
+        let decided = |t: &Ty| !t.put_params(&pairs).contains_param();
+        let mut p = p.clone();
+        p.constraints.retain(|c| match c {
+            Constraint::Op { rhs, output, .. } => {
+                rhs.as_ref().is_none_or(&decided) && decided(output)
+            }
+            Constraint::Assoc { ty, .. } => decided(ty),
+            Constraint::Trait(full) => self.trait_index(full).is_none_or(|t| {
+                let base = self.traits[t].base.as_ref();
+                base.is_none_or(|(_, args)| args.iter().all(&decided))
+            }),
+            _ => true,
+        });
+        p
     }
 
     /// The contents of a `struct` or `enum` type with its type arguments put in.

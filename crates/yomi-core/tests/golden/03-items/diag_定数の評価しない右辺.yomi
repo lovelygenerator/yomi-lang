@@ -1,0 +1,7 @@
+// @spec: const.constant-expr op.short-circuit
+const A = false && 1 / 0 == 1
+const B = true || 1 / 0 == 1
+const C = true && 1 / 0 == 1
+const D = false && 1
+const E = true || missing
+const F = false && 1 / 0 == 1 || 2 / 0 == 1

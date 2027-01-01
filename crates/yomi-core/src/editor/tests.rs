@@ -781,6 +781,94 @@ fn scoped_items_of_a_package_source_do_not_complete_in_a_script() {
     );
 }
 
+/// A package with a namespace.
+struct Art;
+
+impl crate::Package for Art {
+    const NAME: &'static str = "art";
+    const NAMESPACE: Option<&'static str> = Some("kit");
+    type State = ();
+    type Persistent = ();
+    type Cues = ();
+    fn register(reg: &mut crate::PackageReg<'_, Self>) {
+        reg.source("pub struct Dot { n: int }\n\npub fn dot(n: int) -> Dot {\n    Dot { n }\n}\n\npub fn sum(items: list<Dot>) -> int {\n    items.len()\n}\n");
+    }
+}
+
+#[test]
+fn a_collecting_block_completes_the_names_of_a_package_in_a_module_sharing_its_name() {
+    let mut reg = Registry::new();
+    reg.package::<Art>().unwrap();
+    let mut ws = Workspace::new(reg);
+    for module in ["main", "art"] {
+        ws.set_sources(&[Source::new(
+            SourceKind::Core,
+            module,
+            "use kit::art\n\nfn f() -> int {\n  art::sum() {\n    dot(1)\n    do\n  }\n}\n",
+        )]);
+        let items = ws.completion(module, Pos::new(6, 7));
+        assert!(
+            items.iter().any(|i| i.label == "dot"),
+            "{module}: {items:?}"
+        );
+    }
+}
+
+/// A module with the name of the package and a type of the package's name.
+const OWN_ART: &str = "pub struct Dot { pub size: int }\n\nimpl Dot {\n    pub fn grow(self) -> int { self.size }\n}\n\npub enum Kind { Big, Small }\n\npub fn make() -> Dot {\n    Dot { size: 1 }\n}\n\npub fn all(items: list<Dot>) -> int {\n    items.len()\n}\n";
+
+#[test]
+fn a_module_and_a_package_of_one_name_are_told_apart_in_completion() {
+    let mut reg = Registry::new();
+    reg.package::<Art>().unwrap();
+    let mut ws = Workspace::new(reg);
+    let mut labels = |main: &str, line: u32, col: u32| -> Vec<String> {
+        ws.set_sources(&[
+            Source::new(SourceKind::Core, "main", main),
+            Source::new(SourceKind::Core, "art", OWN_ART),
+        ]);
+        let items = ws.completion("main", Pos::new(line, col));
+        items.into_iter().map(|i| i.label).collect()
+    };
+    let both = "use kit::art\nuse art as mine\n\n";
+    // Without `module.` in a block: the names of the module or of the package that the type is from
+    let own = labels(
+        &format!("{both}fn f() -> int {{\n  mine::all() {{\n    mine::make()\n    m\n  }}\n}}\n"),
+        7,
+        6,
+    );
+    assert!(
+        own.contains(&"make".to_string()) && !own.contains(&"dot".to_string()),
+        "{own:?}"
+    );
+    let package = labels(
+        &format!("{both}fn f() -> int {{\n  art::sum() {{\n    art::dot(1)\n    d\n  }}\n}}\n"),
+        7,
+        6,
+    );
+    assert!(
+        package.contains(&"dot".to_string()) && !package.contains(&"make".to_string()),
+        "{package:?}"
+    );
+    // The members of a value
+    for (uses, name) in [("use art\n\n\n", "art"), (both, "mine")] {
+        let main = format!("{uses}fn f(d: {name}::Dot) -> int {{\n  d.\n}}\n");
+        let got = labels(&main, 5, 5);
+        assert!(got.contains(&"size".to_string()), "{name}: {got:?}");
+        assert!(got.contains(&"grow".to_string()), "{name}: {got:?}");
+    }
+    let got = labels(
+        &format!("{both}fn f(d: art::Dot) -> int {{\n  d.\n}}\n"),
+        5,
+        5,
+    );
+    assert!(!got.contains(&"size".to_string()), "{got:?}");
+    // The variants where the module's `enum` is expected
+    let main = format!("{both}fn f(k: mine::Kind) -> bool {{\n  k == \n}}\n");
+    let got = labels(&main, 5, 8);
+    assert!(got.iter().any(|l| l.ends_with("Big")), "{got:?}");
+}
+
 const RECEIVER: &str = "\
 struct Pen {
   x: int,

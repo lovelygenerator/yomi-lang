@@ -25,7 +25,7 @@ contract approval for approval {
 ```
 
 - `uses` と `modifies` は、コンパイルしたプログラムで、台本を動かさずに確かめます（`check_static`）。
-- ほかの規則は、台本の分岐を探索しながら確かめます（`ContractHost`。`yomi_core::tools::explore` の `ExploreHost`）。破れた規則は、そこへの最短の経路（種・答え・その時点のモジュール変数）と一緒に返ります。満たした `reach` は、そこへ着く最短の経路と一緒に返ります（`reach_outcomes`）。
+- ほかの規則は、台本の分岐を探索しながら確かめます（`ContractHost`。`yomi_core::tools::explore` の `ExploreHost`）。破れた規則は、そこへの最短の経路（種・答え・その時点のモジュール変数）と一緒に返ります。満たした `reach` は、そこへ着く最短の経路と一緒に返ります（`reach_outcomes`）。どの経路も試さなかった規則は、成り立つとは言えないので、`untried` で分かります。
 - ほかに答えの決め方のない停止型コマンドは、戻り値の型と台本のリテラルから作った値で試せます（`auto_answers`）。
 - 契約は、コードでも組み立てられ（`Contract::new("approval", "approval").with_invariant("amount >= 0")`）、契約のファイルの形で書き出せます（`to_source`）。
 - `format` は契約ファイルを標準書式に整え（行の並びとコメントは保ちます）、`editor` はエディタに、行の中の名前・その位置で補完できるもの・アウトラインを渡します。

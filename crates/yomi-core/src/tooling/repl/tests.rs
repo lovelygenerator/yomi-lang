@@ -183,7 +183,7 @@ fn incremental_matches_full(expr: &str) {
     let vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
     let run = |p: Program, label: usize| {
         let mut run = vm.fork();
-        run.set_program(ProgRef::Shared(Arc::new(p)), Some((1, 0)))
+        run.set_program(ProgRef::shared(Arc::new(p)), Some((1, 0)))
             .unwrap();
         run.set_global(prog.globals.len(), Value::Int(4));
         run.begin_input(label);

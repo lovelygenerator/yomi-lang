@@ -64,6 +64,32 @@ fn interrupt_stops_a_running_loop_from_another_thread() {
     assert_eq!(vm.run().unwrap_err().kind, VmErrorKind::Poisoned);
 }
 
+// @spec: interrupt.checked.iterator
+#[test]
+fn interrupt_stops_an_iterator_that_is_used_up_without_calling_a_function() {
+    let reg = registry();
+    let range = "(0..9000000000000000).iter()";
+    for body in [
+        format!("let it = {range}\n  let n = it.count()"),
+        format!("let it = {range}.step_by(3).enumerate()\n  let n = it.last()"),
+        format!("let n = {range}.skip(8000000000000000).first()"),
+        format!("let n = {range}.nth(8000000000000000)"),
+    ] {
+        let src = format!("label start {{\n  {body}\n}}\n");
+        let program = compile_script(&src, "main", &reg).unwrap();
+        let cfg = VmConfig::default().max_cost_per_run(None);
+        let mut vm = Vm::new(&program, &reg, cfg).unwrap();
+        let handle = vm.interrupt_handle();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            handle.interrupt();
+        });
+        let e = vm.run().unwrap_err();
+        stopper.join().unwrap();
+        assert_eq!(e.kind, VmErrorKind::Interrupted, "{body}");
+    }
+}
+
 // @spec: interrupt.checked.run-start
 #[test]
 fn interrupt_requested_before_run_stops_at_the_start() {

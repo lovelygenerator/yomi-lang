@@ -514,6 +514,14 @@ impl Compiler<'_> {
                 args,
                 pos,
             } => {
+                let tref = TypeRef {
+                    module: Some(head.clone()),
+                    name: name.clone(),
+                    pos: *pos,
+                };
+                if let Some(low) = self.lower_tuple_struct(p, &tref, args, ty, b) {
+                    return low;
+                }
                 match self.module_variant_name(&head.0, name, *pos) {
                     Some(Some(own)) => {
                         return self.lower_variant_checked(p, &own, args, *pos, ty, b, false);
@@ -917,6 +925,14 @@ impl Compiler<'_> {
         let short = crate::value::short_type_name(full);
         Some(if self.md().type_map.get(short) == Some(&idx) {
             short.to_string()
+        } else if let Some(path) = full.strip_prefix("crate::") {
+            // The module's name in this one: `crate::gfx::Style` is not how a script writes the type
+            let owner = self.type_modules.get(full);
+            let found = self.md().imports.iter().find(|(_, i)| Some(*i) == owner);
+            found.map_or_else(
+                || path.to_string(),
+                |(script, _)| crate::base::ident::join(script, short),
+            )
         } else {
             full.to_string()
         })
@@ -1006,32 +1022,18 @@ impl Compiler<'_> {
         let Some(t) = ty else {
             return unknown_args(self, b);
         };
-        // A tuple struct `Name(pattern, ...)`
         if let Ty::Struct(full, _) = t
             && let Some(&idx) = self.md().type_map.get(name)
             && *self.types[idx as usize].name == full[..]
-            && let Some(n) =
-                crate::compile::expr::names::tuple_arity(&self.types[idx as usize].kind)
         {
-            if args.len() != n {
-                self.arg_count_error(name, n, args.len(), pos);
-                return unknown_args(self, b);
-            }
-            let fields: Vec<FieldPat> = args
-                .iter()
-                .enumerate()
-                .map(|(i, a)| FieldPat {
-                    field: i.to_string(),
-                    field_pos: a.pos(),
-                    pattern: a.clone(),
-                })
-                .collect();
             let tref = TypeRef {
                 module: None,
                 name: name.to_string(),
                 pos,
             };
-            return self.lower_struct(p, Some(&tref), &fields, pos, ty, b);
+            if let Some(low) = self.lower_tuple_struct(p, &tref, args, ty, b) {
+                return low;
+            }
         }
         if let Ty::Result(ok_ty, err_ty) = t
             && matches!(name, "Ok" | "Err")
@@ -1093,6 +1095,42 @@ impl Compiler<'_> {
             pat: Pat::Variant(enum_variants(&decl)[vi].name.to_string(), pats, line),
             sp: Sp::Ctor(Ctor::Variant(vi), sps),
         }
+    }
+
+    /// `Name(pattern, ...)` or `module::Name(pattern, ...)` of a tuple struct. `None` when `tref` does not name one
+    /// (nothing was reported).
+    #[inline(never)]
+    fn lower_tuple_struct(
+        &mut self,
+        p: &Pattern,
+        tref: &TypeRef,
+        args: &[Pattern],
+        ty: Option<&Ty>,
+        b: &mut Binder,
+    ) -> Option<Lowered> {
+        let named = match &tref.module {
+            Some((m, mp)) => Expr::Qualified(m.clone(), tref.name.clone(), *mp),
+            None => Expr::Name(tref.name.clone(), tref.pos),
+        };
+        let idx = self.type_index_of(&named)?;
+        let n = crate::compile::expr::names::tuple_arity(&self.types[idx as usize].kind)?;
+        if args.len() != n {
+            self.arg_count_error(&tref.written(), n, args.len(), tref.pos);
+            for a in args {
+                self.lower_pattern(a, None, false, b);
+            }
+            return Some(any_lowered());
+        }
+        let fields: Vec<FieldPat> = args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| FieldPat {
+                field: i.to_string(),
+                field_pos: a.pos(),
+                pattern: a.clone(),
+            })
+            .collect();
+        Some(self.lower_struct(p, Some(tref), &fields, tref.pos, ty, b))
     }
 
     /// A tuple pattern `(p, q, ...)`: the elements are checked against the element types (the number must be the same).

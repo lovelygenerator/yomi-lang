@@ -540,8 +540,9 @@ pub fn migrate_template(
     let mut unfit: Vec<&str> = Vec::new();
     let mut type_differs = old_types.len() != new_types.len();
     for (name, old) in &old_types {
+        let known = |n: &str| old_types.iter().any(|(o, _)| o == n);
         let Some(new) =
-            (program.types.iter()).find(|t| *t.name == **name || t.aliases().contains(&&**name))
+            crate::value::current_type(&program.types, (name, false), || old.clone(), known)
         else {
             type_differs = true;
             continue;

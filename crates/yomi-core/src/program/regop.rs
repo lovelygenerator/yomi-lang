@@ -5,6 +5,9 @@ use super::*;
 /// A register number (an index into the frame's array, where temporaries follow the local variables).
 pub(crate) type Reg = u16;
 
+/// A step of the path of [`RegOp::IndexConst`] that is not a field.
+pub(crate) const NEXT_INDEX: u32 = u32::MAX;
+
 /// A register-based instruction. Values are passed through registers (`Reg`). Variable-length data is held as indices
 /// into the tables of [`RegCode`]. The place for return values and resume values is the `dst` of the instruction that
 /// is returned to (`Call`, `CallFn`, `Stop`, `ChoiceStop`).
@@ -145,6 +148,15 @@ pub(crate) enum RegOp {
     IndexField {
         dst: Reg,
         list: Reg,
+        index: Reg,
+        path: Idx<Box<[u32]>>,
+    },
+    /// Reads an element of the constant `k` (a `list` by position, a `map` by key), and what `path` (may be empty) reaches
+    /// from it, without copying the constant: VMs on different threads share it. A step of `path` is a field, or
+    /// [`NEXT_INDEX`] for the position or key in the register after the last one used (`index` is the first).
+    IndexConst {
+        dst: Reg,
+        k: Idx<Value>,
         index: Reg,
         path: Idx<Box<[u32]>>,
     },
@@ -853,6 +865,11 @@ pub(crate) enum RegOp {
     /// Puts whether contracts are checked (`VmConfig::contracts`) into `dst`.
     ContractsOn {
         dst: Reg,
+    },
+    /// Keeps the random generators for the call depth of the running code (`back` false), or puts them back (`back`
+    /// true): what the conditions of a contract call may use random numbers.
+    ContractRng {
+        back: bool,
     },
     /// Stops with the runtime error of a broken contract (the values are the elements of the tuple in `src`, if any).
     ContractFail {

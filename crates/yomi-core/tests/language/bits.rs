@@ -152,6 +152,22 @@ fn shift_amounts_out_of_range_are_runtime_errors() {
     }
 }
 
+#[test]
+fn unsigned_rem_reads_the_number_as_unsigned() {
+    let out = said(
+        r#"    @ui::say("${(-1).unsigned_rem(10)} ${int::MIN.unsigned_rem(int::MAX)} ${7.unsigned_rem(3)} ${(-1).unsigned_rem(1)}")"#,
+    );
+    let first = u64::MAX % 10;
+    assert_eq!(out, [format!("{first} 1 1 0")]);
+    for (n, error) in [
+        ("0", VmErrorKind::DivisionByZero),
+        ("-3", VmErrorKind::NegativeDivisor { n: -3 }),
+    ] {
+        let src = in_start(&format!("    let n = {n}\n    let v = 5.unsigned_rem(n)"));
+        assert_eq!(run(&src), Err(error), "{n}");
+    }
+}
+
 // @spec: op.bitwise-wrong-type
 #[test]
 fn misuse_is_reported() {

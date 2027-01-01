@@ -1,4 +1,4 @@
-# Playground（playground/）をビルドして GitHub Pages に置く。
+# Playground（playground/）をビルドし、コードの指標のページ（tools/metrics）と一緒に GitHub Pages に置く。
 # 使うには、リポジトリの Settings > Pages で、Source を「GitHub Actions」にする。
 name: pages
 
@@ -47,6 +47,15 @@ jobs:
         working-directory: playground
       - run: npm run build
         working-directory: playground
+      # コードの指標のページ（/metrics/）。公開した版も、タグから毎回数え直す。失敗しても、Playground はそのまま公開する
+      - name: Code metrics
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          git fetch --quiet --depth=1 origin 'refs/tags/*:refs/tags/*'
+          python3 tools/metrics/test_metrics.py
+          python3 tools/metrics/page.py "$RUNNER_TEMP/metrics"
+          mv "$RUNNER_TEMP/metrics" playground/dist/metrics
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v5
         with:

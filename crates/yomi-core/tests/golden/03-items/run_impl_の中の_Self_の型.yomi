@@ -1,0 +1,17 @@
+// @spec: impl.self-type
+// 型引数を持つ型の `impl` の本体の `Self`（注釈・list の要素・ラムダ式の引数）
+struct N<T> { v: list<T> }
+impl<T> N<T> {
+    fn c(self) -> Self { let q: Self = self; q }
+    fn d(self) -> list<Self> { let q: list<Self> = [self]; let f = |x: Self| x; q.map(f) }
+    fn e() -> Self { Self { v: [] } }
+    fn g(self) -> Self { let n: Self = Self::e(); n }
+    fn h(self) -> int { let o: Option<Self> = None; o.map_or(3, |x| 1) }
+}
+label start {
+    @ui::say("${N { v: [1] }.c()}")
+    @ui::say("${N { v: [1] }.d()}")
+    @ui::say("${N { v: [1] }.g()}")
+    @ui::say("${N { v: [1] }.h()}")
+    end
+}

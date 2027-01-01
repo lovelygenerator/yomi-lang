@@ -372,6 +372,7 @@ pub(crate) fn verify_html(model: &Model, doc: &Json) -> String {
             "breaches",
             "violations",
             "reached",
+            "untried",
             "errors",
             "warnings",
             "unanswered",
@@ -392,6 +393,21 @@ pub(crate) fn verify_html(model: &Model, doc: &Json) -> String {
         .collect();
     if !breaches.is_empty() {
         sections.push(section("breaches", &list(&breaches)));
+    }
+    let untried: Vec<String> = items(doc, "untried")
+        .map(|u| {
+            format!(
+                "{} {} {} ({}:{})",
+                text(u, "contract"),
+                text(u, "kind"),
+                text(u, "rule"),
+                text(u, "contract_file"),
+                u["line"]
+            )
+        })
+        .collect();
+    if !untried.is_empty() {
+        sections.push(section("rules never tried", &list(&untried)));
     }
     sections.extend(coverage_section(model, doc));
     sections.extend(path_sections(doc));

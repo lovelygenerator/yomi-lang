@@ -9,10 +9,27 @@ use crate::compile::decl::inherent::InherentFn;
 use crate::compile::*;
 use crate::value::LabelId;
 use crate::value::saved::Code;
+use crate::vm::VmErrorKind;
 use crate::vm::{Vm, VmConfig};
 
 /// A failed call: the arguments of `const_eval_failed`.
-type ConstFailure = Vec<(&'static str, DiagArg)>;
+#[derive(Clone, PartialEq)]
+struct ConstFailure {
+    args: Vec<(&'static str, DiagArg)>,
+    /// The `fn` called a constant query that has only a declaration here.
+    unknown: bool,
+}
+
+impl From<&VmErrorKind> for ConstFailure {
+    fn from(kind: &VmErrorKind) -> Self {
+        ConstFailure {
+            args: super::consts::const_failure_args(kind),
+            unknown: kind
+                .command_error()
+                .is_some_and(|(code, _)| code == "core.decl_only_function"),
+        }
+    }
+}
 
 /// The most passes one compilation makes before giving up on `const fn` calls.
 const MAX_PASSES: usize = 64;
@@ -60,14 +77,25 @@ impl ConstFnRun {
         registry: &Registry,
         left: &mut u64,
     ) -> bool {
-        let mut vm = match Vm::new_inner(
+        let vm = Vm::blank_with_any(
             crate::program::ProgRef::Borrowed(program),
             crate::host::registry::RegRef::Borrowed(registry),
             VmConfig::default(),
-            false,
-        ) {
+        );
+        let mut vm = match vm {
             Ok(vm) => vm,
-            Err(_) => return false,
+            // The program was compiled with this registry, so it has every command; if not, say why, instead of trying again
+            Err(e) => {
+                let failure = ConstFailure::from(&e.kind);
+                let mut changed = false;
+                for key in keys {
+                    if let Some(call) = self.calls.get_mut(key) {
+                        changed |= !matches!(&call.result, Some(Err(f)) if *f == failure);
+                        call.result = Some(Err(failure.clone()));
+                    }
+                }
+                return changed;
+            }
         };
         let mut changed = false;
         for key in keys {
@@ -77,7 +105,7 @@ impl ConstFnRun {
             vm.cfg.max_cost_per_run = Some(*left);
             let r = vm
                 .call_fn_index(call.flat as usize, call.args.clone())
-                .map_err(|e| super::consts::const_failure_args(&e.kind));
+                .map_err(|e| ConstFailure::from(&e.kind));
             *left = left.saturating_sub(vm.sync_cost);
             let same = match (&call.result, &r) {
                 (Some(Ok(a)), Ok(b)) => format!("{a:?}") == format!("{b:?}"),
@@ -237,6 +265,15 @@ impl Compiler<'_> {
         self.const_fns
             .contains_key(&flat)
             .then_some((flat, written, args.as_slice(), pos))
+    }
+
+    /// The return type of the `const fn` that `e` calls, if it is such a call.
+    pub(in crate::compile) fn const_fn_ret(&mut self, e: &Expr) -> Option<Ty> {
+        let (flat, ..) = self.const_fn_target(e)?;
+        match self.const_fn_sig(flat).ret {
+            RetTy::Ty(t) => Some(t),
+            _ => None,
+        }
     }
 
     /// The `const fn` named `name` written at the top of module `m`.
@@ -514,11 +551,17 @@ impl Compiler<'_> {
         match known {
             Some(Ok(v)) => {
                 self.const_run.used.push(key);
-                Some(v)
+                // The tables of `dyn` values are made again (`Compiler::give_const_tables`)
+                Some(v.without_tables(&ret, &self.types))
             }
-            Some(Err(code)) => {
+            Some(Err(failure)) => {
                 self.const_run.used.push(key);
-                self.error(pos, DiagCode::ConstEvalFailed, code);
+                // What the arguments or the `fn` are computed from is not known here, so the value is not either
+                if failure.unknown || self.const_unknown {
+                    self.const_unknown = true;
+                    return Some(self.any_const(ret, flat, pos));
+                }
+                self.error(pos, DiagCode::ConstEvalFailed, failure.args);
                 None
             }
             None => {
@@ -534,16 +577,21 @@ impl Compiler<'_> {
                     });
                 self.const_run.missed.push(key);
                 self.const_stand_in = true;
-                Some(match ret {
-                    // (function types have no default)
-                    Ty::Fn(..) => Value::Fn(Shared::new(crate::value::FnValue {
-                        f: flat,
-                        captures: Box::new([]),
-                    })),
-                    Ty::Label(..) => Value::Label(LabelId(0)),
-                    ret => self.default_const(&ret, pos),
-                })
+                Some(self.any_const(ret, flat, pos))
             }
+        }
+    }
+
+    /// Some value of the type `ty`, in place of one that the `const fn` `flat` gives.
+    fn any_const(&mut self, ty: Ty, flat: u32, pos: Pos) -> Value {
+        match ty {
+            // (function types have no default)
+            Ty::Fn(..) => Value::Fn(Shared::new(crate::value::FnValue {
+                f: flat,
+                captures: Box::new([]),
+            })),
+            Ty::Label(..) => Value::Label(LabelId(0)),
+            ty => self.default_const(&ty, pos),
         }
     }
 

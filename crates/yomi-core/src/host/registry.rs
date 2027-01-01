@@ -99,6 +99,9 @@ pub struct Registry {
     pub(crate) choice: Option<Binding>,
     /// Whether the registry was made from a declaration file (it has no functions to run commands).
     pub(crate) decl_only: bool,
+    /// What runs the converters of dialects in place of this registry ([`Registry::set_dialect_registry`]).
+    #[cfg(feature = "unstable-dialect")]
+    pub(crate) dialect_registry: Option<alloc::sync::Arc<Registry>>,
     /// Changes whenever the registry changes, and differs between registries (a key for [`crate::ProgramCache`]).
     revision: Revision,
     /// Descriptions in a display language, used in place of the registered ones (`Registry::set_reference`). Not part of

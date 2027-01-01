@@ -432,6 +432,11 @@ impl Compiler<'_> {
         self.custom_eq_rec(ty, &mut Vec::new())
     }
 
+    /// Whether the text of a value of `ty` can come from a `fmt` of a script (`ty` or a type inside it implements `Display`).
+    pub(in crate::compile) fn has_custom_display(&self, ty: &Ty) -> bool {
+        self.custom_impl_rec(ty, "Display", &mut Vec::new())
+    }
+
     /// Whether a `dyn` value can be inside values of `ty` (also through the fields of `struct`s and `enum`s).
     pub(in crate::compile) fn reaches_dyn(&self, ty: &Ty) -> bool {
         self.inner_rec(ty, &mut Vec::new(), &|_, t| matches!(t, Ty::Dyn(_)))

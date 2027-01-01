@@ -92,12 +92,17 @@ fn roll(mut s: Dice, sides: int) -> Dice {
 | --- | --- | --- |
 | `rand::Rng::new(seed: int)` | `rand::Rng` | 種から作る。`VmConfig::seed` に同じ 64 ビットを渡した VM の主の系列と、同じ並びになる。`const fn` なので、`save var` の初期値にも書ける（`save var rng: rand::Rng = rand::Rng::new(1)`） |
 | `rng.between(min, max)` `rng.unit()` `rng.normal(mean, sd)` `rng.chance(p)` `rng.ratio(n, d)` `rng.weighted(weights)` `rng.sample(n, k)` `rng.shuffle(&mut xs)` `rng.choose(xs)` | 同じ名前の関数と同じ | 上の「関数」の、`stream` を除いた引数・既定値・規則・エラーと同じ。同じ状態からは、同じ値を返し、同じ回数だけ引く |
+| `rng.next_bits()` | `int` | 次の 64 ビットを、そのまま `int` に読み替えた値（負にもなる）。乱数を 1 回引く。`rng.next_bits().unsigned_rem(n)` は、Rust の `rng.next_u64() % n` と同じ |
 | `rng.split()` | `rand::Rng` | 次の 64 ビットを引き、それを種にした生成器を返す（`rand::Rng::new` と同じ作り方）。元の生成器は 1 回進む |
+| `rng.jump()` | なし | 自分を 2^128 回分進める（xoshiro256++ の標準の jump）。値を返さない |
 
 - 値なので、代入・引数で渡すと写しになる。写しと元は、同じ並びを別々に引く。続きを引くには、同じ場所の値を使う（`fn` に渡すときは `&mut`）。 <!-- rule: pkg-rand.rng.value -->
 - `==` で比べられる（状態が等しいとき `true`）。セーブ・スナップショット・`hash::of` に、ほかの値と同じに入る。 <!-- rule: pkg-rand.rng.eq-and-save -->
+- `next_bits` は、`yomi_core::Rng::next_u64` の値を `i64` に読み替えたものと同じ。値の範囲を決めて引くときは `between` を使う（`unsigned_rem` の余りは、`n` が大きいと小さい値に偏る）。 <!-- rule: pkg-rand.rng.next-bits -->
+- `jump` は、1 つの種から用途ごとの列を作るときに使う。写しを `i` 回 `jump` したものを `i` 本目の列にすると、列どうしは 2^128 回引くまで重ならない。ある列で引く回数が変わっても、ほかの列は変わらない。 <!-- rule: pkg-rand.rng.jump -->
+- `jump` した列をさらに `jump` すると、元から 2 回 `jump` した列と同じになる。分けた先をさらに分けるときは `split` を使う。 <!-- rule: pkg-rand.rng.jump-twice -->
 - フィールドは公開しない（`${}` は `Rng { .. }`）。台本からは、`new` と `split` でだけ作れる。 <!-- rule: pkg-rand.rng.private-fields -->
-- Rust の側は `yomi_std::rand::Rng`。4 語の状態と、`TryFrom<[u64; 4]>`（すべて 0 なら `ZeroState`）・`From<Rng> for [u64; 4]` で変換する。`yomi_core::Rng`（`from_seed`・`from_state`・`state`）とは、`From<&yomi_core::Rng>`・`TryFrom<Rng>` で変換する。ホストが自分の生成器を持つときも、これで受け渡せる。 <!-- rule: pkg-rand.rng.rust -->
+- Rust の側は `yomi_std::rand::Rng`。4 語の状態と、`TryFrom<[u64; 4]>`（すべて 0 なら `ZeroState`）・`From<Rng> for [u64; 4]` で変換する。`Rng::jump` も公開する。`yomi_core::Rng`（`from_seed`・`from_state`・`state`・`jump`）とは、`From<&yomi_core::Rng>`・`TryFrom<Rng>` で変換する。ホストが自分の生成器を持つときも、これで受け渡せる。 <!-- rule: pkg-rand.rng.rust -->
 - **Rust との違い**：`rand` クレートで `StdRng` などを値で持ち、`&mut` で引くのと同じ形。Yomi では方式（xoshiro256++）と引き方を仕様に固定するので、環境によらず同じ値になる。
 
 ## トレイト `rand::Uniform`

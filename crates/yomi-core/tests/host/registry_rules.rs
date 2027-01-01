@@ -3,8 +3,8 @@
 //! attached to the command registered last.
 
 use yomi_core::{
-    CommandError, Ctx, Package, PackageReg, Registry, RegistryError, Severity, Source, Value, Vm,
-    VmConfig, Yield,
+    CommandError, Ctx, Kind, Package, PackageReg, Registry, RegistryError, Severity, Source, Value,
+    Vm, VmConfig, Yield, YomiType,
 };
 
 struct Kit;
@@ -169,4 +169,28 @@ fn a_package_name_cannot_be_a_keyword_and_a_command_name_can() {
         Err(RegistryError::InvalidName(_))
     ));
     assert!(reg.stop::<(String,), ()>("shop::match").is_ok());
+}
+
+// @spec: host-type.registration-rules host-var.types value.type-size
+#[test]
+fn types_written_with_too_many_parts_are_refused() {
+    type Row = (i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64);
+    // The largest tuple of the largest tuples: 1 + 12 * 13 = 157 parts
+    type Rows = (Row, Row, Row, Row, Row, Row, Row, Row, Row, Row, Row, Row);
+    type Two = (Rows, Rows);
+    #[derive(YomiType)]
+    #[yomi(namespace = "kit")]
+    struct Holds {
+        pub rows: Two,
+    }
+    let mut r = Registry::new();
+    r.var("kit::rows", Kind::Save, Rows::default()).unwrap();
+    assert!(matches!(
+        r.var("kit::two", Kind::Save, Two::default()),
+        Err(RegistryError::TypeTooLarge(_))
+    ));
+    assert!(matches!(
+        r.ty::<Holds>(),
+        Err(RegistryError::TypeTooLarge(_))
+    ));
 }

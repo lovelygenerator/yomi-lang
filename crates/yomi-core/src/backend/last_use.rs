@@ -795,11 +795,12 @@ impl Analysis<'_> {
 
 /// The operands of an expression, in the order they are evaluated (not those of a value block, `if` or `match`, which
 /// [`Analysis::flow`] follows).
-fn children(kind: &ExprKind) -> Vec<ExprId> {
+pub(super) fn children(kind: &ExprKind) -> Vec<ExprId> {
     use crate::ir::TextPiece;
     match kind {
         ExprKind::Error
         | ExprKind::ContractsOn
+        | ExprKind::ContractRng { .. }
         | ExprKind::Const(_)
         | ExprKind::Var(_)
         | ExprKind::Taken

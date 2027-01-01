@@ -1,0 +1,37 @@
+// @spec: trait.dyn-method-table const.where-usable
+// 定数・変数の初期値・引数とフィールドの既定値の dyn の値も、メソッドの表を持つ
+trait Make { fn make() -> int }
+trait F { fn f(&self) -> int }
+impl Make for int { fn make() -> int { 5 } }
+impl F for int { fn f(&self) -> int { 7 } }
+impl<T: Make> F for list<T> { fn f(&self) -> int { T::make() } }
+const D: dyn F = 3
+struct Z { v: int }
+impl F for Z { fn f(&self) -> int { self.v } }
+const E: dyn F = Z { v: 5 }
+const L: list<dyn F> = [3, Z { v: 5 }]
+struct H { d: dyn F, o: Option<dyn F> }
+const G: H = H { d: 3, o: Some(Z { v: 5 }) }
+struct H2 { d: dyn F = 3 }
+save var sd: dyn F = 3
+save var sl: list<dyn F> = [3, Z { v: 5 }]
+persistent var vd: dyn F = Z { v: 5 }
+const M: map<str, dyn F> = map { "a": 3 }
+fn k(d: dyn F = 3) -> int { d.f() }
+fn dflt(l: list<dyn F> = [Z { v: 5 }]) -> int { l[0].f() }
+label start {
+    @ui::say("${D.f()}")
+    @ui::say("${E.f()}")
+    @ui::say("${L[0].f() + L[1].f()}")
+    @ui::say("${G.d.f()}")
+    @ui::say("${G.o.map(|q| q.f())}")
+    @ui::say("${H2 { .. }.d.f()}")
+    @ui::say("${sd.f()}")
+    @ui::say("${sl[1].f()}")
+    @ui::say("${vd.f()}")
+    @ui::say("${M["a"].f()}")
+    @ui::say("${k()}")
+    @ui::say("${dflt()}")
+    @ui::say("${D}")
+    end
+}

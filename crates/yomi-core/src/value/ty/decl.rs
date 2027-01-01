@@ -518,6 +518,39 @@ pub(crate) fn type_index(types: &[TypeDecl], name: &str) -> Option<usize> {
     types.iter().position(|t| *t.name == *name)
 }
 
+/// The current declaration of the type that a save or a frozen schema calls `name` (with the shape `signature`): the type
+/// with that name, or the one that has it as an old name.
+///
+/// A type of the scripts that a package has too is `crate::gfx::Shape` ([`SCRIPT_CRATE`](crate::base::ident::SCRIPT_CRATE)),
+/// but it was `gfx::Shape` before the package had it. Unless `saved` has a declaration of the new name as well, `name` is
+/// the scripts' type, except when the host declared it (`host`) or only the package's type has its shape.
+pub(crate) fn current_type<'t>(
+    types: &'t [TypeDecl],
+    (name, host): (&str, bool),
+    signature: impl Fn() -> String,
+    saved: impl Fn(&str) -> bool,
+) -> Option<&'t TypeDecl> {
+    if let Some(t) = types.iter().find(|t| t.aliases().contains(&name)) {
+        return Some(t);
+    }
+    let same = find_type(types, name);
+    let own = crate::base::ident::join(crate::base::ident::SCRIPT_CRATE, name);
+    match find_type(types, &own) {
+        Some(o) if !host && !saved(&own) => {
+            let shape = signature();
+            let package =
+                same.is_some_and(|t| t.signature() == shape && plain_signature(o) != shape);
+            if package { same } else { Some(o) }
+        }
+        _ => same,
+    }
+}
+
+/// The signature of a declaration with the names its types had before a package had types of those names.
+pub(crate) fn plain_signature(t: &TypeDecl) -> String {
+    t.signature().replace("crate::", "")
+}
+
 /// The part of a type name without the module (`main::Chara` → `Chara`).
 pub(crate) fn short_type_name(name: &str) -> &str {
     crate::base::ident::last_name(name)

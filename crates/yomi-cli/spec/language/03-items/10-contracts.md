@@ -45,15 +45,16 @@ inner_attribute  = "#![" "invariant" "(" expression ")" "]" ;
 - 読める名前：その宣言の引数、`self`、モジュールの宣言（定数・`fn`・型）、モジュール変数（`save var`・`persistent var`）、`use` した名前。`#![invariant]` は引数を持たない。 <!-- rule: contract.readable-names -->
 - `#[ensures]` の中では、ラムダの引数（戻り値）と `old(式)` も使える。`old(式)` は、入口（`#[requires]` を確かめた直後）での式の値である。`#[ensures]` の中の `old(…)` は、利用者が `old` という `fn` を宣言していても入口の値を指す。`#[ensures]` の外の `old(…)` は、利用者の `old` がなければ `old_outside_ensures`。 <!-- rule: contract.old -->
 - 条件は、確かめても確かめなくても実行の結果が変わらない式でなければならない。書けるのは、`fn` の本体の式（[3.1](01-functions.md)）として書けるもののうち、次を除いたもの。除いたものを使うと `contract_side_effect`（引数 `what`・`name`）。
-  - 乱数を進めるもの：`random`・`random_float`・`choose`（`what` は `random`）。 <!-- rule: contract.pure.random -->
+  - 乱数を進めるもの：`random`・`random_float`・`choose`（`what` は `random`）。条件から呼んだ `fn` の中の乱数は使えるが、条件と `old(…)` を評価したあと、乱数の状態（名前つきの系列も）を評価の前に戻す。 <!-- rule: contract.pure.random -->
   - 定数でない問い合わせ型のコマンド（`what` は `command`）。 <!-- rule: contract.pure.command -->
   - 書き換えるもの：変数への代入（`write`）、`&mut`（`mut_ref`）。 <!-- rule: contract.pure.write -->
   - ブロック式・`loop`（`block`）、呼び出しの引数でない所のラムダ（`lambda`）。呼び出しの引数に渡すラムダは書ける（`xs.iter().all(|x| x > 0)`）。その本体にも、この一覧の決まりが当てはまる。 <!-- rule: contract.pure.block-lambda -->
+  - `?`（`question`）。条件を確かめている `fn` から抜けてしまうため。`is_some()`・`unwrap_or(…)`・`match` で書く。呼び出しの引数に渡すラムダの中の `?` は、そのラムダから抜けるだけなので書ける。 <!-- rule: contract.pure.question -->
 
 ### 確かめる時
 
 - `#[requires]`：呼ばれるたびに、引数を受け取った直後、本体の最初の文の前。どの方法で入っても確かめる（`fn`・メソッドの呼び出し、関数の値としての呼び出し、ラベルの `call`・`spawn`・開始、ホストからの開始・呼び出し）。 <!-- rule: contract.when.requires -->
-- `#[ensures]`：呼んだ側へ戻るとき（`return`、本体の終わり）だけ。`end` で実行全体を終えるとき、ほかのラベルへ移るとき、実行時エラーのときは確かめない。停止点は出口に数えない。 <!-- rule: contract.when.ensures -->
+- `#[ensures]`：呼んだ側へ戻るとき（`return`、本体の終わり、`?` が `None`・`Err` を返すとき）だけ。`end` で実行全体を終えるとき、ほかのラベルへ移るとき、実行時エラーのときは確かめない。停止点は出口に数えない。 <!-- rule: contract.when.ensures -->
 - `#![invariant]`：そのモジュールのコードが停止点で止まる直前（選択肢を出す前を含む）と、終わり（`end`、開始のラベルの本体の終わり）の直前に。モジュールのすべての `#![invariant]` を書いた順に確かめる。 <!-- rule: contract.when.invariant -->
 - 確かめるのは、`VmConfig::contracts`（[host/01-execution/](../../host/01-execution/README.md)）が `Check`（既定）のときだけ。`Skip` のときは条件も `old(…)` も評価しない。どちらでも、破れないかぎり実行の結果は同じ（上の「条件の式」の制限による）。 <!-- rule: contract.when.config -->
 
@@ -89,7 +90,7 @@ inner_attribute  = "#![" "invariant" "(" expression ")" "]" ;
 
 | コード | 重大度 | 意味 |
 | --- | --- | --- |
-| [`contract_side_effect`](../13-diagnostics/07-codes-modules.md) | エラー | 契約の条件に、乱数を進めるもの・書き換えるもの・定数でないコマンド・ブロック式・ラムダを書いた |
+| [`contract_side_effect`](../13-diagnostics/07-codes-modules.md) | エラー | 契約の条件に、乱数を進めるもの・書き換えるもの・定数でないコマンド・ブロック式・ラムダ・`?` を書いた |
 | [`old_outside_ensures`](../13-diagnostics/07-codes-modules.md) | エラー | `#[ensures]` の外で `old(…)` を使った |
 | [`invalid_attribute`](../13-diagnostics/07-codes-modules.md) | エラー | 属性の引数の形が違う（`#[ensures]` がラムダの形でないなど） |
 | [`misplaced_attribute`](../13-diagnostics/07-codes-modules.md) | エラー | 付けられない場所の属性 |

@@ -3,7 +3,6 @@
 12:8 recursive_type name="Self2"
 15:8 recursive_type name="Loop"
 25:15 unknown_type name="Foo"
-25:15 unknown_type name="Foo"
 32:14 invalid_operation op="==" type="T"
 38:12 constraint_not_met name="K" type="T" constraint="Key" form="param"
 45:12 arg_count name="Wrap" expected=1 found=0

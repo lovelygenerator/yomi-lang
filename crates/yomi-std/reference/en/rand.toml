@@ -120,6 +120,21 @@ let mut rng = rand::Rng::new(42)
 let card = rng.choose([1, 2, 3])
 ''']
 
+[commands."rand::Rng::jump"]
+doc = "Goes on by 2^128 draws at once, to make sequences for different uses from one seed that do not overlap."
+examples = ['''
+let mut map = rand::Rng::new(42)
+let mut loot = map
+loot.jump()
+''']
+
+[commands."rand::Rng::next_bits"]
+doc = "The next 64 bits as they are, read as an `int` (it may be negative). It draws once."
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let slot = rng.next_bits().unsigned_rem(6)
+''']
+
 [commands."rand::Rng::split"]
 doc = "A generator of another sequence, seeded with the next 64 bits of this one, which advances by one draw."
 examples = ['''

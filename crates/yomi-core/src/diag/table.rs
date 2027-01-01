@@ -642,8 +642,8 @@ diag_codes! {
     /// `name` (the type).
     NonExhaustiveStruct = "non_exhaustive_struct", Error, ["name"];
     /// The condition of a contract attribute uses something that could change the run (randomness, a rewrite, a host
-    /// query command that is not constant, a lambda or a block). Argument `what` (`random`, `write`, `command`,
-    /// `lambda`, `block`, `mut_ref`) and `name`.
+    /// query command that is not constant, a lambda, a block or `?`). Argument `what` (`random`, `write`, `command`,
+    /// `lambda`, `block`, `mut_ref`, `question`) and `name`.
     ContractSideEffect = "contract_side_effect", Error, ["what", "name"];
     /// `old(…)` outside the condition of `#[ensures]`.
     OldOutsideEnsures = "old_outside_ensures", Error, [];
@@ -658,4 +658,8 @@ diag_codes! {
     TypeTooLarge = "type_too_large", Error, ["limit"];
     /// The values that constants and initial values make together are too large. Argument `limit` (bytes).
     ConstTooLarge = "const_too_large", Error, ["limit"];
+    /// The body of an `impl` of `Display`, `Eq` or `Ord` uses what only the type put in for its type parameter tells (an
+    /// associated `fn` or constant, such as `T::default()`). These `impl`s are chosen by the value alone. Arguments
+    /// `name` (the type parameter) and `trait`.
+    TypeParamUnknown = "type_param_unknown", Error, ["name", "trait"];
 }

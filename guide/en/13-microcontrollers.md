@@ -44,7 +44,7 @@ let program = Program::from_bytes(&bytes, &reg).map_err(|e| format!("{e:?}"))?;
 | Setup | Flash | Heap |
 | --- | --- | --- |
 | All standard packages registered, compiled on a PC | about 2.5 MB | about 370 KB |
-| All standard packages registered, compiled on the device | about 4.1 MB | about 370 KB, and working space while compiling |
+| All standard packages registered, compiled on the device | about 4.2 MB | about 370 KB, and working space while compiling |
 
 Most of the heap goes to the registry of the standard packages. Register only the packages you use, instead of `register_all`, to make it smaller. A registry with one command of your own takes less than 1 KB.
 

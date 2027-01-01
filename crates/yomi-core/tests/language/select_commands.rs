@@ -383,3 +383,23 @@ label start {
     vm.run().unwrap();
     assert_eq!(waits(&vm, &reg), [w("ui::say", "hold", 0)]);
 }
+
+// @spec: select.command.arguments
+#[test]
+fn the_arguments_of_a_command_arm_cannot_change_a_local_variable() {
+    let bump = "fn bump(n: &mut int) -> int {\n    n += 1\n    n\n}\n";
+    for arm in [
+        "@ui::say(\"${bump(&mut n)}\") => {}",
+        "let r = @ui::ask(\"${bump(&mut n)}\") => { let _ = r }",
+        "@ui::wait(bump(&mut n)) => {}",
+    ] {
+        let src = format!(
+            "{bump}\nlabel start {{\n    let mut n = 1\n    select {{\n        {arm}\n    }}\n    @ui::say(\"${{n}}\")\n    end\n}}\n"
+        );
+        assert_eq!(
+            util::error_codes(&src, &registry()),
+            ["assign_in_lambda"],
+            "{arm}"
+        );
+    }
+}

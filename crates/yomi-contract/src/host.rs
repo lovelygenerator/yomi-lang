@@ -100,7 +100,8 @@ enum Watched {
     Eventually {
         event: Event,
     },
-    /// The slot is 1 while a stop at `trigger` waits for the event; checked at the end.
+    /// The slot is 0 before the first stop at `trigger`, 1 while one waits for the event and 2 once the event came;
+    /// checked at the end.
     LeadsTo {
         trigger: CommandId,
         event: Event,
@@ -161,6 +162,8 @@ struct Core<'c> {
     monitor: Vec<u32>,
     /// The flows at a stop point already counted in `monitor`.
     waiting: Vec<FiberId>,
+    /// The commands of the flows that stopped at the arrival inspected last.
+    stops: Vec<CommandId>,
     /// The label of each `requires` rule (by rule).
     requires: Vec<(usize, Target, &'c str)>,
     /// The target and condition of each `reach` rule (by rule).
@@ -318,6 +321,7 @@ impl<'c, 'h> ContractHost<'c, 'h> {
                 watches,
                 monitor,
                 waiting: Vec::new(),
+                stops: Vec::new(),
                 requires,
                 reaches,
                 cache: EvalCache::new(),
@@ -368,6 +372,37 @@ impl<'c, 'h> ContractHost<'c, 'h> {
         out
     }
 
+    /// The rules that no path of the search put to the test, so that nothing says that they hold (the indices in
+    /// [`ContractHost::rules`]). An `invariant` is tried by any arrival, an `ensures` and `eventually` by the end, a
+    /// `requires` by entering its label, `<a> before <b>` by a stop at `<b>`, `<a> at most <n>` by a stop at `<a>` (always
+    /// when `<n>` is 0), `<a> never after <b>` by a stop at each of the two, and `<b> leads to <a>` by a path that stops at
+    /// `<b>` and gets to the end. A broken rule is tried; the state that breaks it tries no other. `reach`,
+    /// `terminates within` and `can always end` are never here, and nothing is when the search stopped at the first
+    /// broken rule ([`ExploreReport::halted`]).
+    ///
+    /// The host gives the search these numbers in [`ExploreHost::reached`] (and those from the number of the rules on), so
+    /// an inner host that gives numbers of its own gets in the way.
+    pub fn untried(&self, report: &ExploreReport) -> Vec<usize> {
+        if report.halted {
+            return Vec::new();
+        }
+        let core = &self.core;
+        let seen = |n: usize| report.witnesses.iter().any(|w| w.rule == n);
+        let broken = |rule: usize| report.violations.iter().any(|v| v.violation.rule == rule);
+        let watched = |rule: usize| core.watches.iter().find(|w| w.rule == rule);
+        (0..core.rules.len())
+            .filter(|&rule| match core.rules[rule].kind {
+                RuleKind::Reach | RuleKind::Terminates | RuleKind::CanAlwaysEnd => false,
+                _ if broken(rule) => false,
+                _ => match watched(rule).map(|w| &w.kind) {
+                    Some(Watched::AtMost { times: 0, .. }) => false,
+                    Some(Watched::NeverAfter { .. }) => !(seen(rule) && seen(core.forbidden(rule))),
+                    _ => !seen(rule),
+                },
+            })
+            .collect()
+    }
+
     /// The `can always end` lines the report cannot decide (the index in [`ContractHost::rules`]): those of a search that
     /// kept no graph of the states ([`SearchStrategy::IterativeDeepening`]).
     pub fn undecided(&self, report: &ExploreReport) -> Vec<usize> {
@@ -390,6 +425,7 @@ impl<'c> Core<'c> {
             watches: self.watches.clone(),
             monitor: self.monitor.clone(),
             waiting: self.waiting.clone(),
+            stops: Vec::new(),
             requires: self.requires.clone(),
             reaches: self.reaches.clone(),
             cache: EvalCache::new(),
@@ -452,8 +488,8 @@ impl<'c> Core<'c> {
                     ("eventually", end && *slot == 0)
                 }
                 Watched::LeadsTo { trigger, event } => {
-                    if at.is_some_and(|a| event.on_stop(a)) {
-                        *slot = 0;
+                    if *slot == 1 && at.is_some_and(|a| event.on_stop(a)) {
+                        *slot = 2;
                     }
                     if at == Some(*trigger) {
                         *slot = 1;
@@ -483,7 +519,9 @@ impl<'c> Core<'c> {
                 Watched::AtMost { event, times } if event.on_answer(at, answer) => {
                     *slot = slot.saturating_add(1).min(times.saturating_add(1));
                 }
-                Watched::LeadsTo { event, .. } if event.on_answer(at, answer) => *slot = 0,
+                Watched::LeadsTo { event, .. } if *slot == 1 && event.on_answer(at, answer) => {
+                    *slot = 2;
+                }
                 _ => {}
             }
         }
@@ -627,6 +665,7 @@ impl Core<'_> {
         // The world is part of the state, and the order in which they stopped is not
         self.waiting.sort_unstable();
         let monitor = self.step_monitor(&stops, arrived == Arrived::End);
+        self.stops = stops;
         for i in 0..self.rules.len() {
             let rule = self.rules[i];
             let contract = &self.contracts[rule.contract];
@@ -642,6 +681,48 @@ impl Core<'_> {
         monitor
     }
 
+    /// The number that says that the command after `never` in protocol rule `rule` stopped (the rule itself says that the
+    /// one after `after` did).
+    fn forbidden(&self, rule: usize) -> usize {
+        self.rules.len() + rule
+    }
+
+    /// Adds the rules that the arrival inspected last put to the test ([`ContractHost::untried`]).
+    fn push_tried(&self, vm: &Vm<'_>, arrived: Arrived, out: &mut Vec<usize>) {
+        if arrived == Arrived::Entered {
+            let label = current_label(vm);
+            let entered = self.requires.iter().filter(|(_, t, _)| t.label == label);
+            out.extend(entered.map(|(rule, _, _)| *rule));
+            return;
+        }
+        let end = arrived == Arrived::End;
+        let rules = self.rules.iter().enumerate();
+        out.extend(rules.filter_map(|(i, r)| match r.kind {
+            RuleKind::Invariant => Some(i),
+            RuleKind::Ensures if end => Some(i),
+            _ => None,
+        }));
+        for w in &self.watches {
+            let slot = self.monitor[w.slot];
+            let tried = match &w.kind {
+                Watched::Before { then, .. } => self.stops.contains(then),
+                Watched::AtMost { .. } => slot > 0,
+                Watched::NeverAfter { command, .. } => {
+                    if self.stops.contains(command) {
+                        out.push(self.forbidden(w.rule));
+                    }
+                    slot == 1
+                }
+                Watched::Eventually { .. } => end,
+                Watched::LeadsTo { .. } => end && slot != 0,
+                Watched::Within { .. } => false,
+            };
+            if tried {
+                out.push(w.rule);
+            }
+        }
+    }
+
     fn host_reached(
         &mut self,
         inner: &mut dyn ExploreHost,
@@ -649,6 +730,7 @@ impl Core<'_> {
         arrived: Arrived,
     ) -> Vec<usize> {
         let mut out = inner.reached(vm, arrived);
+        self.push_tried(vm, arrived, &mut out);
         let here = match (arrived, vm.current()) {
             (Arrived::Entered, _) => Some((current_label(vm), None)),
             (Arrived::Stop, Some(Yield::Stop { id, .. })) => {

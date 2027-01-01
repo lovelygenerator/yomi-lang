@@ -58,7 +58,7 @@ select_else = "else" "=>" ( block | statement ) [ "," ] ;
 - **選ぶ順序（決定的）**：準備できた腕が 1 つ以上あるときは、**上から書いた順に最初の腕**を 1 つだけ選ぶ。`recv` なら値を 1 つ取り出し（閉じて空なら `None`）、`join` なら結果（`Ok(値)` または `Err(JoinError)`）を取り出し、`join_next` なら終わった流れを一覧から取り除いて結果を取り出し（空なら `None`）、`send` なら確定済みの値をチャネルへ入れ（閉じていれば実行時エラー `channel_closed`）、パターンに束縛してその腕の本体を実行する。 <!-- rule: select.order -->
 - **待機と `else`**：どの腕も準備できていないとき、`else` 腕があれば `else` 腕の本体を即座に実行する。`else` 腕がなければ、その流れを待ち状態にして、ほかの動ける流れへ切り替える（ホストに `Yield` は返さない）。 <!-- rule: select.wait-and-else -->
 - **選ばれなかった腕**：選ばれなかった `recv` の腕は、チャネルから値を取り出さない（値はキューに残る）。選ばれなかった `send` の腕は、値をチャネルへ送らず破棄する（そのチャネルが閉じていてもエラーにはならない）。選ばれなかった `join` の腕は、相手のファイバーを取り消さない。必要なら、選ばれた腕の本体で明示的に `cancel()` を呼ぶ。選ばれなかった `join_next` の腕は、一覧を変えない。 <!-- rule: select.losers -->
-- **自己 `join`**：自分自身のファイバーを `join`・`join_next` で待つ腕が含まれており、ほかにすぐ選べる腕がないときは実行時エラー（`deadlock`、`reason` は `self_join`）。 <!-- rule: select.self-join -->
+- **自己 `join`**：自分自身のファイバーを `join`・`join_next` で待つ腕が含まれており、ほかにすぐ選べる腕も `else` 腕もないときは実行時エラー（`deadlock`、`reason` は `self_join`）。 <!-- rule: select.self-join -->
 - **行き詰まり**：`select` で待った結果、動ける流れがなく停止点で待つ流れもないときは実行時エラー（`deadlock`）。`select` の腕に閉じていないチャネルの `recv` を含むときは、`receiving` にその流れの番号を含める（[11.4](04-fibers.md)）。 <!-- rule: select.deadlock -->
 - **再開**：待機中の腕のいずれかが準備できると、その流れは動ける流れになり、ほかの動ける流れと同じく番号の小さい順に動く（[11.4](04-fibers.md)）。動く時点で、改めて上から書いた順に最初に準備できている腕を選ぶ。 <!-- rule: select.resume -->
 
@@ -66,7 +66,7 @@ select_else = "else" "=>" ( block | statement ) [ "," ] ;
 
 - **停止点**：`select` に入り、ほかの腕（`recv`・`join`・`send`）がどれも準備できていないとき、コマンドの腕ごとに、書いた順に停止点を作る。すでに準備できた腕があるときは、停止点を作らずにその腕を選ぶ。 <!-- rule: select.command.stop-point -->
 - **ホストから見た形**：腕の停止点は、それぞれ別の流れの停止点（`Yield::Stop`）である。ホストは、ほかの流れの停止点と同じく、その流れの番号で答える。答えた腕が準備できた腕になり、戻り値がパターンに入る。 <!-- rule: select.command.host-view -->
-- **引数**：コマンドの引数は、停止点を作るときに、ほかの腕の受け手・引数の後で、書いた順に求める。引数の中の `Fiber::current()`・`Fiber::parent()` は、`select` を書いた流れのものである。引数式がラベルのローカル変数を読むときは、`select` に入ったときの値になる。 <!-- rule: select.command.arguments -->
+- **引数**：コマンドの引数は、停止点を作るときに、ほかの腕の受け手・引数の後で、書いた順に求める。引数の中の `Fiber::current()`・`Fiber::parent()` は、`select` を書いた流れのものである。引数式がラベルのローカル変数を読むときは、`select` に入ったときの値になる。引数式の中でローカル変数を書き換える（`f(&mut n)` など）と `assign_in_lambda`（引数 `name`）。 <!-- rule: select.command.arguments -->
 - **ガード**：ガード条件が `false` の腕は、引数を求めず、停止点も作らない。 <!-- rule: select.command.guard -->
 - **選ばれなかった腕**：腕が 1 つ選ばれると、残りのコマンドの腕の停止点を取り消す。ホストは `vm.cancelled_fibers()`（[host の 1.4](../../host/01-execution/04-run-resume.md#14-run-と-resume-の規則)）で知る。`select` を書いた流れが取り消されたときも、同じく取り消す。 <!-- rule: select.command.losers -->
 - **ホストが取り消した腕**：ホストが `vm.cancel_fiber` で腕の流れを取り消すと、その腕は選ばれなくなる。 <!-- rule: select.command.host-cancel -->
@@ -92,6 +92,7 @@ select_else = "else" "=>" ( block | statement ) [ "," ] ;
 
 | コード | 重大度 | 意味 |
 | --- | --- | --- |
+| [`assign_in_lambda`](../13-diagnostics/06-codes-types-exprs.md) | エラー | 停止型コマンドの腕の引数で、ラベルのローカル変数を書き換えた |
 | [`channel_closed`](../13-diagnostics/08-runtime-codes.md) | エラー | 閉じたチャネルへの `send` 腕が選ばれた |
 | [`deadlock`](../13-diagnostics/08-runtime-codes.md) | エラー | 行き詰まり |
 | [`deprecated_syntax`](../13-diagnostics/07-codes-modules.md) | 警告 | 非推奨の書き方（1.0 の前になくなる）を使った |

@@ -145,7 +145,7 @@ impl Compiler<'_> {
                     return self.module_variant(a, v, args, true, *p);
                 };
                 if self.inherent_fn(&self.types[ty as usize].name, v).is_some()
-                    || self.assoc_fn_of(ty, v)
+                    || self.calls_assoc_fn(ty, v, args)
                     || self.is_fiber_self(a, v)
                 {
                     return None;
@@ -170,7 +170,7 @@ impl Compiler<'_> {
             Expr::Method(base, v, args, p, Sep::Path) => Some(VariantRef {
                 ty: self
                     .type_index_of(base)
-                    .filter(|&t| !self.assoc_fn_of(t, v))?,
+                    .filter(|&t| !self.calls_assoc_fn(t, v, args))?,
                 variant: Cow::Borrowed(v),
                 args,
                 called: true,
@@ -380,11 +380,15 @@ impl Compiler<'_> {
         }
         let mut s = Self::type_args_from_hint(&decl, hint);
         self.explicit_literal_args(&decl, &mut s);
-        let mut args = Vec::new();
-        for (a, w) in vr.args.iter().zip(want) {
+        let mut args = vec![None; want.len()];
+        for i in self.typing_order(vr.args.iter()) {
             let _ = Self::project_bindings(&decl, &mut s);
-            args.push(self.type_arg_value(a, w, &mut s));
+            args[i] = Some(self.type_arg_value(&vr.args[i], &want[i], &mut s));
         }
+        let args: Vec<ExprId> = args
+            .into_iter()
+            .map(|a| a.expect("どの引数も読んだ"))
+            .collect();
         let kind = if want.is_empty() {
             ExprKind::Const(Value::Enum(Shared::new(EnumValue::new_typed(
                 self.names.name(&decl.name),

@@ -119,7 +119,7 @@ fn misspelled_import_is_syntax_error() {
 fn too_deep_import_braces_are_error() {
     let src = format!("use {}a{}\n", "{".repeat(40), "}".repeat(40));
     let (_, d) = imports_of(&src);
-    assert!(!d.is_empty());
+    assert_eq!(d, [DiagCode::UnexpectedToken]);
 }
 
 #[cfg(feature = "repl")]

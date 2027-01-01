@@ -93,9 +93,10 @@ fn nesting_up_to_limit_parses_on_1_mib_stack_and_beyond_is_error() {
 #[test]
 fn compound_value_nesting_errors_beyond_limit_on_1_mib_stack() {
     let n = 3000;
-    let scripts: Vec<(&str, String)> = vec![
+    let scripts: Vec<(&str, DiagCode, String)> = vec![
         (
             "リスト",
+            DiagCode::TooDeep,
             format!(
                 "label s {{\n  let _a = {}1{}\n}}\n",
                 "[".repeat(n),
@@ -104,6 +105,7 @@ fn compound_value_nesting_errors_beyond_limit_on_1_mib_stack() {
         ),
         (
             "some",
+            DiagCode::TooDeep,
             format!(
                 "label s {{\n  let _a = {}1{}\n}}\n",
                 "Some(".repeat(n),
@@ -112,6 +114,7 @@ fn compound_value_nesting_errors_beyond_limit_on_1_mib_stack() {
         ),
         (
             "型",
+            DiagCode::TooDeep,
             format!(
                 "save var a: {}int{} = 1\nlabel s {{\n  end\n}}\n",
                 "list<".repeat(n),
@@ -120,6 +123,7 @@ fn compound_value_nesting_errors_beyond_limit_on_1_mib_stack() {
         ),
         (
             "フィールドの連鎖",
+            DiagCode::ExprTooLong,
             format!(
                 "struct P {{ p: int }}\nlabel s {{\n  let a = 1{}\n}}\n",
                 ".p".repeat(n)
@@ -127,6 +131,7 @@ fn compound_value_nesting_errors_beyond_limit_on_1_mib_stack() {
         ),
         (
             "添字の連鎖",
+            DiagCode::ExprTooLong,
             format!(
                 "label s {{\n  let a = [1]\n  let b = a{}\n}}\n",
                 "[0]".repeat(n)
@@ -134,13 +139,14 @@ fn compound_value_nesting_errors_beyond_limit_on_1_mib_stack() {
         ),
         (
             "構造体リテラル",
+            DiagCode::TooDeep,
             format!(
                 "struct P {{ p: int }}\nlabel s {{\n  let _a = {}1{}\n}}\n",
                 "P { p: ".repeat(n),
                 " }".repeat(n)
             ),
         ),
-        ("match の入れ子", {
+        ("match の入れ子", DiagCode::BlockTooDeep, {
             let mut src = String::from("label s {\n");
             for _ in 0..n {
                 src.push_str("match 1 {\n_ => {\n");
@@ -153,9 +159,9 @@ fn compound_value_nesting_errors_beyond_limit_on_1_mib_stack() {
             src
         }),
     ];
-    for (name, src) in scripts {
+    for (name, want, src) in scripts {
         let got = compile_on_small_stack(src);
-        assert!(!got.is_empty(), "{name}: 上限を超えたのにエラーにならない");
+        assert!(got.contains(&want), "{name}: {got:?}");
     }
 }
 
@@ -250,7 +256,11 @@ fn persistent_var_can_be_read_and_written_from_other_modules_with_name() {
     assert!(crate::util::compile_script_modules(&[("a", a), ("b", b)], &reg).is_ok());
     // Assignment of a different type is an error, the same as save var
     let bad = "use b\nlabel start {\n  b::vol = \"x\"\n}\n";
-    assert!(crate::util::compile_script_modules(&[("a", bad), ("b", b)], &reg).is_err());
+    let errors = crate::util::compile_script_modules(&[("a", bad), ("b", b)], &reg).unwrap_err();
+    assert_eq!(
+        errors.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        ["type_mismatch"]
+    );
 }
 
 #[test]

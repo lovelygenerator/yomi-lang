@@ -1,0 +1,50 @@
+// @spec: value-block.form if-expr.else-required fn.tail.value block-arg.head
+struct Bag {
+    limit: int,
+    items: list<int>,
+}
+
+impl Bag {
+    fn room(&self, small: bool) -> int {
+        let limit = if small { self.limit } else { self.limit * 2 }
+        limit - match self.items.len() { 0 => { self.zero() }, n => { n } }
+    }
+
+    fn zero(&self) -> int {
+        0
+    }
+
+    fn take(&mut self) -> int {
+        self.items.pop().unwrap_or(0)
+    }
+
+    fn last_two(&mut self) -> int {
+        self.items.pop().unwrap_or(0) + self.items.pop().unwrap_or(0)
+    }
+}
+
+fn weight(kind: int, extra: int) -> int {
+    let w = if (if kind == 1 { 2 } else { 5 }) < extra { 10 } else { 20 }
+    let v = if [1, 2].any(|k| { k == kind }) {
+        w
+    } else if (match kind { 3 => 30, _ => 40 }) == 30 {
+        w + 1
+    } else {
+        w + 2
+    }
+    v
+}
+
+fn first_over(xs: list<int>, limit: int) -> int {
+    let Some(x) = xs.find(|x| { x > limit }) else { return 0 }
+    x
+}
+
+label start {
+    let mut bag = Bag { limit: 4, items: [1, 2, 3, 4] }
+    @ui::say("${bag.room(true)} ${bag.room(false)}")
+    @ui::say("${bag.take()} ${bag.last_two()} ${bag.items}")
+    @ui::say("${weight(1, 3)} ${weight(3, 3)} ${weight(4, 9)}")
+    @ui::say("${first_over([1, 5, 7], 4)} ${first_over([1], 4)}")
+    end
+}

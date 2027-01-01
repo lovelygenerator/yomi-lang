@@ -1,0 +1,67 @@
+// @spec: trait.dyn
+trait Sized2 {
+    fn size(&self) -> int
+}
+
+impl Sized2 for int {
+    fn size(&self) -> int {
+        1
+    }
+}
+
+impl<T> Sized2 for list<T> {
+    fn size(&self) -> int {
+        self.len()
+    }
+}
+
+impl<K: Key, V> Sized2 for map<K, V> {
+    fn size(&self) -> int {
+        self.len() * 10
+    }
+}
+
+impl<T> Sized2 for Option<T> {
+    fn size(&self) -> int {
+        if self.is_some() {
+            100
+        } else {
+            0
+        }
+    }
+}
+
+struct Held {
+    v: dyn Sized2,
+}
+
+fn of(x: dyn Sized2) -> int {
+    x.size()
+}
+
+fn made(n: int) -> dyn Sized2 {
+    if n == 1 {
+        [1, 2]
+    } else {
+        map { 1: 2 }
+    }
+}
+
+const LIST: dyn Sized2 = [1, 2, 3]
+const SOME: dyn Sized2 = Some(1)
+const ALL: list<dyn Sized2> = [1, [2, 3], map { 1: "a" }, Some(4)]
+save var kept: dyn Sized2 = [1, 2]
+
+label start {
+    let a: dyn Sized2 = [1, 2]
+    let b: dyn Sized2 = map { "a": 1 }
+    let c: dyn Sized2 = [[1], [2, 3], []]
+    @ui::say("${a.size()} ${b.size()} ${c.size()}")
+    let l: list<dyn Sized2> = [[1], map { 1: 1 }, Some(2), 3]
+    @ui::say("${l.map(|x| x.size())} ${ALL.map(|x| x.size())}")
+    @ui::say("${of([1])} ${of(map { 1: 1 })} ${Held { v: [1] }.v.size()} ${made(1).size()} ${made(2).size()}")
+    @ui::say("${LIST.size()} ${SOME.size()} ${kept.size()}")
+    kept = map { 1: 1 }
+    @ui::say("${kept.size()}")
+    end
+}

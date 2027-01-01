@@ -1,0 +1,12 @@
+// @spec: trait.method-type-params trait.assoc-fn.type-param
+// 型引数を持つメソッドを、既定の実装のラムダ式の中から使う
+trait Make { fn make() -> int }
+impl Make for int { fn make() -> int { 5 } }
+trait Each { fn each<U>(&self, f: fn(int) -> U) -> list<U>; fn twice<U: Make>(&self, f: fn(int) -> U) -> list<U> { self.each(|x| f(x + U::make())) } }
+impl<T: Make> Each for list<T> { fn each<U>(&self, f: fn(int) -> U) -> list<U> { self.map(|x| f(T::make())) } }
+fn run<X: Each>(x: X) -> list<int> { x.twice(|q| q * 2) }
+label start {
+    @ui::say("${run([1, 2])}")
+    @ui::say("${[1, 2].twice(|q| q)}")
+    end
+}

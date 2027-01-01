@@ -54,6 +54,7 @@ yomi [--lang <言語>] [--manifest-path <ファイル>] <サブコマンド> [�
 `run`・`check`・`texts`・`assign-ids` は、起動ファイル（台本のファイル）のほかに、同じ**探すディレクトリ**の下の `.yomi`（`.script.yomi` を含む）を、すべてモジュールとして集めてコンパイルする。
 
 - 探すディレクトリは、`--root <ディレクトリ>` で決める。なければ、`yomi.toml` があるときはその `modules.root`（省略時はプロジェクトのディレクトリ。[6.22](22-project.md)）、ないときは起動ファイルのあるディレクトリ（`assign-ids` は、最初に指定した台本のあるディレクトリ）。サブディレクトリも探す（シンボリックリンクのディレクトリは辿らない。名前が `.` で始まるディレクトリとファイルと、探すディレクトリ直下の `tests/dialects`（方言の試験の場所。[6.26](26-dialect.md)）の下は、集めない）。 <!-- rule: cli-root.option -->
+- 引数で渡すディレクトリ（`--root` と、MCP・DAP の `root`）に、ドライブの最上位（`/`、Windows の `C:\` など。`..` やシンボリックリンクをたどって着くときも）は指定できない。引数の誤り（`--root` は終了コード 2、DAP は `launch` の失敗）。`yomi.toml` の `modules.root` も同じ（[6.22.3](22-project.md#6223-項目)）。 <!-- rule: cli-root.drive-top -->
 - 探すディレクトリより下にあって `yomi.toml`（[6.22](22-project.md)）を持つディレクトリは、別のプロジェクトなので、その下は集めない。探すディレクトリ自身の `yomi.toml` は関係しない。下のプロジェクトのモジュールを使うときは、依存（[6.23](23-dependencies.md)）に書く。契約のファイル（[6.27](27-verify.md)）も、同じ決まりで探す。 <!-- rule: cli-root.nested-projects -->
 - 起動ファイルと、起動ファイルのあるディレクトリは、上の 2 つで集めない所にあっても集める。 <!-- rule: cli-root.entry-kept -->
 - モジュールの名前は、探すディレクトリからの相対パスから、ファイル名の最初の `.` から後ろを除き、区切りを `::` にしたもの（`story/ch1.yomi`・`story/ch1.script.yomi` は `story::ch1`。[language の 9.1](../../language/09-modules/01-modules.md)）。ディレクトリの名前も、識別子でなければならない。 <!-- rule: cli-root.module-names -->

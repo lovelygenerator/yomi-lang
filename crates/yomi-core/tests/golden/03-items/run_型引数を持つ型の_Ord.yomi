@@ -1,0 +1,25 @@
+// @spec: trait.impl-types constraint.ord
+// `impl<T: Ord> Ord for B<T>`（Eq は `impl` か、フィールドから）
+struct B<T> { v: T }
+impl<T: Ord> Ord for B<T> { fn cmp(self, o: Self) -> Ordering { o.v.cmp(self.v) } }
+struct C<T> { v: T }
+impl<T> Eq for C<T> { fn eq(self, o: Self) -> bool { true } }
+impl<T: Ord> Ord for C<T> { fn cmp(self, o: Self) -> Ordering { self.v.cmp(o.v) } }
+struct D<T> { v: T, f: int }
+impl<T> Ord for D<T> { fn cmp(self, o: Self) -> Ordering { self.f.cmp(o.f) } }
+impl<T> Eq for D<T> { fn eq(self, o: Self) -> bool { self.f == o.f } }
+fn same<T>(a: D<T>, b: D<T>) -> bool { a == b }
+fn less<T>(a: D<T>, b: D<T>) -> bool { a < b }
+label start {
+    let mut xs = [B { v: 1 }, B { v: 3 }, B { v: 2 }]
+    xs.sort()
+    @ui::say("${xs.map(|b| b.v)}")
+    @ui::say("${B { v: 1 } < B { v: 2 }}")
+    @ui::say("${C { v: 1 } < C { v: 2 }}")
+    @ui::say("${C { v: 1 } == C { v: 2 }}")
+    @ui::say("${D { v: "a", f: 1 } < D { v: "b", f: 2 }}")
+    @ui::say("${same(D { v: "a", f: 1 }, D { v: "b", f: 1 })}")
+    @ui::say("${less(D { v: "a", f: 1 }, D { v: "b", f: 1 })}")
+    @ui::say("${[D { v: "a", f: 4 }, D { v: "b", f: 1 }].min().map(|d| d.f)}")
+    end
+}

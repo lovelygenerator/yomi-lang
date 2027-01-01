@@ -183,6 +183,14 @@ fn len(a: Vec2) -> f64 {
     libm::hypot(a.x, a.y)
 }
 
+/// The unit vector of a finite vector whose length is out of the range of `float`: of the one half as long.
+#[cold]
+fn unit_of_huge(a: Vec2) -> Vec2 {
+    let half = v(a.x / 2.0, a.y / 2.0);
+    let l = len(half);
+    v(half.x / l, half.y / l)
+}
+
 fn checked(cmd: &'static str, r: Rect) -> Result<Rect, CommandError> {
     if r.w < 0.0 || r.h < 0.0 {
         return Err(CommandError::with_code(
@@ -377,6 +385,9 @@ impl Package for Geom {
                     a
                 } else if l <= max_dist {
                     target
+                } else if l.is_infinite() && d.x.is_finite() && d.y.is_finite() {
+                    let u = unit_of_huge(d);
+                    v(a.x + u.x * max_dist, a.y + u.y * max_dist)
                 } else {
                     let k = max_dist / l;
                     v(a.x + d.x * k, a.y + d.y * k)
@@ -388,6 +399,8 @@ impl Package for Geom {
             let l = len(a);
             if l == 0.0 {
                 v(0.0, 0.0)
+            } else if l.is_infinite() {
+                unit_of_huge(a)
             } else {
                 v(a.x / l, a.y / l)
             }

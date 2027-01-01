@@ -190,6 +190,21 @@ mod tests {
     }
 
     #[test]
+    fn different_numbers_get_different_places_in_their_order() {
+        let places = Places::new(vec![9, 0, 3, 9, 5]);
+        let put = |mut id: u32| {
+            places.put(&mut id);
+            id
+        };
+        assert_eq!([0, 3, 5, 9].map(put), [0, 1, 2, 3]);
+        let bound = |mut id: u32| {
+            places.put_bound(&mut id);
+            id
+        };
+        assert_eq!([0, 2, 3, 8, 9, 20].map(bound), [0, 0, 1, 2, 3, 3]);
+    }
+
+    #[test]
     fn a_fiber_takes_the_number_at_the_same_place_and_a_later_one_follows_the_last() {
         let (here, there) = (numbers(&[0, 1, 2], 2), numbers(&[0, 3, 7], 9));
         assert_eq!(here.translate(&there, 0), 0);

@@ -228,7 +228,7 @@ fn operator_trait_constraints_are_checked_at_the_call() {
     let tail = "label start {\n}\n";
     assert_eq!(
         codes(&format!(
-            "fn sum<T: Add<Output = T>>(a: T, b: T) -> T {{\n    return a + b\n}}\nfn f() -> str {{\n    return sum(\"a\", \"b\")\n}}\n{tail}"
+            "fn sum<T: Add<Output = T>>(a: T, b: T) -> T {{\n    return a + b\n}}\nfn f() -> bool {{\n    return sum(true, false)\n}}\n{tail}"
         )),
         ["constraint_not_met"]
     );

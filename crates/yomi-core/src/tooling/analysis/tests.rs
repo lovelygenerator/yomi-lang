@@ -244,6 +244,14 @@ label start {
 }
 
 #[test]
+fn names_in_the_constant_expressions_of_types_become_references() {
+    let src = "const fn k(n: int) -> int {\n  n\n}\nenum N { A = k(4), B = k(5) + 2 }\nstruct S { n: int = k(1) }\nlabel start {\n  ${to_int(N::A)}\n}\n";
+    let a = analyze(&[("main", src)]);
+    let k = find(&a, SymbolKind::Fn, "k");
+    assert_eq!(a.references_to(k).count(), 3);
+}
+
+#[test]
 fn lambda_params_and_fn_names_as_values_become_references() {
     let src = "fn double(n: int) -> int {\n  return n * 2\n}\nlabel start {\n  let k = 1\n  let mut xs = [1].map(|x| x + k).map(double)\n  ${xs}\n}\n";
     let a = analyze(&[("main", src)]);

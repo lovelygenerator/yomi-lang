@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use lingokit::{FluentArgs, Localizer};
 use serde_json::{Value as Json, json};
 use yomi_contract::{
-    Breach, BreachKind, Contract, ContractError, ContractHost, ErrorKind, ReachOutcome, Rule,
-    RuleKind, check_static, input_values, parse, validate,
+    Breach, BreachKind, Contract, ContractError, ContractHost, ErrorKind, ProtocolKind,
+    ReachOutcome, Rule, RuleKind, check_static, input_values, parse, validate,
 };
 use yomi_core::tools::explore::{
     ExploreConfig, ExploreReport, ExploreStep, SearchStrategy, WitnessPath, answers_by_type,
@@ -48,6 +48,8 @@ pub struct Options {
     pub answers: Vec<(String, String)>,
     /// Goes on after the first broken invariant (`--all`).
     pub all: bool,
+    /// Fails when a rule was never tried (`--require-tried`).
+    pub require_tried: bool,
     pub search: Search,
     pub jobs: usize,
     pub fuzz_runs: usize,
@@ -217,12 +219,26 @@ pub fn run<O: Write, E: Write>(loc: &Localizer, opts: &Options, out: &mut O, err
         .map(|(n, v)| (n.clone(), v.len()))
         .collect();
     let (violations, reached) = violations(&read, &rules, &host, &report);
+    let untried: Vec<(&Read, Rule)> = host
+        .untried(&report)
+        .into_iter()
+        .map(|i| (&read[rules[i].contract], rules[i]))
+        .collect();
     let failed = !breaches.is_empty()
         || !violations.is_empty()
         || !report.errors.is_empty()
-        || !report.warnings.is_empty();
+        || !report.warnings.is_empty()
+        || (opts.require_tried && !untried.is_empty());
     if opts.json {
-        let mut doc = json_report(&files, &breaches, &violations, &reached, &report, &reg);
+        let mut doc = json_report(
+            &files,
+            &breaches,
+            &violations,
+            &reached,
+            &untried,
+            &report,
+            &reg,
+        );
         doc["auto_inputs"] = auto_inputs
             .iter()
             .map(|(n, k)| json!({ "command": n, "answers": k }))
@@ -245,6 +261,7 @@ pub fn run<O: Write, E: Write>(loc: &Localizer, opts: &Options, out: &mut O, err
             &breaches,
             &violations,
             &reached,
+            &untried,
             &report,
             &reg,
             out,
@@ -256,7 +273,15 @@ pub fn run<O: Write, E: Write>(loc: &Localizer, opts: &Options, out: &mut O, err
         }
     }
     if let Some(path) = &opts.html {
-        let mut doc = json_report(&files, &breaches, &violations, &reached, &report, &reg);
+        let mut doc = json_report(
+            &files,
+            &breaches,
+            &violations,
+            &reached,
+            &untried,
+            &report,
+            &reg,
+        );
         doc["graphs"] = graphs_json(&report, Some(&reg));
         let model =
             crate::commands::model::model_of(&program, &files, &start, &read_for_model(&read));
@@ -602,6 +627,56 @@ fn stop_text(loc: &Localizer, at: &Option<String>) -> String {
     }
 }
 
+/// The arguments of `verify-untried`: the rule, and what would try it (`needs` and the names in it).
+fn untried_args(r: &Read, rule: Rule) -> FluentArgs<'static> {
+    let c = &r.contract;
+    let (text, line) = rule_text(c, rule);
+    let mut a = one("expr", text);
+    a.set("kind", kind_name(rule.kind));
+    a.set("rule", format!("{}:{line}", r.path));
+    let stop = |command: &str, returns: &Option<String>| match returns {
+        Some(v) => format!("@{command} returns {v}"),
+        None => format!("@{command}"),
+    };
+    let (needs, name, other) = match rule.kind {
+        RuleKind::Requires => {
+            let label = c
+                .labels
+                .iter()
+                .flat_map(|l| l.requires.iter().map(move |_| &l.label))
+                .nth(rule.index)
+                .expect("the rule of a requires line");
+            let label = if label.contains("::") {
+                label.clone()
+            } else {
+                format!("{}::{label}", c.module)
+            };
+            ("label", label, String::new())
+        }
+        RuleKind::Protocol => match &c.protocols[rule.index].kind {
+            ProtocolKind::Before { then, .. } => ("stop", stop(then, &None), String::new()),
+            ProtocolKind::AtMost {
+                command, returns, ..
+            } => ("stop", stop(command, returns), String::new()),
+            ProtocolKind::NeverAfter {
+                command,
+                after,
+                returns,
+            } => ("both", stop(command, &None), stop(after, returns)),
+            ProtocolKind::LeadsTo { trigger, .. } => {
+                ("stop-and-end", stop(trigger, &None), String::new())
+            }
+            _ => ("end", String::new(), String::new()),
+        },
+        RuleKind::Ensures => ("end", String::new(), String::new()),
+        _ => ("arrival", String::new(), String::new()),
+    };
+    a.set("needs", needs);
+    a.set("name", name);
+    a.set("other", other);
+    a
+}
+
 #[expect(clippy::too_many_arguments)]
 fn human_report<O: Write>(
     loc: &Localizer,
@@ -611,6 +686,7 @@ fn human_report<O: Write>(
     breaches: &[(&Read, Breach)],
     violations: &[Violated<'_>],
     reached: &[(&Read, Rule, WitnessPath)],
+    untried: &[(&Read, Rule)],
     report: &ExploreReport,
     reg: &yomi_core::Registry,
     out: &mut O,
@@ -685,6 +761,17 @@ fn human_report<O: Write>(
         a.set("seed", w.seed.to_string());
         a.set("answers", answers_text(loc, &w.steps, Some(reg)));
         say(out, "verify-reached", Some(&a));
+    }
+    for (r, rule) in untried {
+        say(out, "verify-untried", Some(&untried_args(r, *rule)));
+    }
+    let cut_off = report.truncated
+        || report.depth_limited
+        || !report.unanswered.is_empty()
+        || !report.errors.is_empty()
+        || !violations.is_empty();
+    if !untried.is_empty() && cut_off {
+        let _ = writeln!(out, "  {}", loc.fmt("verify-untried-cut-off", None));
     }
     for e in &report.errors {
         let mut a = one("seed", e.seed.to_string());
@@ -761,7 +848,13 @@ fn human_report<O: Write>(
         && report.errors.is_empty()
         && report.warnings.is_empty()
     {
-        say(out, "verify-ok", None);
+        if untried.is_empty() {
+            say(out, "verify-ok", None);
+        } else {
+            let mut a = one("holds", (rules - untried.len()).to_string());
+            a.set("untried", untried.len().to_string());
+            say(out, "verify-ok-but-untried", Some(&a));
+        }
     }
 }
 
@@ -770,6 +863,7 @@ fn json_report(
     breaches: &[(&Read, Breach)],
     violations: &[Violated<'_>],
     reached: &[(&Read, Rule, WitnessPath)],
+    untried: &[(&Read, Rule)],
     report: &ExploreReport,
     reg: &yomi_core::Registry,
 ) -> Json {
@@ -848,6 +942,19 @@ fn json_report(
             })
         })
         .collect();
+    let untried: Vec<Json> = untried
+        .iter()
+        .map(|(r, rule)| {
+            let (text, line) = rule_text(&r.contract, *rule);
+            json!({
+                "contract": r.contract.name,
+                "contract_file": r.path,
+                "line": line,
+                "kind": kind_name(rule.kind),
+                "rule": text,
+            })
+        })
+        .collect();
     let errors: Vec<Json> = report
         .errors
         .iter()
@@ -875,6 +982,7 @@ fn json_report(
         "breaches": breaches,
         "violations": violations,
         "reached": reached,
+        "untried": untried,
         "errors": errors,
         "warnings": warnings,
         "unanswered": unanswered,

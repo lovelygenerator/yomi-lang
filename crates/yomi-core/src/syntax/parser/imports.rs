@@ -123,32 +123,41 @@ pub(crate) fn scan_identities(source: &str) -> HashSet<String> {
 }
 
 /// Adds to each module's identities the ones its `pub use` lines re-export (`pub use cast::門番`, `pub use cast::*`), so
-/// that lines naming them are read as quote lines where the module is `use`d. A preliminary scan like `scan_identities`
-/// (an identity renamed with `as` is not added).
+/// that lines naming them are read as quote lines where the module is `use`d, and the modules they re-export
+/// (`pub use game::cast` in `facade` is `facade::cast`). A preliminary scan like `scan_identities` (an identity renamed
+/// with `as` is not added).
 pub(crate) fn add_reexported_identities(idents: &mut IdentMap, sources: &[(&str, &str)]) {
     let uses: Vec<(String, Vec<(String, String)>)> = sources
         .iter()
-        .map(|(m, s)| ((*m).to_string(), scan_reexports(m, s)))
+        .map(|(m, s)| {
+            (
+                (*m).to_string(),
+                scan_reexports(m, crate_root(idents, m), s),
+            )
+        })
         .filter(|(_, u)| !u.is_empty())
         .collect();
     for _ in 0..=uses.len() {
         let mut changed = false;
         for (m, list) in &uses {
             for (path, local) in list {
-                let add: Vec<String> = if local == "*" {
-                    idents
-                        .get(path)
-                        .map(|s| s.iter().cloned().collect())
-                        .unwrap_or_default()
+                let has = |h: &str, n: &str| idents.get(h).is_some_and(|s| s.contains(n));
+                let (to, add): (String, Vec<String>) = if let Some(all) = idents.get(path) {
+                    // A module: all of it with `*`, or the module under its name here (`facade::cast`)
+                    let to = match local.as_str() {
+                        "*" => m.clone(),
+                        _ => format!("{m}::{local}"),
+                    };
+                    (to, all.iter().cloned().collect())
                 } else if path
                     .rsplit_once("::")
-                    .is_some_and(|(h, n)| idents.get(h).is_some_and(|s| s.contains(n)))
+                    .is_some_and(|(h, n)| n == local && has(h, n))
                 {
-                    vec![local.clone()]
+                    (m.clone(), vec![local.clone()])
                 } else {
-                    Vec::new()
+                    continue;
                 };
-                let set = idents.entry(m.clone()).or_default();
+                let set = idents.entry(to).or_default();
                 for n in add {
                     changed |= set.insert(n);
                 }
@@ -160,10 +169,23 @@ pub(crate) fn add_reexported_identities(idents: &mut IdentMap, sources: &[(&str,
     }
 }
 
+/// The root of the crate of `module`: its first word when that is a package ([`CRATES`]), `""` for the program's own modules.
+fn crate_root<'m>(idents: &IdentMap, module: &'m str) -> &'m str {
+    let head = module.split("::").next().unwrap_or(module);
+    match idents.get(CRATES) {
+        Some(packages) if packages.contains(head) => head,
+        _ => "",
+    }
+}
+
+/// The path of a `use` written in `module`, with `self::`, `super::` and `crate::` read from it.
+pub(crate) fn use_path(idents: &IdentMap, module: &str, path: &str) -> String {
+    reexport_entry(module, crate_root(idents, module), path).0
+}
+
 /// The `pub use` lines of a module: (path with `self::`, `super::` and `crate::` read from `module`, the name it brings
-/// in, `*` for a glob). `{ }` groups are read item by item; an item renamed with `as` is left out (an identity is a
-/// speaker only under its own name).
-pub(super) fn scan_reexports(module: &str, source: &str) -> Vec<(String, String)> {
+/// in, `*` for a glob). `{ }` groups are read item by item.
+pub(super) fn scan_reexports(module: &str, root: &str, source: &str) -> Vec<(String, String)> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let (source, _, _) = blank_block_comments(source, false);
     let mut out = Vec::new();
@@ -182,23 +204,21 @@ pub(super) fn scan_reexports(module: &str, source: &str) -> Vec<(String, String)
         let mut items = Vec::new();
         expand_use_tree(tree, "", &mut items, 0);
         for (path, alias) in items {
-            if alias.is_some() {
-                continue;
-            }
-            out.push(reexport_entry(module, &path));
+            let (path, local) = reexport_entry(module, root, &path);
+            out.push((path, alias.unwrap_or(local)));
         }
     }
     out
 }
 
-/// One re-exported path read from `module`: (full path, the name it brings in, `*` for a glob).
-pub(super) fn reexport_entry(module: &str, path: &str) -> (String, String) {
+/// One re-exported path read from `module` of the crate at `root`: (full path, the name it brings in, `*` for a glob).
+pub(crate) fn reexport_entry(module: &str, root: &str, path: &str) -> (String, String) {
     let mut segs: Vec<String> = Vec::new();
     let mut base = module.to_string();
     for (i, seg) in path.split("::").enumerate() {
         match seg {
             "self" if i == 0 => {}
-            "crate" if i == 0 => base.clear(),
+            "crate" if i == 0 => base = root.to_string(),
             "super" if segs.is_empty() => {
                 base = base
                     .rsplit_once("::")
@@ -302,7 +322,7 @@ mod tests {
 
     #[test]
     fn reexported_paths_are_read_from_the_module() {
-        let entry = |path| reexport_entry("game::town::shop", path);
+        let entry = |path| reexport_entry("game::town::shop", "", path);
         assert_eq!(
             entry("self::clerk"),
             ("game::town::shop::clerk".into(), "clerk".into())
@@ -319,6 +339,10 @@ mod tests {
         assert_eq!(
             entry("super::people::*"),
             ("game::town::people".into(), "*".into())
+        );
+        assert_eq!(
+            reexport_entry("kit::shop", "kit", "crate::clerk").0,
+            "kit::clerk"
         );
     }
 }

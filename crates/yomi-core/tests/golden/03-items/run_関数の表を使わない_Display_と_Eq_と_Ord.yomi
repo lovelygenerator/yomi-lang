@@ -1,0 +1,26 @@
+// @spec: trait.dispatch builtin-trait.display
+// `impl<U: Tol> Display` などが U の関連定数を使わなければ、一覧の中や型引数を通しても呼ばれる
+trait Tol { const EPS: float }
+struct Cm {}
+impl Tol for Cm { const EPS: float = 0.5 }
+struct Len<U> { v: float, u: U }
+impl<U: Tol> Display for Len<U> { fn fmt(self) -> str { "L${self.v}" } }
+impl<U: Tol> Eq for Len<U> { fn eq(self, o: Self) -> bool { self.v == o.v } }
+impl<U: Tol> Ord for Len<U> { fn cmp(self, o: Self) -> Ordering { o.v.cmp(self.v) } }
+fn sh<T>(x: T) -> str { "${x}" }
+fn eq<T: Eq>(x: T, y: T) -> bool { x == y }
+label start {
+    let a = Len { v: 1.0, u: Cm {} }
+    let b = Len { v: 2.0, u: Cm {} }
+    @ui::say("${a}")
+    @ui::say("${[a]}")
+    @ui::say("${sh(a)}")
+    @ui::say("${eq(a, a)}")
+    @ui::say("${[a] == [b]}")
+    @ui::say("${[a, b].contains(b)}")
+    let mut xs = [a, b]
+    xs.sort()
+    @ui::say("${xs}")
+    @ui::say("${a < b}")
+    end
+}

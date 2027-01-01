@@ -163,3 +163,27 @@ fn a_private_field_is_left_out_of_the_patterns_of_other_modules() {
         ["private_removed"]
     );
 }
+
+// @spec: iter.as-value
+#[test]
+fn an_iterator_is_not_a_map_key() {
+    for src in [
+        "fn f(m: map<Iter<int>, int>) {}\n",
+        "struct H { it: Iter<int> }\nfn f(m: map<H, int>) {}\n",
+        "enum E { A(Iter<str>) }\nfn f(m: map<(int, E), int>) {}\n",
+    ] {
+        assert_eq!(codes(src), ["invalid_map_key"], "{src}");
+    }
+    for body in [
+        "  let it = [1].iter()\n  let m = map { it: 1 }",
+        "  let m = map { [1].iter(): 1 }",
+    ] {
+        assert!(
+            codes(&in_start(body))
+                .iter()
+                .any(|c| c == "invalid_map_key"),
+            "{body}: {:?}",
+            codes(&in_start(body))
+        );
+    }
+}

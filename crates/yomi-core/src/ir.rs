@@ -301,6 +301,11 @@ pub(crate) enum ExprKind {
     },
     /// Whether contracts are checked (`VmConfig::contracts`).
     ContractsOn,
+    /// Keeps the random generators before the conditions of a contract (`back` false), or puts them back after (`back`
+    /// true).
+    ContractRng {
+        back: bool,
+    },
     /// A broken contract: the runtime error of `kind`, with the values of `values` (a tuple) shown after `info.names`.
     ContractFail {
         kind: crate::program::ContractKind,
@@ -643,6 +648,16 @@ impl Operand {
             Some(crate::value::Ty::Float) => Operand::Float,
             Some(crate::value::Ty::Fixed) => Operand::Fixed,
             _ => Operand::Other,
+        }
+    }
+}
+
+impl ExprKind {
+    /// The text of the value `expr`, as `"${expr}"`.
+    pub(crate) fn text_of(expr: ExprId) -> Self {
+        ExprKind::Text {
+            parts: vec![TextPiece::Interp { expr, to_str: true }],
+            record: false,
         }
     }
 }

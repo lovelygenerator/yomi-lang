@@ -53,7 +53,10 @@ impl Compiler<'_> {
     }
 
     fn expr_expected(&mut self, e: &Expr, hint: Option<&Ty>) -> Typed {
-        let (mut ty, id) = self.expr_unchecked(e, hint);
+        // What such a literal holds decides its type; the trait does not
+        let of_trait = matches!(hint, Some(Ty::Dyn(_)));
+        let own = of_trait && (matches!(e, Expr::List(..) | Expr::Map(..)));
+        let (mut ty, id) = self.expr_unchecked(e, hint.filter(|_| !own));
         if let Some(t) = &ty
             && self.too_large(t, e.pos())
         {
@@ -137,6 +140,21 @@ impl Compiler<'_> {
             });
         }
         None
+    }
+
+    /// An argument of a call of a `fn`: in the condition of a contract, a lambda can be written only there.
+    pub(in crate::compile) fn arg_expr(&mut self, e: &Expr, hint: Option<&Ty>) -> Typed {
+        match e {
+            Expr::Lambda(l) if self.in_contract => self.hinted_lambda(l, hint),
+            _ => self.expr_ir(e, hint),
+        }
+    }
+
+    fn hinted_lambda(&mut self, l: &crate::syntax::ast::Lambda, hint: Option<&Ty>) -> Typed {
+        match hint {
+            Some(Ty::Fn(ps, r)) => self.lambda_expr(l, Some(ps), Some(r)),
+            _ => self.lambda_expr(l, None, None),
+        }
     }
 
     fn expr_unchecked(&mut self, e: &Expr, hint: Option<&Ty>) -> Typed {
@@ -289,6 +307,12 @@ impl Compiler<'_> {
                 if let Some(f) = self.inherent_path(&head, name) {
                     return Some(self.inherent_fn_value(f, *p));
                 }
+                // (a `const fn` runs when compiling: it reads the value, not the `fn` that gives it)
+                if self.const_fn_body.is_some()
+                    && let Some(r) = self.trait_const_ref(e)
+                {
+                    return Some(self.const_expr(r, *p));
+                }
                 if self.is_trait_const(name)
                     && let Some(r) = self.assoc_fn_call(&head, name, &[], *p, true)
                 {
@@ -304,6 +328,12 @@ impl Compiler<'_> {
                 }
                 if let Some(f) = self.inherent_path(base, name) {
                     return Some(self.inherent_fn_value(f, *p));
+                }
+                // (a `const fn` runs when compiling: it reads the value, not the `fn` that gives it)
+                if self.const_fn_body.is_some()
+                    && let Some(r) = self.trait_const_ref(e)
+                {
+                    return Some(self.const_expr(r, *p));
                 }
                 if self.is_trait_const(name)
                     && let Some(r) = self.assoc_fn_call(base, name, &[], *p, true)
@@ -336,10 +366,10 @@ impl Compiler<'_> {
         if self.peek_module_path(head).is_some() {
             return None;
         }
-        let midx = if module.contains("::") {
-            self.peek_module_path(module)?
-        } else {
-            *self.module_index.get(module)?
+        let midx = match self.md().imports.get(module) {
+            Some(&i) => i,
+            None if module.contains("::") => self.peek_module_path(module)?,
+            None => *self.module_index.get(module)?,
         };
         if !self.modules[midx].type_map.contains_key(ty) {
             return None;
@@ -445,7 +475,7 @@ impl Compiler<'_> {
                         match self.find_op(crate::compile::expr::operators::OpTrait::Pos, &t, None)
                         {
                             Some((out, target)) => {
-                                let id = self.op_call(target, vec![operand], p.line);
+                                let id = self.op_call(target, (&t, *p), vec![operand]);
                                 (Some(out), id)
                             }
                             None => {
@@ -483,7 +513,7 @@ impl Compiler<'_> {
                     {
                         return self.failed();
                     }
-                    let id = self.op_call(target, vec![operand], p.line);
+                    let id = self.op_call(target, (t, *p), vec![operand]);
                     return (Some(out), id);
                 }
                 let op = match (op, &t) {
@@ -510,7 +540,11 @@ impl Compiler<'_> {
                         if let Some(t) = t
                             && t != Ty::Bool
                         {
-                            self.type_mismatch(inner.pos(), "bool", &t.name());
+                            self.error(
+                                *p,
+                                DiagCode::InvalidOperation,
+                                vec![("op", s("!")), ("type", s(&t.name()))],
+                            );
                         }
                         Some(Ty::Bool)
                     }
@@ -554,6 +588,9 @@ impl Compiler<'_> {
                     if self.diags.len() == before
                         && let Some(m) = self.omitted_const(name)
                     {
+                        if self.omitted_clash(&m, name, *p) {
+                            return self.failed();
+                        }
                         return self.expr_ir(&Expr::Qualified(m, name.clone(), *p), hint);
                     }
                     // A diagnostic was emitted for the ambiguous identity
@@ -872,10 +909,7 @@ impl Compiler<'_> {
                 self.note_string(parts, *p);
                 (Some(Ty::Str), self.text_parts(parts, p.line, false))
             }
-            Expr::Lambda(l) => match hint {
-                Some(Ty::Fn(ps, r)) => self.lambda_expr(l, Some(ps), Some(r)),
-                _ => self.lambda_expr(l, None, None),
-            },
+            Expr::Lambda(l) => self.hinted_lambda(l, hint),
             Expr::Command(call) | Expr::MisplacedCommand(call) => {
                 self.misplaced_command(call, "mid_expr");
                 self.failed()
@@ -1084,7 +1118,7 @@ impl Compiler<'_> {
                     {
                         return self.failed();
                     }
-                    let id = self.op_call(target, vec![lhs, rhs], p.line);
+                    let id = self.op_call(target, (&a, p), vec![lhs, rhs]);
                     return (Some(out), id);
                 }
                 None => {
@@ -1140,8 +1174,8 @@ impl Compiler<'_> {
                     DiagCode::InvalidOperation,
                     vec![("op", s(bin_op_name(op))), ("type", s(&a.name()))],
                 );
-            } else if let (Some(a), Some(b)) = (lt, rt)
-                && a != b
+            } else if let (Some(a), Some(b)) = (&lt, rt)
+                && *a != b
             {
                 self.type_mismatch(r.pos(), &a.name(), &b.name());
             }
@@ -1206,7 +1240,16 @@ impl Compiler<'_> {
     /// Checks an expression only for diagnostics (not turned into code).
     pub(super) fn discard_exprs(&mut self, es: &[Expr]) {
         for e in es {
+            let before = self.diags.len();
             self.expr_ir(e, None);
+            if matches!(e, Expr::Block(_)) || self.position_only(e) {
+                // That nothing decides its type follows from what was reported already
+                let mut i = 0;
+                self.diags.retain(|d| {
+                    i += 1;
+                    i <= before || d.code != DiagCode::CannotInferType
+                });
+            }
         }
     }
 

@@ -1,0 +1,15 @@
+// @spec: constraint.ord
+// `T: Ord` の本体の `a.cmp(b)`
+struct P { k: int }
+impl Ord for P { fn cmp(self, o: Self) -> Ordering { o.k.cmp(self.k) } }
+fn g<T: Ord>(a: T, b: T) -> Ordering { a.cmp(b) }
+fn mx<T: Ord>(a: T, b: T) -> T { if a.cmp(b) == Ordering::Less { b } else { a } }
+label start {
+    @ui::say("${g(1, 2)}")
+    @ui::say("${g("b", "a")}")
+    @ui::say("${P { k: 1 }.cmp(P { k: 2 })}")
+    @ui::say("${g(P { k: 1 }, P { k: 2 })}")
+    @ui::say("${mx(3, 9)}")
+    @ui::say("${g((1, "a"), (1, "b"))}")
+    end
+}

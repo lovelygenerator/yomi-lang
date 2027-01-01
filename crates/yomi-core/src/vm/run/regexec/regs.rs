@@ -65,6 +65,42 @@ pub(super) fn walk<'v>(mut v: &'v Value, path: &[u32]) -> Result<&'v Value, Corr
     Ok(v)
 }
 
+/// What [`RegOp::IndexConst`] reads.
+pub(super) fn const_item<'v>(
+    base: &'v Value,
+    regs: &[Value],
+    index: Reg,
+    path: &[u32],
+) -> Result<&'v Value, VmErrorKind> {
+    let mut keys = regs[index as usize..].iter();
+    let mut key = || keys.next().ok_or(Corrupt);
+    let mut v = keyed_item(base, key()?)?;
+    for step in path.chunk_by(|a, b| *a != NEXT_INDEX && *b != NEXT_INDEX) {
+        v = match step {
+            [NEXT_INDEX] => keyed_item(v, key()?)?,
+            fields => walk(v, fields)?,
+        };
+    }
+    Ok(v)
+}
+
+/// The keys that [`RegOp::IndexConst`] looks up.
+#[inline]
+pub(super) fn const_keys(index: Reg, path: &[u32]) -> core::ops::Range<usize> {
+    let more = path.iter().filter(|&&s| s == NEXT_INDEX).count();
+    index as usize..index as usize + 1 + more
+}
+
+/// Empties the temporaries among `keys`, as [`own`] does (a number may stay).
+#[inline]
+pub(super) fn drop_keys(regs: &mut [Value], keys: core::ops::Range<usize>, vars: usize) {
+    for v in &mut regs[keys.start.max(vars).min(keys.end)..keys.end] {
+        if !matches!(v, Value::Int(_)) {
+            take_value(v);
+        }
+    }
+}
+
 /// Takes the value of a register, leaving `()` (uses a temporary without copying).
 #[inline(always)]
 pub(super) fn take_value(v: &mut Value) -> Value {

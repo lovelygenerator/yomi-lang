@@ -25,7 +25,7 @@ contract approval for approval {
 ```
 
 - `uses` and `modifies` are checked against the compiled program, without running it (`check_static`).
-- The other rules are checked while the branches of the script are explored (`ContractHost`, an `ExploreHost` of `yomi_core::tools::explore`). A broken rule comes back with a shortest path to it: the seed, the answers, and the module variables at that point. A `reach` line met comes back with a shortest path that gets there (`reach_outcomes`).
+- The other rules are checked while the branches of the script are explored (`ContractHost`, an `ExploreHost` of `yomi_core::tools::explore`). A broken rule comes back with a shortest path to it: the seed, the answers, and the module variables at that point. A `reach` line met comes back with a shortest path that gets there (`reach_outcomes`). The rules that no path put to the test, which are not shown to hold, are in `untried`.
 - Stop commands with no other answers can be tried with values made from their type and the literals of the scripts (`auto_answers`).
 - A contract can also be built in code (`Contract::new("approval", "approval").with_invariant("amount >= 0")`) and written as a contract file (`to_source`).
 - `format` puts a contract file in its standard form (the order of the lines and the comments are kept), and `editor` gives editors the names on its lines, what can be completed at a position and its outline.

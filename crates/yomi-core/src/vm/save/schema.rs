@@ -83,7 +83,7 @@ pub(in crate::vm) fn script_var_diffs(
         // A function value whose `fn` is gone or changed its type, and a `dyn` value of a kind that no longer implements its
         // trait, and a handle whose flow or channel has values of another type, are treated like a changed type
         if saved_ty == current_ty
-            && let Some(value) = super::named_value(program, value)
+            && let Some(value) = super::typed_value(program, value, ty)
         {
             if !value.matches_in(ty, &program.types) {
                 return fail(LoadErrorKind::Corrupt);

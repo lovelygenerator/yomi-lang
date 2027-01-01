@@ -1,0 +1,14 @@
+// @spec: constraint.operator.met constraint.operator.dispatch
+// `impl<U: Tol> Add` が U の関連定数を使わなければ、`T: Add` に渡せる
+trait Tol { const EPS: float }
+struct Cm {}
+impl Tol for Cm { const EPS: float = 0.5 }
+struct Len<U> { v: float, u: U }
+impl<U: Tol> Add for Len<U> { type Output = Len<U>; fn add(self, o: Self) -> Len<U> { Len { v: self.v + o.v, u: self.u } } }
+fn sum<T: Add<Output = T>>(a: T, b: T) -> T { a + b }
+label start {
+    let a = Len { v: 1.0, u: Cm {} }
+    @ui::say("${sum(a, a).v}")
+    @ui::say("${(a + a).v}")
+    end
+}

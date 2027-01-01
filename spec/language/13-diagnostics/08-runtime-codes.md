@@ -35,6 +35,7 @@
 | `invalid_random_stream` | `name` | エラー | [host の 3.3](../../host/03-packages.md#33-コマンドから見える状態) | 名前つきの乱数の系列の名前が 1〜64 バイトでない。`name` は渡された名前 |
 | `too_many_random_streams` | `limit` | エラー | [host の 3.3](../../host/03-packages.md#33-コマンドから見える状態) | 名前つきの乱数の系列の数が上限を超える。`limit` は上限（64） |
 | `invalid_clamp_range` | `lo`、`hi` | エラー | [6.1](../06-expressions/01-overview.md) | `x.clamp(lo, hi)` の `lo` が `hi` より大きい。`lo`・`hi` は `${}` の書き方の文字列 |
+| `negative_divisor` | `n` | エラー | [12.1](../12-builtins/01-numbers.md) | `x.unsigned_rem(n)` の `n` が負 |
 | `negative_exponent` | `exp` | エラー | [6.1](../06-expressions/01-overview.md) | `x.pow(exp)` の `exp` が負 |
 | `negative_sqrt` | `x` | エラー | [6.1](../06-expressions/01-overview.md) | 負の数の `sqrt`。`x` は `${}` の書き方の文字列 |
 | `empty_remap_range` | `from` | エラー | [6.1](../06-expressions/01-overview.md) | `x.remap(…)` の `from_lo` と `from_hi` が等しい。`from` は `${}` の書き方の文字列 |

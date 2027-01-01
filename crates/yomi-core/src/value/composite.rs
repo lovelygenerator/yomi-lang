@@ -471,9 +471,11 @@ pub(crate) struct ValueNames {
 }
 
 impl ValueNames {
-    pub(crate) fn of(types: &[TypeDecl], cache: &mut NameCache) -> Vec<ValueNames> {
+    pub(crate) fn of<'a>(
+        types: impl Iterator<Item = &'a TypeDecl>,
+        cache: &mut NameCache,
+    ) -> Vec<ValueNames> {
         types
-            .iter()
             .map(|d| ValueNames {
                 ty: cache.name(&d.name),
                 shape: match &d.kind {

@@ -216,7 +216,8 @@ impl RegGen<'_> {
                 self.close_loop(end);
             }
             StmtKind::Match { scrutinee, arms } => {
-                let s = r(self.expr(*scrutinee, None));
+                let guards: Vec<ExprId> = arms.iter().filter_map(|a| a.guard).collect();
+                let s = r(self.operand(*scrutinee, &guards));
                 let mut next: Vec<usize> = Vec::new();
                 let mut ends = Vec::new();
                 for arm in arms {

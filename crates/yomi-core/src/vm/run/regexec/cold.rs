@@ -176,6 +176,10 @@ impl Vm<'_> {
                     Some(crate::program::OpEntry::Native(native)) => {
                         self.op_call_native(m, *dst, *start, *n, native)
                     }
+                    // `+` is the only operator of `str`
+                    _ if *n == 2 && matches!(self.locals[*start as usize], Value::Str(_)) => {
+                        self.op_concat(m, at, *dst, *start, *n)
+                    }
                     _ => {
                         let args = self.take_regs(*start, *n)?;
                         let v = builtin_op(*op, &args)?;
@@ -191,7 +195,7 @@ impl Vm<'_> {
                 Ok(())
             }
             RegOp::MarkSeen { key, stop } => self.op_mark_seen(at, *key, *stop),
-            RegOp::MarkRead { stop } => self.op_mark_read(at, *stop),
+            RegOp::MarkRead { stop } => self.mark_read(*stop),
             RegOp::MarkOnce { key } => {
                 self.op_mark_once(at, *key);
                 Ok(())
@@ -267,6 +271,29 @@ impl Vm<'_> {
             values,
             message: site.message.map(|m| self.locals[m as usize].to_text()),
         }))
+    }
+
+    /// Keeps the random generators before the conditions of a contract, or puts them back after (`back`).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn contract_rng(&mut self, back: bool) {
+        // A condition has no stop point, so the conditions being checked are one inside another, deeper each time. What
+        // is as deep or deeper was left by a condition that ended early (an error, or `?`)
+        let depth = self.frames.len() + self.fn_frames.len();
+        while self
+            .contract_rngs
+            .last()
+            .is_some_and(|(d, _)| *d > depth || (!back && *d == depth))
+        {
+            self.contract_rngs.pop();
+        }
+        if !back {
+            self.contract_rngs.push((depth, self.rng.clone()));
+        } else if self.contract_rngs.last().is_some_and(|(d, _)| *d == depth)
+            && let Some((_, rng)) = self.contract_rngs.pop()
+        {
+            self.rng = rng;
+        }
     }
 
     pub(super) fn contract_error(

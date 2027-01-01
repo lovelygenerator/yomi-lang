@@ -39,11 +39,13 @@ impl Compiler<'_> {
     /// Marks the item `use` (`use module::Trait`) that brought trait `t` into this module as used, when a method of the
     /// trait is called without its name being written (`x.name()`, `Type::name()`).
     pub(in crate::compile) fn mark_trait_import(&self, t: usize) {
+        // `use module::Convert` brings in the instances too (`Convert<int>`)
+        let base = self.traits[t].base.as_ref().map(|(b, _)| *b);
         let names: Vec<&String> = self
             .md()
             .trait_map
             .iter()
-            .filter(|&(_, &i)| i == t)
+            .filter(|&(_, &i)| i == t || Some(i) == base)
             .map(|(n, _)| n)
             .collect();
         for n in names {
@@ -51,7 +53,8 @@ impl Compiler<'_> {
         }
     }
 
-    /// The traits declared in this module and in the `use`d modules.
+    /// The traits declared in this module and in the `use`d modules, each once however many paths reach it (its own name
+    /// first, `use` of the module after it).
     fn visible_base_traits(&self) -> Vec<(Option<String>, usize)> {
         let mut out: Vec<(Option<String>, usize)> = Vec::new();
         let mut own: Vec<(&String, &usize)> = self.md().trait_map.iter().collect();
@@ -83,6 +86,8 @@ impl Compiler<'_> {
                 out.push((None, t));
             }
         }
+        let mut seen = HashSet::default();
+        out.retain(|&(_, t)| seen.insert(t));
         out
     }
 
@@ -119,8 +124,17 @@ impl Compiler<'_> {
         }
         // The hidden values of the method's own type parameters (`fn make<T: Default>(&self)`)
         let dicts_of = Some(crate::compile::expr::assoc::TRAIT_DICTS + slot);
-        let seed = (HashMap::default(), dicts_of);
-        let table = core::cell::RefCell::new(None);
+        let mut own = HashMap::default();
+        let of = Constraint::Trait(self.traits[t].name.clone());
+        let mut scope = self.type_params.iter();
+        if !self.traits[t].params.is_empty() && scope.any(|p| &*p.name == "Self" && p.meets(&of)) {
+            // (there, the trait's type parameters are those of the body)
+            for p in &self.traits[t].params {
+                own.insert(fresh_name(p), Ty::Param(p.as_str().into()));
+            }
+        }
+        let seed = (own, dicts_of);
+        let on = core::cell::RefCell::new(None);
         let (ty, id) = self.call_with_sig_seeded(
             sig,
             written,
@@ -128,27 +142,24 @@ impl Compiler<'_> {
             (pos, want_value),
             seed,
             &|this, s, ids| {
-                if let Some(Ty::Dyn(d)) = s.get(&fresh_name("Self"))
-                    && this.table_dyn(d).is_some()
-                {
-                    *table.borrow_mut() = Some(Ty::Dyn(d.clone()));
-                }
-                let direct = s
-                    .get(&fresh_name("Self"))
+                let me = s.get(&fresh_name("Self"));
+                let direct = me
                     .and_then(type_key)
                     .and_then(|key| this.impl_for(t, &key))
                     .and_then(|i| this.impls[i].methods.get(&name).copied());
+                if !this.table_traits.is_empty() {
+                    *on.borrow_mut() = me.cloned();
+                }
                 match direct {
                     Some(f) => ExprKind::CallFn { f, args: ids },
+                    // Also a value of a built-in type, which has no `fn` for it
+                    None if this.traits[t].name == DISPLAY => ExprKind::text_of(ids[0]),
                     None => ExprKind::CallTrait { slot, args: ids },
                 }
             },
         );
-        if let Some(dyn_ty) = table.into_inner()
-            && let ExprKind::CallTrait { args, .. } = &self.ctx().ir.exprs[id].kind
-        {
-            let args = args.clone();
-            self.ctx().ir.exprs[id].kind = self.dyn_table_call(method, args, dyn_ty);
+        if let Some(on) = on.into_inner() {
+            self.pass_tables((t, method), &on, id, pos);
         }
         if !fixed.is_empty() {
             let kind = ExprKind::Block {
@@ -158,6 +169,56 @@ impl Compiler<'_> {
             return (ty, self.node(kind, pos.line));
         }
         (ty, id)
+    }
+
+    /// Completes the call `id` of the method `method` of the trait `t` on a value of the type `on` when the method takes
+    /// tables: through the table of a `dyn` value, through the hidden function value of a type parameter, or with the
+    /// tables of the `impl` after the written arguments.
+    #[inline(never)]
+    fn pass_tables(&mut self, (t, method): (usize, usize), on: &Ty, id: ExprId, pos: Pos) {
+        let args = match &self.ctx().ir.exprs[id].kind {
+            ExprKind::CallTrait { args, .. } | ExprKind::CallFn { args, .. } => args.clone(),
+            _ => return,
+        };
+        let kind = match on {
+            Ty::Dyn(d) => {
+                let Some(at) = self.table_index(d, (t, method)) else {
+                    return;
+                };
+                self.dyn_table_call(at, args, on.clone())
+            }
+            _ if !self.passes_methods(t) => return,
+            Ty::Param(p) => {
+                let Some(callee) = self.hidden_method(p, (t, method), pos) else {
+                    if self.body_by_value.is_some() {
+                        self.undecided_param(p, pos);
+                    }
+                    return;
+                };
+                ExprKind::CallValue { callee, args }
+            }
+            _ => match self.impl_tables((t, method), on, pos) {
+                Some((f, tables)) => {
+                    let mut args = args;
+                    let written = self.traits[t].methods[method].sig.params.len();
+                    args.splice(written..written, tables);
+                    ExprKind::CallFn { f, args }
+                }
+                None => return,
+            },
+        };
+        self.ctx().ir.exprs[id].kind = kind;
+    }
+
+    /// The place of the method `method` of the trait `t` in the table of the `dyn` values of the trait `full`. `None` when
+    /// they have no table.
+    pub(in crate::compile) fn table_index(
+        &self,
+        full: &str,
+        method: (usize, usize),
+    ) -> Option<usize> {
+        let of = self.table_dyn(full)?;
+        self.table_methods(of).iter().position(|m| *m == method)
     }
 
     /// Whether some trait has an associated constant `name` (`Type::name` may read it).

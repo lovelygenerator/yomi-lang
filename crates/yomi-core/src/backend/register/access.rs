@@ -2,7 +2,14 @@
 
 use super::*;
 
-impl RegGen<'_> {
+/// A read of an element of a constant ([`RegOp::IndexConst`]).
+pub(super) struct ConstRead<'a> {
+    of: &'a Value,
+    indices: Vec<ExprId>,
+    path: Vec<u32>,
+}
+
+impl<'a> RegGen<'a> {
     pub(super) fn field(&mut self, base: ExprId, field: u32, want: Option<u32>, line: u32) -> u32 {
         if let Some((place, mut path)) = self.var_path(base) {
             path.push(field);
@@ -50,6 +57,15 @@ impl RegGen<'_> {
             );
             return d;
         }
+        if let Some(Value::Struct(st) | Value::Tuple(st)) = self.const_of(base)
+            && let Some(v) = st.values().get(field as usize)
+        {
+            return self.const_value(v, want, line);
+        }
+        if let Some(mut read) = self.const_read(base) {
+            read.path.push(field);
+            return self.index_const(&read, want, line);
+        }
         let d = self.dst(want);
         let src = self.expr(base, None);
         self.emit(
@@ -57,6 +73,55 @@ impl RegGen<'_> {
                 dst: r(d),
                 src: r(src),
                 field,
+            },
+            line,
+        );
+        d
+    }
+
+    /// Loads a constant.
+    pub(super) fn const_value(&mut self, v: &Value, want: Option<u32>, line: u32) -> u32 {
+        let d = self.dst(want);
+        let op = match v {
+            Value::Int(n) => RegOp::Int { dst: r(d), n: *n },
+            _ => RegOp::Const {
+                dst: r(d),
+                k: self.konst(v.clone()),
+            },
+        };
+        self.emit(op, line);
+        d
+    }
+
+    /// The value of a constant or of a field of one (`CONFIG.speed`).
+    fn const_of(&self, id: ExprId) -> Option<&'a Value> {
+        let ir = self.ir;
+        match &ir.exprs[id].kind {
+            ExprKind::Const(v) => Some(v),
+            ExprKind::Field { base, field } => match self.const_of(*base)? {
+                Value::Struct(st) | Value::Tuple(st) => st.values().get(*field as usize),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub(super) fn index_const(&mut self, read: &ConstRead, want: Option<u32>, line: u32) -> u32 {
+        let d = self.dst(want);
+        let mark = self.next;
+        let index = match read.indices[..] {
+            [x] => self.expr(x, None),
+            _ => self.block_of(&read.indices),
+        };
+        self.next = mark;
+        let k = self.konst(read.of.clone());
+        let path = self.out.code.paths.push(read.path.clone().into());
+        self.emit(
+            RegOp::IndexConst {
+                dst: r(d),
+                k,
+                index: r(index),
+                path,
             },
             line,
         );
@@ -71,9 +136,24 @@ impl RegGen<'_> {
         want: Option<u32>,
         line: u32,
     ) -> u32 {
+        // The length of a constant is known (`while i < XS.len()`)
+        if let Method::Len | Method::IsEmpty = method {
+            let n = match self.const_of(base) {
+                Some(Value::List(items)) => Some(items.len()),
+                Some(Value::Map(entries)) => Some(entries.len()),
+                _ => None,
+            };
+            if let Some(n) = n {
+                let v = match method {
+                    Method::Len => Value::Int(n as i64),
+                    _ => Value::Bool(n == 0),
+                };
+                return self.const_value(&v, want, line);
+            }
+        }
         let d = self.dst(want);
-        let b = r(self.expr(base, None));
-        let a: Vec<Reg> = args.iter().map(|&x| r(self.expr(x, None))).collect();
+        let b = r(self.operand(base, args));
+        let a = self.operands(args);
         let arg = |i: usize| a.get(i).copied().unwrap_or(0);
         let dst = r(d);
         let op = match method {
@@ -175,7 +255,7 @@ impl RegGen<'_> {
         line: u32,
     ) -> u32 {
         let d = self.dst(want);
-        let a: Vec<Reg> = args.iter().map(|&x| r(self.expr(x, None))).collect();
+        let a = self.operands(args);
         let arg = |i: usize| a.get(i).copied().unwrap_or(0);
         let dst = r(d);
         let op = match builtin {
@@ -208,6 +288,39 @@ impl RegGen<'_> {
                 let (place, mut path) = self.var_path(*base)?;
                 path.push(*field);
                 Some((place, path))
+            }
+            _ => None,
+        }
+    }
+
+    /// An element of a constant and what is reached from it (`XS[i]`, `XS[i].a`, `GRID[y][x]`).
+    pub(super) fn const_read(&self, id: ExprId) -> Option<ConstRead<'a>> {
+        let ir = self.ir;
+        match &ir.exprs[id].kind {
+            ExprKind::Index { base, index } => {
+                if let Some(of @ (Value::List(_) | Value::Map(_))) = self.const_of(*base) {
+                    return Some(ConstRead {
+                        of,
+                        indices: vec![*index],
+                        path: Vec::new(),
+                    });
+                }
+                // The indices are read before any of them is checked, so the later ones must not fail or do anything
+                if !matches!(
+                    ir.exprs[*index].kind,
+                    ExprKind::Var(PlaceRef::Local(_)) | ExprKind::Const(_)
+                ) {
+                    return None;
+                }
+                let mut read = self.const_read(*base)?;
+                read.indices.push(*index);
+                read.path.push(crate::program::NEXT_INDEX);
+                Some(read)
+            }
+            ExprKind::Field { base, field } => {
+                let mut read = self.const_read(*base)?;
+                read.path.push(*field);
+                Some(read)
             }
             _ => None,
         }

@@ -269,6 +269,55 @@ fn adding_or_removing_the_stable_id_of_a_call_line_keeps_the_position_by_its_has
     }
 }
 
+// @spec: position.fingerprint-fallback load.lost.strict
+#[test]
+fn the_second_of_two_same_call_lines_is_found_among_other_calls() {
+    const PAY: &str = "call shop(5)";
+    let script = |lines: &[&str]| {
+        let all: Vec<&str> = lines.iter().copied().chain(["合計 ${gold}"]).collect();
+        format!("save var gold: int = 0\n{}", shop_script(&all))
+    };
+    let old = script(&[PAY, "gold += 100", PAY, "gold += 10"]);
+    for (new, sum) in [
+        (
+            vec!["call shop(1)", PAY, "gold += 100", PAY, "gold += 10"],
+            "合計 110",
+        ),
+        (
+            vec![
+                "call shop(1)",
+                "call shop(2)",
+                PAY,
+                "gold += 100",
+                PAY,
+                "gold += 10",
+            ],
+            "合計 110",
+        ),
+        (
+            vec![PAY, "gold += 100", "call shop(1)", PAY, "gold += 10"],
+            "合計 110",
+        ),
+        (
+            vec![
+                "call shop(1)",
+                PAY,
+                "gold += 100",
+                PAY,
+                "gold += 10",
+                "call shop(1)",
+            ],
+            "1 枚",
+        ),
+        // Fewer of the same lines than before: the nearest
+        (vec!["call shop(1)", PAY, "gold += 10"], "合計 110"),
+    ] {
+        let (by, lines) = strict_from_second_call(&old, &script(&new)).unwrap();
+        assert_eq!(by, ResolvedBy::Hash, "{new:?}");
+        assert_eq!(lines[..2], ["5 枚", sum], "{new:?}");
+    }
+}
+
 // @spec: position.frame.callee-mismatch
 #[test]
 fn a_call_line_with_a_stable_id_that_now_calls_another_label_loses_the_position() {

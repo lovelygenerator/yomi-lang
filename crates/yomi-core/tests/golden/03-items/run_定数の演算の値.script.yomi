@@ -1,0 +1,22 @@
+// @spec: const.constant-expr op.short-circuit
+const JOIN = "a" + "b" + "${1}"
+const LESS = 'a' < 'b'
+const MORE = 'a' >= 'b'
+const AND = false && 1 / 0 == 1
+const OR = true || 1 / 0 == 1
+
+label start {
+    ${JOIN} ${LESS} ${MORE} ${AND} ${OR}
+    call impls()
+}
+struct Money { n: int }
+impl Display for Money {
+    fn fmt(&self) -> str { "¥${self.n}" }
+}
+const fn text(p: Money) -> str { "${p}" }
+const TEXT = text(Money { n: 3 })
+
+label impls {
+    ${TEXT}
+    end
+}

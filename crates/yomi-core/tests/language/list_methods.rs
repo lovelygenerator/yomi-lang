@@ -409,6 +409,28 @@ fn old_one_parameter_by_forms_warn_and_keep_working() {
     assert_eq!(run(&src).unwrap(), ["[1, 2, 3] Some(2) Some(1)"]);
 }
 
+// @spec: list.sort.legacy-key-fn
+#[test]
+fn old_one_parameter_by_forms_take_a_function_value() {
+    let src = in_start(
+        r#"    let key = |p: (int, str)| -p.0
+    let xs = [(1, "a"), (3, "b"), (1, "c"), (2, "d")]
+    let it = || -> Iter<(int, str)> { xs.iter().filter(|p| p.1 != "d") }
+    @ui::say("${xs.sorted_by(key)} ${it().min_by(key)} ${it().max_by(key)}")"#,
+    );
+    let (_, warnings) = compile(&src, &registry()).unwrap();
+    assert!(
+        warnings
+            .iter()
+            .all(|d| d.code == DiagCode::DeprecatedBuiltin)
+    );
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    assert_eq!(
+        run(&src).unwrap(),
+        ["[(3, b), (2, d), (1, a), (1, c)] Some((3, b)) Some((1, c))"]
+    );
+}
+
 #[test]
 fn map_insert_gives_the_old_value() {
     let out = said(

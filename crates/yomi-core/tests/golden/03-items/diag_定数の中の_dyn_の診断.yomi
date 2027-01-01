@@ -1,0 +1,20 @@
+// @spec: trait.dyn const.type
+// トレイトを実装していない値は、定数・初期値・既定値でも dyn の値にならない（ローカル変数と同じ）
+trait Shape { fn area(&self) -> int }
+impl Shape for int { fn area(&self) -> int { self } }
+struct Sq { s: int }
+struct Cell<T> { v: T }
+impl<T: Shape> Shape for Cell<T> { fn area(&self) -> int { self.v.area() } }
+const LIST: list<dyn Shape> = [3, "a"]
+save var one: dyn Shape = Sq { s: 2 }
+persistent var kept: dyn Shape = Sq { s: 2 }
+struct Held { shape: Option<dyn Shape> }
+const HELD: Held = Held { shape: Some(Sq { s: 2 }) }
+const MAPPED: map<str, dyn Shape> = map { "a": 1.5 }
+struct Filled { shape: dyn Shape = Sq { s: 1 } }
+fn area_of(shape: dyn Shape = Sq { s: 1 }) -> int { shape.area() }
+const FINE: (dyn Shape, int) = (3, 4)
+label start {
+    let local: dyn Shape = Sq { s: 2 }
+    end
+}

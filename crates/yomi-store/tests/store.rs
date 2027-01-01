@@ -152,7 +152,8 @@ fn a_read_only_store_refuses_writes() {
     let Some(Ok(yomi_core::Input::Return(Value::Result(r)))) = host.answer(&reg, &y) else {
         panic!()
     };
-    assert!(r.is_err());
+    let e = format!("{:?}", r.get().unwrap_err());
+    assert!(e.contains("the store is read only"), "{e}");
 }
 
 #[cfg(feature = "sqlite")]
@@ -170,7 +171,8 @@ fn writes_to_a_missing_table_fail_with_an_error() {
     let Some(Ok(yomi_core::Input::Return(Value::Result(r)))) = host.answer(&reg, &y) else {
         panic!()
     };
-    assert!(r.is_err());
+    let e = format!("{:?}", r.get().unwrap_err());
+    assert!(e.contains("no such table: hero"), "{e}");
 }
 
 const SHOP: &str = r#"use store
@@ -406,6 +408,34 @@ label start {
     @ui::show("${eq_x.map(|i| i.id)}|${ne_x.map(|i| i.id)}|${not_eq_x.map(|i| i.id)}|${one_of_empty.len()}|${contains_x.map(|i| i.id)}|${le_gt.map(|i| i.id)}|${ordered.map(|i| i.id)}")
 }
 "#;
+
+// @spec: pkg-store.table.cells
+#[test]
+fn a_char_comes_back_from_its_column() {
+    let src = r#"
+use store
+struct Key { id: int, c: char, more: Option<char>, all: list<char> }
+const KEYS: store::Table<Key> = store::Table { name: "key" }
+label start {
+    let new = Key { id: 1, c: '"', more: Some('é'), all: ['a', '1'] }
+    let _ = @store::insert(KEYS, new)
+    let _ = @store::insert(KEYS, Key { id: 2, c: 'z', more: None, all: [] })
+    let back = @store::get(KEYS, 1)
+    let all: list<Key> = @store::find(KEYS)
+    @ui::show("${back == Some(new)} ${all.map(|k| k.c)} ${all.map(|k| k.more)}")
+}
+"#;
+    let expected = ["true [\", z] [Some(é), None]"];
+    assert_eq!(shown_src(src, MemoryStore::new()), expected);
+    #[cfg(feature = "sqlite")]
+    let mut sqlite = SqliteStore::open_in_memory().unwrap();
+    #[cfg(feature = "sqlite")]
+    sqlite
+        .migrate(&["CREATE TABLE key (id INTEGER PRIMARY KEY, c TEXT, more TEXT, \"all\" TEXT)"])
+        .unwrap();
+    #[cfg(feature = "sqlite")]
+    assert_eq!(shown_src(src, sqlite), expected);
+}
 
 // @spec: pkg-store.query.compare pkg-store.query.order
 #[test]

@@ -471,9 +471,17 @@ impl<'a, O: Write> Server<'a, O> {
                 Err(_) => return Err(self.msg("dap-launch-failed")),
             }
         }
-        let root = arg_str(args, "root")
-            .map(Path::new)
-            .or_else(|| crate::project::current().map(|p| p.root.as_path()));
+        let given_root = arg_str(args, "root").map(Path::new);
+        if let Some(root) = given_root
+            && crate::project::is_drive_top(root)
+        {
+            let mut args = lingokit::FluentArgs::new();
+            args.set("path", root.display().to_string());
+            let text = self.loc.fmt("root-drive-top", Some(&args));
+            eprintln!("{}", crate::diag::error_line(self.loc, "yomi", &text));
+            return Err(self.msg("dap-launch-failed"));
+        }
+        let root = given_root.or_else(|| crate::project::current().map(|p| p.root.as_path()));
         let (files, entry) = match modules::collect(Path::new(program_path), root) {
             Ok(found) => found,
             Err(errors) => {

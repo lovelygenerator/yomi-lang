@@ -1,0 +1,53 @@
+// @spec: const-fn.no.trait-methods const-fn.no.builtins
+struct P {
+    v: int,
+}
+
+impl Eq for P {
+    fn eq(self, o: Self) -> bool {
+        self.v % 2 == o.v % 2
+    }
+}
+
+impl Ord for P {
+    fn cmp(self, o: Self) -> Ordering {
+        o.v.cmp(self.v)
+    }
+}
+
+impl Display for P {
+    fn fmt(self) -> str {
+        "P${self.v}"
+    }
+}
+
+const fn has(p: P, q: P) -> bool {
+    [p].contains(q)
+}
+
+const fn greatest(p: P, q: P) -> Option<P> {
+    [p, q].max()
+}
+
+const fn in_order(p: P, q: P) -> list<P> {
+    let mut l = [p, q]
+    l.sort()
+    l
+}
+
+const fn shown(p: P) -> str {
+    "<${p}>"
+}
+
+const ONE = P { v: 1 }
+const THREE = P { v: 3 }
+const HAS = has(ONE, THREE)
+const GREATEST = greatest(THREE, ONE)
+const IN_ORDER = in_order(ONE, THREE)
+const SHOWN = shown(ONE)
+
+label start {
+    @ui::say("${HAS} ${GREATEST} ${IN_ORDER} ${SHOWN}")
+    @ui::say("${has(ONE, THREE)} ${greatest(THREE, ONE)} ${in_order(ONE, THREE)} ${shown(ONE)}")
+    end
+}

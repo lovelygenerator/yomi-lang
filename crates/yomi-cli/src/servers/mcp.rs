@@ -78,19 +78,21 @@ impl Server {
     ) -> Result<Json<CheckResult>, ErrorData> {
         let project = self.project_of(&p.path)?;
         let (root, decls) = project_defaults(project.as_ref(), &p.root, &p.decls);
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let (files, entry) = (&given.files, given.entry);
         let reg = crate::commands::decls::registry_for(
             &self.loc,
             decls.as_deref().map(std::path::Path::new),
         )
         .map_err(|reason| self.invalid("mcp-error-decls", &[("reason", reason)]))?;
-        let sources = modules::sources(&files);
-        let options = crate::project::compile_options()
+        let sources = modules::sources(files);
+        let options = given
+            .options()
             .entry_label(&format!("{}::start", files[entry].module));
         let lints = project.map(|p| p.lints).unwrap_or_default();
         let diags = match lints.apply_result(
             yomi_core::compile(&sources, &reg, &options),
-            crate::deps::current(),
+            given.deps.as_ref(),
         ) {
             Ok((_, warnings)) => warnings,
             Err(diags) => diags,
@@ -101,7 +103,7 @@ impl Server {
             .count();
         let diagnostics = diags
             .iter()
-            .map(|d| self.diagnostic_item(&files, d))
+            .map(|d| self.diagnostic_item(files, d))
             .collect();
         Ok(Json(CheckResult {
             ok: errors == 0,
@@ -121,14 +123,15 @@ impl Server {
     ) -> Result<Json<FixResult>, ErrorData> {
         let project = self.project_of(&p.path)?;
         let (root, decls) = project_defaults(project.as_ref(), &p.root, &p.decls);
-        let (mut files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let mut given = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let options = given.options();
+        let (files, entry) = (&mut given.files, given.entry);
         let reg = crate::commands::decls::registry_for(
             &self.loc,
             decls.as_deref().map(std::path::Path::new),
         )
         .map_err(|reason| self.invalid("mcp-error-decls", &[("reason", reason)]))?;
-        let options = crate::project::compile_options()
-            .entry_label(&format!("{}::start", files[entry].module));
+        let options = options.entry_label(&format!("{}::start", files[entry].module));
         let original: Vec<String> = files.iter().map(|f| f.source.clone()).collect();
         // The files of dependencies are not the caller's to change
         let targets: Vec<usize> = (0..files.len())
@@ -138,14 +141,14 @@ impl Server {
             edits: fixed,
             remaining: diags,
             ..
-        } = crate::commands::fix::fix_files(&mut files, &targets, &reg, &options);
+        } = crate::commands::fix::fix_files(files, &targets, &reg, &options);
         let diags = match project.map(|p| p.lints).unwrap_or_default().apply_result(
             if diags.iter().any(|d| d.severity == Severity::Error) {
                 Err(diags)
             } else {
                 Ok(((), diags))
             },
-            crate::deps::current(),
+            given.deps.as_ref(),
         ) {
             Ok(((), d)) | Err(d) => d,
         };
@@ -171,7 +174,7 @@ impl Server {
                     code: e.code.as_str().into(),
                 })
                 .collect(),
-            diagnostics: self.diagnostic_items(&files, &diags),
+            diagnostics: self.diagnostic_items(files, &diags),
         }))
     }
 
@@ -185,7 +188,8 @@ impl Server {
     ) -> Result<Json<ModelResult>, ErrorData> {
         let project = self.project_of(&p.path)?;
         let (root, decls) = project_defaults(project.as_ref(), &p.root, &p.decls);
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let (files, entry) = (&given.files, given.entry);
         let reg = crate::commands::decls::registry_for(
             &self.loc,
             decls.as_deref().map(std::path::Path::new),
@@ -199,12 +203,12 @@ impl Server {
             (None, Some(path)) => self.contracts_under(path, &root)?,
             (None, None) => Vec::new(),
         };
-        let sources = modules::sources(&files);
-        let start = modules::start_label(&files, entry, None);
-        let options = crate::project::compile_options().entry_label(&start);
+        let sources = modules::sources(files);
+        let start = modules::start_label(files, entry, None);
+        let options = given.options().entry_label(&start);
         match yomi_core::compile(&sources, &reg, &options) {
             Ok((program, _)) => {
-                let model = crate::commands::model::model_of(&program, &files, &start, &contracts);
+                let model = crate::commands::model::model_of(&program, files, &start, &contracts);
                 Ok(Json(ModelResult {
                     model: serde_json::to_value(&model).ok(),
                     diagnostics: Vec::new(),
@@ -215,7 +219,7 @@ impl Server {
                 diagnostics: diags
                     .iter()
                     .filter(|d| d.severity == Severity::Error)
-                    .map(|d| self.diagnostic_item(&files, d))
+                    .map(|d| self.diagnostic_item(files, d))
                     .collect(),
             })),
         }
@@ -267,15 +271,16 @@ impl Server {
     ) -> Result<Json<ContractSkeletonResult>, ErrorData> {
         let project = self.project_of(&p.path)?;
         let (root, decls) = project_defaults(project.as_ref(), &p.root, &p.decls);
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let (files, entry) = (&given.files, given.entry);
         let reg = crate::commands::decls::runnable_registry_for(
             &self.loc,
             decls.as_deref().map(std::path::Path::new),
         )
         .map_err(|reason| self.invalid("mcp-error-decls", &[("reason", reason)]))?;
-        let sources = modules::sources(&files);
+        let sources = modules::sources(files);
         let module = files[entry].module.clone();
-        let options = crate::project::compile_options().entry_label(&format!("{module}::start"));
+        let options = given.options().entry_label(&format!("{module}::start"));
         match yomi_core::compile(&sources, &reg, &options) {
             Ok((program, _)) => {
                 let builtin = crate::session::registry();
@@ -299,7 +304,7 @@ impl Server {
                 diagnostics: diags
                     .iter()
                     .filter(|d| d.severity == Severity::Error)
-                    .map(|d| self.diagnostic_item(&files, d))
+                    .map(|d| self.diagnostic_item(files, d))
                     .collect(),
             })),
         }
@@ -311,31 +316,34 @@ impl Server {
         &self,
         Parameters(p): Parameters<FormatParams>,
     ) -> Result<Json<FormatResult>, ErrorData> {
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
-        let target = &files[entry];
-        Ok(Json(match modules::format_file(&files, target) {
-            Ok(text) => FormatResult {
-                ok: true,
-                changed: text != target.source,
-                formatted: Some(text),
-                diagnostics: Vec::new(),
-            },
-            Err(e) => {
-                let diags = match e {
-                    yomi_core::tools::format::FormatError::Syntax(d) => d,
-                    _ => Vec::new(),
-                };
-                FormatResult {
-                    ok: false,
-                    changed: false,
-                    formatted: None,
-                    diagnostics: diags
-                        .iter()
-                        .map(|d| self.diagnostic_item(&files, d))
-                        .collect(),
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
+        let files = &given.files;
+        let target = &files[given.entry];
+        Ok(Json(
+            match modules::format_file_with(files, target, &given.options()) {
+                Ok(text) => FormatResult {
+                    ok: true,
+                    changed: text != target.source,
+                    formatted: Some(text),
+                    diagnostics: Vec::new(),
+                },
+                Err(e) => {
+                    let diags = match e {
+                        yomi_core::tools::format::FormatError::Syntax(d) => d,
+                        _ => Vec::new(),
+                    };
+                    FormatResult {
+                        ok: false,
+                        changed: false,
+                        formatted: None,
+                        diagnostics: diags
+                            .iter()
+                            .map(|d| self.diagnostic_item(files, d))
+                            .collect(),
+                    }
                 }
-            }
-        }))
+            },
+        ))
     }
 
     /// List the reserved words of the Yomi language, the words that have a meaning only in a fixed position, and the
@@ -498,21 +506,21 @@ impl Server {
         &self,
         Parameters(p): Parameters<RunParams>,
     ) -> Result<Json<RunResult>, ErrorData> {
-        let mut scripts = Vec::new();
+        let mut dsls = Vec::new();
         if self.kind_of(&p.dsl)? == yomi_core::SourceKind::Script {
-            scripts.push("main".to_string());
+            dsls.push(("main".to_string(), "script".to_string()));
         }
         let mut modules = vec![("main".to_string(), p.source)];
         for m in p.modules.into_iter().flatten() {
             if self.kind_of(&m.dsl)? == yomi_core::SourceKind::Script {
-                scripts.push(m.name.clone());
+                dsls.push((m.name.clone(), "script".to_string()));
             }
             modules.push((m.name, m.source));
         }
         let request = sandbox::Request {
             settings: Default::default(),
             modules,
-            scripts,
+            dsls,
             entry: "main".into(),
             input: p.input.unwrap_or_default(),
             seed: p.seed,
@@ -560,7 +568,8 @@ impl Server {
         }
         let project = self.project_of(&p.path)?;
         let (root, decls_path) = project_defaults(project.as_ref(), &p.root, &p.decls);
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let (files, entry) = (&given.files, given.entry);
         let decls = match &decls_path {
             Some(path) => Some(std::fs::read_to_string(path).map_err(|e| {
                 self.invalid(
@@ -588,10 +597,10 @@ impl Server {
             recordings.push((name, value.to_string()));
         }
         let request = sandbox::Request {
-            settings: crate::project::SandboxSettings::of(project),
+            settings: given.settings(project.as_ref()),
             entry: files[entry].module.clone(),
-            scripts: scripts_of(&files),
-            modules: files.into_iter().map(|f| (f.module, f.source)).collect(),
+            dsls: dsls_of(files),
+            modules: modules_of(files),
             input: String::new(),
             seed: None,
             start: p.start,
@@ -647,8 +656,8 @@ impl Server {
 
     /// Check the contracts (`*.contract.yomi`) of a Yomi script in a sandbox: `uses` and `modifies` without running it, and
     /// the other rules (invariant, ensures, requires, protocol, reach, terminates within, can always end) by exploring its
-    /// branches. Reports the breaches, for each broken rule the shortest answers that reach it, and for each `reach` met
-    /// the shortest answers that get there. The contract attributes of the scripts (`#[requires]`, `#[ensures]`,
+    /// branches. Reports the breaches, for each broken rule the shortest answers that reach it, for each `reach` met the
+    /// shortest answers that get there, and the rules that no path tried (`untried`: they are not shown to hold). The contract attributes of the scripts (`#[requires]`, `#[ensures]`,
     /// `#![invariant]`) are checked while exploring too, and a broken one is reported as a runtime error
     #[tool(name = "verify")]
     async fn verify(
@@ -696,7 +705,8 @@ impl Server {
         }
         let project = self.project_of(&p.path)?;
         let (root, decls_path) = project_defaults(project.as_ref(), &p.root, &p.decls);
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &root, &p.modules)?;
+        let (files, entry) = (&given.files, given.entry);
         let decls = match &decls_path {
             Some(path) => Some(std::fs::read_to_string(path).map_err(|e| {
                 self.invalid(
@@ -719,10 +729,10 @@ impl Server {
             answers.extend(values.into_iter().map(|v| (name.clone(), v.to_string())));
         }
         let request = sandbox::Request {
-            settings: crate::project::SandboxSettings::of(project),
+            settings: given.settings(project.as_ref()),
             entry: files[entry].module.clone(),
-            scripts: scripts_of(&files),
-            modules: files.into_iter().map(|f| (f.module, f.source)).collect(),
+            dsls: dsls_of(files),
+            modules: modules_of(files),
             input: String::new(),
             seed: None,
             start: p.start,

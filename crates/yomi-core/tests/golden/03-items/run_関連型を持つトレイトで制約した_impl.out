@@ -1,0 +1,12 @@
+停止 ui::say("1")
+停止 ui::say("8")
+停止 ui::say("5")
+停止 ui::say("8")
+停止 ui::say("s")
+停止 ui::say("s")
+停止 ui::say("8")
+停止 ui::say("1")
+停止 ui::say("H7")
+停止 ui::say("[Hs]")
+停止 ui::say("9")
+終了

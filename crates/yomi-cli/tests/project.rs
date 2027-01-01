@@ -86,6 +86,44 @@ fn arguments_take_priority_over_the_project_file() {
     assert!(err.contains("src/main.yomi:1:5: warning:"), "{err}");
 }
 
+/// The top of the drive of the temporary directory.
+fn drive_top() -> String {
+    let real = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let top = real.ancestors().last().unwrap().display().to_string();
+    // `\\?\C:\` of Windows
+    top.trim_start_matches(r"\\?\").replace('\\', "/")
+}
+
+// @spec: project-file.root-drive-top cli-root.drive-top
+#[test]
+fn the_top_of_a_drive_is_not_searched_for_modules() {
+    let up = "../".repeat(40);
+    for root in ["/", &drive_top(), &up] {
+        let toml = BASE.replace("root = \"src\"", &format!("root = \"{root}\""));
+        assert_ne!(toml, BASE);
+        let dir = project(&toml);
+        let game = dir.path().join("game");
+        for args in [&["check"][..], &["store", "schema"], &["fmt", "--check"]] {
+            let out = yomi(&game, args);
+            let err = text(&out.stderr);
+            assert_eq!(out.status.code(), Some(1), "{root} {args:?}: {err}");
+            assert!(err.contains("is the top of a drive"), "{err}");
+        }
+        let dir = project(BASE);
+        let game = dir.path().join("game");
+        for args in [
+            &["check", "--root", root][..],
+            &["store", "schema", "--root", root],
+            &["run", "--auto", "--root", root],
+        ] {
+            let out = yomi(&game, args);
+            let err = text(&out.stderr);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+            assert!(err.contains("cannot be the top of a drive"), "{err}");
+        }
+    }
+}
+
 // @spec: project-file.manifest-path project-file.entry
 #[test]
 fn a_missing_entry_or_manifest_is_an_argument_error() {

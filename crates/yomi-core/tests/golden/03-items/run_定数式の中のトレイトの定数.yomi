@@ -1,0 +1,21 @@
+// @spec: trait.assoc-const const.constant-expr
+// `const W: int = A::M`（M はトレイトの定数）
+trait D { const M: int; const N: str = "nn" }
+struct A {}
+impl D for A { const M: int = 5 }
+const W: int = A::M
+const X: int = A::M * 2 + int::M
+impl D for int { const M: int = 7 }
+save var sv: int = A::M
+struct S { f: int = A::M }
+fn f(x: int = A::M, y: str = A::N) -> str { "${x}${y}" }
+const L: list<int> = [A::M, W]
+label start {
+    @ui::say("${W}")
+    @ui::say("${X}")
+    @ui::say("${sv}")
+    @ui::say("${S { .. }.f}")
+    @ui::say("${f()}")
+    @ui::say("${L}")
+    end
+}

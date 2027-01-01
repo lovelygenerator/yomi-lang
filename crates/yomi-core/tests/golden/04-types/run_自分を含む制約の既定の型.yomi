@@ -1,0 +1,10 @@
+// @spec: generic.default-type
+// `T: Mul<T, Output = T> = float`
+fn f<T: Mul<T, Output = T> = float>(x: T) -> T { x * x }
+fn g<T: Add<Output = T> = float>(x: T) -> T { x + x }
+label start {
+    @ui::say("${f(2)}")
+    @ui::say("${f(2fx)}")
+    @ui::say("${g(1.5)}")
+    end
+}

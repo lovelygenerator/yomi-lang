@@ -267,6 +267,9 @@ pub(crate) enum Command {
         /// Goes on after the first broken invariant and reports every one.
         #[arg(long)]
         all: bool,
+        /// Fails (exit code 1) when a rule of the contracts was never tried.
+        #[arg(long)]
+        require_tried: bool,
         /// How the states are searched: `bfs` (breadth first) or `iddfs` (iterative deepening, which keeps less in memory).
         #[arg(long, value_enum, default_value_t = commands::verify::Search::Bfs)]
         search: commands::verify::Search,
@@ -922,9 +925,26 @@ pub(crate) fn parse_args() -> (Cli, lingokit::Localizer) {
         Ok(m) => m,
         Err(_) => localized_matches(args, &loc),
     };
+    if let Some(root) = given_root(&matches)
+        && crate::project::is_drive_top(root)
+    {
+        let mut args = lingokit::FluentArgs::new();
+        args.set("path", root.display().to_string());
+        let text = loc.fmt("root-drive-top", Some(&args));
+        eprintln!("{}", crate::diag::error_line(&loc, "yomi", &text));
+        std::process::exit(2);
+    }
     let cli = Cli::from_arg_matches(&matches)
         .unwrap_or_else(|e| lingokit::clap::exit_with_clap_error(e, &loc));
     (cli, loc)
+}
+
+/// `--root` of the subcommand that was given.
+fn given_root(matches: &clap::ArgMatches) -> Option<&std::path::PathBuf> {
+    let here = matches.try_get_one::<std::path::PathBuf>("root");
+    here.ok()
+        .flatten()
+        .or_else(|| matches.subcommand().and_then(|(_, m)| given_root(m)))
 }
 
 /// The command without localized help, with the `--lang` that lingokit adds (parses the same as the localized one).

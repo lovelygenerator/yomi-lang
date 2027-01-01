@@ -52,6 +52,7 @@ impl ContractHost<'_, '_> {
     pub fn reach_outcomes(&self, report: &ExploreReport) -> Vec<(usize, ReachOutcome)>;  // (規則の添字, 結果)
     pub fn dead_end_violations(&self, report: &ExploreReport) -> Vec<(usize, DeadEndPath)>; // can always end（規則の添字, 経路）
     pub fn undecided(&self, report: &ExploreReport) -> Vec<usize>;  // 判定できない can always end（規則の添字）
+    pub fn untried(&self, report: &ExploreReport) -> Vec<usize>;    // 試さなかった規則（規則の添字）
 }
 impl ExploreHost for ContractHost<'_, '_> { /* … */ }
 
@@ -103,7 +104,7 @@ pub struct Breach {
 - `check_static` は、[22.2](#222-uses-と-modifies) の違反を返す。名前の誤りは確かめない（`validate`）。 <!-- rule: contract-api.check-static -->
 - `auto_answers` は、入力の自動の有限化（[dsl の契約の 4.2](../dsl/contract/04-answers.md#42-入力の自動の有限化)）の候補を、型 `ty` と `literals`（[8.1](08-test.md#81-探索の-api) の `literals`）から作る。 <!-- rule: contract-api.auto-answers -->
 - `command_auto_answers` は、停止型 `command` の戻り値の型で `auto_answers` と同じ候補を作る。戻り値に範囲（[2.4](02-registry.md#24-登録の書き方)）があれば、範囲の中の候補と範囲の端だけにする。コマンドがなければ空。`yomi verify` は、これを使う。範囲のあるフィールドの候補は、どちらも範囲の中だけにする。 <!-- rule: contract-api.command-auto-answers -->
-- `ContractHost` は、`input` を書いたコマンドに `inputs` で答え、ほかの停止点と世界（[8.1](08-test.md#81-探索の-api)）を `inner` に任せ、[22.3](#223-不変条件と順序) のとおり規則を確かめる探索のホストである。`program` は `protocol` の `returns` の値を読むのに使う。`inner` が写せる（`ExploreHost::fork`）なら、記録ごと写せる。`requires` と、ラベルが対象の `reach` があれば、そのラベルを `watched_labels`（[8.1](08-test.md#81-探索の-api)）で返す。`protocol` と `terminates within` の記録は、`inner` の世界の後ろに足して、世界の一部にする。`Violation::message` は、式が偽なら `false`、評価が実行時エラーならそのコード（`division_by_zero` など）、`protocol` なら `before`・`at_most`・`never_after`・`eventually`・`leads_to`、`terminates within` なら `within`、`can always end` なら `dead_end`。`reach_outcomes` は探索の報告から `reach` を判定し、`dead_end_violations` は報告の `dead_ends` を `can always end` の規則ごとに返す（`can always end` がなければ空）。`undecided` は、反復深化の報告で判定できない `can always end` の規則を返す（幅優先なら空）。 <!-- rule: contract-api.contract-host -->
+- `ContractHost` は、`input` を書いたコマンドに `inputs` で答え、ほかの停止点と世界（[8.1](08-test.md#81-探索の-api)）を `inner` に任せ、[22.3](#223-不変条件と順序) のとおり規則を確かめる探索のホストである。`program` は `protocol` の `returns` の値を読むのに使う。`inner` が写せる（`ExploreHost::fork`）なら、記録ごと写せる。`requires` と、ラベルが対象の `reach` があれば、そのラベルを `watched_labels`（[8.1](08-test.md#81-探索の-api)）で返す。`protocol` と `terminates within` の記録は、`inner` の世界の後ろに足して、世界の一部にする。`Violation::message` は、式が偽なら `false`、評価が実行時エラーならそのコード（`division_by_zero` など）、`protocol` なら `before`・`at_most`・`never_after`・`eventually`・`leads_to`、`terminates within` なら `within`、`can always end` なら `dead_end`。`reach_outcomes` は探索の報告から `reach` を判定し、`dead_end_violations` は報告の `dead_ends` を `can always end` の規則ごとに返す（`can always end` がなければ空）。`undecided` は、反復深化の報告で判定できない `can always end` の規則を返す（幅優先なら空）。`untried` は、試さなかった規則（[dsl/contract の 3.7](../dsl/contract/03-explore.md#37-試さなかった規則)）を返す（`halted` の報告なら空）。`ContractHost` は、試した規則の番号を `ExploreHost::reached` で探索に伝えるので、`witnesses`（[8.2](08-test.md#82-報告)）には `reach` のほかの規則の番号と、規則の数以上の番号も入る。 <!-- rule: contract-api.contract-host -->
 
 ### 整形とエディタ
 

@@ -7,6 +7,7 @@ mod ty;
 pub use ty::*;
 
 mod composite;
+mod dyns;
 mod fiber;
 pub use fiber::{ChannelId, FiberId};
 pub(crate) mod fixed;
@@ -580,7 +581,11 @@ impl Value {
                 | Value::Str(_)
                 | Value::Identity(_)
                 | Value::Struct(_)
-                | Value::Enum(_),
+                | Value::Enum(_)
+                | Value::List(_)
+                | Value::Map(_)
+                | Value::Option(_)
+                | Value::Result(_),
                 Ty::Dyn(_),
             ) => true,
             (Value::Option(OptionValue(Some(v))), Ty::Option(t)) => v.matches_in(t, types),

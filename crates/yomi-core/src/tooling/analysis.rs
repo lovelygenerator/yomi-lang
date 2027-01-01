@@ -12,7 +12,9 @@ use crate::syntax::ast::{
     AssignOp, ChoiceOpt, Expr, IdentRef, ImplDecl, LabelDecl, LabelRef, MethodAst, Module, Param,
     PathElem, Pattern, Pos, Stmt, StrPart, TyName, TypeDeclKind,
 };
-use crate::syntax::parser::{IdentMap, parse_with_kind, scan_identities};
+use crate::syntax::parser::{
+    IdentMap, add_reexported_identities, parse_with_kind, scan_identities,
+};
 
 /// The kind of a symbol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,6 +295,8 @@ fn analyze_modules(modules: &[(&str, &str, bool)]) -> Analysis {
             .entry((*name).to_string())
             .or_insert_with(|| scan_identities(source));
     }
+    let named: Vec<(&str, &str)> = modules.iter().map(|(n, s, _)| (*n, *s)).collect();
+    add_reexported_identities(&mut idents, &named);
     let mut out = Analysis::default();
     let mut parsed: Vec<(&str, Module, Vec<&str>, Tops)> = Vec::new();
     for (name, source, core) in modules {

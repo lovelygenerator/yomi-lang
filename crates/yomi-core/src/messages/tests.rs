@@ -152,6 +152,7 @@ const SELECTOR_VALUES: &[(DiagCode, &str, &[&str])] = &[
         "kind",
         &["plain", "quote", "choice"],
     ),
+    (DiagCode::MutRefConflict, "what", &["head", "alternatives"]),
     (
         DiagCode::InvalidPackageSource,
         "what",
@@ -321,6 +322,32 @@ fn const_eval_failed_shows_the_runtime_error_text() {
 }
 
 #[test]
+fn numbers_are_shown_with_every_digit() {
+    for lang in LANGS {
+        let m = Messages::new(lang);
+        for n in [
+            64,
+            -1,
+            1 << 53,
+            (1 << 53) + 1,
+            -(1 << 53) - 1,
+            i64::MAX,
+            i64::MAX - 1,
+            i64::MIN,
+        ] {
+            let text = m.vm_error_kind(&VmErrorKind::InvalidShift { amount: n });
+            assert!(text.contains(&format!(" {n}")), "{text}");
+            let args = [
+                ("error", DiagArg::from("invalid_shift")),
+                ("amount", DiagArg::Int(n)),
+            ];
+            let text = m.diagnostic_code(DiagCode::ConstEvalFailed, &args);
+            assert!(text.contains(&format!(" {n}")), "{text}");
+        }
+    }
+}
+
+#[test]
 fn selector_values_choose_their_own_wording() {
     for lang in LANGS {
         let m = Messages::new(lang);
@@ -460,6 +487,7 @@ fn vm_kinds() -> Vec<VmErrorKind> {
             from: "@f".to_string(),
         },
         VmErrorKind::InvalidShift { amount: 64 },
+        VmErrorKind::NegativeDivisor { n: -1 },
         VmErrorKind::NoSources,
         VmErrorKind::InvalidCount {
             method: "take",

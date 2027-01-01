@@ -435,3 +435,36 @@ fn calls_without_the_module_name_in_a_collecting_block_are_listed() {
         ]
     );
 }
+
+// @spec: source-map.stops.kind source-map.stops.name
+#[test]
+fn a_stop_point_names_the_command_of_its_own_line_label_and_module() {
+    use yomi_core::{CompileOptions, Registry, Source, compile};
+    let mut reg = Registry::new();
+    reg.package::<Snd>().unwrap();
+    for name in ["game::a", "game::b", "game::c", "game::d"] {
+        reg.stop::<(i64,), ()>(name).unwrap();
+    }
+    // The same lines in two modules, with a command that is not a stop between them
+    let play = "  @snd::play(\"a\", \"b\")\n";
+    let main = format!("use snd\nlabel start {{\n  @game::a(1)\n{play}  @game::b(1)\n}}\n");
+    let other = format!(
+        "use snd\nlabel start {{\n  @game::c(1)\n{play}  @game::d(1)\n}}\nlabel next {{\n  @game::a(1)\n}}\n"
+    );
+    let sources = [Source::core("main", &main), Source::core("other", &other)];
+    let (p, _) = compile(&sources, &reg, &CompileOptions::default()).unwrap();
+    let stops: Vec<_> = p
+        .stop_points()
+        .into_iter()
+        .map(|s| (s.module, s.line, s.command))
+        .collect();
+    let want = [
+        ("main", 3, "a"),
+        ("main", 5, "b"),
+        ("other", 3, "c"),
+        ("other", 5, "d"),
+        ("other", 8, "a"),
+    ];
+    let want = want.map(|(m, l, c)| (m.to_string(), l, Some(format!("game::{c}"))));
+    assert_eq!(stops, want);
+}

@@ -51,6 +51,10 @@ pub(crate) fn normalize_name(s: &str) -> String {
 /// The separator of names inside modules, packages and types (`ch1::start`, `audio::play`, `game::Mood::Angry`).
 pub(crate) const PATH_SEP: &str = "::";
 
+/// The head of the full names of the scripts' types and traits that a package has too: `crate::gfx::Shape` in the module
+/// `gfx`, where `gfx::Shape` is a type of the package `sketch::gfx`.
+pub(crate) const SCRIPT_CRATE: &str = "crate";
+
 /// Splits a path at its last `::` (`story::ch1::start` → `story::ch1`, `start`).
 pub(crate) fn split_last(path: &str) -> Option<(&str, &str)> {
     path.rsplit_once(PATH_SEP)
@@ -74,6 +78,7 @@ pub(crate) fn join(path: &str, name: &str) -> String {
 /// The package of a path (`ui_kit::save.migrations.yomi`, `ui_kit::button::count` are `ui_kit`'s) among `packages`, with
 /// the rest of the path. Paths without one of the packages' prefix are the root package's (`""`).
 pub(crate) fn split_package<'a>(path: &'a str, packages: &[String]) -> (&'a str, &'a str) {
+    let path = path.strip_prefix("crate::").unwrap_or(path);
     match path.split_once(PATH_SEP) {
         Some((head, rest)) if packages.iter().any(|p| p == head) => (head, rest),
         _ => ("", path),
@@ -82,7 +87,9 @@ pub(crate) fn split_package<'a>(path: &'a str, packages: &[String]) -> (&'a str,
 
 /// Whether `path` is the package `package` itself or a name under it.
 pub(crate) fn under_package(path: &str, package: &str) -> bool {
-    path.strip_prefix(package)
+    path.strip_prefix("crate::")
+        .unwrap_or(path)
+        .strip_prefix(package)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(PATH_SEP))
 }
 

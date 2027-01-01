@@ -376,3 +376,40 @@ fn convert_type_finds_the_values_inside_every_kind_of_value() {
     .map(|w| w.replace("INT", int).replace("STR", text));
     assert_eq!(shown.split('|').collect::<Vec<_>>(), want);
 }
+
+// @spec: migrate.convert-type.lambda migrate.independent
+#[test]
+fn values_of_a_type_are_converted_by_each_version_in_order() {
+    let middle = "\nmodule main {\n    struct Item { id: str, amount: int }\n    enum Mood { Calm, Low(int) }\n    save var bag: list<main::Item>\n    save var mood: main::Mood\n}\n";
+    let schema = |n: u32, body: &str| format!("schema {n} hash \"{}\"\n{body}", fnv(body));
+    let migrate = "migrate 2 {
+    convert type v1::main::Item -> v2::main::Item = |it| v2::main::Item { id: it.id, amount: it.count * 10 }
+    convert type v1::main::Mood -> v2::main::Mood = |m| match m { v1::main::Mood::Sad(n) => v2::main::Mood::Low(n + 1), _ => v2::main::Mood::Calm }
+}
+migrate 3 {
+    convert type v2::main::Item -> main::Item = |it| main::Item { id: it.id, total: it.amount + 1 }
+    convert type v2::main::Mood -> main::Mood = |m| match m { v2::main::Mood::Low(n) => main::Mood::Bad(n * 2), _ => main::Mood::Good }
+}
+";
+    let new = script(
+        "struct Item { id: str, total: int }\nenum Mood { Good, Bad(int) }",
+        "Item { id: \"b\", total: 2 }",
+        "Mood::Bad(0)",
+    )
+    .replace("Mood::Happy", "Mood::Good");
+    let opts = CompileOptions::default()
+        .module_kind("main", yomi_core::SourceKind::Script)
+        .migrations(migrate)
+        .frozen_schema("schema/v1.schema.yomi", &schema(1, OLD_SCHEMA))
+        .frozen_schema("schema/v2.schema.yomi", &schema(2, middle));
+    let reg = registry();
+    let (prog, _) = compile_modules_with_options(&[("main", &new)], &reg, &opts)
+        .unwrap_or_else(|d| panic!("{d:?}"));
+    let (mut vm, report) = Vm::load(&prog, &reg, VmConfig::default(), &saved()).unwrap();
+    assert!(report.changed_types.is_empty(), "{report:?}");
+    let want = "[Item { id: b, total: 21 }] Item { id: b, total: 21 } Mood::Bad(8)";
+    assert_eq!(util::run_all(&mut vm, 50)[0], want);
+    let back = Program::from_bytes(&prog.to_bytes(&reg).unwrap(), &reg).unwrap();
+    let (mut vm, _) = Vm::load(&back, &reg, VmConfig::default(), &saved()).unwrap();
+    assert_eq!(util::run_all(&mut vm, 50)[0], want);
+}

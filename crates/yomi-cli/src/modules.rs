@@ -27,10 +27,19 @@ pub fn collect(
     Ok((with_dependencies(files)?, entry))
 }
 
-/// Formats the file `f` among `files`.
+/// Formats the file `f` among `files` of this process's project.
 pub(crate) fn format_file(
     files: &[SourceFile],
     f: &SourceFile,
+) -> Result<String, yomi_core::tools::format::FormatError> {
+    format_file_with(files, f, &crate::project::compile_options())
+}
+
+/// Formats the file `f` among `files` with the dialects of `options`.
+pub(crate) fn format_file_with(
+    files: &[SourceFile],
+    f: &SourceFile,
+    options: &yomi_core::CompileOptions,
 ) -> Result<String, yomi_core::tools::format::FormatError> {
     let all = sources(files);
     if f.dialect.is_some() {
@@ -38,7 +47,7 @@ pub(crate) fn format_file(
         return match yomi_core::tools::dialect::format_dialect(
             &all,
             &crate::session::registry(),
-            &crate::project::compile_options(),
+            options,
             &f.module,
         ) {
             Ok(text) => Ok(text.unwrap_or_else(|| f.source.clone())),
@@ -49,6 +58,6 @@ pub(crate) fn format_file(
         &all,
         &f.source().name,
         &crate::session::registry(),
-        &crate::project::compile_options(),
+        options,
     )
 }

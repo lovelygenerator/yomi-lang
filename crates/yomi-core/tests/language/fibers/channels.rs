@@ -244,7 +244,7 @@ label start {
   a
 }
 ";
-    assert!(!compile_codes(in_fn).is_empty());
+    assert_eq!(compile_codes(in_fn), ["not_allowed_in_fn"]);
 
     let in_defer = "\
 label start {
@@ -253,7 +253,7 @@ label start {
   a
 }
 ";
-    assert!(!compile_codes(in_defer).is_empty());
+    assert_eq!(compile_codes(in_defer), ["not_allowed_in_defer"]);
 }
 
 #[test]

@@ -108,6 +108,18 @@ fn stmt_can_stop(st: &Stmt) -> bool {
     }
 }
 
+/// A `loop` read as an expression, as the statement.
+#[inline(never)]
+fn loop_stmt(l: &crate::syntax::ast::LoopExpr) -> Stmt {
+    Stmt::While {
+        cond: Expr::Bool(true, l.pos),
+        body: l.body.clone(),
+        label: l.label.clone(),
+        is_loop: true,
+        pos: l.pos,
+    }
+}
+
 /// The items of a function block as a value block: the last item is an expression line, or an `if` with `else` or a
 /// `match` whose every branch ends in such a value (read as an `if` / `match` expression).
 pub(in crate::compile) fn value_block_of(body: &[Stmt], pos: Pos) -> Option<ValueBlock> {
@@ -511,8 +523,11 @@ impl Compiler<'_> {
             line,
         );
         let module = elem.or(shape).and_then(|t| self.omit_module(t));
-        self.block_modules
-            .push((self.cur_mod, b.pos, module.clone()));
+        self.block_modules.push((
+            self.cur_mod,
+            b.pos,
+            module.as_ref().map(|m| m.script.clone()),
+        ));
         self.omit.push(module);
         self.ctx().collect.push(Some(Collecting {
             slot,
@@ -549,6 +564,13 @@ impl Compiler<'_> {
     pub(in crate::compile) fn collect_stmt(&mut self, e: &Expr, out: &mut Vec<StmtId>) {
         let target = self.ctx().collect.last().cloned().flatten();
         let Some(c) = target else {
+            // `'a: loop {` can be a value or a statement: here nothing takes its value
+            if let Expr::Loop(l) = e
+                && !l.block
+            {
+                self.stmt(&loop_stmt(l), out);
+                return;
+            }
             self.expr(e);
             self.error(e.pos(), DiagCode::UnusedBlockValue, vec![]);
             return;
@@ -586,13 +608,27 @@ impl Compiler<'_> {
             self.error(pos, DiagCode::SpreadOutsideCollect, vec![]);
             return;
         }
+        // The items can decide the type of a literal
+        let elem = if matches!(e, Expr::List(..)) || self.position_only(e) {
+            let target = self.ctx().collect.last().cloned().flatten();
+            target.and_then(|c| c.elem)
+        } else {
+            None
+        };
+        let iter = match elem {
+            Some(t) => {
+                let (got, id) = self.expr_ir(e, Some(&Ty::list(t)));
+                Expr::Compiled(got, crate::base::ops::PreparedExpr(id.raw()), pos)
+            }
+            None => e.clone(),
+        };
         let each = Stmt::For {
             key: None,
             var: "$spread".to_string(),
             var_pos: pos,
             muts: None,
             pat: None,
-            iter: e.clone(),
+            iter,
             body: vec![Stmt::Collect(Expr::Name("$spread".to_string(), pos), false)],
             label: None,
             pos,
@@ -600,34 +636,36 @@ impl Compiler<'_> {
         self.stmt(&each, out);
     }
 
-    /// The script name of the module (or package) that declares `elem`, when its names can be written without `module.` in
-    /// a collecting block (it is `use`d, and it is not this module).
-    fn omit_module(&self, elem: &Ty) -> Option<String> {
+    /// The module (or package) that declares `elem`, when its names can be written without `module.` in a collecting block
+    /// (it is `use`d, and it is not this module).
+    fn omit_module(&self, elem: &Ty) -> Option<Omitted> {
         let (Ty::Struct(name, _) | Ty::Enum(name, _)) = elem else {
             return None;
         };
         let (real, _) = name.rsplit_once("::")?;
-        if real == self.md().name {
-            return None;
+        let named = |i: usize| {
+            let found = self.md().imports.iter().find(|(_, m)| **m == i);
+            found.map(|(script, _)| script.clone())
+        };
+        let owner = self.type_modules.get(&name[..]).copied();
+        if let Some(i) = owner.filter(|i| self.pkg_modules.get(real) != Some(i)) {
+            let script = named(i).filter(|_| i != self.cur_mod)?;
+            return Some(Omitted {
+                script,
+                rival: None,
+            });
         }
-        if let Some((script, _)) = self
-            .md()
-            .imports
-            .iter()
-            .find(|(_, i)| self.modules[**i].name == real)
-        {
-            return Some(script.clone());
-        }
-        self.md()
-            .pkg_imports
-            .contains(real)
-            .then(|| real.to_string())
+        // A module can have the name of a package with a namespace, and be `use`d under another one (`use gfx as mine`)
+        self.md().pkg_imports.contains(real).then(|| Omitted {
+            script: real.to_string(),
+            rival: self.module_index.get(real).and_then(|&i| named(i)),
+        })
     }
 
     /// The module (script name) whose `fn` or query command `name` a call `name(…)` refers to without `module.` inside a
     /// collecting block.
     pub(in crate::compile) fn omitted_fn(&self, name: &str) -> Option<String> {
-        let m = self.omit.last()?.as_ref()?;
+        let m = &self.omit.last()?.as_ref()?.script;
         let found = match self.import_or_path(m) {
             Some(i) => self.modules[i].fn_map.contains_key(name),
             None => {
@@ -645,11 +683,36 @@ impl Compiler<'_> {
 
     /// The same for a `const` `name`.
     pub(in crate::compile) fn omitted_const(&mut self, name: &str) -> Option<String> {
-        let m = self.omit.last()?.clone()?;
+        let m = self.omit.last()?.as_ref()?.script.clone();
         let i = match self.import_or_path(&m) {
             Some(i) => i,
             None => *self.pkg_modules.get(&m)?,
         };
         self.const_get(i, name).is_some().then_some(m)
+    }
+
+    /// Reports `ambiguous_name` when the module of the package's name has the `fn` or `const` `name` too, for a name of
+    /// the package `m` written without `module.` (`gfx::dot` of `sketch::gfx`, and `mine::dot` of `use gfx as mine`).
+    pub(in crate::compile) fn omitted_clash(&mut self, m: &str, name: &str, pos: Pos) -> bool {
+        let rival = self.omit.last().and_then(|o| o.as_ref()?.rival.clone());
+        let Some(rival) = rival else {
+            return false;
+        };
+        let Some(i) = self.import_or_path(&rival) else {
+            return false;
+        };
+        if !self.modules[i].fn_map.contains_key(name) && self.const_get(i, name).is_none() {
+            return false;
+        }
+        let paths = [m, rival.as_str()].map(|p| crate::base::ident::join(p, name));
+        self.error(
+            pos,
+            DiagCode::AmbiguousName,
+            vec![
+                ("name", s(name)),
+                ("candidates", DiagArg::List(paths.into())),
+            ],
+        );
+        true
     }
 }

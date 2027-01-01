@@ -1,0 +1,14 @@
+// @spec: trait.impl-types
+// 制約のある `impl Ord` と、制約のない `impl Eq`
+trait Sh {}
+impl Sh for int {}
+struct B<T> { v: int, x: T }
+impl<T> Eq for B<T> { fn eq(self, o: Self) -> bool { self.v == o.v } }
+impl<T: Sh> Ord for B<T> { fn cmp(self, o: Self) -> Ordering { o.v.cmp(self.v) } }
+label start {
+    let mut c = [B { v: 1, x: 0 }, B { v: 2, x: 0 }]
+    c.sort()
+    @ui::say("${c[0].v}")
+    @ui::say("${B { v: 1, x: 0 } > B { v: 2, x: 0 }}")
+    end
+}

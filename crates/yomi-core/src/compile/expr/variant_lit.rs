@@ -1,7 +1,6 @@
 //! Compilation: values of `enum` variants with named fields (`Msg::Move { x: 1, y: 2 }`).
 
 use super::*;
-use crate::compile::decl::generic::{bound, unify};
 use crate::syntax::ast::{FieldInit, TypeRef};
 
 /// What [`Compiler::variant_lit_plan`] found: the variant index, (written field, declared field) pairs, and the defaults
@@ -10,7 +9,8 @@ pub(in crate::compile) type VariantLitPlan = (usize, Vec<(usize, usize)>, Vec<(u
 
 impl Compiler<'_> {
     /// The `enum` (an index into `types`) whose variant a `Name { … }` is: `Type::Variant { … }` (the head is an `enum`),
-    /// or `Variant { … }` where the expected type is an `enum` that has it and the name is not a type. No diagnostics.
+    /// or `Variant { … }` where the expected type is an `enum` that has it, or a `use` brought it in, and the name is not a
+    /// type. No diagnostics.
     pub(in crate::compile) fn variant_lit_target(
         &self,
         tr: &TypeRef,
@@ -26,23 +26,25 @@ impl Compiler<'_> {
                 self.type_index_of(&head).filter(|&i| is_enum(i))
             }
             None => {
-                let Some(Ty::Enum(n, _)) = hint else {
-                    return None;
-                };
                 if self
                     .type_index_of(&Expr::Name(tr.name.clone(), tr.pos))
                     .is_some()
                 {
                     return None;
                 }
-                let i = crate::value::type_index(&self.types, &n[..])? as u32;
-                let own = self.own_variant_name(tr, i);
-                match &self.types[i as usize].kind {
-                    TypeKind::Enum { variants } if variants.iter().any(|v| *v.name == *own) => {
-                        Some(i)
+                // The type of the position first, then the variant that a `use` brought in
+                let hinted = match hint {
+                    Some(Ty::Enum(n, _)) => {
+                        crate::value::type_index(&self.types, &n[..]).map(|i| i as u32)
                     }
                     _ => None,
-                }
+                };
+                let used = self.md().globs.variants.get(&tr.name).copied();
+                hinted.into_iter().chain(used).find(|&i| {
+                    let own = self.own_variant_name(tr, i);
+                    matches!(&self.types[i as usize].kind,
+                        TypeKind::Enum { variants } if variants.iter().any(|v| *v.name == *own))
+                })
             }
         }
     }
@@ -199,17 +201,14 @@ impl Compiler<'_> {
             && plan.iter().any(|&(src, _)| !plain(&fields[src].value));
         let mut slots: Vec<Option<ExprId>> = vec![None; want.len()];
         let mut stmts = Vec::new();
-        for &(src, di) in &plan {
-            let e = &fields[src].value;
+        let mut typed: Vec<Option<Typed>> = vec![None; plan.len()];
+        for i in self.typing_order(plan.iter().map(|&(src, _)| &fields[src].value)) {
+            let (src, di) = plan[i];
             let _ = Self::project_bindings(&decl, &mut s);
-            let h = bound(&want[di], &s);
-            let (got, id) = self.expr_ir(e, h.as_ref());
-            if let Some(g) = &got
-                && !unify(&want[di], g, &mut s)
-            {
-                let w = crate::compile::decl::generic::shown(&want[di], &s);
-                self.type_mismatch(e.pos(), &w, &g.name());
-            }
+            typed[i] = Some(self.type_arg_typed(&fields[src].value, &want[di], &mut s));
+        }
+        for (&(_, di), typed) in plan.iter().zip(typed) {
+            let (got, id) = typed.expect("どのフィールドも読んだ");
             if reorder {
                 let t = got.unwrap_or(Ty::Unit);
                 let slot = self.hidden_local("field", t);

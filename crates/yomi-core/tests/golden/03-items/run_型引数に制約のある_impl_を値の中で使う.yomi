@@ -1,0 +1,29 @@
+// @spec: trait.dispatch builtin-trait.by-value constraint.eq constraint.ord
+// 関連関数を持つトレイトの制約があっても、本体が型引数に頼らなければ、`list` の中でも型引数を通しても選ばれる
+struct W<T> {
+    n: int,
+    x: list<T>,
+}
+impl<T: Default> Display for W<T> {
+    fn fmt(self) -> str { "<${self.n}>" }
+}
+impl<T: Default> Eq for W<T> {
+    fn eq(self, o: Self) -> bool { self.n % 10 == o.n % 10 }
+}
+impl<T: Default> Ord for W<T> {
+    fn cmp(self, o: Self) -> Ordering { (self.n % 10).cmp(o.n % 10) }
+}
+fn text<T>(x: T) -> str { "${x} ${[x]}" }
+fn same<T: Eq>(a: T, b: T) -> bool { a == b && [a] == [b] }
+fn least<T: Ord>(xs: list<T>) -> Option<T> { xs.min() }
+label start {
+    let a: W<int> = W { n: 13, x: [] }
+    let b: W<int> = W { n: 23, x: [1] }
+    let c: W<int> = W { n: 42, x: [] }
+    @ui::say("${a} ${[a, c]} ${Some(a)} ${text(a)} ${a.fmt()} ${a.to_string()}")
+    @ui::say("${a == b} ${a == c} ${[a] == [b]} ${[c, a].contains(b)} ${same(a, b)}")
+    @ui::say("${a < c} ${c < a} ${a.cmp(b)} ${[a, c].sorted()} ${least([a, c, b])}")
+    let d: dyn Display = a
+    @ui::say("${d} ${d.fmt()} ${[d]}")
+    end
+}

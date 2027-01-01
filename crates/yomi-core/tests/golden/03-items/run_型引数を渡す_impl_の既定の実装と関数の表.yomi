@@ -1,0 +1,13 @@
+// @spec: trait.generic.default-calls-self trait.generic.impl-params
+// `impl<T: Make> C<Option<T>> for W<T>` の既定の実装
+trait Make { fn make() -> int }
+impl Make for int { fn make() -> int { 5 } }
+trait C<T> { fn c(&self) -> T; fn l(&self) -> list<T> { [self.c()] } }
+struct W<T> { v: T }
+impl<T: Make> C<Option<T>> for W<T> { fn c(&self) -> Option<T> { if T::make() == 5 { Some(self.v) } else { None } } }
+label start {
+    let a: list<Option<int>> = W { v: 3 }.l()
+    @ui::say("${a}")
+    @ui::say("${W { v: 3 }.c()}")
+    end
+}

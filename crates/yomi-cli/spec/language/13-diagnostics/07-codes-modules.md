@@ -14,7 +14,7 @@
 | `type_mismatch` | `expected`、`found`（型の名前） | エラー | [13.3](03-type-check.md) | 型が合わない |
 | `statement_outside_label` | なし | エラー | [10.1](../10-labels.md#101-ラベル) | ラベルの外の文 |
 | `declaration_not_allowed` | `what`（先頭の語。型引数を持つ `impl` の関連定数は `impl_const`） | エラー | [10.1](../10-labels.md#101-ラベル)、[3.7](../03-items/07-impl.md)、[3.8](../03-items/08-embed.md) | ラベルの中に書けない宣言（`save var`・`persistent var`・`label` など）、型引数を持つ `impl` の関連定数 |
-| `ambiguous_name` | `name`・`candidates` | エラー | [9.3](../09-modules/03-use.md) | 2 つ以上の `use … ::*` から入る名前を、名前だけで使った（`candidates` は候補の全体のパス） |
+| `ambiguous_name` | `name`・`candidates` | エラー | [9.3](../09-modules/03-use.md) | 2 つ以上の `use … ::*` から入る名前を、名前だけで使った（`candidates` は候補の全体のパス）。集めるブロックで省略した名前が、パッケージと同じ名前のモジュールにもあるときも（[8.1](../08-block-args.md)） |
 | `private_item` | `name`・`vis`（`private`・`restricted`）・`decl_module`・`decl_line`・`decl_col` | エラー | [9.5](../09-modules/05-visibility.md) | 使えないところから、非公開の（`pub` のない、または `pub(…)` で使えるところを限った）宣言を使った。`vis` は `pub` がないとき `private`（文は `pub` を付けるよう勧める）、`pub(…)` のとき `restricted`（文は公開範囲を広げるよう勧める）。`decl_*` は宣言の位置（`yomi fix` がそこに `pub` を付ける。位置がないとき、`pub(…)` がすでにあるときは付かない） |
 | `pub_not_allowed` | `what` | エラー | [9.5](../09-modules/05-visibility.md) | `pub` を書けないところに書いた（`what` は `reexport`（再公開できない `use`。`std::f64::consts` そのもの）・`impl`・`trait_method`・`trait_impl_method`・`variant`（enum のバリアント）・`variant_field`（バリアントのフィールド）・`script`（ブロックの埋め込み。[3.8](../03-items/08-embed.md)）） |
 | `invalid_visibility` | なし | エラー | [9.5](../09-modules/05-visibility.md) | `pub(…)` の括弧の中が、`crate`・`super`・`self`・`in パス` のどれでもない |
@@ -48,7 +48,7 @@
 | `invalid_attribute` | `name`（`deprecated`・`non_exhaustive`・`requires`・`ensures`・`test`・`history`・`explore`） | エラー | [3.9](../03-items/09-attributes.md)、[3.10](../03-items/10-contracts.md)、[3.11](../03-items/11-tests.md)、[3.12](../03-items/12-label-attributes.md) | 属性の引数の形が違う |
 | `duplicate_attribute` | `name` | エラー | [3.9](../03-items/09-attributes.md) | 同じ宣言に同じ属性を 2 つ付けた |
 | `misplaced_attribute` | `name` | エラー | [3.9](../03-items/09-attributes.md)、[3.10](../03-items/10-contracts.md)、[3.11](../03-items/11-tests.md)、[3.12](../03-items/12-label-attributes.md) | 付けられない場所の属性（後ろに宣言のない属性を含む） |
-| `contract_side_effect` | `what`（`random`・`write`・`command`・`lambda`・`block`・`mut_ref`）、`name`（関数・変数・コマンドの名前。ないときは空） | エラー | [3.10](../03-items/10-contracts.md) | 契約の条件に、実行の結果を変えうるもの（乱数・書き換え・定数でないコマンド）・ブロック式・ラムダを書いた |
+| `contract_side_effect` | `what`（`random`・`write`・`command`・`lambda`・`block`・`mut_ref`・`question`）、`name`（関数・変数・コマンドの名前。ないときは空） | エラー | [3.10](../03-items/10-contracts.md) | 契約の条件に、実行の結果を変えうるもの（乱数・書き換え・定数でないコマンド）・ブロック式・ラムダ・`?` を書いた |
 | `old_outside_ensures` | なし | エラー | [3.10](../03-items/10-contracts.md) | `#[ensures]` の条件の外で `old(…)` を使った |
 | `non_exhaustive_struct` | `name`（型の名前） | エラー | [3.9](../03-items/09-attributes.md) | ほかのクレートの `#[non_exhaustive]` の `struct` を、構造体のリテラルで作った |
 | `invalid_test_fn` | `name`（`fn` かラベルの名前）、`reason`（`params`・`type_params`・`return`・`const`・`yields`） | エラー | [3.11](../03-items/11-tests.md) | `#[test]` の `fn` かラベルが、引数・型引数・戻り値の型を持つか、`const fn` か、ブロックを受け取る |

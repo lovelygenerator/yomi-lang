@@ -235,3 +235,60 @@ fn a_third_element_access_on_one_variable_warns() {
         1
     );
 }
+
+// @spec: tuple-struct.pattern
+#[test]
+fn a_tuple_struct_of_another_module_is_taken_apart_with_its_path() {
+    use crate::util::{compile_modules, error_codes, run_all, ui_registry};
+    let reg = ui_registry(&[], |_| {});
+    let m = "pub struct Id(pub int)\n\npub struct Pt<T>(pub T, pub (T, T))\n\npub struct Own(int)\n\npub fn own() -> Own { Own(1) }\n\npub enum E { A(int), B(int) }\n";
+    let deep = "pub struct Deep(pub int)\n";
+    let modules = |main: &str| {
+        let main = main.to_string();
+        compile_modules(&[("main", &main), ("m", m), ("m::deep", deep)], &reg)
+    };
+    let heads = [
+        ("use m", "m::", "m::deep::"),
+        ("use crate::m\nuse m::deep", "m::", "deep::"),
+        ("use m as n\nuse m::deep as d", "n::", "d::"),
+        ("use m::{Id, Pt, own, E}\nuse m::deep::Deep", "", ""),
+    ];
+    // `@` is the module's path, `%` that of `m::deep`
+    let bodies = [
+        "let @Id(a) = @Id(12)\n    a",
+        "let @Id(mut a) = @Id(2)\n    a += 10\n    a",
+        "let @Pt(a, (b, _)) = @Pt(10, (2, 3))\n    a + b",
+        "match @Id(12) { @Id(a) => a }",
+        "match @Pt(1, (2, 3)) {\n        @Pt(9, _) => 0\n        @Pt(1, (2 | 4, b)) => b * 4\n        @Pt(_, (_, _)) => 1\n    }",
+        "if let Some(@Id(a)) = Some(@Id(12)) { a } else { 0 }",
+        "let Some(@Pt(a, _)) = Some(@Pt(12, (0, 0))) else { return 0 }\n    a",
+        "let %Deep(a) = %Deep(12)\n    a",
+        "match (1, %Deep(12)) { (_, %Deep(a)) => a }",
+        "let @E::A(a) = @E::A(12) else { return 0 }\n    a",
+    ];
+    for (uses, path, inner) in heads {
+        for body in bodies {
+            let body = body.replace('@', path).replace('%', inner);
+            let main = format!(
+                "{uses}\n\nfn f() -> int {{\n    {body}\n}}\n\nlabel start {{\n    @ui::say(\"${{f()}}\")\n    end\n}}\n"
+            );
+            let p = modules(&main).unwrap_or_else(|d| panic!("{d:?}\nfor\n{main}"));
+            let mut vm = Vm::new(&p, &reg, VmConfig::default().start("main::start")).unwrap();
+            assert_eq!(run_all(&mut vm, 5), ["12", "<end>"], "{main}");
+        }
+    }
+    for (body, code) in [
+        ("let m::E::A(a) = m::E::A(1)", "refutable_pattern"),
+        ("let m::Own(a) = m::own()", "private_field"),
+        ("let m::Id(a) = 5", "type_mismatch"),
+        ("let m::Id(a) = m::Pt(1, (2, 3))", "type_mismatch"),
+        ("let m::Id(a, b) = m::Id(5)", "arg_count"),
+        ("let m::Nope(a) = m::Id(5)", "unknown_type"),
+    ] {
+        let main = format!("use m\n\nlabel start {{\n    {body}\n    let _ = a\n    end\n}}\n");
+        let found = modules(&main).unwrap_err();
+        assert_eq!(found[0].code.as_str(), code, "{body}: {found:?}");
+    }
+    let own = "struct Id(int)\n\nfn f() -> int {\n    let self::Id(a) = Id(5)\n    match Id(6) { self::Id(b) => a + b }\n}\n\nlabel start {\n    @ui::say(\"${f()}\")\n    end\n}\n";
+    assert_eq!(error_codes(own, &reg), Vec::<&str>::new());
+}

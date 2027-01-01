@@ -60,7 +60,7 @@ impl Vm<'_> {
         m: &mut Meter,
         program: &Program,
         state: Value,
-        f: u32,
+        f: &FnValue,
     ) -> Result<(Option<Value>, Value), OpError> {
         let at = self.locals.len();
         self.locals.push(state);
@@ -70,7 +70,7 @@ impl Vm<'_> {
             idxs: Vec::new(),
         });
         // After an error, `locals` are those of the `fn` that failed
-        let x = self.call_sync_with(m, program, f, [Value::Unit], &[])?;
+        let x = self.call_sync_with(m, program, f.f, [Value::Unit], &f.captures)?;
         let state = self.locals.drain(at..).next().unwrap_or(Value::Unit);
         let x = match x {
             Value::Option(x) => x.into_option(),
@@ -103,6 +103,10 @@ impl Vm<'_> {
     ) -> Result<Next, OpError> {
         if self.iter_depth >= MAX_HOST_DEPTH {
             return Err(VmErrorKind::CallDepthExceeded.into());
+        }
+        // One instruction can take any number of elements
+        if self.interrupt.is_interrupted() {
+            return Err(VmErrorKind::Interrupted.into());
         }
         self.iter_depth += 1;
         let r = self.iter_step(m, program, node);
@@ -149,8 +153,8 @@ impl Vm<'_> {
             }
             IterNode::User(state, f) => {
                 m.charge(1)?;
-                let (x, state) = self.user_next(m, program, state.clone(), *f)?;
-                x.map(|x| (x, IterNode::User(state, *f)))
+                let (x, state) = self.user_next(m, program, state.clone(), f)?;
+                x.map(|x| (x, IterNode::User(state, f.clone())))
             }
             IterNode::Map(n, f) => match self.iter_next(m, program, n)? {
                 None => None,
@@ -302,19 +306,35 @@ impl Vm<'_> {
         let v = match op {
             IterOp::FromList => iter_value(node_of(recv)?),
             IterOp::FromUser => {
-                let Value::Int(slot) = arg(self, 1) else {
-                    return Err(Corrupt.into());
+                let (recv, next) = match (arg(self, 1), &recv) {
+                    // `next` with what its `impl` needs to know of its type parameters
+                    (Value::Fn(next), _) => (recv, next),
+                    // The place of `next` in the table of a `dyn` value
+                    (Value::Tuple(at), Value::Struct(st)) if recv.has_table() => {
+                        match (at.values(), st.values()) {
+                            ([Value::Int(at)], [v, Value::List(fns)]) => {
+                                match usize::try_from(*at).ok().and_then(|at| fns.at(at)) {
+                                    Some(Value::Fn(next)) => (v.clone(), next.clone()),
+                                    _ => return Err(Corrupt.into()),
+                                }
+                            }
+                            _ => return Err(Corrupt.into()),
+                        }
+                    }
+                    (Value::Int(slot), _) => {
+                        let slot = usize::try_from(slot).map_err(|_| Corrupt)?;
+                        let f = crate::program::dispatch_key(&recv)
+                            .and_then(|k| program.trait_dispatch.get(slot)?.get(k))
+                            .ok_or(Corrupt)?;
+                        let next = FnValue {
+                            f: *f,
+                            captures: Box::new([]),
+                        };
+                        (recv, Shared::new(next))
+                    }
+                    _ => return Err(Corrupt.into()),
                 };
-                let f = crate::program::dispatch_key(&recv)
-                    .and_then(|k| {
-                        program
-                            .trait_dispatch
-                            .get(usize::try_from(slot).ok()?)?
-                            .get(k)
-                    })
-                    .copied()
-                    .ok_or(Corrupt)?;
-                iter_value(IterNode::User(recv, f))
+                iter_value(IterNode::User(recv, next))
             }
             IterOp::FromMap => {
                 let Value::Map(map) = recv else {

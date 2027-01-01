@@ -41,7 +41,7 @@ pub(in crate::compile) fn is_ord_method(ty: &Ty, name: &str) -> bool {
 }
 
 impl Compiler<'_> {
-    /// `x.cmp(y)` of a built-in type, or a method of `Ordering` (see [`is_ord_method`]).
+    /// `x.cmp(y)`, or a method of `Ordering` (see [`is_ord_method`]).
     pub(in crate::compile) fn ord_method(
         &mut self,
         (bt, b): (&Ty, ExprId),

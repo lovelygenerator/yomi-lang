@@ -38,7 +38,7 @@ field       = [ visibility ] any_name ":" type [ "=" expression ] ;   (* any_nam
 - **フィールドの既定値**：`left: int = 0` のように、フィールドの型の後ろに `= 定数式`（[3.3](03-module-variables.md)）を書くと、そのフィールドの既定値になる。struct のリテラルの最後に `..` だけを書くと、書かなかったフィールドをこの値で埋める（下の「struct の値」）。式は、宣言したモジュールの中で、フィールドの型を求められる型として評価する（型が合わなければ `type_mismatch`、定数式でなければ `not_constant`）。型引数を型に含むフィールドにも書ける。そのとき式は、型引数を「どの型でもよい未知の型」として検査し、どの型引数でも合う定数式だけを受け付ける（`msgs: list<M> = []`・`last: Option<M> = None`。型引数の型の値が要る式は `type_mismatch`）。既定値は、型の形（セーブの `types`。[host の 4.3](../../host/04-save/03-body.md)）には入らない。 <!-- rule: type-decl.field-default -->
 - **セーブとの関係**：既定値のあるフィールドを足す・バリアントを足す・フィールドやバリアントの宣言の順を変える変更は、前のセーブを読むときに、値を今の形に合わせる（足したフィールドは既定値で埋める。[host の 4.6](../../host/04-save/06-load.md) の「型の形の合わせ方」）。フィールドを消す・既定値のないフィールドを足す・バリアントを消す・型を変える変更は、`migrate`（[14 章](../14-migrate.md)）で扱わなければ、前のセーブを読めない（`LoadPolicy` による）。 <!-- rule: type-decl.save-compat -->
 - ほかのモジュールの型は、`モジュール名::型名` と書いて使う（型注釈・struct のリテラル・enum の値）。 <!-- rule: type-decl.other-module -->
-- **判別値**：引数とフィールドを持たないバリアントだけの `enum` では、バリアントに `名前 = 定数式`（[3.3](03-module-variables.md)。`int`）で判別値を書ける（`enum Level { Low = 1, Mid, High = 10 }`）。書かないバリアントの判別値は、前のバリアントの値に 1 を足したもの（最初のバリアントは 0）。値が重なれば `duplicate_discriminant`（引数 `name` は後ろのバリアント、`value`）。`int` でなければ `type_mismatch`。引数かフィールドを持つバリアントがある `enum` に書くと `unexpected_token`。判別値は、組み込み関数 `to_int(e)`（[12.8](../12-builtins/08-functions.md)）で読む（`as` は持たない。[付録 A](../appendix-omitted.md)）。判別値を書かなくても、引数とフィールドを持たないバリアントだけの `enum` は `to_int` で読める（宣言の順に 0 から）。バリアントの名前は、組み込み関数 `variant_name(e)`（[12.8](../12-builtins/08-functions.md)）で読む（どの `enum` にも使える）。判別値は値の比べ方・並べ方（宣言の順）を変えない。セーブ・JSON には、今までどおりバリアントの名前で入れる（判別値は入れない）。 <!-- rule: type-decl.discriminant -->
+- **判別値**：引数とフィールドを持たないバリアントだけの `enum` では、バリアントに `名前 = 定数式`（[3.3](03-module-variables.md)。`int`）で判別値を書ける（`enum Level { Low = 1, Mid, High = 10 }`）。書かないバリアントの判別値は、前のバリアントの値に 1 を足したもの（最初のバリアントは 0。`int` の範囲を超えれば `const_eval_failed`、`error` は `integer_overflow`）。値が重なれば `duplicate_discriminant`（引数 `name` は後ろのバリアント、`value`）。`int` でなければ `type_mismatch`。引数かフィールドを持つバリアントがある `enum` に書くと `unexpected_token`。判別値は、組み込み関数 `to_int(e)`（[12.8](../12-builtins/08-functions.md)）で読む（`as` は持たない。[付録 A](../appendix-omitted.md)）。判別値を書かなくても、引数とフィールドを持たないバリアントだけの `enum` は `to_int` で読める（宣言の順に 0 から）。バリアントの名前は、組み込み関数 `variant_name(e)`（[12.8](../12-builtins/08-functions.md)）で読む（どの `enum` にも使える）。判別値は値の比べ方・並べ方（宣言の順）を変えない。セーブ・JSON には、今までどおりバリアントの名前で入れる（判別値は入れない）。 <!-- rule: type-decl.discriminant -->
 
 ### 非公開のフィールド
 
@@ -106,6 +106,7 @@ impl Party {
 | --- | --- | --- |
 | [`arg_count`](../13-diagnostics/05-codes.md) | エラー | 引数の数が合わない |
 | [`brace_kind_mismatch`](../13-diagnostics/06-codes-types-exprs.md) | エラー | `名前 { … }` の中身が、名前の指すものと合わない（型なら struct のリテラル、それ以外ならブロック引数） |
+| [`const_eval_failed`](../13-diagnostics/05-codes.md) | エラー | `const` の計算（`const fn` の呼び出しを含む。[3.1](../03-items/01-functions.md)）が実行時エラーになる |
 | [`declaration_not_allowed`](../13-diagnostics/07-codes-modules.md) | エラー | ラベルの中に書けない宣言（`save var`・`persistent var`・`label` など）、型引数を持つ `impl` の関連定数 |
 | [`duplicate_discriminant`](../13-diagnostics/05-codes.md) | エラー | `enum` の 2 つのバリアントの判別値が同じ（`name` は後ろのバリアント） |
 | [`duplicate_field`](../13-diagnostics/05-codes.md) | エラー | 同じフィールドの名前が重なっている（`struct`・バリアントの宣言、struct・バリアントのリテラル、構造体のパターンと分解） |
@@ -125,5 +126,5 @@ impl Party {
 ### Rust との違い
 
 - フィールドに既定値を書ける（`hp: int = 10`）。リテラルの `..` で、書かなかったフィールドに既定値を入れる（Rust にはない。`Default` に近い）。
-- `#[derive(…)]` は書かない。比較（`Eq`・`Ord`）・表示（`${}`）・保存は、型の形から決まる（[12.9](../12-builtins/09-traits.md)）。
+- `#[derive(…)]` は書かない。`==`（`Eq`）・表示（`${}`）・保存は、型の形から決まる。`<` などの比べと並べ替え（`Ord`）は、`impl Ord for 型` を書く（[12.9](../12-builtins/09-traits.md)）。
 - 判別値は `as` ではなく `to_int(v)` で読む（[12.8](../12-builtins/08-functions.md)）。

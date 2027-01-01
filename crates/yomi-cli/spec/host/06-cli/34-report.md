@@ -26,12 +26,13 @@ yomi report [<台本>] [--root <ディレクトリ>] [--decls <宣言ファイ�
 | `tests` | [6.17](17-test.md) の `#[test]` | 失敗したテストがある | — | テストがない |
 | `paths` | [6.17](17-test.md) の分岐の探索と golden | 実行時エラー・答えられない停止点・golden の不一致・古い golden がある。探索を始められない | 進行不能の状態・新しい経路・探索に現れない golden がある、または打ち切った | 起動ファイルがない |
 | `coverage` | [6.17](17-test.md) と [6.27](27-verify.md) の探索のどちらかが着いた所 | — | 入らなかったラベル・着かなかった停止点・選ばれなかった選択肢がある | 起動ファイルがない、または探索できなかった |
-| `contracts` | [6.27](27-verify.md) の契約（契約の属性を含む） | 破れた規則がある。契約のファイルに誤りがある | 打ち切った | 契約がない。起動ファイルがない |
+| `contracts` | [6.27](27-verify.md) の契約（契約の属性を含む） | 破れた規則がある。契約のファイルに誤りがある | 試さなかった規則がある、または打ち切った | 契約がない。起動ファイルがない |
 | `saves` | [6.28](28-compat.md) の旧版のセーブの見本 | [6.28](28-compat.md) の失敗がある | — | セーブの見本がない |
 
 - 項目は、いつも 7 つを上の順に出す。 <!-- rule: cli-report.seven-items -->
 - `check` が失敗したら、残りの項目は動かさず、`none` にする。 <!-- rule: cli-report.check-failed -->
 - 実行時エラーのうち、契約の属性の破れ（`requires_failed`・`ensures_failed`・`invariant_failed`）は `contracts` に、ほかは `paths` に数える。`verify` だけが見つけた実行時エラーも `paths` に数える。同じ所の同じエラーは 1 つにまとめる。 <!-- rule: cli-report.contract-errors -->
+- `contracts` は、試さなかった規則（[dsl/contract の 3.7](../../dsl/contract/03-explore.md#37-試さなかった規則)）があれば要注意にし、規則ごとに 1 つの問題として出す。破れた規則があるときは、破れた規則だけを出す。 <!-- rule: cli-report.contracts-untried -->
 
 - `coverage` の要約の数では、`#[explore(skip)]` のラベルの中は着いた所に数える。そのようなラベルがあれば、その数も要約に出す（[6.17](17-test.md) の `skipped_labels`）。 <!-- rule: cli-report.coverage-skip -->
 

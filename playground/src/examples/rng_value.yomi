@@ -3,13 +3,16 @@
 
 use std::rand
 
-struct Duel { rng: rand::Rng, hero: int, slime: int, deck: list<str> }
+struct Duel { rng: rand::Rng, loot: rand::Rng, hero: int, slime: int, deck: list<str> }
 
 fn init(seed: int) -> Duel {
     let mut rng = rand::Rng::new(seed)
     let mut deck = ["剣", "盾", "薬草", "鍵"]
     rng.shuffle(&mut deck)
-    return Duel { rng: rng, hero: 20, slime: 15, deck: deck }
+    // 報酬は、戦いと重ならない別の列から引く（戦いで引く回数が変わっても、報酬は変わらない）
+    let mut loot = rand::Rng::new(seed)
+    loot.jump()
+    return Duel { rng: rng, loot: loot, hero: 20, slime: 15, deck: deck }
 }
 
 fn attack(mut s: Duel) -> (Duel, str) {
@@ -33,8 +36,14 @@ label start {
         @ui::say("${text}（スライム ${now.slime}、勇者 ${now.hero}）")
     }
 
+    @ui::say("報酬：${now.loot.between(10, 99)} ゴールド")
+
     // 初めの状態は変わっていないので、もう一度引くと同じ結果になる
     let (a, _) = attack(first)
     let (b, _) = attack(first)
     @ui::say("やり直しても同じ：${a == b}")
+
+    // 次の 64 ビットをそのまま取る。同じ種なら、ホスト（Rust）の生成器の next_u64() % 6 と同じ目になる
+    let mut dice = rand::Rng::new(7)
+    @ui::say("ホストと同じ目：${dice.next_bits().unsigned_rem(6) + 1}")
 }

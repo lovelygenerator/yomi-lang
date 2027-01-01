@@ -6,11 +6,12 @@
 
 use crate::prelude::*;
 
-use serde::Deserialize;
-use serde_json::{Map, Value};
 use yomi_core::{Constraint, Ctx, Package, PackageReg, Ty};
 
+mod document;
 mod typed;
+
+use document::Doc;
 pub use typed::{Error, ErrorKind};
 
 /// Writes `value` as `json::to_string` does (the default form of `serde_json`; `spec/packages/json.md`).
@@ -40,29 +41,16 @@ enum Seg {
     Index(usize),
 }
 
-/// Parses a document. The nesting limit is checked here, ahead of parsing, so that `serde_json`'s own limit
-/// (one level lower than [`MAX_DEPTH`]) is switched off.
-fn parse_doc(s: &str) -> Option<Value> {
+/// Parses a document, within the nesting limit.
+fn parse_doc(s: &str) -> Option<Doc> {
     if nesting_exceeds_limit(s) {
         return None;
     }
-    let mut de = serde_json::Deserializer::from_str(s);
-    de.disable_recursion_limit();
-    let v = Value::deserialize(&mut de).ok()?;
-    de.end().ok()?;
-    Some(v)
+    document::read(s).map(Doc::from)
 }
 
 fn nesting_exceeds_limit(s: &str) -> bool {
     yomi_core::__private::json_nesting_exceeds(s, MAX_DEPTH)
-}
-
-fn depth(v: &Value) -> usize {
-    match v {
-        Value::Array(a) => 1 + a.iter().map(depth).max().unwrap_or(0),
-        Value::Object(o) => 1 + o.values().map(depth).max().unwrap_or(0),
-        _ => 0,
-    }
 }
 
 /// Parses a path. `None` when the path is malformed.
@@ -124,45 +112,35 @@ fn push_key(path: &str, i: usize, segs: &mut Vec<Seg>) -> Option<usize> {
     Some(i + len)
 }
 
-fn find<'a>(v: &'a Value, segs: &[Seg]) -> Option<&'a Value> {
+fn find<'a>(v: &'a Doc, segs: &[Seg]) -> Option<&'a Doc> {
     segs.iter().try_fold(v, |v, seg| match seg {
         Seg::Key(k) => v.as_object()?.get(k),
         Seg::Index(n) => v.as_array()?.get(*n),
     })
 }
 
-fn at(s: &str, path: &str) -> Option<Value> {
+fn at(s: &str, path: &str) -> Option<Doc> {
     let doc = parse_doc(s)?;
     find(&doc, &parse_path(path)?).cloned()
 }
 
-fn kind(v: &Value) -> &'static str {
+fn kind(v: &Doc) -> &'static str {
     match v {
-        Value::Null => "null",
-        Value::Bool(_) => "bool",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
+        Doc::Null => "null",
+        Doc::Bool(_) => "bool",
+        Doc::Number(_) | Doc::Huge(_) => "number",
+        Doc::String(_) => "string",
+        Doc::Array(_) => "array",
+        Doc::Object(_) => "object",
     }
 }
 
-// Keys are sorted here rather than relying on `serde_json`'s map: a crate elsewhere in the build may turn on its
-// `preserve_order` feature, which keeps insertion order instead.
-fn dump(v: Value) -> Option<String> {
-    (depth(&v) <= MAX_DEPTH).then(|| sorted(v).to_string())
-}
-
-fn sorted(v: Value) -> Value {
-    match v {
-        Value::Object(m) => {
-            let mut entries: Vec<(String, Value)> = m.into_iter().collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            Value::Object(entries.into_iter().map(|(k, v)| (k, sorted(v))).collect())
-        }
-        Value::Array(a) => Value::Array(a.into_iter().map(sorted).collect()),
-        other => other,
-    }
+fn dump(v: Doc) -> Option<String> {
+    (v.depth() <= MAX_DEPTH).then(|| {
+        let mut out = String::new();
+        v.write(&mut out);
+        out
+    })
 }
 
 fn set(s: &str, path: &str, value: &str) -> Option<String> {
@@ -215,10 +193,10 @@ fn remove(s: &str, path: &str) -> Option<String> {
     dump(doc)
 }
 
-fn keys(m: &Map<String, Value>) -> Vec<String> {
-    let mut keys: Vec<String> = m.keys().cloned().collect();
-    keys.sort();
-    keys
+fn quote(s: &str) -> String {
+    let mut out = String::new();
+    document::write_str(s, &mut out);
+    out
 }
 
 impl Package for Json {
@@ -275,7 +253,7 @@ impl Package for Json {
         .param_names(&["s", "path"]);
         reg.query_const("json::get_str", |s: String, path: String| {
             match at(&s, &path)? {
-                Value::String(x) => Some(x),
+                Doc::String(x) => Some(x),
                 _ => None,
             }
         })
@@ -303,8 +281,8 @@ impl Package for Json {
         .param_names(&["s", "path"]);
         reg.query_const("json::len", |s: String, path: String| {
             match at(&s, &path)? {
-                Value::Array(a) => i64::try_from(a.len()).ok(),
-                Value::Object(o) => i64::try_from(o.len()).ok(),
+                Doc::Array(a) => i64::try_from(a.len()).ok(),
+                Doc::Object(o) => i64::try_from(o.len()).ok(),
                 _ => None,
             }
         })
@@ -312,13 +290,13 @@ impl Package for Json {
         .param_names(&["s", "path"]);
         reg.query_const("json::keys", |s: String, path: String| {
             match at(&s, &path)? {
-                Value::Object(o) => Some(keys(&o)),
+                Doc::Object(o) => Some(o.into_keys().collect::<Vec<String>>()),
                 _ => None,
             }
         })
         .charge_by_size()
         .param_names(&["s", "path"]);
-        reg.query_const("json::quote", |s: String| Value::String(s).to_string())
+        reg.query_const("json::quote", |s: String| quote(&s))
             .charge_by_size()
             .param_names(&["s"]);
         reg.query_const("json::set", |s: String, path: String, value: String| {

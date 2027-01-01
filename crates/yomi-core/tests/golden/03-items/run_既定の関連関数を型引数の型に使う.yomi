@@ -1,0 +1,13 @@
+// @spec: trait.assoc-fn.type-param
+// `impl<T> M for B<T> {}` を、型引数が決まらないまま制約に渡す
+trait M { fn f() -> int { 1 } const C: int = 5; fn g(&self) -> int { 3 } }
+struct B<T> { v: T }
+impl<T> M for B<T> {}
+fn k<X: M>(x: X) -> int { X::f() * 100 + X::C * 10 + x.g() }
+fn all<T>(b: B<T>) -> int { k(b) }
+fn direct<T>(b: B<T>) -> int { b.g() }
+label start {
+    @ui::say("${all(B { v: 1 })}")
+    @ui::say("${direct(B { v: 1 })}")
+    end
+}

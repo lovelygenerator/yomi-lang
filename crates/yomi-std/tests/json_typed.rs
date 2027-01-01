@@ -117,3 +117,71 @@ fn a_fn_passes_its_type_parameter_only_to_a_command_that_does_not_return_it() {
         .expect_err("the type is not decided until the fn runs");
     assert_eq!(errors[0].code.as_str(), "cannot_infer_type");
 }
+
+// @spec: pkg-json.typed.wrong-type
+#[test]
+fn a_char_is_a_string_of_one_character() {
+    let decls = "struct Key { c: char, more: list<char> }
+enum Slot { Of(char) }
+fn read(s: str) -> str {
+    let r: Result<char, json::Error> = json::from_str(s)
+    return match r {
+        Ok(c) => \"Ok ${c}\"
+        Err(e) => \"${e.kind}\"
+    }
+}
+fn key(k: Key) -> bool {
+    let r: Result<Key, json::Error> = json::from_str(json::to_string(k))
+    return r == Ok(k)
+}
+fn zero(s: str) -> str {
+    let r: Result<int, json::Error> = json::from_str(s)
+    return kind(r)
+}
+";
+    let v = |expr: &str| shown(decls, expr, VmConfig::default()).unwrap();
+    for (expr, want) in [
+        ("json::to_string('a')", "\"a\""),
+        ("json::to_string('\"')", "\"\\\"\""),
+        (
+            "json::to_string(Key { c: '😀', more: ['x', 'y'] })",
+            "{\"c\":\"😀\",\"more\":[\"x\",\"y\"]}",
+        ),
+        ("json::to_string(Slot::Of('z'))", "{\"Of\":\"z\"}"),
+        ("read(\"\\\"a\\\"\")", "Ok a"),
+        ("read(\"\\\"😀\\\"\")", "Ok 😀"),
+        ("read(\"\\\"\\\"\")", "ErrorKind::WrongType"),
+        ("read(\"\\\"ab\\\"\")", "ErrorKind::WrongType"),
+        ("read(\"1\")", "ErrorKind::WrongType"),
+        ("read(\"null\")", "ErrorKind::WrongType"),
+        ("key(Key { c: 'あ', more: ['\\n', '\\u{0}'] })", "true"),
+        // The integer 0 with a sign
+        ("zero(\"-0\")", "Ok"),
+        ("zero(\"-0.0\")", "ErrorKind::WrongType"),
+    ] {
+        assert_eq!(v(expr), want, "{expr}");
+    }
+}
+
+// @spec: pkg-json.typed.wrong-type
+#[test]
+fn a_number_out_of_range_fails_only_where_it_is_read() {
+    let decls = "struct F { x: float, n: int = 0, f: fixed = 0fx, s: str = \"\", l: list<float> = [] }\nfn f(s: str) -> str {\n    let r: Result<F, json::Error> = json::from_str(s)\n    match r {\n        Ok(v) => \"${v.x} ${v.n}\"\n        Err(e) => \"${e.kind} ${e.path}\"\n    }\n}";
+    for (doc, want) in [
+        (r#"{"x":1.5,"other":1e400}"#, "1.5 0"),
+        (r#"{"other":[1e400,{"a":-1e400}],"x":2,"n":-0}"#, "2.0 0"),
+        (r#"{"x":-1e400}"#, "ErrorKind::OutOfRange x"),
+        (r#"{"x":1,"n":1e400}"#, "ErrorKind::OutOfRange n"),
+        (r#"{"x":1,"f":1e400}"#, "ErrorKind::OutOfRange f"),
+        (r#"{"x":1,"s":1e400}"#, "ErrorKind::WrongType s"),
+        (r#"{"x":1,"l":[1,2e308,3]}"#, "ErrorKind::OutOfRange l[1]"),
+        (r#"{"x":1e400"#, "ErrorKind::Syntax "),
+    ] {
+        let expr = format!("f({doc:?})");
+        assert_eq!(
+            shown(decls, &expr, VmConfig::default()).unwrap(),
+            want,
+            "{doc}"
+        );
+    }
+}

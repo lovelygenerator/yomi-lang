@@ -269,7 +269,10 @@ fn a_span_gives_the_code_attributes_of_where_it_started() {
 fn records_cannot_be_added_in_a_fn() {
     let reg = registry();
     let src = "use std::log\nfn note() {\n    @log::info(\"x\")\n}\nlabel start {\n    note()\n}\n";
-    assert!(yomi_core::compile(&[Source::core("main", src)], &reg, &Default::default()).is_err());
+    let errors =
+        yomi_core::compile(&[Source::core("main", src)], &reg, &Default::default()).unwrap_err();
+    let codes: Vec<&str> = errors.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes, ["not_allowed_in_fn"]);
     let src = "use std::log\nlabel start {\n    @log::info(\"x\")\n}\n";
     program(src, &reg);
 }

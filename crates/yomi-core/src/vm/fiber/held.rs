@@ -6,13 +6,30 @@ impl Vm<'_> {
     /// The handles some flow holds, also inside the values waiting in channels and those returned by the fibers held. Not
     /// complete while an instruction runs `fn`s of its own ([`Self::holds_hidden`]).
     pub(in crate::vm) fn held(&self) -> Held {
+        self.held_in(false)
+    }
+
+    /// [`Self::held`] by variables only (of flows that all wait), not by what is left in temporaries (`spawn f()` whose
+    /// handle is not used): what a save keeps, which has no temporaries.
+    pub(in crate::vm) fn held_in_variables(&self) -> Held {
+        self.held_in(true)
+    }
+
+    fn held_in(&self, variables: bool) -> Held {
         let mut held = Held::default();
         let mut scan = |vs: &[Value]| {
             for v in vs {
                 collect_handles(v, &mut held);
             }
         };
-        scan(&self.locals);
+        let labels = &self.program.labels;
+        let of = |label: usize, locals: &[Value]| -> usize {
+            match labels.get(label) {
+                Some(code) if variables => code.locals.len().min(locals.len()),
+                _ => locals.len(),
+            }
+        };
+        scan(&self.locals[..of(self.label, &self.locals)]);
         scan(&self.stack);
         scan(&self.yielded);
         if let Some((_, args)) = &self.fibers.entering {
@@ -24,7 +41,7 @@ impl Vm<'_> {
             }
         }
         for f in &self.frames {
-            scan(&f.locals);
+            scan(&f.locals[..of(f.label, &f.locals)]);
         }
         for f in &self.fn_frames {
             scan(&f.locals);
@@ -33,9 +50,9 @@ impl Vm<'_> {
             scan(&r.args);
         }
         for p in &self.fibers.parked {
-            scan(&p.locals);
+            scan(&p.locals[..of(p.label, &p.locals)]);
             for f in &p.frames {
-                scan(&f.locals);
+                scan(&f.locals[..of(f.label, &f.locals)]);
             }
             if let Some(r) = &p.root {
                 scan(&r.args);
@@ -130,7 +147,7 @@ impl Held {
 }
 
 /// Adds the handles in `v` to `out`.
-pub(super) fn collect_handles(v: &Value, out: &mut Held) {
+pub(in crate::vm) fn collect_handles(v: &Value, out: &mut Held) {
     let mut todo = vec![v];
     while let Some(v) = todo.pop() {
         out.looked += 1;

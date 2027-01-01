@@ -36,6 +36,8 @@ impl Compiler<'_> {
         let params = self.traits[base].params.clone();
         if params.len() != args.len() {
             if report {
+                let written =
+                    crate::compile::delegate::seen_from(written).map_or(written, |(_, name)| name);
                 self.arg_count_error(written, params.len(), args.len(), pos);
             }
             return None;
@@ -63,13 +65,22 @@ impl Compiler<'_> {
         Some(self.trait_instance(base, tys))
     }
 
+    fn instance_name(&self, base: usize, args: &[Ty]) -> String {
+        let names: Vec<String> = args.iter().map(Ty::name).collect();
+        format!("{}<{}>", self.traits[base].name, names.join(", "))
+    }
+
+    /// The instance of the trait `base` for the type arguments `args`, if it has been made.
+    pub(in crate::compile) fn instance_of(&self, base: usize, args: &[Ty]) -> Option<usize> {
+        self.trait_index(&self.instance_name(base, args))
+    }
+
     /// The instance of the trait `base` for the type arguments `args` (made on first use).
     pub(in crate::compile) fn trait_instance(&mut self, base: usize, args: Vec<Ty>) -> usize {
-        let names: Vec<String> = args.iter().map(Ty::name).collect();
-        let name = format!("{}<{}>", self.traits[base].name, names.join(", "));
-        if let Some(i) = self.trait_index(&name) {
+        if let Some(i) = self.instance_of(base, &args) {
             return i;
         }
+        let name = self.instance_name(base, &args);
         let idx = self.traits.len();
         let b = &self.traits[base];
         let info = TraitInfo {
@@ -166,6 +177,7 @@ impl Compiler<'_> {
             self.trait_slots += 1;
         }
         self.traits[idx].methods = methods;
+        self.decide_instance_dicts(idx);
     }
 }
 

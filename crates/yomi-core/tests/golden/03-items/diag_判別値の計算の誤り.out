@@ -1,0 +1,5 @@
+6:5 const_eval_failed error="integer_overflow"
+11:5 const_eval_failed error="integer_overflow"
+16:9 type_mismatch expected="int" found="str"
+17:11 const_eval_failed error="division_by_zero"
+18:9 not_constant

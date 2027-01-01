@@ -69,7 +69,11 @@ fn words_with_a_meaning_at_one_position_are_names_elsewhere() {
         &Registry::new(),
         &CompileOptions::default(),
     );
-    assert!(named_std.is_err());
+    let errors = named_std.unwrap_err();
+    assert_eq!(
+        errors.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        ["invalid_module_name"]
+    );
     // The same words as the names of variables, fns and fields
     let (errors, warnings) = codes(concat!(
         "struct Words { each: int, where: int, yields: int, Output: int, Eq: int }\n",

@@ -101,8 +101,26 @@ impl Vm<'_> {
 
     #[inline(never)]
     pub(super) fn op_mark_seen(&mut self, at: Here<'_>, key: Idx<String>, stop: u32) -> OpResult {
-        self.check_stop(at.program, stop)?;
-        let k = seen_key(at.program, self.label, &at.code.names[key]);
+        self.mark_seen(&at.code.names[key], stop)
+    }
+
+    /// Marks the stop point as passed, as computing its arguments does.
+    pub(in crate::vm) fn enter_stop(&mut self, code: &LabelCode, stop: &StopInfo) {
+        let range = stop.args_pc as usize..stop.pc as usize;
+        for op in &code.reg.ops[range] {
+            let marked = match op {
+                RegOp::MarkSeen { key, stop } => self.mark_seen(&code.reg.names[*key], *stop),
+                RegOp::MarkRead { stop } => self.mark_read(*stop),
+                _ => continue,
+            };
+            debug_assert!(marked.is_ok(), "停止点の番号は検査済み");
+            return;
+        }
+    }
+
+    fn mark_seen(&mut self, id: &str, stop: u32) -> OpResult {
+        self.check_stop(&self.program, stop)?;
+        let k = seen_key(&self.program, self.label, id);
         let before = !self.seen.insert(k);
         if !before {
             self.persistent_rev += 1;
@@ -121,12 +139,12 @@ impl Vm<'_> {
     }
 
     #[inline(never)]
-    pub(super) fn op_mark_read(&mut self, at: Here<'_>, stop: u32) -> OpResult {
-        self.check_stop(at.program, stop)?;
-        let k = read_key(at.program, self.label, stop as usize);
+    pub(super) fn mark_read(&mut self, stop: u32) -> OpResult {
+        self.check_stop(&self.program, stop)?;
+        let k = read_key(&self.program, self.label, stop as usize);
         let before = self.read.contains_key(&k);
         if !before {
-            let print = stop_print(&at.program.labels[self.label].stops[stop as usize]);
+            let print = stop_print(&self.program.labels[self.label].stops[stop as usize]);
             self.read.insert(k, ReadMeta::new(stop as usize, &print));
             self.persistent_rev += 1;
         }

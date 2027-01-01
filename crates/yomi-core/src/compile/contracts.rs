@@ -103,6 +103,33 @@ fn each_inner_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     }
 }
 
+/// Whether an expression may run the code of a `fn`, apart from its operands: a call, a method that calls a function value
+/// or goes through an iterator, and what uses an `impl` of `Display`, `Eq` or `Ord`. The code of a `fn` may use random
+/// numbers.
+pub(in crate::compile) fn may_run_fn(kind: &ExprKind) -> bool {
+    use crate::ir::{Method, Operand};
+    match kind {
+        ExprKind::CallFn { .. }
+        | ExprKind::CallTrait { .. }
+        | ExprKind::CallOp { .. }
+        | ExprKind::CallValue { .. }
+        | ExprKind::Text { .. } => true,
+        ExprKind::Binary { op, ty, .. } => {
+            *ty == Operand::Other && !matches!(op, BinOp::And | BinOp::Or)
+        }
+        ExprKind::Method { method, .. } => !matches!(
+            method,
+            Method::Len
+                | Method::IsEmpty
+                | Method::MapHas
+                | Method::MapGet
+                | Method::Num(_)
+                | Method::Str(_)
+        ),
+        _ => false,
+    }
+}
+
 impl Compiler<'_> {
     /// The contract of the body of `l` (the `fn` `flat` when `is_fn`), if it has one.
     pub(in crate::compile) fn contract_of(
@@ -204,11 +231,28 @@ impl Compiler<'_> {
         out[0]
     }
 
+    /// Puts the statements that keep the random generators and put them back around `body` (conditions), when they may run
+    /// the code of a `fn`. The random numbers after a check are then those of a run without the check.
+    fn keep_generators(&mut self, body: &mut Vec<StmtId>, line: u32) {
+        if !core::mem::take(&mut self.contract_calls) {
+            return;
+        }
+        let mut around = [false, true].map(|back| {
+            let id = self.node(ExprKind::ContractRng { back }, line);
+            let mut st = Vec::new();
+            self.push_stmt(&mut st, StmtKind::Eval(id), line);
+            st
+        });
+        body.splice(0..0, around[0].drain(..));
+        body.append(&mut around[1]);
+    }
+
     /// `if <contracts are checked> { body }`.
-    fn when_checked(&mut self, body: Vec<StmtId>, line: u32, out: &mut Vec<StmtId>) {
+    fn when_checked(&mut self, mut body: Vec<StmtId>, line: u32, out: &mut Vec<StmtId>) {
         if body.is_empty() {
             return;
         }
+        self.keep_generators(&mut body, line);
         let on = self.node(ExprKind::ContractsOn, line);
         self.push_stmt(
             out,
@@ -395,12 +439,13 @@ impl Compiler<'_> {
                 col: attr.pos.col,
                 names,
             };
-            let st = self.fail_unless(id, ContractKind::Ensures, info, values, line);
+            let mut body = vec![self.fail_unless(id, ContractKind::Ensures, info, values, line)];
+            self.keep_generators(&mut body, line);
             self.push_stmt(
                 out,
                 StmtKind::IfChain {
                     terms,
-                    body: vec![st],
+                    body,
                     else_body: Vec::new(),
                 },
                 line,

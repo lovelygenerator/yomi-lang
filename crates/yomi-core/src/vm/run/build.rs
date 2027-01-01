@@ -95,6 +95,11 @@ pub(in crate::vm) fn make_map(flat: Vec<Value>) -> Value {
 
 /// Reads by index (`int` for `list`, the key for `map`). Out of range or a missing key is a runtime error.
 pub(in crate::vm) fn index(base: &Value, k: &Value) -> Result<Value, VmErrorKind> {
+    keyed_item(base, k).cloned()
+}
+
+/// [`index`] without copying the element.
+pub(in crate::vm) fn keyed_item<'v>(base: &'v Value, k: &Value) -> Result<&'v Value, VmErrorKind> {
     match base {
         Value::List(items) => {
             let Value::Int(k) = k else {
@@ -103,7 +108,7 @@ pub(in crate::vm) fn index(base: &Value, k: &Value) -> Result<Value, VmErrorKind
             let len = items.len();
             usize::try_from(*k)
                 .ok()
-                .and_then(|i| items.at(i).cloned())
+                .and_then(|i| items.at(i))
                 .ok_or_else(|| VmErrorKind::IndexOutOfRange {
                     index: *k,
                     len: len as i64,
@@ -111,7 +116,6 @@ pub(in crate::vm) fn index(base: &Value, k: &Value) -> Result<Value, VmErrorKind
         }
         Value::Map(entries) => entries
             .get(k)
-            .cloned()
             .ok_or_else(|| VmErrorKind::KeyNotFound { key: k.to_text() }),
         _ => Err(VmErrorKind::CorruptProgram),
     }

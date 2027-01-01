@@ -413,6 +413,13 @@ pub(crate) fn ty(t: &TyName) -> String {
 }
 
 fn write_ty(t: &TyName, out: &mut String) {
+    // A type copied from another module, as written there
+    if t.name.starts_with('\u{1}')
+        && let [a] = t.args.as_slice()
+    {
+        write_ty(a, out);
+        return;
+    }
     // `Item = int` among the arguments of a trait
     if let Some(name) = t.name.strip_prefix('=')
         && let [a] = t.args.as_slice()

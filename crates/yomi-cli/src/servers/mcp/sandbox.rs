@@ -107,8 +107,9 @@ pub struct VerifyArgs {
 pub struct Request {
     /// Modules (names and sources). The one named `entry` is the entry file.
     pub modules: Vec<(String, String)>,
-    /// The modules that are scripts (written as `name.script.yomi`; the others as `name.yomi`).
-    pub scripts: Vec<String>,
+    /// The DSL of the modules that are not in the core language (written as `name.<dsl>.yomi`; the others as `name.yomi`):
+    /// `script`, or the name of a dialect.
+    pub dsls: Vec<(String, String)>,
     /// The name of the module of the entry file (`main` for scripts passed as text).
     pub entry: String,
     /// What to feed to standard input (responses to choices and input).
@@ -271,12 +272,11 @@ const DRAIN_GRACE: Duration = Duration::from_millis(500);
 
 /// The relative path of a module's file (`story/ch1.yomi`, or `story/ch1.script.yomi` for a script).
 fn file_of(request: &Request, module: &str) -> String {
-    let dsl = if request.scripts.iter().any(|m| m == module) {
-        ".script"
-    } else {
-        ""
-    };
-    format!("{}{dsl}.yomi", module.replace("::", "/"))
+    let path = module.replace("::", "/");
+    match request.dsls.iter().find(|(m, _)| m == module) {
+        Some((_, dsl)) => format!("{path}.{dsl}.yomi"),
+        None => format!("{path}.yomi"),
+    }
 }
 
 /// Runs scripts in isolation. Validate the request first with [`validate`].
@@ -511,7 +511,7 @@ mod tests {
                 .map(|(n, s)| (n.to_string(), s.to_string()))
                 .collect(),
             entry: "main".into(),
-            scripts: Vec::new(),
+            dsls: Vec::new(),
             input: String::new(),
             seed: None,
             start: None,
@@ -602,7 +602,7 @@ mod unix_tests {
         Request {
             modules: vec![("main".into(), String::new())],
             entry: "main".into(),
-            scripts: Vec::new(),
+            dsls: Vec::new(),
             input: "abc\n".into(),
             seed: None,
             start: None,

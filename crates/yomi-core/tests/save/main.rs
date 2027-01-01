@@ -6,6 +6,8 @@ mod common;
 mod util;
 
 mod adapt;
+mod assign_across_stop;
+mod dyn_values;
 mod load_rules;
 mod migrate;
 mod migrate_codes;
@@ -23,3 +25,4 @@ mod read_points;
 mod released;
 mod reload;
 mod schema;
+mod shown;

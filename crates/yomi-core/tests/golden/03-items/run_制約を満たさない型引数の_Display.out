@@ -1,0 +1,10 @@
+停止 ui::say("B { v: x }")
+停止 ui::say("custom")
+停止 ui::say("[custom]")
+停止 ui::say("[B { v: x }]")
+停止 ui::say("(custom, B { v: x })")
+停止 ui::say("B { v: x }")
+停止 ui::say("custom")
+停止 ui::say("Some(B { v: x })")
+停止 ui::say("B { v: custom }")
+終了

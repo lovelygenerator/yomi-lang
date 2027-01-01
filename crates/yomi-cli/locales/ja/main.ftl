@@ -50,6 +50,7 @@ cli-verify-arg-events = `event::wait` で試すイベントのデータ。`名�
 cli-verify-arg-decls = 宣言ファイル（yomi decls の形）。そのコマンドを組み込みの登録表に足す（yomi.toml があれば、その host.decls）
 cli-verify-arg-answers = ホストの停止型コマンドで試す答え。`コマンド=JSONの値` の形（繰り返し指定できる。契約の input の行が先）
 cli-verify-arg-all = 最初に破れた規則で止めずに、すべてを出す（既定は最初の 1 つで探索をやめる）
+cli-verify-arg-require_tried = 一度も試さなかった規則（どの経路も入らないラベルの requires など）があれば失敗にする（終了コード 1。既定では、一覧に出すだけ）
 cli-verify-arg-search = 状態の調べ方: bfs（幅優先。既定）か iddfs（反復深化。メモリが少なく済むが、終わりまでの経路・進行不能・reach の「着けない」は出さない）
 cli-verify-arg-search-value-bfs = 幅優先（最短の反例・終わりまでの経路・進行不能を出す）
 cli-verify-arg-search-value-iddfs = 反復深化（メモリが少なく済む。最短の反例は同じ）
@@ -212,6 +213,7 @@ run-unknown-input = ':' で始まるコマンドを入力するか、Enter で�
 run-io-error = { $path }: { $reason }
 run-load-by-similar = 停止点は、指紋の突き合わせで見つけました（ID もハッシュも見つかりません。行が書き換わっている可能性があります）
 run-load-by-label-start = 停止点が見つからないので、ラベルの先頭からやり直します
+run-load-by-checkpoint = 反復子を作り直すために前の停止点からの答えを入れ直しましたが、同じ所へ着かなかったので、その前の停止点から続けます
 run-load-added-vars = 既定値で補った変数: { $vars }
 run-load-removed-vars = 台本から消えていたので捨てた変数: { $vars }
 run-load-type-changed-vars = 型が変わった変数: { $vars }
@@ -344,6 +346,16 @@ verify-summary = 契約: { $contracts }、規則: { $rules }、調べた状態: 
 verify-halted = 最初に破れた規則で探索をやめました（--all ですべてを出します）
 verify-depth-limited = 答えが { $depth } 個より先の経路は探索していません（--max-depth）。その先で規則が破れることがあります
 verify-ok = すべての規則が成り立ちます（探索した状態の中で）
+verify-ok-but-untried = 成り立つ規則: { $holds }、一度も試さなかった規則: { $untried }（探索した状態の中で）
+verify-untried = `{ $kind } { $expr }`（{ $rule }）は、一度も試しませんでした: { $needs ->
+    [label] { $name } に入る経路が要ります
+    [stop] { $name } に止まる経路が要ります
+    [both] { $name } に止まる経路と、{ $other } に止まる経路が要ります
+    [stop-and-end] { $name } に止まって終わりに着く経路が要ります
+    [end] 終わりに着く経路が要ります
+   *[arrival] 停止点か終わりに着く経路が要ります
+}
+verify-untried-cut-off = （探索を調べ切っていないので、試す経路がないとは限りません）
 
 # yomi run: event パッケージのイベント待ち
 run-event-wait = [event] 待ち: { $names }
@@ -532,7 +544,7 @@ mcp-error-contract-name = 契約の名前 "{ $name }" は使えません（英�
 mcp-error-contract-read = 契約のファイル { $path } を読めません: { $reason }
 mcp-error-contract-source = 契約 "{ $name }" には、`source` と `contract` のどちらか一方を指定してください
 mcp-error-contract-shape = 契約 "{ $name }" は、契約のファイルの形で書けません（名前や式に改行・`,`・`//` がある、範囲が逆、`input` に `value` と `range` の両方があるかどちらもない、など）
-mcp-tool-verify = Yomi の台本の契約（`*.contract.yomi`）を、サンドボックスで確かめます。`uses`・`modifies` は台本を動かさずに、ほかの規則（invariant・ensures・requires・protocol・reach・terminates within・can always end）は分岐を探索して確かめます。違反と、破れた規則ごとにそこへ着く最短の答えの列と、満たした `reach` ごとにそこへ着く最短の答えの列を報告します。台本の契約の属性（`#[requires]`・`#[ensures]`・`#![invariant]`）も探索の中で確かめ、破れたものは実行時の誤りとして報告します
+mcp-tool-verify = Yomi の台本の契約（`*.contract.yomi`）を、サンドボックスで確かめます。`uses`・`modifies` は台本を動かさずに、ほかの規則（invariant・ensures・requires・protocol・reach・terminates within・can always end）は分岐を探索して確かめます。違反と、破れた規則ごとにそこへ着く最短の答えの列と、満たした `reach` ごとにそこへ着く最短の答えの列と、どの経路も試さなかった規則（`untried`。成り立つとは言えない）を報告します。台本の契約の属性（`#[requires]`・`#[ensures]`・`#![invariant]`）も探索の中で確かめ、破れたものは実行時の誤りとして報告します
 mcp-tool-verify-param-source = 起動ファイルのモジュール（名前は `main`）のソース。`path` とどちらか一方を指定します
 mcp-tool-verify-param-dsl = `source` で渡す起動モジュールの DSL。`script`（台本DSLの構文：素の行・引用行・安定 ID）。コア言語なら省く。`path` で渡したときは、ファイル名（`名前.script.yomi`）で決まる
 mcp-tool-verify-param-modules = 起動ファイルが use するほかのモジュール（`source` と一緒に使います）
@@ -709,6 +721,8 @@ report-coverage-label = 入らなかったラベル: { $name }
 report-coverage-stop = 着かなかった停止点: { $name }
 report-coverage-option = 選ばれなかった選択肢: { $name }
 report-contracts-ok = { $rules } 個の規則をすべて守っています
+report-contracts-untried = { $rules } 個の規則のうち { $untried } 個は一度も試していません。ほかは守っています
+report-contracts-untried-rule = 一度も試していません: { $expr }（{ $rule }）
 report-contracts-attributes = 属性の条件をすべて守っています
 report-contracts-broken = { $count } 件の違反
 report-contracts-failed = 契約を確かめられません
@@ -780,6 +794,8 @@ project-file-unknown-key = 知らないキー '{ $key }' です（無視しま�
 project-file-version = このプロジェクトには Yomi { $required } 以降が必要です（いまは { $current }）
 project-file-version-invalid = '{ $required }' は版の形ではありません（major.minor か major.minor.patch で書きます）
 project-file-edition = edition '{ $value }' はこの Yomi にはありません（edition は言語の版のために予約したキーです。消してください）
+project-file-root = '{ $value }' はドライブの最上位です。modules.root には、その下のディレクトリを書きます
+root-drive-top = モジュールを探すディレクトリ（root）に、ドライブの最上位（{ $path }）は指定できません（ドライブ全体を読むことになるため）
 project-file-lint-code = '{ $code }' は警告の診断コードではありません
 mcp-error-project = プロジェクトの設定ファイル（yomi.toml）に誤りがあります: { $reason }
 run-host = [host] { $name }({ $values })

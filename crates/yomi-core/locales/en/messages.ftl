@@ -34,6 +34,7 @@ vm-invalid_random_range = the minimum of random ({ $min }) is greater than the m
 vm-invalid_random_stream = the name of a random stream must be 1 to 64 bytes: '{ $name }'
 vm-too_many_random_streams = a VM can hold at most { $limit } named random streams
 vm-invalid_clamp_range = the lower bound of clamp ({ $lo }) is greater than the upper bound ({ $hi })
+vm-negative_divisor = the divisor of unsigned_rem is negative ({ $n })
 vm-negative_exponent = the exponent of pow is negative ({ $exp })
 vm-negative_sqrt = cannot take the square root of a negative number ({ $x })
 vm-empty_remap_range = the source range of remap is empty (both ends are { $from })
@@ -299,6 +300,7 @@ diag-expr_too_long = the expression is too long (up to { $limit } terms)
 diag-type_too_deep = the type is nested too deeply (up to { $limit } levels)
 diag-type_too_large = the type is too large (up to { $limit } parts)
 diag-const_too_large = the values of the constants and the initial values are too large together (up to { $limit } bytes)
+diag-type_param_unknown = the body of an 'impl { $trait }' cannot use what depends on the type of '{ $name }' (such as '{ $name }::default()'): the 'impl' is chosen by the value alone, which does not tell that type
 diag-block_too_deep = blocks are nested too deeply (up to { $limit } levels)
 diag-too_many_registers = a label or fn uses too many registers (up to { $limit })
 diag-invalid_operation = '{ $op }' cannot be used with { $type }
@@ -340,7 +342,7 @@ diag-invalid_break_value = { $reason ->
 }
 diag-unlabeled_break_in_block = '{ $what }' cannot leave a labeled block (write break 'label value)
 diag-duplicate_discriminant = variant '{ $name }' has the same discriminant { $value } as another variant
-diag-ambiguous_name = '{ $name }' is brought in by more than one use …::*: { $candidates } (write it with its path)
+diag-ambiguous_name = '{ $name }' can stand for more than one name here: { $candidates } (write it with its path)
 diag-cyclic_type_alias = the type alias '{ $name }' stands for itself through other aliases
 diag-open_range_not_allowed = a range without an end can only be written as the index of a list or str slice (xs[2..]), as the argument of get (s.get(2..)) and in patterns
 diag-char_literal_too_long = a char literal holds one character; write "{ $text }" (a str) for text, or use separate chars
@@ -585,7 +587,7 @@ diag-legacy_sort_value = { $method ->
    *[other] '{ $method }()' rewrites the list in place and gives no value; '{ $new }()' gives a new list
 }
 diag-unqualified_variant_pattern = write the variant '{ $name }' of '{ $type }' with its type: '{ $expected }'
-diag-assign_in_lambda = a lambda body cannot change its parameter or captured variable '{ $name }'
+diag-assign_in_lambda = '{ $name }' cannot be changed here: a lambda body, the arguments of a command arm of 'select' and a 'spawn' block get copies of the outer variables
 diag-mut_ref_required = the parameter '{ $arg }' of '{ $name }' rewrites the caller's place; pass it as &mut place
 diag-unexpected_mut_ref = { $arg ->
         [value] &mut can be written only on an argument that rewrites a place, and at the head of a for, if let, while let or match statement
@@ -594,6 +596,7 @@ diag-unexpected_mut_ref = { $arg ->
 diag-mut_ref_not_place = '{ $name }' rewrites what it is given, which must be a place (a variable, field, index or tuple element)
 diag-mut_ref_conflict = { $what ->
         [head] '{ $name }' overlaps the place being gone over or tested with &mut, so it cannot be rewritten here (it can when the names of that place are not used after it; never in the body of a for)
+        [alternatives] '{ $name }' is not at the same position in every alternative of '|', so it cannot be rewritten through &mut (write an arm for each alternative)
        *[call] one call passes overlapping places of '{ $name }' with &mut
     }
 diag-stop_in_mut_head = the body of a for over a &mut place, or of an if let, while let or match on one, cannot stop, so { $what ->
@@ -672,6 +675,7 @@ diag-contract_side_effect = { $what ->
     [lambda] the condition of a contract cannot have a lambda
     [block] the condition of a contract cannot have a block
     [mut_ref] the condition of a contract cannot have &mut
+    [question] the condition of a contract cannot have '?', which would leave the function being checked (use 'unwrap_or', 'is_some' or 'match')
    *[other] the condition of a contract cannot have '{ $name }'
 }
 diag-old_outside_ensures = old(…) can be used only in the condition of #[ensures]

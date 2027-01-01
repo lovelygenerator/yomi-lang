@@ -469,3 +469,97 @@ fn a_command_called_in_a_block_without_its_package_name_is_checked_by_uses() {
     assert!(text.contains("ui::image"), "{text}");
     assert!(!text.contains("ui::text"), "{text}");
 }
+
+/// A script that ends after one stop, with a label that nothing enters, and a contract with a rule for each.
+fn with_an_untried_rule(name: &str) -> std::path::PathBuf {
+    let dir = scratch::scratch(name);
+    let script = "\
+use std::flow
+
+save var tries: int = 0
+
+label start {
+    tries += 1
+    @flow::wait(1.0)
+    @flow::wait(1.0)
+    end
+}
+
+label never {
+    end
+}
+";
+    let contract = "\
+contract main for main {
+    invariant tries >= 0
+    label never {
+        requires tries > 100
+    }
+    protocol event::wait at most 1
+}
+";
+    fs::write(dir.join("main.yomi"), script).unwrap();
+    fs::write(dir.join("main.contract.yomi"), contract).unwrap();
+    dir.join("main.yomi")
+}
+
+// @spec: cli-verify.untried cli-verify.require-tried cli-verify.json.untried
+#[test]
+fn rules_never_tried_are_listed_and_fail_only_when_asked() {
+    let script = with_an_untried_rule("verify-untried");
+    let dir = format!("{}/", script.parent().unwrap().display());
+    let out = verify(&script, &[]);
+    let text = String::from_utf8_lossy(&out.stdout).replace(&dir, "");
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    for line in [
+        "`requires tries > 100` (main.contract.yomi:4) was never tried: it takes a path that enters main::never",
+        "`protocol @event::wait at most 1` (main.contract.yomi:6) was never tried: it takes a path that stops at @event::wait",
+        "Rules that hold: 1, rules never tried: 2 (in the states explored)",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+    assert!(!text.contains("Every rule holds"), "{text}");
+    assert!(!text.contains("did not look at everything"), "{text}");
+
+    let html = script.with_file_name("report.html");
+    let out = verify(
+        &script,
+        &[
+            "--require-tried",
+            "--json",
+            "--html",
+            html.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let r = json(&out);
+    assert_eq!(r["violations"], serde_json::json!([]), "{r}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&r["untried"].to_string().replace(&dir, "")).unwrap(),
+        serde_json::json!([
+            { "contract": "main", "contract_file": "main.contract.yomi", "line": 4,
+              "kind": "requires", "rule": "tries > 100" },
+            { "contract": "main", "contract_file": "main.contract.yomi", "line": 6,
+              "kind": "protocol", "rule": "@event::wait at most 1" },
+        ])
+    );
+    let page = fs::read_to_string(&html).unwrap();
+    assert!(page.contains("rules never tried"), "{page}");
+}
+
+// @spec: cli-verify.untried
+#[test]
+fn a_cut_off_search_says_that_a_path_may_still_try_the_rule() {
+    let script = with_an_untried_rule("verify-untried-cut");
+    let out = verify(&script, &["--max-states", "1", "--fuzz-runs", "0"]);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(text.contains("may still try it"), "{text}");
+    // Every rule of the example is tried
+    let out = verify(
+        &examples().join("approval.script.yomi"),
+        &["--require-tried"],
+    );
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("Every rule holds"), "{text}");
+}

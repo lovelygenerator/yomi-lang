@@ -1109,3 +1109,144 @@ fn a_call_made_from_a_plain_line_is_not_checked_by_uses() {
     assert_eq!(breaches.len(), 1, "{breaches:?}");
     assert_eq!(breaches[0].kind, BreachKind::Uses("ui::say".into()));
 }
+
+/// The rules of `contract` never tried when `FLOW` (or `src`) is explored with `config`, as (kind, index in the kind).
+fn untried(src: &str, contract: &str, config: &ExploreConfig) -> Vec<(RuleKind, usize)> {
+    let reg = registry();
+    let (p, _) = compile(
+        &[Source::script("shop", src)],
+        &reg,
+        &CompileOptions::default(),
+    )
+    .unwrap();
+    let contracts = parse(contract).unwrap();
+    assert_eq!(validate(&p, &reg, &contracts[0]), []);
+    let inputs = input_values(&p, &reg, &contracts);
+    let mut inner = Nothing;
+    let mut host = ContractHost::new(&p, &reg, &contracts, inputs, &mut inner);
+    let report = explore_with(&p, &reg, config, &mut host).unwrap();
+    host.untried(&report)
+        .into_iter()
+        .map(|i| (host.rules()[i].kind, host.rules()[i].index))
+        .collect()
+}
+
+/// A search that goes on after a broken rule.
+fn whole() -> ExploreConfig {
+    let mut config = ExploreConfig::default();
+    config.stop_on_violation = false;
+    config
+}
+
+// @spec: contract-untried.when-tried contract-untried.returns contract-untried.not-covered
+#[test]
+fn rules_that_no_path_puts_to_the_test_are_untried() {
+    // Only `ask_amount` and `pay` are met: `review` is never entered
+    let rules = "\
+contract flow for shop {
+    invariant amount >= 0
+    ensures paid
+    label review {
+        requires n > 100
+    }
+    label pay {
+        requires price > 0
+    }
+    protocol shop::ask_amount before shop::approve
+    protocol shop::ask_amount before shop::pay
+    protocol shop::approve at most 1
+    protocol shop::approve at most 0
+    protocol shop::pay at most 1
+    protocol shop::approve never after shop::pay
+    protocol shop::ask_amount never after shop::approve
+    protocol shop::ask_amount never after shop::pay
+    protocol shop::ask_amount returns 7 at most 1
+    protocol shop::ask_amount returns 5 at most 1
+    protocol shop::pay eventually
+    protocol shop::approve leads to shop::pay
+    protocol shop::ask_amount leads to shop::pay
+    reach pay
+    terminates within 9
+    can always end
+    input shop::ask_amount = 5
+    input shop::approve = true
+}
+";
+    let protocol = |i| (RuleKind::Protocol, i);
+    let wanted = vec![
+        (RuleKind::Requires, 0),
+        protocol(0),
+        protocol(2),
+        protocol(5),
+        protocol(6),
+        protocol(8),
+        protocol(11),
+    ];
+    assert_eq!(untried(FLOW, rules, &whole()), wanted);
+    let mut deep = whole();
+    deep.strategy = yomi_core::tools::explore::SearchStrategy::IterativeDeepening;
+    assert_eq!(untried(FLOW, rules, &deep), wanted);
+    // With an amount to review, every one is tried but the answer that is never given
+    let allowed = rules.replace("approve at most 0", "approve at most 2");
+    let more = allowed.replace(
+        "    input shop::approve = true\n",
+        "    input shop::ask_amount = 500\n    input shop::approve = true\n",
+    );
+    assert_eq!(untried(FLOW, &more, &whole()), [protocol(8)]);
+}
+
+// @spec: contract-untried.when-tried contract-protocol.state
+#[test]
+fn leads_to_is_tried_only_by_a_path_that_stops_there_and_ends() {
+    // The path that stops at `approve` never ends, the one that ends does not stop there
+    let src = "\
+label start {
+    let a = @shop::ask_amount(0)
+    if a == 1 {
+        @shop::approve(1)
+        loop {
+            @shop::pay(1)
+        }
+    }
+    end
+}
+";
+    let contract = "\
+contract flow for shop {
+    protocol shop::approve leads to shop::pay
+    protocol shop::ask_amount leads to shop::pay
+    input shop::ask_amount = 0
+    input shop::ask_amount = 1
+    input shop::approve = true
+}
+";
+    // The second is broken by the path that ends, so it is tried
+    assert_eq!(untried(src, contract, &whole()), [(RuleKind::Protocol, 0)]);
+    // One that ends after both is enough
+    let ends = src.replace(
+        "        loop {\n            @shop::pay(1)\n        }\n",
+        "        @shop::pay(1)\n",
+    );
+    assert_eq!(untried(&ends, contract, &whole()), []);
+}
+
+// @spec: contract-untried.broken contract-untried.halted
+#[test]
+fn a_broken_rule_is_tried_and_hides_the_others_of_that_state() {
+    let contract = "\
+contract flow for shop {
+    invariant amount == 0
+    ensures paid
+    protocol shop::pay at most 1
+    input shop::ask_amount = 5
+}
+";
+    assert_eq!(
+        untried(FLOW, contract, &whole()),
+        [(RuleKind::Ensures, 0), (RuleKind::Protocol, 0)]
+    );
+    // Stopped at the first broken rule: nothing is said about the rest
+    let mut first = whole();
+    first.stop_on_violation = true;
+    assert_eq!(untried(FLOW, contract, &first), []);
+}

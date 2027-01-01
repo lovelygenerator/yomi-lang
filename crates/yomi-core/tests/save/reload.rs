@@ -98,7 +98,8 @@ fn reload_fails_when_a_variable_changes_type_under_strict() {
     )
     .unwrap();
     let vm = at_two(&p1, &reg);
-    assert!(vm.reload(&p2).is_err());
+    let e = vm.reload(&p2).err().unwrap();
+    assert_eq!(e.to_string(), "schema_mismatch");
 }
 
 // @spec: reload.stops

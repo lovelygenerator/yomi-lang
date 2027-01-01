@@ -25,6 +25,7 @@ pub(crate) enum NumMethod {
     WrappingShl,
     WrappingShr,
     UnsignedShr,
+    UnsignedRem,
     Floor,
     Ceil,
     Round,
@@ -149,6 +150,7 @@ const TABLE: &[(&str, NumMethod, u8, &[Slot], Slot)] = {
         ("wrapping_shl", WrappingShl, INT, &[S], S),
         ("wrapping_shr", WrappingShr, INT, &[S], S),
         ("unsigned_shr", UnsignedShr, INT, &[S], S),
+        ("unsigned_rem", UnsignedRem, INT, &[S], S),
         ("floor", Floor, REAL, &[], I),
         ("ceil", Ceil, REAL, &[], I),
         ("round", Round, REAL, &[], I),
@@ -299,6 +301,9 @@ pub(crate) enum NumError {
         amount: i64,
     },
     DivisionByZero,
+    NegativeDivisor {
+        n: i64,
+    },
     InvalidRadix {
         radix: i64,
     },
@@ -730,6 +735,15 @@ pub(crate) fn apply(m: NumMethod, args: &[Value]) -> Result<Value, NumError> {
                 }
             })
         }
+        (M::UnsignedRem, I(x)) => match a(1) {
+            I(0) => return Err(NumError::DivisionByZero),
+            I(n) => {
+                let by = u64::try_from(*n).map_err(|_| NumError::NegativeDivisor { n: *n })?;
+                // Less than `by`, which is at most `i64::MAX`
+                I((x.cast_unsigned() % by).cast_signed())
+            }
+            _ => return Err(NumError::Corrupt),
+        },
         (M::Floor, F(x)) => to_int(x.floor())?,
         (M::Ceil, F(x)) => to_int(x.ceil())?,
         // `f64::round` rounds halves away from 0
@@ -884,6 +898,8 @@ pub(crate) fn apply(m: NumMethod, args: &[Value]) -> Result<Value, NumError> {
         (M::Log2, F(x)) => finite(libm::log2(*x))?,
         (M::Log10, F(x)) => finite(libm::log10(*x))?,
         (M::Log, F(x)) => match a(1) {
+            // Dividing by the infinite logarithm of 0 would give 0
+            F(base) if *base <= 0.0 => return Err(NumError::NonFiniteFloat),
             F(base) => finite(libm::log(*x) / libm::log(*base))?,
             _ => return Err(NumError::Corrupt),
         },
@@ -918,6 +934,7 @@ pub(crate) fn apply(m: NumMethod, args: &[Value]) -> Result<Value, NumError> {
             })?
         }
         (M::Log, X(x)) => match a(1) {
+            X(base) if *base <= Fixed::ZERO => return Err(NumError::FixedOverflow),
             X(base) => fixed_of(libm::log(x.to_f64()) / libm::log(base.to_f64()))?,
             _ => return Err(NumError::Corrupt),
         },
@@ -1217,9 +1234,30 @@ mod tests {
             Err(NumError::NonFiniteFloat)
         );
         assert_eq!(
-            apply(NumMethod::Log, &[Value::Float(8.0), Value::Float(1.0)]),
-            Err(NumError::NonFiniteFloat)
+            apply(NumMethod::Log, &[Value::Float(8.0), Value::Float(2.0)]),
+            Ok(Value::Float(3.0))
         );
+        for (x, base) in [
+            (8.0, 1.0),
+            (2.0, 0.0),
+            (1.0, 0.0),
+            (2.0, -1.0),
+            (0.0, 0.0),
+            (0.0, 2.0),
+        ] {
+            let float = [x, base].map(Value::Float);
+            assert_eq!(
+                apply(NumMethod::Log, &float),
+                Err(NumError::NonFiniteFloat),
+                "{x}.log({base})"
+            );
+            let fixed = [x, base].map(|x| Value::Fixed(Fixed::from_f64(x).unwrap()));
+            assert_eq!(
+                apply(NumMethod::Log, &fixed),
+                Err(NumError::FixedOverflow),
+                "{x}fx.log({base}fx)"
+            );
+        }
     }
 
     #[test]

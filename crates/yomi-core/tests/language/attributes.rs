@@ -199,3 +199,37 @@ fn contract_attributes_keep_their_conditions_when_formatted() {
         "#![invariant(gold>=0)]\n\nsave var gold: int = 1\n\nstruct H {\n    hp: int,\n}\n\nimpl H {\n    #[requires(k > 0)]\n    fn g(&self, k: int) -> int {\n        k\n    }\n}\n\n#[ensures(|r| r == (gold >= 1))]\nfn f() -> bool {\n    true\n}\n\n#[ensures(|_| gold == old(gold) - 1)]\nlabel b {\n    gold -= 1\n}\n"
     );
 }
+
+// @spec: attr.where.misplaced
+#[test]
+fn attributes_do_not_go_on_variants_and_fields() {
+    for (item, line) in [
+        ("enum E {\n    #[ATTR]\n    A,\n    B,\n}\n", 2),
+        ("enum E {\n    A,\n    #[ATTR] B(int),\n}\n", 3),
+        ("enum E {\n    A { #[ATTR] n: int },\n}\n", 2),
+        ("struct S {\n    #[ATTR]\n    x: int,\n}\n", 2),
+        (
+            "struct S {\n    x: int,\n    #[ATTR]\n    pub y: int,\n}\n",
+            3,
+        ),
+    ] {
+        for attr in [
+            "deprecated",
+            "deprecated(\"a\")",
+            "non_exhaustive",
+            "test",
+            "requires(true)",
+            "history(local)",
+        ] {
+            let src = item.replace("ATTR", attr);
+            let errs = compile(&src).unwrap_err();
+            assert_eq!(
+                codes(&errs),
+                [(DiagCode::MisplacedAttribute, line)],
+                "{src}"
+            );
+            let name = attr.split('(').next().unwrap();
+            assert_eq!(errs[0].args, [("name", name.into())]);
+        }
+    }
+}

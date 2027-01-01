@@ -15,7 +15,7 @@ categories = ["game-development"]
 workspace = true
 
 [dependencies]
-yomi-core = { path = "../yomi-core", version = "=0.5.1", default-features = false }
+yomi-core = { path = "../yomi-core", version = "=0.5.2", default-features = false }
 libm = "0.2.16"
 regex = { version = "1.12", default-features = false, features = ["unicode"] }
 # 一致を順に探すときに読んだ長さを数える（`regex` は長さを返さない。版は `regex` が使うものとそろう）
@@ -42,4 +42,4 @@ reference = ["messages", "yomi-core/reference"]
 angle-table = []
 
 [dev-dependencies]
-yomi-core = { path = "../yomi-core", version = "=0.5.1", default-features = false, features = ["compiler", "json", "dev"] }
+yomi-core = { path = "../yomi-core", version = "=0.5.2", default-features = false, features = ["compiler", "json", "dev"] }

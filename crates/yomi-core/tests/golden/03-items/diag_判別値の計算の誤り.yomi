@@ -1,0 +1,19 @@
+// @spec: type-decl.discriminant const.eval-error
+const MAX = 9223372036854775807
+
+enum Over {
+    A = 9223372036854775807,
+    B,
+}
+
+enum OverByName {
+    A = MAX,
+    B,
+    C,
+}
+
+enum Other {
+    A = "a",
+    B = 1 / 0,
+    C = missing,
+}

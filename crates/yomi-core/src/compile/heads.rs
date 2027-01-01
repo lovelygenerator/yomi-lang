@@ -433,7 +433,14 @@ impl Compiler<'_> {
         if let Some(p) = c.places.of(slot) {
             // Bound by an earlier alternative of `|`, from another part of the value
             if !p.same(place) {
-                self.not_a_place(slot);
+                let c = self.ctx();
+                let name = c.locals[slot as usize].name.clone();
+                let pos = c.decl_at.get(&slot).copied().unwrap_or_default();
+                self.error(
+                    pos,
+                    DiagCode::MutRefConflict,
+                    vec![("name", s(&name)), ("what", s("alternatives"))],
+                );
             }
             return;
         }

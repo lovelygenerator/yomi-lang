@@ -1,0 +1,13 @@
+// @spec: impl.self-type trait.assoc-fn.type-param
+// 戻り値の型が自分でない `Self::other()` も、`impl` の型引数の関連関数に届く
+trait Make { fn make() -> int }
+impl Make for int { fn make() -> int { 5 } }
+impl Make for str { fn make() -> int { 6 } }
+struct N<T> { v: T }
+trait D { fn other() -> N<int>; fn go(self) -> int; fn cnt() -> int }
+impl<T: Make> D for N<T> { fn other() -> N<int> { N { v: T::make() } } fn cnt() -> int { T::make() } fn go(self) -> int { let q: N<int> = Self::other(); q.v * 10 + Self::cnt() } }
+label start {
+    @ui::say("${N { v: "a" }.go()}")
+    @ui::say("${N { v: 1 }.go()}")
+    end
+}

@@ -1,0 +1,13 @@
+// @spec: constraint.operator.met
+// `T: Rem<Output = T>` に float、`T: Add<Output = T>` に str
+fn r<T: Rem<Output = T>>(a: T, b: T) -> T { a % b }
+fn a<T: Add<Output = T>>(a: T, b: T) -> T { a + b }
+fn sum<T: Add<Output = T>>(xs: list<T>, z: T) -> T { xs.fold(z, |x, y| x + y) }
+label start {
+    @ui::say("${r(5.5, 2.0)}")
+    @ui::say("${r(5, 2)}")
+    @ui::say("${a("x", "y")}")
+    @ui::say("${sum(["p", "q", "r"], "")}")
+    @ui::say("${sum([1, 2], 0)}")
+    end
+}

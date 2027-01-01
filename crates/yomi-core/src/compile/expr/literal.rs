@@ -1,6 +1,7 @@
 //! Compilation: literals of structs, lists, tuples, maps and numbers.
 
 use super::*;
+use crate::compile::decl::generic::fill_late;
 
 /// What [`Compiler::struct_lit_plan`] found: the type index, (written field, declared field) pairs, and the defaults that
 /// fill the fields not written (declared field, value).
@@ -206,20 +207,34 @@ impl Compiler<'_> {
         };
         let seed = base_ir.as_ref().and_then(|(t, _)| t.clone());
         let mut s = Self::type_args_from_hint(&decl, seed.as_ref().or(hint));
+        // What nothing else decides in `Self { … }` has the type arguments of the `impl`
+        let me = self.body_self.clone().filter(|_| tr.name == "Self");
+        let late: Vec<(String, Ty)> = Self::type_args_from_hint(&decl, me.as_ref())
+            .into_iter()
+            .collect();
         self.explicit_literal_args(&decl, &mut s);
-        let mut order = Vec::new();
-        let mut values = Vec::new();
-        for (src, di) in plan {
+        let mut order: Vec<u32> = plan.iter().map(|&(_, di)| di as u32).collect();
+        let mut values = vec![None; plan.len()];
+        for i in self.typing_order(plan.iter().map(|&(src, _)| &fields[src].value)) {
+            let (src, di) = plan[i];
             let f = &fields[src];
             self.check_field_value(&decl.name, &decls[di].0, Some(&f.value), f.pos);
             let _ = Self::project_bindings(&decl, &mut s);
-            let id = self.type_arg_value(&f.value, &decls[di].1, &mut s);
-            order.push(di as u32);
-            values.push(id);
+            if !late.is_empty() && self.position_only(&f.value) {
+                fill_late(&late, Some(&decls[di].1), &mut s);
+            }
+            values[i] = Some(self.type_arg_value(&f.value, &decls[di].1, &mut s));
         }
+        let mut values: Vec<ExprId> = values
+            .into_iter()
+            .map(|v| v.expect("どのフィールドも読んだ"))
+            .collect();
         for (di, v) in filled {
             order.push(di as u32);
             values.push(self.node(ExprKind::Const(v), pos.line));
+        }
+        for (k, t) in late {
+            s.entry(k).or_insert(t);
         }
         let id = self.node(
             ExprKind::Struct {
@@ -253,23 +268,17 @@ impl Compiler<'_> {
         }
         let mut failed = false;
         let mut ids: Vec<Option<ExprId>> = vec![None; items.len()];
-        // Elements whose type only the expected type gives (`None`, …) take the type of the others
-        let deferred: Vec<bool> = items.iter().map(|i| self.position_only(i)).collect();
-        for pass in [false, true] {
-            for (i, it) in items.iter().enumerate() {
-                if deferred[i] != pass {
-                    continue;
+        for i in self.typing_order(items.iter()) {
+            let it = &items[i];
+            let (got, id) = self.expr_ir(it, elem.as_ref());
+            ids[i] = Some(id);
+            match (&elem, got) {
+                (Some(want), Some(g)) if *want != g => {
+                    self.type_mismatch(it.pos(), &want.name(), &g.name());
                 }
-                let (got, id) = self.expr_ir(it, elem.as_ref());
-                ids[i] = Some(id);
-                match (&elem, got) {
-                    (Some(want), Some(g)) if *want != g => {
-                        self.type_mismatch(it.pos(), &want.name(), &g.name());
-                    }
-                    (None, Some(g)) => elem = Some(g),
-                    (None, None) => failed = true,
-                    _ => {}
-                }
+                (None, Some(g)) => elem = Some(g),
+                (None, None) => failed = true,
+                _ => {}
             }
         }
         let ids: Vec<ExprId> = ids
@@ -352,34 +361,33 @@ impl Compiler<'_> {
             return self.failed();
         }
         let mut failed = false;
-        let mut ids = Vec::new();
-        for (k, v) in entries {
-            let (got_k, kid) = self.expr_ir(k, kt.as_ref());
-            match (&kt, got_k) {
+        let parts: Vec<&Expr> = entries.iter().flat_map(|(k, v)| [k, v]).collect();
+        let mut ids: Vec<Option<ExprId>> = vec![None; parts.len()];
+        for i in self.typing_order(parts.iter().copied()) {
+            let (e, is_key) = (parts[i], i % 2 == 0);
+            let ty = if is_key { &mut kt } else { &mut vt };
+            let (got, id) = self.expr_ir(e, ty.as_ref());
+            ids[i] = Some(id);
+            match (&ty, got) {
                 (Some(want), Some(g)) if *want != g => {
-                    self.type_mismatch(k.pos(), &want.name(), &g.name());
+                    self.type_mismatch(e.pos(), &want.name(), &g.name());
                 }
                 (None, Some(g)) => {
                     // The key type is decided by the first one (check that it can be a key)
-                    if self.check_map_key(&g, k.pos()).is_none() {
+                    if is_key && self.check_map_key(&g, e.pos()).is_none() {
                         failed = true;
                     }
-                    kt = Some(g);
+                    *ty = Some(g);
                 }
-                (None, None) => failed = true,
-                _ => {}
-            }
-            let (got_v, vid) = self.expr_ir(v, vt.as_ref());
-            ids.push((kid, vid));
-            match (&vt, got_v) {
-                (Some(want), Some(g)) if *want != g => {
-                    self.type_mismatch(v.pos(), &want.name(), &g.name());
-                }
-                (None, Some(g)) => vt = Some(g),
                 (None, None) => failed = true,
                 _ => {}
             }
         }
+        let ids: Vec<ExprId> = ids
+            .into_iter()
+            .map(|i| i.expect("どのキーと値も読んだ"))
+            .collect();
+        let ids = ids.chunks(2).map(|kv| (kv[0], kv[1])).collect();
         if entries.is_empty() && (kt.is_none() || vt.is_none()) {
             self.error(pos, DiagCode::CannotInferType, vec![]);
             return self.failed();

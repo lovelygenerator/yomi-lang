@@ -289,13 +289,18 @@ fn refutable_shape(p: &Pattern) -> bool {
     }
 }
 
-/// Whether the text after `let` starts `Name(` (destructuring a tuple struct).
+/// Whether the text after `let` starts `Name(` or `module::Name(` (destructuring a tuple struct).
 fn is_tuple_struct_head(t: &str) -> bool {
-    let t = t.trim_start_matches([' ', '\t']);
-    let name = t
-        .find(|c: char| !crate::base::ident::is_ident_continue(c))
-        .map_or(t, |i| &t[..i]);
-    !name.is_empty()
-        && name.starts_with(crate::base::ident::is_ident_start)
-        && t[name.len()..].starts_with('(')
+    let mut t = t.trim_start_matches([' ', '\t']);
+    loop {
+        let name = first_word(t);
+        if !name.starts_with(crate::base::ident::is_ident_start) {
+            return false;
+        }
+        t = &t[name.len()..];
+        match t.strip_prefix("::") {
+            Some(rest) => t = rest,
+            None => return t.starts_with('('),
+        }
+    }
 }

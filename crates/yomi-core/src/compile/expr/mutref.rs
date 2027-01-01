@@ -62,7 +62,7 @@ impl Compiler<'_> {
                 );
                 self.expr_ir(other, hint)
             }
-            (other, _) => self.expr_ir(other, hint),
+            (other, _) => self.arg_expr(other, hint),
         }
     }
 

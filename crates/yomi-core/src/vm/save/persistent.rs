@@ -361,6 +361,16 @@ impl<'a> Vm<'a> {
             self.forget_entries();
             return Ok(report);
         }
+        let program = self.program.clone();
+        let code = &program.labels[self.label];
+        let stop = &code.stops[ordinal as usize];
+        // Arguments that do not depend on persistent data stay as shown
+        if !self.args_read_persistent(code, stop) {
+            let report = self.apply_persistent(body)?;
+            self.enter_stop(code, stop);
+            self.forget_entries();
+            return Ok(report);
+        }
         let backup = Backup {
             globals: self.globals.clone(),
             host_vars: self.host_vars.clone(),
@@ -495,7 +505,7 @@ impl<'a> Vm<'a> {
             let name = crate::base::ident::join(&program.modules[g.module as usize], &g.name);
             match body.vars.iter().find(|(n, _)| *n == name) {
                 Some((_, v)) if !mismatched.contains(&name) => {
-                    self.globals[i] = crate::vm::save::global_value(program, v);
+                    self.globals[i] = crate::vm::save::global_value(program, v, &g.ty);
                 }
                 Some(_) => {
                     self.globals[i] = g.init.clone();

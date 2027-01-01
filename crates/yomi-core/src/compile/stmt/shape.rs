@@ -23,6 +23,8 @@ pub(in crate::compile) fn stmt_completes(st: &Stmt, diverges: &dyn Fn(&str) -> b
         | Stmt::Break(..)
         | Stmt::Continue(..) => false,
         Stmt::Call(c) => c.spawn || !diverges(&c.target.written()),
+        // A call written as a statement (in a label, before the last line of a `fn`, or with `@`)
+        Stmt::Command(c) => c.question || !diverges(&c.name),
         Stmt::Tail(t) => {
             !matches!(&t.expr, Expr::Call(name, ..) if diverges(name))
                 && t.stmt.as_ref().is_none_or(|s| stmt_completes(s, diverges))

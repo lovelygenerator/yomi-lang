@@ -7,6 +7,19 @@ use super::*;
 /// The number of `fn` local variable arrays kept for reuse (so unused arrays are not kept after deep recursion).
 const SPARE_LOCALS: usize = 16;
 
+/// The local variables after the parameters, when the call passed fewer arguments than those: what finds the `fn` by the kind
+/// of a value (the text of a value, `==`, `sort`, an operator on a type parameter) has no tables to pass for the type
+/// parameters of its `impl`. They are `()`.
+#[cold]
+#[inline(never)]
+fn unpassed_tables(rest: &mut [Value], after: usize) -> &mut [Value] {
+    let (tables, rest) = rest.split_at_mut(rest.len() - after);
+    for slot in tables {
+        put_over_scalar(slot, Value::Unit);
+    }
+    rest
+}
+
 impl Vm<'_> {
     /// Checks that one more `fn` can run to its end from inside an instruction. `max_call_depth` alone is not enough: the
     /// host may raise it, as ordinary calls do not use the host's stack.
@@ -55,11 +68,13 @@ impl Vm<'_> {
             put_over_scalar(slot, take_value(arg));
         }
         let defaults = &program.fn_defaults[f as usize];
-        for (i, slot) in rest.iter_mut().enumerate() {
-            let v = match captures.get(i) {
-                Some(c) => c.clone(),
-                None => defaults.get(i).ok_or(Corrupt)?.clone(),
-            };
+        let rest = if rest.len() > defaults.len() {
+            unpassed_tables(rest, defaults.len())
+        } else {
+            rest
+        };
+        for (i, (slot, default)) in rest.iter_mut().zip(defaults.iter()).enumerate() {
+            let v = captures.get(i).unwrap_or(default).clone();
             put_over_scalar(slot, v);
         }
         let grow = Self::fn_locals_bytes(&locals[..declared], fc.fixed);
@@ -286,10 +301,17 @@ impl Vm<'_> {
         let private = (!program.private_fields.is_empty()).then_some(&program.private_fields);
         let mut failed = None;
         let text = v.render_with(false, private, &mut |x| {
-            let f = *crate::program::dispatch_key(x).and_then(|k| program.display_impls.get(k))?;
             if failed.is_some() {
                 return Some(String::new());
             }
+            // Whether the `impl`'s constraints are met is told by going through the value
+            if program.fmt_depends(x)
+                && let Err(e) = m.charge(size_cost(x)).map_err(|k| self.err(k))
+            {
+                failed = Some(e);
+                return Some(String::new());
+            }
+            let f = program.fmt_of(x)?;
             match self.call_sync(m, program, f, [x.clone()]) {
                 Ok(Value::Str(t)) => Some(t.to_string()),
                 Ok(_) => {
@@ -319,9 +341,9 @@ impl Vm<'_> {
         if program.eq_impls.is_empty() {
             return Ok(a == b);
         }
-        if let Some(k) = crate::program::dispatch_key(a)
-            && let Some(&f) = program.eq_impls.get(k)
-            && crate::program::dispatch_key(b) == Some(k)
+        if crate::program::dispatch_key(a) == crate::program::dispatch_key(b)
+            && let Some(f) = program.eq_of(a)
+            && program.eq_of(b).is_some()
         {
             let v = self.call_sync(m, program, f, [a.clone(), b.clone()])?;
             return Ok(matches!(v, Value::Bool(true)));

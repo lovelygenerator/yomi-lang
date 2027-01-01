@@ -85,6 +85,17 @@ impl<'a> Vm<'a> {
                 None
             },
             fibers: self.fibers_body(with_history)?,
+            shown: if with_history {
+                shown(
+                    program,
+                    self.cur_src.as_deref(),
+                    &self.choice,
+                    ordinal,
+                    code,
+                )
+            } else {
+                None
+            },
         };
         self.fill_common(&mut body);
         Ok(body)
@@ -188,7 +199,15 @@ impl<'a> Vm<'a> {
         let held = if f.ends.is_empty() && f.channels.is_empty() {
             Default::default()
         } else {
-            self.held()
+            let mut held = self.held_in_variables();
+            // The arguments shown can be the only ones to hold a handle
+            let parked = f.parked.iter().map(|p| &p.cur_src);
+            for src in parked.chain([&self.cur_src]).flatten() {
+                for v in src.args.iter() {
+                    crate::vm::fiber::collect_handles(v, &mut held);
+                }
+            }
+            held
         };
         let root = |r: &Option<crate::vm::fiber::Root>| {
             r.as_ref().map(|r| {
@@ -285,6 +304,9 @@ impl<'a> Vm<'a> {
                 seq: p.seq,
                 origin: origin(p.origin),
                 from: p.from,
+                shown: ordinal.filter(|_| with_prints).and_then(|ordinal| {
+                    shown(program, p.cur_src.as_deref(), &p.choice, ordinal, lc)
+                }),
             });
         }
         Ok(FibersBody {
@@ -471,8 +493,29 @@ impl<'a> Vm<'a> {
                 last_channel: self.fibers.last_channel,
                 ..FibersBody::default()
             },
+            shown: None,
         };
         self.fill_common(&mut body);
         Ok(body)
     }
+}
+
+/// What the stop point `ordinal` of `code` shows.
+fn shown(
+    program: &Program,
+    src: Option<&crate::vm::StopSrc>,
+    choice: &crate::vm::ChoiceBuild,
+    ordinal: u32,
+    code: &LabelCode,
+) -> Option<Shown> {
+    let src = src?;
+    Some(Shown {
+        args: src.args.iter().map(|v| saved_named(program, v)).collect(),
+        values: src.values.to_vec(),
+        options: match code.stops[ordinal as usize].choice {
+            Some(_) => choice.orig.clone(),
+            None => Vec::new(),
+        },
+        compute_first: false,
+    })
 }

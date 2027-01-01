@@ -229,7 +229,7 @@ fn a_missing_start_label_is_an_error() {
     let reg = registry();
     let program = compile_script("label other {\n  x\n}\n", "main", &reg).unwrap();
     let r = explore(&program, &reg, &ExploreConfig::default(), &mut |_| None);
-    assert!(r.is_err());
+    assert_eq!(r.unwrap_err().to_string(), "start_label_not_found");
 }
 
 #[test]

@@ -201,3 +201,115 @@ fn each_kind_of_variable_takes_the_values_of_its_column() {
     no("save var it: Option<Iter<int>> = None\n");
     no("persistent var it: Option<Iter<int>> = None\n");
 }
+
+/// Two modules that declare `item` differently, and `facade` modules named to be read before and after `main`.
+fn twice_declared(main: &str, first: &str, second: &str) -> (Vec<&'static str>, Vec<&'static str>) {
+    let main = format!("{main}\nlabel start {{\n  end\n}}\n");
+    codes(&[
+        ("main", &main),
+        ("a", first),
+        ("b", second),
+        ("early", "pub use b::*\n"),
+        ("late", "pub use early::*\n"),
+        ("same", "pub use a::*\n"),
+    ])
+}
+
+// @spec: use.glob.ambiguous
+#[test]
+fn a_name_from_two_module_globs_is_ambiguous_wherever_it_passes() {
+    // The declaration of the name in `a` and in `b`, and a use of it
+    let kinds = [
+        (
+            "pub fn it() -> int { 1 }\n",
+            "pub fn it() -> int { 2 }\n",
+            "fn f() -> int { it() }",
+        ),
+        (
+            "pub const it: int = 1\n",
+            "pub const it: int = 2\n",
+            "fn f() -> int { it }",
+        ),
+        (
+            "pub struct It { v: int }\n",
+            "pub enum It { A }\n",
+            "fn f(x: It) {}",
+        ),
+        (
+            "pub type It = int\n",
+            "pub type It = str\n",
+            "fn f(x: It) {}",
+        ),
+        (
+            "pub trait It { fn m(self) -> int }\n",
+            "pub trait It { fn n(self) -> int }\n",
+            "fn f<T: It>(x: T) {}",
+        ),
+    ];
+    for (a, b, used) in kinds {
+        for (first, second) in [("a", "b"), ("a", "early"), ("a", "late"), ("late", "same")] {
+            for (x, y) in [(first, second), (second, first)] {
+                let globs = format!("use {x}::*\nuse {y}::*\n");
+                let (errors, _) = twice_declared(&format!("{globs}{used}"), a, b);
+                assert_eq!(errors, ["ambiguous_name"], "{x} {y} {used}");
+                // Not used: no error
+                assert_eq!(twice_declared(&globs, a, b).0, [""; 0], "{x} {y} {a}");
+            }
+        }
+        // The same declaration by two paths
+        for (x, y) in [
+            ("a", "same"),
+            ("same", "a"),
+            ("early", "late"),
+            ("late", "b"),
+        ] {
+            let globs = format!("use {x}::*\nuse {y}::*\n{used}");
+            assert_eq!(twice_declared(&globs, a, b).0, [""; 0], "{x} {y} {used}");
+        }
+    }
+}
+
+// @spec: use.item.duplicate
+#[test]
+fn a_name_of_the_module_itself_can_be_used_under_another_name() {
+    let main = "use self::f as g\nfn f() -> int { 3 }\nlabel start {\n  ${g()}\n  end\n}\n";
+    assert_eq!(texts(&[("main", main)]), ["3", "<end>"]);
+    let main = "use self::f\nfn f() -> int { 3 }\nlabel start {\n  ${f()}\n  end\n}\n";
+    assert_eq!(errors(&[("main", main)]), ["duplicate_name"]);
+}
+
+// @spec: use.in-body
+#[test]
+fn modules_and_names_passed_on_by_others_end_with_the_body_that_uses_them() {
+    let facade = ("facade", "pub use lib\npub use lib::Shape\n");
+    // What the `use` in the first body brings in, and a use of it
+    for (path, used) in [
+        ("facade::lib", "lib::other()"),
+        ("lib::Shape::Dot", "Dot"),
+        ("lib::Shape::Dot as D", "D"),
+        ("std::f64::consts", "consts::PI"),
+        ("kit::two", "two()"),
+    ] {
+        let body = |line: &str| {
+            format!(
+                "fn a() {{\n  use {path}\n  let _ = {used}\n}}\nfn b() {{\n  {line}\n}}\nlabel start {{\n  a()\n  b()\n  end\n}}\n"
+            )
+        };
+        let main = body("let _ = 1");
+        assert_eq!(errors(&[("main", &main), LIB, facade]), [""; 0], "{path}");
+        let main = body(&format!("let _ = {used}"));
+        let got = errors(&[("main", &main), LIB, facade]);
+        assert_eq!(got.len(), 1, "{path}: {got:?}");
+        assert!(
+            got[0].starts_with("unknown_") || got[0] == "module_not_imported",
+            "{path}: {got:?}"
+        );
+    }
+}
+
+// @spec: diag.ordered-batch
+#[test]
+fn a_place_read_more_than_once_reports_an_error_once() {
+    let main = "fn f<T: Mk>(x: T) {}\nstruct W<T> { v: T }\nimpl<T: Mk> Eq for W<T> {\n  fn eq(self, o: Self) -> bool { true }\n}\nlabel start {\n  end\n}\n";
+    assert_eq!(errors(&[("main", main)]), ["unknown_type", "unknown_type"]);
+}

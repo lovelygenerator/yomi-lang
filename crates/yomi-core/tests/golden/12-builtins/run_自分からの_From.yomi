@@ -1,0 +1,17 @@
+// @spec: from-into.reflexive
+// どの型の値も、その型自身から from で作れる
+struct P { k: int }
+struct Q { k: int }
+impl From<int> for Q { fn from(k: int) -> Q { Q { k: k } } }
+enum E { A }
+label start {
+    @ui::say("${P::from(P { k: 1 })}")
+    @ui::say("${int::from(1)}")
+    @ui::say("${str::from("a")}")
+    @ui::say("${Q::from(3)}")
+    @ui::say("${Q::from(Q { k: 4 })}")
+    @ui::say("${E::from(E::A)}")
+    let i: int = 4.into()
+    @ui::say("${i}")
+    end
+}

@@ -1,0 +1,5 @@
+10:37 not_constant
+15:57 not_constant
+17:7 const_cycle names=["LOOP", "<main::B as main::Limit>::MAX"]
+18:18 ambiguous_method name="C::MAX" candidates=["Limit::MAX", "Other::MAX"]
+19:20 type_mismatch expected="int" found="str"

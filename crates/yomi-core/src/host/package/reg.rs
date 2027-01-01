@@ -447,6 +447,11 @@ impl<'r, P: Package> PackageReg<'r, P> {
                 f.call(&ctx, &mut rngs, args)
             }),
         );
+        if result.is_ok()
+            && let Some(d) = self.reg.natives.last_mut()
+        {
+            alloc::sync::Arc::make_mut(d).random = true;
+        }
         self.done_command(name, result)
     }
 

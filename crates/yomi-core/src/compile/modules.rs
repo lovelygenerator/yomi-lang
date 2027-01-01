@@ -37,7 +37,12 @@ pub(super) fn compile_modules_core(
     let mut modules: Vec<(&str, &str)> = normalized.iter().map(|(n, s)| (n.as_str(), *s)).collect();
     let (mut parsed, mut diags) = match incremental {
         Some(_) => (Vec::new(), Vec::new()),
-        None => parse_modules(&modules, &options.source_kinds, &options.lowered_lines),
+        None => parse_modules(
+            &modules,
+            &options.source_kinds,
+            &options.lowered_lines,
+            &options.packages,
+        ),
     };
     if repl.is_none() {
         add_package_sources(
@@ -117,7 +122,17 @@ fn compile_modules_pass(
         Some(inc) => inc.asts.iter().collect(),
         None => parsed.iter().collect(),
     };
-    let expanded = delegate::expand(&modules[..n_base], &asts);
+    let roots = modules[..n_base].iter().enumerate();
+    let names = delegate::Names {
+        modules: &modules[..n_base],
+        asts: &asts,
+        roots: roots
+            .map(|(i, (n, _))| {
+                decl::declare::crate_root_of((i, n), &pkg_modules, &options.packages)
+            })
+            .collect(),
+    };
+    let expanded = delegate::expand(&names);
     for (a, e) in asts.iter_mut().zip(&expanded) {
         if let Some(e) = e {
             *a = e;
@@ -167,6 +182,7 @@ fn compile_modules_pass(
         module_index,
         (total_labels, total_fns),
     );
+    c.package_names = shared_names(registry, pkg_sources, &c.module_index);
     c.pkg_modules = pkg_modules;
     c.sources = modules.iter().map(|(_, src)| Arc::from(*src)).collect();
     for (i, ast) in asts.iter().enumerate().take(n_base) {
@@ -242,9 +258,11 @@ fn compile_modules_pass(
         fns.extend(done.into_iter().flatten());
     }
     c.compile_instance_defaults(&asts, &fn_base);
+    c.check_op_tables();
     let mut migrate_labels: Vec<LabelCode> = Vec::new();
     let mut migrate_code = MigrateCode::default();
     let mut package_migrate = Vec::new();
+    let n_types = c.types.len();
     if repl.is_none() {
         let mut names = migrate::CodeNames::default();
         if migrate_infos.iter().any(|i| i.renames_code()) {
@@ -254,11 +272,8 @@ fn compile_modules_pass(
             names.fns = sites.map(crate::program::written_fn).collect();
         }
         for (i, info) in migrate_infos.iter().enumerate() {
-            let n_types = c.types.len();
             let base = labels.len() + migrate_labels.len();
             let planned = migrate::plan(info, &mut c, base, &names, &mut migrate_diags);
-            // The versioned copies of old types were only for compiling the expressions
-            c.types.truncate(n_types);
             migrate_labels.extend(planned.labels);
             if i == 0 {
                 migrate_code = planned.code;
@@ -272,6 +287,7 @@ fn compile_modules_pass(
             }
         }
     }
+    let old_types = c.types.split_off(n_types);
     let mut skip_lambdas = 0;
     if let Some(inc) = incremental {
         skip_lambdas = inc.base.fns.len() - fn_base[n_base];
@@ -483,7 +499,7 @@ fn compile_modules_pass(
     let command_calls = sorted_calls(c.calls, &module_names);
     let label_entries = c.sigs.iter().map(|sig| sig.entry()).collect();
     let fn_entries = c.fn_sigs.iter().map(|sig| sig.entry()).collect();
-    let value_names = crate::value::ValueNames::of(&c.types, &mut c.names);
+    let value_names = crate::value::ValueNames::of(c.types.iter().chain(&old_types), &mut c.names);
     let mut package_modules: Vec<u32> = c.pkg_modules.values().map(|&m| m as u32).collect();
     package_modules.sort_unstable();
     let mut tests: Vec<crate::compile::attrs::TestDecl> = c
@@ -521,6 +537,7 @@ fn compile_modules_pass(
             .collect(),
         has_sources: true,
         schemas: Default::default(),
+        impl_bounds: Default::default(),
         fn_defaults: Vec::new(),
         typed: Vec::new(),
         typed_labels: Default::default(),
@@ -535,6 +552,7 @@ fn compile_modules_pass(
         natives: c.natives,
         host_vars: c.host_vars,
         types: c.types,
+        old_types,
         id_sites: c.id_sites,
         command_calls,
         unit_calls,
@@ -573,6 +591,7 @@ fn compile_modules_pass(
         },
     };
     program.fn_defaults = program.make_fn_defaults();
+    program.impl_bounds = program.make_impl_bounds();
     crate::compile::lower::stop_effects::mark(&mut program);
     crate::compile::lower::inline::expand(&mut program);
     program.typed = program.make_typed();
@@ -589,6 +608,10 @@ fn compile_modules_pass(
         "a type without a declaration or a parameter outside its declaration"
     );
     program.schemas = Arc::new(schemas);
+    debug_assert!(
+        crate::program::verify(&program),
+        "an instruction names something that the program does not have"
+    );
     Ok((program, diags))
 }
 
@@ -725,6 +748,38 @@ fn sorted_calls(
 /// The package of a module of a package's source, from its name within the package (`ui` for `ui::widgets`).
 pub(super) fn package_of(key: &str) -> &str {
     key.split("::").next().unwrap_or(key)
+}
+
+/// The full names of the types and traits of the packages whose names modules of the scripts have (`gfx` and
+/// `sketch::gfx`). They do not depend on which packages the scripts `use`, so that the names of the scripts' own types,
+/// which saves hold, do not either.
+#[inline(never)]
+fn shared_names(
+    registry: &Registry,
+    pkg_sources: &[(String, String, &str)],
+    module_index: &HashMap<String, usize>,
+) -> HashSet<String> {
+    let mut out: HashSet<String> = registry
+        .types()
+        .iter()
+        .filter(|t| {
+            crate::base::ident::split_last(&t.name)
+                .is_some_and(|(m, _)| module_index.contains_key(m))
+        })
+        .map(|t| t.name.to_string())
+        .collect();
+    for (path, key, src) in pkg_sources {
+        if path != key && module_index.contains_key(key) {
+            let (ast, _) = parse_with_kind(src, path, &IdentMap::default(), true);
+            let types = ast.types.iter().map(|t| &t.name);
+            out.extend(
+                types
+                    .chain(ast.traits.iter().map(|t| &t.name))
+                    .map(|n| crate::base::ident::join(key, n)),
+            );
+        }
+    }
+    out
 }
 
 /// Adds the modules of the packages' sources that the program uses (`spec/host/03-packages.md` 3.1a) to `modules`, with

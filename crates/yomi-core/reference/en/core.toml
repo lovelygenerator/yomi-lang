@@ -267,6 +267,12 @@ examples = ['''
 let low = (-1).unsigned_shr(60)
 ''']
 
+[methods."int::unsigned_rem"]
+doc = "The remainder of `x` read as an unsigned 64-bit number, from 0 up to `n` (`(-1).unsigned_rem(10)` is `5`). `n` of 0 is `division_by_zero`; a negative `n` is `negative_divisor`."
+examples = ['''
+let slot = (-1).unsigned_rem(10)
+''']
+
 [methods."float::floor"]
 doc = "Rounds down to an `int`."
 examples = ['''

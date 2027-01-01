@@ -86,6 +86,12 @@ pub fn plan(
         let Some(edit) = edit_of(d, text) else {
             continue;
         };
+        if texts
+            .iter()
+            .any(|(m, t)| *m == edit.module && already_made(&edit, t))
+        {
+            continue;
+        }
         // `pub` goes into the module that declares what was used: only into a script being fixed, and only once
         if edit.module != d.module {
             let Some(target) = texts
@@ -112,6 +118,17 @@ pub fn plan(
         });
     }
     (edits, diags)
+}
+
+#[cfg(feature = "dev")]
+/// Whether the text that the edit inserts is already right before its place: it did not mend the error, and would be added
+/// again at every round.
+fn already_made(edit: &FixEdit, text: &str) -> bool {
+    let Some(rest) = line_from(text, edit.line, edit.col) else {
+        return false;
+    };
+    let at = rest.as_ptr() as usize - text.as_ptr() as usize;
+    edit.remove == 0 && !edit.insert.is_empty() && text[..at].ends_with(&edit.insert)
 }
 
 #[cfg(feature = "dev")]
@@ -590,6 +607,14 @@ pub(crate) fn missing_arms_edit(d: &Diagnostic, text: &str) -> Option<FixEdit> {
                     continue;
                 }
                 if indent != base || !l.trim_start().starts_with('}') {
+                    return None;
+                }
+                // With a block that is not closed inside, this `}` is not the one of the `match`
+                let inside: Vec<&str> = core::iter::once(rest)
+                    .chain(lines[d.line as usize..i].iter().copied())
+                    .map(crate::syntax::parser::strip_comment)
+                    .collect();
+                if crate::syntax::parser::brace_balance(&inside.join("\n")) != 1 {
                     return None;
                 }
                 let step = if base.contains('\t') { "\t" } else { "    " };
@@ -1316,6 +1341,35 @@ mod tests {
             )
         );
         assert!(again.is_empty(), "{again:?}");
+    }
+
+    #[test]
+    fn leaves_a_match_whose_block_is_not_closed() {
+        for body in [
+            "    match m {\n        Mood::A => {\n            g()\n    }\n}\n",
+            "    match m {\n        Mood::A => {\n            let x = \"}\" // }\n    }\n}\n",
+            "    match m {\n        Mood::A if g() == [{ 1 }][0] => {\n    }\n}\n",
+        ] {
+            let src =
+                format!("enum Mood {{ A, B }}\nfn g() -> int {{ 1 }}\nfn f(m: Mood) {{\n{body}");
+            assert_eq!(fixed(&src), src);
+        }
+    }
+
+    #[test]
+    fn an_edit_that_is_already_there_is_not_made_again() {
+        let edit = FixEdit {
+            module: "main".to_string(),
+            line: 2,
+            col: 1,
+            remove: 0,
+            insert: "    B => todo()\n".to_string(),
+            code: DiagCode::NonExhaustiveMatch,
+        };
+        assert!(already_made(&edit, "    B => todo()\n}\n"));
+        assert!(!already_made(&edit, "    A => todo()\n}\n"));
+        let removal = FixEdit { remove: 1, ..edit };
+        assert!(!already_made(&removal, "    B => todo()\n}\n"));
     }
 
     #[test]

@@ -108,10 +108,6 @@ pub(crate) struct HoldsWalk<'a> {
 }
 
 impl HoldsWalk<'_> {
-    pub(super) fn run(types: &[TypeDecl], here: fn(&Ty) -> bool, t: &Ty) -> bool {
-        Self::run_with(types, &here, false, t)
-    }
-
     /// Whether `t` holds it, where `unknown` says whether a type parameter the walk does not bind, or a type without a
     /// declaration, holds it. Its negation, with `unknown` true, tells whether all parts of `t` are of a kind (keys,
     /// serializable types).

@@ -1,0 +1,8 @@
+{
+  "Open Settings": "設定を開く",
+  "Don't Show Again": "今後表示しない",
+  "How to Install": "入れ方を見る",
+  "How to Update": "更新の手順を見る",
+  "The `yomi` command ({0}) was not found. Only syntax highlighting works until you install it, or write its path in the setting `yomi.server.path`.": "`yomi` コマンド（{0}）が見つかりません。入れるか、設定 `yomi.server.path` にパスを書くまで、使えるのは色分けだけです。",
+  "The `yomi` command ({0}) is version {1}, but this extension needs {2} or later. Correct scripts may be shown as errors. Close all the windows of VS Code, and then update it.": "`yomi` コマンド（{0}）の版は {1} ですが、この拡張には {2} 以降が要ります。正しい台本がエラーと表示されることがあります。VS Code のウィンドウをすべて閉じてから、更新してください。"
+}

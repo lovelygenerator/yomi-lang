@@ -77,7 +77,7 @@ impl RegGen<'_> {
             BinOp::Ge => (BinOp::Le, rhs, lhs),
             _ => (op, lhs, rhs),
         };
-        let a = r(self.expr(lhs, None));
+        let a = r(self.operand(lhs, &[rhs]));
         // If the right-hand side is an integer constant, use an immediate instruction (constants do not affect evaluation order)
         if ty == Operand::Int
             && let Some(k) = self.const_int(rhs)

@@ -1,6 +1,8 @@
 //! Loading a save: decoding, resolving the position, restoring variables and the call stack.
 
 use crate::prelude::*;
+use crate::program::reach::{Met, Walk};
+use crate::program::{PlaceRef, RegOp};
 
 use super::*;
 
@@ -32,7 +34,7 @@ impl<'a> Vm<'a> {
         bytes: &[u8],
     ) -> Result<(Self, LoadReport), LoadError> {
         let strict = cfg.load_policy == LoadPolicy::Strict;
-        let (vm, report) = Self::load_inner(prog, reg, cfg, bytes)?;
+        let (vm, report) = Self::load_inner(prog, reg, cfg, bytes, false)?;
         if strict {
             let guessed = |by| matches!(by, ResolvedBy::Similar | ResolvedBy::Gap);
             let lost = if guessed(report.resolved_by) {
@@ -56,13 +58,18 @@ impl<'a> Vm<'a> {
         Ok((vm, report))
     }
 
+    /// `reload`: the arguments of the stop points are computed by the scripts, to show what was changed in them.
     pub(in crate::vm) fn load_inner(
         prog: ProgRef<'a>,
         reg: RegRef<'a>,
         cfg: VmConfig,
         bytes: &[u8],
+        reload: bool,
     ) -> Result<(Self, LoadReport), LoadError> {
         let (mut body, rng, history) = decode_save(bytes, Some(&prog))?;
+        if reload {
+            body.compute_shown();
+        }
         let mut senders = alloc::collections::BTreeSet::new();
         body.each_value(&mut |v| {
             for node in &v.0 {
@@ -401,11 +408,7 @@ impl<'a> Vm<'a> {
         }
         // Make the stop notification from the stopping instruction (if the arguments cannot be re-evaluated, go back to the start
         // of the label)
-        let rebuilt = if code.stops[ordinal as usize].fn_args {
-            vm.yield_from_record(code, &code.stops[ordinal as usize], ordinal)
-        } else {
-            vm.rebuild_yield(ordinal)?
-        };
+        let rebuilt = vm.restore_yield(ordinal, body.shown.as_ref(), pos.hash, &compat)?;
         let Some(y) = rebuilt else {
             // The arguments cannot be re-evaluated (the scripts changed). Go back to the start of the label.
             vm.rng = rng.clone();
@@ -498,7 +501,7 @@ impl<'a> Vm<'a> {
             match body.vars.iter().find(|(n, _)| *n == name) {
                 // The type was checked against the saved type in `schema::script_var_diffs`
                 Some((_, v)) if !mismatched.contains(&name) => {
-                    self.globals[i] = global_value(program, v);
+                    self.globals[i] = global_value(program, v, &g.ty);
                 }
                 Some(_) => type_changed.push(name),
                 None => added.push(name),
@@ -616,6 +619,141 @@ impl<'a> Vm<'a> {
         Ok(rebuilt)
     }
 
+    /// The stop notification of the `ordinal`-th stop point of the current label after a load: what it showed when saved,
+    /// or made again when that is not known or may be outdated. `None` when it cannot be made. `hash` is the one of the
+    /// saved stop point.
+    pub(super) fn restore_yield(
+        &mut self,
+        ordinal: u32,
+        shown: Option<&Shown>,
+        hash: u64,
+        compat: &Compat<'_>,
+    ) -> Result<Option<Yield>, LoadError> {
+        let program = self.program.clone();
+        let code = &program.labels[self.label];
+        let stop = &code.stops[ordinal as usize];
+        if let Some(shown) = shown
+            && stop.hash == hash
+            && (stop.fn_args || !(shown.compute_first || self.args_read_persistent(code, stop)))
+            && let Some(y) = self.yield_from_shown(code, stop, shown, compat)
+        {
+            return Ok(Some(y));
+        }
+        if stop.fn_args {
+            Ok(self.yield_from_record(code, stop, ordinal))
+        } else {
+            self.rebuild_yield(ordinal)
+        }
+    }
+
+    /// Whether computing the arguments of a stop point can read persistent data: a `persistent var`, a host variable of
+    /// `Kind::Persistent`, `seen`, or a command of a package with a persistent slice.
+    pub(in crate::vm) fn args_read_persistent(&self, code: &LabelCode, stop: &StopInfo) -> bool {
+        let program: &Program = &self.program;
+        let mut found = false;
+        let mut walk = Walk::new(program, |met, _| {
+            found |= match met {
+                Met::Op(
+                    RegOp::LoadGlobal { g, .. }
+                    | RegOp::LoadField {
+                        place: PlaceRef::Global(g),
+                        ..
+                    },
+                    _,
+                ) => program.globals[*g as usize].persistent,
+                Met::Op(
+                    RegOp::LoadHost { h, .. }
+                    | RegOp::LoadField {
+                        place: PlaceRef::Host(h),
+                        ..
+                    },
+                    _,
+                ) => {
+                    let name = &program.host_vars[*h as usize];
+                    (self.registry.vars().iter())
+                        .any(|d| d.name == *name && d.kind == Kind::Persistent)
+                }
+                Met::Op(RegOp::Seen { .. }, _) => true,
+                Met::Native(name) => self.registry.reads_persistent(name),
+                Met::Op(..) => false,
+            };
+        });
+        walk.stop_args(code, stop);
+        walk.run();
+        found
+    }
+
+    /// The stop notification of `stop` with the arguments saved. Goes on after the stopping instruction, as
+    /// [`Vm::yield_from_record`] does. `None` when they do not fit the current scripts.
+    fn yield_from_shown(
+        &mut self,
+        code: &LabelCode,
+        stop: &StopInfo,
+        shown: &Shown,
+        compat: &Compat<'_>,
+    ) -> Option<Yield> {
+        let program = self.program.clone();
+        let args = (shown.args.iter())
+            .map(|v| named_value(&program, v))
+            .collect::<Option<Vec<_>>>()?;
+        let y = match (&code.reg.ops[stop.pc as usize], &stop.choice) {
+            (RegOp::Stop { cmd, .. }, None) => {
+                let y = self.stop_yield(*cmd, stop, args);
+                let Yield::Stop {
+                    command,
+                    args,
+                    type_arg,
+                    ..
+                } = &y
+                else {
+                    return None;
+                };
+                let decl = self.registry.command(*command);
+                let decided = (decl.type_param.as_ref()).zip(type_arg.as_deref());
+                let fits = |(v, ty): (&Value, &crate::value::Ty)| match decided {
+                    Some((p, t)) => compat.handles.fits(v, &ty.put_params(&[(&p.name, t.ty())])),
+                    None => compat.handles.fits(v, ty),
+                };
+                if args.len() != decl.args.len() || !args.iter().zip(&decl.args).all(fits) {
+                    return None;
+                }
+                y
+            }
+            (RegOp::ChoiceStop { cmd, .. }, Some(info)) => {
+                let Some(Value::List(texts)) = args.first() else {
+                    return None;
+                };
+                let texts = texts.as_slice();
+                let listed = &shown.options;
+                if listed.is_empty()
+                    || texts.len() != listed.len()
+                    || !texts.iter().all(|t| matches!(t, Value::Str(_)))
+                    || !listed.is_sorted_by(|a, b| a < b)
+                {
+                    return None;
+                }
+                let ids = (listed.iter())
+                    .map(|&i| {
+                        let id = info.options.get(i as usize)?.id.as_deref();
+                        Some(Value::option(id.map(|s| Value::Str(s.into()))))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                self.choice = crate::vm::ChoiceBuild {
+                    texts: texts.to_vec(),
+                    ids,
+                    orig: listed.clone(),
+                };
+                self.choice_yield(*cmd)
+            }
+            _ => return None,
+        };
+        self.cap.clone_from(&shown.values);
+        self.stack.clear();
+        self.pc = stop.pc as usize + 1;
+        self.enter_stop(code, stop);
+        Some(y)
+    }
+
     /// The stop notification of the `ordinal`-th stop point of the current label, made from the last history record, for a
     /// stop point whose arguments cannot be computed again (`StopInfo::fn_args`). Sets the `${expr}` values from the record,
     /// empties the stack and advances past the stopping instruction. `None` (go back to the start of the label) when the
@@ -626,7 +764,7 @@ impl<'a> Vm<'a> {
         stop: &StopInfo,
         ordinal: u32,
     ) -> Option<Yield> {
-        let crate::vm::RegOp::Stop { cmd, .. } = &code.reg.ops[stop.pc as usize] else {
+        let RegOp::Stop { cmd, .. } = &code.reg.ops[stop.pc as usize] else {
             return None;
         };
         let label = self.names.label(&self.program, self.label);

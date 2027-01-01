@@ -539,10 +539,7 @@ fn fused_chains_cover_other_element_types_and_receivers() {
     // The receiver of a chain that is not a `list` is reported as it was (not fused)
     let codes =
         compile_codes("label start {\n  let n = 5\n  ${n.map(|x| x).filter(|y| y > 1)}\n}\n");
-    assert_eq!(
-        codes,
-        ["unknown_method", "cannot_infer_type", "cannot_infer_type"]
-    );
+    assert_eq!(codes, ["unknown_method"]);
 }
 
 #[test]
@@ -762,14 +759,15 @@ fn if_let_on_a_single_variant_enum_has_no_unreachable_warning() {
 #[test]
 fn stop_arguments_reading_function_values_are_rebuilt_on_load() {
     let reg = registry();
-    let src = "struct S {\n  f: fn(int) -> int\n}\nlabel start {\n  let add = |x: int| x + 1\n  let s = S { f: |x: int| x * 2 }\n  ${add(1)} ${(s.f)(4)} #a\n  二\n}\n";
+    let src = "persistent var best: int = 0\nstruct S {\n  f: fn(int) -> int\n}\nlabel start {\n  let add = |x: int| x + 1\n  let s = S { f: |x: int| x * 2 }\n  ${add(1)} ${(s.f)(4)} ${best} #a\n  二\n}\n";
+    // `best`: arguments that read persistent data are made again
     let prog = compile_ok(src);
     let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
-    assert_eq!(text_of(&vm.run().unwrap()), "2 8");
+    assert_eq!(text_of(&vm.run().unwrap()), "2 8 0");
     let bytes = vm.save().unwrap();
     let (mut vm2, report) = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap();
     assert_eq!(report.resolved_by, ResolvedBy::Id);
-    assert_eq!(text_of(vm2.current().unwrap()), "2 8");
+    assert_eq!(text_of(vm2.current().unwrap()), "2 8 0");
     assert_eq!(run_all(&mut vm2), ["二", "<end>"]);
     assert_eq!(report.replay, None);
     // Without the history, the function values are found by name
@@ -779,7 +777,7 @@ fn stop_arguments_reading_function_values_are_rebuilt_on_load() {
     let bytes = vm.save().unwrap();
     let (mut vm3, report) = Vm::load(&prog, &reg, cfg, &bytes).unwrap();
     assert_eq!(report.replay, None);
-    assert_eq!(text_of(vm3.current().unwrap()), "2 8");
+    assert_eq!(text_of(vm3.current().unwrap()), "2 8 0");
     assert_eq!(run_all(&mut vm3), ["二", "<end>"]);
 }
 

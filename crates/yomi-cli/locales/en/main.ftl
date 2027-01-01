@@ -50,6 +50,7 @@ cli-verify-arg-events = The data of an event to try at event::wait, as NAME=DATA
 cli-verify-arg-decls = A declaration file (as written by yomi decls). Its commands are added to the built-in registry (with a yomi.toml, its host.decls)
 cli-verify-arg-answers = An answer to try at a host's stop command, as `COMMAND=JSON` (repeatable; the input lines of the contracts come first)
 cli-verify-arg-all = Go on after the first broken rule and report every one (by default the search stops at the first)
+cli-verify-arg-require_tried = Fail (exit code 1) when a rule of the contracts was never tried, such as a requires of a label that no path enters (by default such rules are only listed)
 cli-verify-arg-search = How the states are searched: bfs (breadth first, the default) or iddfs (iterative deepening: less memory, but no paths to the end, no states with no way to the end and no `reach` found unreachable)
 cli-verify-arg-search-value-bfs = breadth first (shortest counterexamples, paths to the end and states with no way to the end)
 cli-verify-arg-search-value-iddfs = iterative deepening (less memory; the same shortest counterexamples)
@@ -212,6 +213,7 @@ run-unknown-input = type a command starting with ':' or press Enter to continue
 run-io-error = { $path }: { $reason }
 run-load-by-similar = the stop point was found by comparing fingerprints (its ID and hash are gone; the line may have been rewritten)
 run-load-by-label-start = the stop point was not found, so the script restarts from the top of the label
+run-load-by-checkpoint = the answers since an earlier stop point could not be given again (which rebuilds the iterators), so the script goes on from that earlier point
 run-load-added-vars = variables added with their default values: { $vars }
 run-load-removed-vars = variables dropped because the script no longer has them: { $vars }
 run-load-type-changed-vars = variables whose type changed: { $vars }
@@ -344,6 +346,16 @@ verify-summary = Contracts: { $contracts }, rules: { $rules }, states examined: 
 verify-halted = Stopped at the first broken rule (--all reports every one)
 verify-depth-limited = Some paths were not explored past { $depth } answers (--max-depth); a rule may still break deeper
 verify-ok = Every rule holds (in the states explored)
+verify-ok-but-untried = Rules that hold: { $holds }, rules never tried: { $untried } (in the states explored)
+verify-untried = `{ $kind } { $expr }` ({ $rule }) was never tried: { $needs ->
+    [label] it takes a path that enters { $name }
+    [stop] it takes a path that stops at { $name }
+    [both] it takes paths that stop at { $name } and at { $other }
+    [stop-and-end] it takes a path that stops at { $name } and gets to the end
+    [end] it takes a path that gets to the end
+   *[arrival] it takes a path that gets to a stop point or the end
+}
+verify-untried-cut-off = (the search did not look at everything, so a path may still try it)
 
 # yomi run: waiting for an event of the event package
 run-event-wait = [event] { $names }
@@ -532,7 +544,7 @@ mcp-error-contract-name = The contract name "{ $name }" is not usable (ASCII let
 mcp-error-contract-read = Cannot read the contract file { $path }: { $reason }
 mcp-error-contract-source = Give exactly one of `source` and `contract` for the contract "{ $name }"
 mcp-error-contract-shape = The contract "{ $name }" cannot be written as a contract file (a name or an expression has a line break, `,` or `//`, a range is reversed, or an input has both or neither of `value` and `range`)
-mcp-tool-verify = Check the contracts (`*.contract.yomi`) of a Yomi script in a sandbox: `uses` and `modifies` without running it, and the other rules (invariant, ensures, requires, protocol, reach, terminates within, can always end) by exploring its branches. Reports the breaches, for each broken rule the shortest answers that reach it, and for each `reach` met the shortest answers that get there. The contract attributes of the scripts (`#[requires]`, `#[ensures]`, `#![invariant]`) are checked while exploring too, and a broken one is reported as a runtime error
+mcp-tool-verify = Check the contracts (`*.contract.yomi`) of a Yomi script in a sandbox: `uses` and `modifies` without running it, and the other rules (invariant, ensures, requires, protocol, reach, terminates within, can always end) by exploring its branches. Reports the breaches, for each broken rule the shortest answers that reach it, for each `reach` met the shortest answers that get there, and the rules that no path tried (`untried`: they are not shown to hold). The contract attributes of the scripts (`#[requires]`, `#[ensures]`, `#![invariant]`) are checked while exploring too, and a broken one is reported as a runtime error
 mcp-tool-verify-param-source = Source text of the entry module (named `main`); give this or `path`
 mcp-tool-verify-param-dsl = DSL of the entry module given with `source`: `script` (script syntax: plain lines, quote lines, stable IDs). Omit for the core language. With `path`, the file name decides (`name.script.yomi`)
 mcp-tool-verify-param-modules = Other modules that the entry module uses (`use`) (with `source`)
@@ -709,6 +721,8 @@ report-coverage-label = label never entered: { $name }
 report-coverage-stop = stop point never reached: { $name }
 report-coverage-option = option never chosen: { $name }
 report-contracts-ok = All { $rules } rules hold
+report-contracts-untried = Of { $rules } rules, { $untried } never tried; the others hold
+report-contracts-untried-rule = never tried: { $expr } ({ $rule })
 report-contracts-attributes = The conditions of the attributes hold
 report-contracts-broken = { $count } broken
 report-contracts-failed = The contracts could not be checked
@@ -780,6 +794,8 @@ project-file-unknown-key = unknown key '{ $key }' (ignored)
 project-file-version = this project needs Yomi { $required } or later (this is { $current })
 project-file-version-invalid = '{ $required }' is not a version (write major.minor or major.minor.patch)
 project-file-edition = edition '{ $value }' is not known to this Yomi (the key is reserved for editions; remove it)
+project-file-root = '{ $value }' is the top of a drive: modules.root has to be a directory below it
+root-drive-top = the directory to search for modules (root) cannot be the top of a drive ({ $path }): the whole drive would be read
 project-file-lint-code = '{ $code }' is not the code of a warning
 mcp-error-project = the project file (yomi.toml) has errors: { $reason }
 run-host = [host] { $name }({ $values })

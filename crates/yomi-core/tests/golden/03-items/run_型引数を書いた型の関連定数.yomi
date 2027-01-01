@@ -1,0 +1,10 @@
+// @spec: trait.assoc-const
+// `N::<int>::M`
+trait D { const M: int; fn f() -> int }
+struct N<T> { v: list<T> }
+impl<T> D for N<T> { const M: int = 8; fn f() -> int { 7 } }
+label start {
+    @ui::say("${N::<int>::f()}")
+    @ui::say("${N::<int>::M}")
+    end
+}

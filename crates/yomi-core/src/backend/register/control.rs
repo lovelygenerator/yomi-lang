@@ -158,7 +158,8 @@ impl RegGen<'_> {
     ) -> u32 {
         let d = self.dst(want);
         let start = self.next;
-        let s = r(self.expr(scrutinee, None));
+        let guards: Vec<ExprId> = arms.iter().filter_map(|a| a.guard).collect();
+        let s = r(self.operand(scrutinee, &guards));
         let temp = u32::from(s) >= self.locals;
         let mark = self.next;
         let mut next: Vec<usize> = Vec::new();

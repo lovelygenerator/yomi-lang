@@ -781,3 +781,43 @@ fn references_join_names_by_position_and_do_not_follow_types() {
     // `h.n` and `self.n` depend on the type of the value, so they are not found (the literal names its type)
     assert_eq!(lines(5, 2), [5, 19]);
 }
+
+// @spec: dialect-tools.cli-decls
+#[test]
+fn lsp_runs_dialect_converters_in_a_project_with_a_declaration_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(base.join(name), text).unwrap();
+    write(
+        "yomi.toml",
+        "[project]\nname = \"game\"\nversion = \"0.1.0\"\n[host]\ndecls = \"host.json\"\n[dialects]\none = \"one\"\n",
+    );
+    write(
+        "host.json",
+        r#"{ "format": "yomi-decls", "version": 3, "commands": [
+            { "name": "stage::bgm", "kind": "stop", "params": [{ "name": "id", "type": "str" }], "returns": null }
+        ] }"#,
+    );
+    write(
+        "one.yomi",
+        "use dialect\n\npub fn lower(input: dialect::Input) -> dialect::Lowered {\n    let mut b = dialect::Builder::new()\n    for line in dialect::lines(input.src) {\n        b.line(line.number, line.text)\n    }\n    return b.finish()\n}\n",
+    );
+    let values = "pub fn a() -> int { 1 }\n";
+    write("values.one.yomi", values);
+    let main = "use values\n\nlabel start {\n    @stage::bgm(\"${values::a()}\")\n    end\n}\n";
+    write("main.yomi", main);
+    let mut c = Client::start();
+    c.request(
+        "initialize",
+        json!({ "processId": null, "capabilities": {}, "rootUri": file_uri(&base) }),
+    );
+    c.notify("initialized", json!({}));
+    for (name, text) in [("values.one.yomi", values), ("main.yomi", main)] {
+        let uri = file_uri(&base.join(name));
+        c.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "yomi", "version": 1, "text": text } }),
+        );
+        assert_eq!(c.diagnostics(&uri), json!([]), "{name}");
+    }
+}

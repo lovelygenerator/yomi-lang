@@ -3,6 +3,7 @@
 //! registers (the VM reports a value of the wrong shape as `corrupt_program` while running).
 
 use crate::value::OptionValue;
+use core::ops::Range;
 
 use super::*;
 use crate::base::ops::SiteLocals;
@@ -19,7 +20,7 @@ pub(crate) fn verify(p: &Program) -> bool {
         && p.labels.iter().all(|l| {
             let slots_ok = |s: &SiteLocals| s.iter().all(|(x, _)| (x as usize) < l.locals.len());
             (l.module as usize) < modules
-                && body_ok(p, &l.reg, &l.lines, &l.locals, l.params, 0)
+                && body_ok(p, &l.reg, &l.lines, &l.locals, l.params, 0, None)
                 && l.calls.iter().all(|c| {
                     (c.pc as usize) < l.reg.ops.len()
                         && slots_ok(&c.locals)
@@ -38,7 +39,7 @@ pub(crate) fn verify(p: &Program) -> bool {
             (f.module as usize) < modules
                 && f.params as usize + f.captures as usize <= f.locals.len()
                 && f.refs.iter().all(|&r| r < f.params)
-                && body_ok(p, &f.reg, &f.lines, &f.locals, f.params, f.refs.len())
+                && body_ok(p, &f.reg, &f.lines, &f.locals, f.params, f.refs.len(), None)
         })
         && p.label_entries.len() <= p.labels.len()
         && p.fn_entries.len() <= fns
@@ -46,12 +47,21 @@ pub(crate) fn verify(p: &Program) -> bool {
             .iter()
             .chain(&p.fn_entries)
             .all(|e| e.defaults.iter().flatten().all(|v| value_ok(v, p)))
+        && (p.units.iter().flat_map(|u| &u.params))
+            .filter_map(|x| x.default.as_ref())
+            .chain(
+                (p.command_calls.iter().flat_map(|c| &c.args))
+                    .chain(p.unit_calls.iter().flat_map(|c| &c.args))
+                    .filter_map(|a| a.value.as_ref()),
+            )
+            .all(|v| value_ok(v, p))
         && p.trait_dispatch
             .iter()
             .all(|m| m.values().all(|&f| in_fns(f)))
         && p.eq_impls
             .values()
             .chain(p.ord_impls.values())
+            .chain(p.display_impls.values())
             .all(|&f| in_fns(f))
         && p.op_dispatch.values().flatten().all(|(_, e)| match e {
             OpEntry::Fn(f) => in_fns(*f),
@@ -97,7 +107,16 @@ fn value_ok(v: &Value, p: &Program) -> bool {
     }
 }
 
-/// Whether the code of a label or `fn` holds together.
+/// Whether an instruction of `ops` names the register `r` (`code` is that of a program that holds together).
+pub(crate) fn names_register(p: &Program, code: &RegCode, ops: Range<usize>, r: Reg) -> bool {
+    let without = Some((ops, r));
+    let lines = vec![0; code.ops.len()];
+    // The places of `&mut` parameters are not looked at
+    !body_ok(p, code, &lines, &[], 0, usize::MAX / 2, without)
+}
+
+/// Whether the code of a label or `fn` holds together. For `without`, only those instructions, which must not name the
+/// register.
 fn body_ok(
     p: &Program,
     code: &RegCode,
@@ -105,6 +124,7 @@ fn body_ok(
     locals: &[LocalInfo],
     params: u32,
     refs: usize,
+    without: Option<(Range<usize>, Reg)>,
 ) -> bool {
     // The places an inlined body takes follow those of the caller
     let refs = code
@@ -114,11 +134,18 @@ fn body_ok(
         .fold(refs, usize::max);
     let len = code.ops.len();
     let regs = code.regs as usize;
-    let reg = |r: Reg| (r as usize) < regs;
-    let span = |start: Reg, n: u16| start as usize + n as usize <= regs;
+    let (looked, without) = match without {
+        Some((ops, r)) => (ops, Some(r)),
+        None => (0..len, None),
+    };
+    let reg = |r: Reg| (r as usize) < regs && without != Some(r);
+    let span = |start: Reg, n: u16| {
+        let (from, to) = (start as usize, start as usize + n as usize);
+        to <= regs && without.is_none_or(|r| !(from..to).contains(&(r as usize)))
+    };
     let jump = |to: u32| (to as usize) < len;
     let place = |pl: &PlaceRef| match *pl {
-        PlaceRef::Local(i) => (i as usize) < regs,
+        PlaceRef::Local(i) => (i as usize) < regs && without.map(u32::from) != Some(i),
         PlaceRef::Global(g) => (g as usize) < p.globals.len(),
         PlaceRef::Host(h) => (h as usize) < p.host_vars.len(),
         PlaceRef::Ref(k) => (k as usize) < refs,
@@ -127,19 +154,19 @@ fn body_ok(
     let order = |i: crate::base::pool::Idx<Vec<u32>>| i.index() < code.orders.len();
     let name = |i: crate::base::pool::Idx<String>| i.index() < code.names.len();
     let plan = |i: crate::base::pool::Idx<(Vec<PathStep>, Action)>| i.index() < code.plans.len();
-    let ty = |t: u32| (t as usize) < p.types.len();
+    let ty = |t: u32| p.decl(t).is_some();
     let label = |l: u32| (l as usize) < p.labels.len();
     let f = |f: u32| (f as usize) < p.fns.len();
     let native = |n: u32| (n as usize) < p.natives.len();
     let cmd = |c: u32| (c as usize) < p.commands.len();
     let inline = |s: u32| (s as usize) < code.inlines.len();
     // The fields an `order` names are fields of the `struct` type `t`
-    let fields = |t: u32, o: crate::base::pool::Idx<Vec<u32>>| match &p.types[t as usize].kind {
-        TypeKind::Struct { fields } => {
+    let fields = |t: u32, o: crate::base::pool::Idx<Vec<u32>>| match p.decl(t).map(|d| &d.kind) {
+        Some(TypeKind::Struct { fields }) => {
             let o = &code.orders[o];
             o.len() <= fields.len() && o.iter().all(|&f| (f as usize) < fields.len())
         }
-        TypeKind::Enum { .. } => false,
+        _ => false,
     };
     let ok = |op: &RegOp| -> bool {
         use RegOp::*;
@@ -225,6 +252,23 @@ fn body_ok(
                 index,
                 path: pa,
             } => reg(*dst) && reg(*list) && reg(*index) && path(*pa),
+            IndexConst {
+                dst,
+                k,
+                index,
+                path: pa,
+            } => {
+                reg(*dst)
+                    && k.index() < code.consts.len()
+                    && path(*pa)
+                    && span(
+                        *index,
+                        1 + code.paths[*pa]
+                            .iter()
+                            .filter(|&&s| s == regop::NEXT_INDEX)
+                            .count() as u16,
+                    )
+            }
             GetField { dst, src, .. } | IdField { dst, src, .. } => reg(*dst) && reg(*src),
             AddI { dst, a, b }
             | SubI { dst, a, b }
@@ -321,8 +365,8 @@ fn body_ok(
                 reg(*dst)
                     && span(*start, *n)
                     && ty(*t)
-                    && match &p.types[*t as usize].kind {
-                        TypeKind::Enum { variants } => variants
+                    && match p.decl(*t).map(|d| &d.kind) {
+                        Some(TypeKind::Enum { variants }) => variants
                             .get(*variant as usize)
                             .is_some_and(|v| v.args.len() == *n as usize),
                         _ => false,
@@ -488,6 +532,7 @@ fn body_ok(
             Todo { src } => src.is_none_or(reg),
             AssertFail(site) => site.values.is_none_or(reg) && site.message.is_none_or(reg),
             ContractsOn { dst } => reg(*dst),
+            ContractRng { .. } => true,
             ContractFail { src, .. } => src.is_none_or(reg),
             ChannelOp { dst, src, arg, .. } => reg(*dst) && reg(*src) && reg(*arg),
             InlineCall { site } => inline(*site),
@@ -545,7 +590,7 @@ fn body_ok(
         && locals.len() <= regs
         && (params as usize) <= locals.len()
         && code.vars as usize <= regs
-        && code.ops.iter().all(ok)
+        && code.ops[looked.clone()].iter().all(ok)
         && code.ops.iter().enumerate().all(|(pc, op)| match op {
             RegOp::ForRangeBack { body, .. } | RegOp::ForNextBack { body, .. } => {
                 *body as usize <= pc
@@ -565,8 +610,7 @@ fn body_ok(
                 && s.start <= s.end
                 && (s.end as usize) <= len
                 && (s.call as usize) < len
-                && reg(s.dst)
-                && span(s.args, s.n)
+                && (!looked.contains(&(s.call as usize)) || reg(s.dst) && span(s.args, s.n))
                 && s.places.iter().all(place)
         })
         && code

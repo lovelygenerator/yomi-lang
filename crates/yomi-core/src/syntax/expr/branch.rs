@@ -45,9 +45,9 @@ impl<'a> ExprParser<'a> {
     }
 
     fn if_expr_inner(&mut self, pos: Pos) -> PResult<IfExpr> {
-        let saved = core::mem::replace(&mut self.no_struct, true);
+        let saved = self.enter_head();
         let cond = self.if_cond();
-        self.no_struct = saved;
+        (self.no_struct, self.head_else) = saved;
         let cond = cond?;
         let then = self.value_block()?;
         if !self.eat_word("else")? {
@@ -71,6 +71,15 @@ impl<'a> ExprParser<'a> {
             otherwise,
             pos,
         })
+    }
+
+    /// Starts the head of an `if` or `match` expression, which `{` follows also inside the head of a `let … else`. Returns
+    /// `no_struct` and `head_else` as they were.
+    fn enter_head(&mut self) -> (bool, bool) {
+        (
+            core::mem::replace(&mut self.no_struct, true),
+            core::mem::replace(&mut self.head_else, false),
+        )
     }
 
     fn if_cond(&mut self) -> PResult<IfCond> {
@@ -153,9 +162,9 @@ impl<'a> ExprParser<'a> {
     }
 
     fn match_expr_inner(&mut self, pos: Pos) -> PResult<MatchExpr> {
-        let saved = core::mem::replace(&mut self.no_struct, true);
+        let saved = self.enter_head();
         let scrutinee = self.parse_subject();
-        self.no_struct = saved;
+        (self.no_struct, self.head_else) = saved;
         let scrutinee = scrutinee?;
         self.skip_ws()?;
         if self.peek() == Some(BLOCK_MARK)
@@ -331,7 +340,7 @@ impl<'a> ExprParser<'a> {
                 && is_reserved(w)
                 && !matches!(
                     w,
-                    "if" | "match" | "true" | "false" | "None" | "Some" | "map" | "Self"
+                    "if" | "match" | "true" | "false" | "None" | "Some" | "map" | "self" | "Self"
                 )
             {
                 return unexpected(w, start);
@@ -468,7 +477,7 @@ impl ExprParser<'_> {
             let follows = if self.head_else {
                 first_word(self.rest()) == "else"
             } else {
-                self.peek() == Some('{')
+                matches!(self.peek(), Some('{' | BLOCK_MARK))
             };
             self.pos = after;
             if follows {
@@ -537,7 +546,14 @@ impl ExprParser<'_> {
                 if is_reserved(w)
                     && !matches!(
                         w,
-                        "if" | "match" | "true" | "false" | "None" | "Some" | "map"
+                        "if" | "match"
+                            | "true"
+                            | "false"
+                            | "None"
+                            | "Some"
+                            | "map"
+                            | "self"
+                            | "Self"
                     )
                 {
                     return unexpected(w, start);

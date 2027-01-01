@@ -57,7 +57,7 @@ jobs:
       - run: npm test
         working-directory: editors/vscode
       # Marketplace に出せる形か（.vsix を作れるか）
-      - run: npx --yes @vscode/vsce@3 package -o yomi.vsix
+      - run: npx --no -- vsce package -o yomi.vsix
         working-directory: editors/vscode
   # 既定・全有効・全無効だけでなく、単独および部分的な feature の組み合わせが壊れていないか確かめる
   features:

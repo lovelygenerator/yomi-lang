@@ -1,0 +1,11 @@
+// @spec: generic.default-type constraint.operator.met
+// 既定の型が、自分を含む制約を満たさない（ほかの型引数を含む制約は、呼び出しで確かめる）
+fn text<T: Mul<T, Output = T> = str>(x: T) -> T { x * x }
+struct Cm { v: int }
+fn length<T: Mul<T, Output = Cm> = float>(x: T) -> int { 1 }
+fn by<A, T: Mul<A, Output = T> = float>(a: A, x: T) -> T { x * a }
+label start {
+    let fine = by(2.0, 3)
+    let bad = by(true, 3.0)
+    end
+}

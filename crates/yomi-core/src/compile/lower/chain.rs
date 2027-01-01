@@ -8,6 +8,7 @@ use crate::compile::expr::lambda::inline_lambda;
 use crate::compile::stmt::body::Lowered;
 use crate::compile::*;
 use crate::syntax::ast::Lambda;
+use crate::syntax::visit::{Child, each_child};
 
 /// The receiver at the bottom of a chain.
 pub(in crate::compile) enum Root<'a> {
@@ -163,8 +164,35 @@ impl Compiler<'_> {
         if calls.len() < 2 && !extreme {
             return None;
         }
+        // The hidden `fn` takes the first value of `fold` before the captured values, which the stages before it take first
+        // as written
+        if matches!(term, Term::Fold(init, _) if self.may_write(init)) {
+            return None;
+        }
         calls.reverse();
         Some(Chain { root, calls })
+    }
+
+    /// Whether evaluating `e` could change a local variable, by how it is written.
+    fn may_write(&self, e: &Expr) -> bool {
+        let mut found = match e {
+            Expr::MutRef(..)
+            | Expr::Method(_, _, _, _, Sep::Dot)
+            | Expr::Command(_)
+            | Expr::LabelCall(_) => true,
+            Expr::QueryCall(head, ..) => self.var_exists(head),
+            _ => false,
+        };
+        if !found {
+            each_child(e, &mut |c| {
+                found = found
+                    || match c {
+                        Child::Expr(x) => self.may_write(x),
+                        Child::Held(body, _) => !body.is_empty(),
+                    };
+            });
+        }
+        found
     }
 
     /// Compiles a chain found by `peel_chain`.
@@ -253,6 +281,7 @@ impl Compiler<'_> {
         let f = self.fn_total + self.lambdas.len() as u32;
         self.lambdas.push(None);
         let typed = self.type_fused(stages, term, last, &slots, &base_scope, (elem, acc_ty));
+        self.warn_unused_mut();
         let mut ctx = core::mem::replace(&mut self.cur, outer).expect("連鎖の途中");
         let Some(mut typed) = typed else {
             // A diagnostic was already emitted. The reserved function is never called.
@@ -339,7 +368,8 @@ impl Compiler<'_> {
             next += kind.locals().len() as u32;
             match kind {
                 StageKind::Map | StageKind::FilterMap | StageKind::FlatMap => {
-                    let (r, body) = self.fused_lambda(base_scope, l, &[cur_slot], &[cur_ty], None);
+                    let (r, body) =
+                        self.fused_lambda(base_scope, l, &[cur_slot], &[cur_ty], None, false);
                     let value = next - 1;
                     let item = match (kind, r) {
                         (StageKind::Map, r) => r,
@@ -377,7 +407,7 @@ impl Compiler<'_> {
                 StageKind::Filter | StageKind::TakeWhile | StageKind::SkipWhile => {
                     let t = cur_ty.clone();
                     let (_, cond) =
-                        self.fused_lambda(base_scope, l, &[cur_slot], &[t], Some(&Ty::Bool));
+                        self.fused_lambda(base_scope, l, &[cur_slot], &[t], Some(&Ty::Bool), true);
                     ir_stages.push(match kind {
                         StageKind::Filter => StageIr::Filter { cond },
                         StageKind::TakeWhile => StageIr::TakeWhile { cond },
@@ -398,6 +428,7 @@ impl Compiler<'_> {
                 &[cur_slot],
                 core::slice::from_ref(&t),
                 Some(&Ty::Bool),
+                matches!(term, Term::Find(_)),
             );
             term_body = Some(r.1);
         };
@@ -429,8 +460,14 @@ impl Compiler<'_> {
             Term::Keyed(method, l) => {
                 let partition = *method == Method::List(ListOp::Partition);
                 let ret = partition.then_some(&Ty::Bool);
-                let (k, body) =
-                    self.fused_lambda(base_scope, l, &[cur_slot], core::slice::from_ref(&t), ret);
+                let (k, body) = self.fused_lambda(
+                    base_scope,
+                    l,
+                    &[cur_slot],
+                    core::slice::from_ref(&t),
+                    ret,
+                    true,
+                );
                 term_body = Some(body);
                 let k = k?;
                 if slots.extreme {
@@ -472,6 +509,7 @@ impl Compiler<'_> {
                     &[1, cur_slot],
                     &[acc.clone(), t.clone()],
                     Some(&acc),
+                    false,
                 );
                 term_body = Some(body);
                 acc
@@ -492,7 +530,7 @@ impl Compiler<'_> {
     }
 
     /// Compiles one lambda of a fused chain with its parameters bound to `slots` (with the types `hints`) on top of the
-    /// captured variables. With `ret`, the body must have that type.
+    /// captured variables (`ret` and `reread` as for `lambda_in_loop`).
     fn fused_lambda(
         &mut self,
         base_scope: &Scope,
@@ -500,26 +538,10 @@ impl Compiler<'_> {
         slots: &[u32],
         hints: &[Ty],
         ret: Option<&Ty>,
+        reread: bool,
     ) -> (Option<Ty>, ExprId) {
-        let mut scope = base_scope.clone();
-        let mut seen: Vec<&str> = Vec::new();
-        for ((p, slot), ty) in l.params.iter().zip(slots).zip(hints) {
-            if seen.contains(&p.name.as_str()) {
-                self.name_error(p.pos, DiagCode::DuplicateName, &p.name);
-            }
-            seen.push(&p.name);
-            self.warn_if_builtin(&p.name, p.pos);
-            scope.insert(p.name.clone(), (*slot, Some(ty.clone())));
-        }
-        self.ctx().scopes = vec![scope];
-        let (mut bt, body) = self.expr_ir(&l.body, ret);
-        if let Some(want) = ret {
-            self.expect_ty(&l.body, bt.clone(), want.clone());
-            if bt.is_some() {
-                bt = Some(want.clone());
-            }
-        }
-        (bt, body)
+        self.ctx().scopes = vec![base_scope.clone()];
+        self.lambda_in_loop(l, slots, hints, ret, reread)
     }
 }
 

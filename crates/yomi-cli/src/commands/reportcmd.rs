@@ -374,6 +374,7 @@ impl Runner<'_> {
                     decls: o.decls.clone(),
                     answers: Vec::new(),
                     all: true,
+                    require_tried: false,
                     search: verify::Search::Bfs,
                     jobs: 1,
                     fuzz_runs: verify::DEFAULT_FUZZ_RUNS,
@@ -531,14 +532,24 @@ impl Runner<'_> {
             let summary = ("report-contracts-broken", Some(a));
             return self.check("contracts", Status::Fail, summary, problems);
         }
+        problems.extend(items(doc, "untried").map(|u| {
+            let place = format!("{}:{}", text(u, "contract_file"), u["line"]);
+            let mut a = one("expr", format!("{} {}", text(u, "kind"), text(u, "rule")));
+            a.set("rule", place);
+            self.loc.fmt("report-contracts-untried-rule", Some(&a))
+        }));
+        let untried = problems.len();
         problems.extend(self.truncated(doc));
-        let rules = model.map_or(0, |m| m.contracts.iter().map(|c| c.rules.len()).sum());
+        let rules: usize = model.map_or(0, |m| m.contracts.iter().map(|c| c.rules.len()).sum());
         let status = if problems.is_empty() {
             Status::Pass
         } else {
             Status::Attention
         };
-        let summary = if rules == 0 {
+        let summary = if untried > 0 {
+            let a = args([("rules", rules), ("untried", untried)]);
+            ("report-contracts-untried", Some(a))
+        } else if rules == 0 {
             ("report-contracts-attributes", None)
         } else {
             ("report-contracts-ok", Some(args([("rules", rules)])))

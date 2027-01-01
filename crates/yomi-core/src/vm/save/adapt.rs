@@ -280,11 +280,13 @@ impl Fitting {
             if stmts.converted.iter().any(|(o, _)| **o == *s.name) {
                 continue;
             }
-            let to = full
-                .iter()
-                .find(|t| t.aliases().contains(&&*s.name))
-                .map(|t| t.name.to_string());
-            let to = to.unwrap_or_else(|| s.name.to_string());
+            let to = crate::value::current_type(
+                full,
+                (&s.name, s.evolution.host),
+                || s.signature(),
+                |n| saved.iter().any(|t| *t.name == *n),
+            )
+            .map_or_else(|| s.name.to_string(), |t| t.name.to_string());
             let (Some(ci), Some(fi)) = (
                 current.iter().position(|t| *t.name == *to),
                 full.iter().position(|t| *t.name == *to),

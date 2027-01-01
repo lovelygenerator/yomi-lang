@@ -145,7 +145,9 @@ fn script_identifiers_work_same_in_decomposed_and_composed_forms() {
 fn invalid_identifier_chars_are_compile_errors() {
     for bad in ["let 🐱 = 1", "let a-b = 1", "let 1a = 1"] {
         let src = format!("label start {{\n  {bad}\n}}\n");
-        assert!(compile_script(&src, "main", &registry()).is_err(), "{bad}");
+        let errors = compile_script(&src, "main", &registry()).unwrap_err();
+        let codes: Vec<&str> = errors.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, ["unexpected_token"], "{bad}");
     }
 }
 

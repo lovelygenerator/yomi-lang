@@ -3,7 +3,7 @@
 ```
 yomi verify [<台本>] [--contract <ファイル>]... [--root <ディレクトリ>] [--start <ラベル>] [--arg <JSONの値>]...
             [--seeds <数>] [--max-states <数>] [--max-depth <数>] [--max-cost <数>] [--event <名前=データ>]...
-            [--decls <宣言ファイル>] [--answer <コマンド=JSONの値>]... [--all]
+            [--decls <宣言ファイル>] [--answer <コマンド=JSONの値>]... [--all] [--require-tried]
             [--search <bfs|iddfs>] [--jobs <数>] [--fuzz-runs <数>] [--orders <all|stopped>] [--json [--graph]] [--html <ファイル>]
 yomi verify [<台本>] --init [--root <ディレクトリ>] [--decls <宣言ファイル>] [--json] [--dry-run]
 ```
@@ -21,6 +21,7 @@ yomi verify [<台本>] --init [--root <ディレクトリ>] [--decls <宣言フ�
 | `--event <名前=データ>` | `event::wait` で試すイベント（[6.17](17-test.md) と同じ）。契約の `event` の行に足す |
 | `--decls <宣言ファイル>`・`--answer <コマンド=JSONの値>` | ホストのコマンド（[6.17](17-test.md) の「ホストのコマンド」と同じ）。契約の `input` を書いたコマンドは、`input` の候補だけを試す |
 | `--all` | 最初に破れた規則（不変条件・`protocol`）で探索をやめずに、すべてを出す |
+| `--require-tried` | 試さなかった規則（[dsl/contract の 3.7](../../dsl/contract/03-explore.md#37-試さなかった規則)）があれば、終了コードを 1 にする |
 | `--search <bfs\|iddfs>` | 状態の調べ方（[8.1](../08-test.md#81-探索の-api) の「調べ方」）。`bfs`（幅優先。既定）か `iddfs`（反復深化。メモリが少なく済むが、`can always end` は分からない、`reach` は着いた経路がなければ分からないになる） |
 | `--jobs <数>` | 1 つの深さの状態を試すスレッドの数（[8.1](../08-test.md#81-探索の-api) の「並列」。幅優先のときだけ）。1 以上で、既定は 1。結果は 1 のときと同じ |
 | `--fuzz-runs <数>` | `--max-states` で打ち切ったときのファジングの実行の回数（[8.1](../08-test.md#81-探索の-api) の「ファジング」）。既定は 1000。0 なら動かさない |
@@ -43,8 +44,10 @@ yomi verify [<台本>] --init [--root <ディレクトリ>] [--decls <宣言フ�
 ### 結果
 
 - 標準出力に、違反ごとに 1 行（位置・規則・契約の行）、破れた規則ごとに 1 行（規則の文・契約の行・停止点の名前か入ったラベルか終わり・種・答えの列）とその時点のモジュール変数の値、実行時エラーの経路・コマンドの警告が出た経路・答えられない停止点（[6.17](17-test.md) と同じ）、満たした `reach` ごとに 1 行（そこへ着く経路）、最後に契約・規則・調べた状態の数を出す。打ち切ったとき（`--max-states`・`--max-depth`・最初の違反）は、その旨を出す。ファジングで見つけたもの（破れた規則・実行時エラー）には、その旨の行を続ける。ファジングをしたとき・種を省いたとき（[8.1](../08-test.md#81-探索の-api)）・入力の自動の有限化をしたコマンドがあるときは、その旨（コマンドごとに名前と候補の数）を出す。 <!-- rule: cli-verify.output -->
+- 試さなかった規則（[dsl/contract の 3.7](../../dsl/contract/03-explore.md#37-試さなかった規則)）は、規則ごとに 1 行（規則の文・契約の行・試すのに要る経路）を出し、最後に、成り立つ規則の数と試さなかった規則の数を分けて出す。探索を調べ切っていないとき（打ち切り・`--max-depth`・答えられない停止点・実行時エラーの経路・破れた状態がある）は、試す経路がないとは限らない旨を添える。 <!-- rule: cli-verify.untried -->
 - 答えの列は、[6.17](17-test.md) のホストのコマンドがあるときの形（ホストのコマンドの答えは値の JSON）。 <!-- rule: cli-verify.answer-lines -->
 - 終了コード：`uses`・`modifies` の違反・破れた規則（`reach` の `unreachable`・`unknown` を含む）・実行時エラーの経路・コマンドの警告が出た経路のどれかがあれば 1、なければ 0。答えられない停止点と打ち切りは、それだけでは失敗にしない。 <!-- rule: cli-verify.exit-code -->
+- 試さなかった規則は、`--require-tried` を付けたときだけ、終了コードを 1 にする。 <!-- rule: cli-verify.require-tried -->
 
 ### `--json`
 
@@ -60,6 +63,8 @@ yomi verify [<台本>] --init [--root <ディレクトリ>] [--decls <宣言フ�
   "reached": [{ "contract": "approval", "contract_file": "approval.contract.yomi", "line": 9,
                 "target": "approved", "seed": 0, "answers": ["submitted {\"amount\": 600000}", "approved"],
                 "at": "approval::approved" }],
+  "untried": [{ "contract": "approval", "contract_file": "approval.contract.yomi", "line": 12,
+                "kind": "requires", "rule": "amount > 0" }],
   "errors": [], "warnings": [], "unanswered": [],
   "auto_inputs": [{ "command": "game::count", "answers": 9 }],
   "states": 2, "truncated": false, "seeds_skipped": 0, "fuzz_runs": 0, "depth_limited": false, "halted": true,
@@ -71,6 +76,7 @@ yomi verify [<台本>] --init [--root <ディレクトリ>] [--decls <宣言フ�
 - `violations[].kind` は `invariant`・`ensures`・`requires`・`protocol`・`reach`・`terminates`・`can_always_end`。`rule` は、規則の行から最初の語を除いた文（`amount >= 0`、`@a before @b`（コマンドには `@` を付ける）、`approved where amount > 0`、`within 10`、`can always end` は空の文字列）。`requires` の `rule` は式だけ。`line` はその規則の行。 <!-- rule: cli-verify.json.violation-kinds -->
 - `reach` の違反は、`outcome` が `unreachable`（調べ切って着けない）か `unknown`（調べ切れていない）で、`seed` は `null`、`answers` は空、`at` は `null`、`variables` は空。 <!-- rule: cli-verify.json.reach -->
 - `reached[]` は、満たした `reach` ごとの証拠の経路（最短）。`at` は着いた停止点の名前か `モジュール::ラベル`。 <!-- rule: cli-verify.json.reached -->
+- `untried[]` は、試さなかった規則（規則の種類ごとに、書いた順）。`kind` と `rule` は `violations[]` と同じ。 <!-- rule: cli-verify.json.untried -->
 - `can always end` を反復深化（`--search iddfs`）で判定できないときは、`outcome` が `unknown` の違反で、`seed` は `null`、`answers` は空、`at` は `null`。 <!-- rule: cli-verify.json.can-always-end -->
 - `violations[].outcome` は、式が偽なら `false`、評価が実行時エラーならそのコード、`protocol` なら `before`・`at_most`・`never_after`・`eventually`・`leads_to`、`terminates` なら `within`、`can_always_end` なら `dead_end`。`at` は停止点の名前（[8.2](../08-test.md#82-報告)）か、待機中ならフレームのラベル、`requires` なら入ったラベル（`モジュール::ラベル`）、終わりなら `null`。`variables` は、その時点のモジュール変数の値（値の JSON）。 <!-- rule: cli-verify.json.outcome -->
 - `violations[]`・`reached[]`・`errors[]`・`warnings[]` の `found_by` は、`search`（探索）か `fuzz`（ファジング。縮小した経路で、最短とは限らない）。上の例では省いた。 <!-- rule: cli-verify.json.found-by -->
@@ -82,7 +88,7 @@ yomi verify [<台本>] --init [--root <ディレクトリ>] [--decls <宣言フ�
 
 ### HTML の報告
 
-- `--html` のファイルには、1 つの HTML の文書（外のファイルを読まない）を書く。中身は、結果の要約（破れた規則・違反・エラーの経路・着いた `reach` の数）、違反と破れた規則の一覧、ラベルの図に着いた所を重ねた図（[6.31](31-diagram.md) の `coverage`）、破れた規則・着いた `reach`・エラー・答えられない停止点の経路の図（[6.31](31-diagram.md) の `path`）、状態のつながりの図（[6.31](31-diagram.md) の `states`。状態が 200 個以下の種だけ）。図は SVG で埋め込む。 <!-- rule: cli-verify.html.single-document -->
+- `--html` のファイルには、1 つの HTML の文書（外のファイルを読まない）を書く。中身は、結果の要約（破れた規則・違反・エラーの経路・着いた `reach`・試さなかった規則の数）、違反と破れた規則の一覧、試さなかった規則の一覧、ラベルの図に着いた所を重ねた図（[6.31](31-diagram.md) の `coverage`）、破れた規則・着いた `reach`・エラー・答えられない停止点の経路の図（[6.31](31-diagram.md) の `path`）、状態のつながりの図（[6.31](31-diagram.md) の `states`。状態が 200 個以下の種だけ）。図は SVG で埋め込む。 <!-- rule: cli-verify.html.single-document -->
 - **持たないもの**：中身の細かな作り（見出し・並び・色）は定めない。
 - ファイルに書けないときは、`html-write-failed` を出して、終了コード 1。 <!-- rule: cli-verify.html.write-failed -->
 

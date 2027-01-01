@@ -1,0 +1,27 @@
+// @spec: trait.dyn trait.dyn-save
+// list・map・Option・Result の値が入った dyn の値も、セーブとロードで残る
+trait F { fn f(&self) -> int }
+impl F for int { fn f(&self) -> int { self } }
+impl<T> F for list<T> { fn f(&self) -> int { self.len() } }
+impl<K: Key, V> F for map<K, V> { fn f(&self) -> int { self.len() * 10 } }
+impl<T> F for Option<T> { fn f(&self) -> int { if self.is_some() { 100 } else { 200 } } }
+impl<T, E> F for Result<T, E> { fn f(&self) -> int { if self.is_ok() { 1000 } else { 2000 } } }
+struct H { d: dyn F }
+save var g: dyn F = 3
+label start {
+    let l = [1, 2]
+    let o = Some(1)
+    let r: Result<int, str> = Err("x")
+    let m = map { "a": 1 }
+    let d: dyn F = l
+    let ds: list<dyn F> = [l, 3, o, r, m]
+    let h = H { d: m }
+    @ui::say("${1}")
+    g = l
+    @ui::say("${d.f()}")
+    g = o
+    @ui::say("${ds.map(|q| q.f())}")
+    @ui::say("${g.f()}")
+    @ui::say("${h.d.f()}")
+    end
+}

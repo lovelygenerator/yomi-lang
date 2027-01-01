@@ -76,6 +76,10 @@ impl Compiler<'_> {
             if let Some(&flat) = self.modules[idx].fn_map.get(name)
                 && !self.item_hidden(idx, name)
                 && first_is(self, flat)
+                // One `fn` reached by several `use`s is one candidate
+                && !found
+                    .iter()
+                    .any(|(_, c)| matches!(c, Candidate::Fn { flat: f, .. } if *f == flat))
             {
                 let written = format!("{m}::{name}");
                 found.push((
@@ -120,8 +124,11 @@ impl Compiler<'_> {
                 },
             ));
         }
-        // The built-in `Display`
-        if name == "fmt" && self.implements(ty, crate::compile::decl::traits::DISPLAY) {
+        // The built-in `Display` (`3.fmt()` is no method: built-in types only meet the constraint)
+        if name == "fmt"
+            && !crate::compile::decl::traits::always_displayed(ty)
+            && self.implements(ty, crate::compile::decl::traits::DISPLAY)
+        {
             let t = self
                 .trait_index(crate::compile::decl::traits::DISPLAY)
                 .expect("組み込みのトレイト Display は宣言してある");
@@ -217,9 +224,8 @@ impl Compiler<'_> {
                         written,
                         module,
                     } => {
-                        if let Some(m) = module {
-                            self.mark_import(&m);
-                        }
+                        // Otherwise the name may be one that `use module::name` brought in
+                        self.mark_import(module.as_deref().unwrap_or(name));
                         self.fn_call(flat, &written, &full, (call_pos, want_value), None)
                     }
                     Candidate::Trait {

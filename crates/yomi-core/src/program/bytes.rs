@@ -34,6 +34,69 @@ pub(crate) mod const_value {
     }
 }
 
+/// Calls and declarations for tools, whose constants may be function values: what `Serialize` of [`Value`] refuses, as
+/// outside a program their number means nothing. The constants are written apart, as in [`const_opt_values`].
+pub(crate) mod with_consts {
+    use super::*;
+    use crate::tooling::source_map::{CommandCall, UnitCall, UnitDecl};
+
+    pub(crate) trait Consts {
+        fn consts(&mut self) -> impl Iterator<Item = &mut Option<Value>>;
+    }
+
+    impl Consts for CommandCall {
+        fn consts(&mut self) -> impl Iterator<Item = &mut Option<Value>> {
+            self.args.iter_mut().map(|a| &mut a.value)
+        }
+    }
+
+    impl Consts for UnitCall {
+        fn consts(&mut self) -> impl Iterator<Item = &mut Option<Value>> {
+            self.args.iter_mut().map(|a| &mut a.value)
+        }
+    }
+
+    impl Consts for UnitDecl {
+        fn consts(&mut self) -> impl Iterator<Item = &mut Option<Value>> {
+            self.params.iter_mut().map(|p| &mut p.default)
+        }
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Apart<T> {
+        items: Vec<T>,
+        #[serde(with = "super::const_opt_values")]
+        consts: Vec<Option<Value>>,
+    }
+
+    pub(crate) fn serialize<T, S>(items: &[T], s: S) -> Result<S::Ok, S::Error>
+    where
+        T: Consts + Clone + serde::Serialize,
+        S: serde::Serializer,
+    {
+        let mut items = items.to_vec();
+        let consts = items
+            .iter_mut()
+            .flat_map(Consts::consts)
+            .map(Option::take)
+            .collect();
+        serde::Serialize::serialize(&Apart { items, consts }, s)
+    }
+
+    pub(crate) fn deserialize<'de, T, D>(d: D) -> Result<Vec<T>, D::Error>
+    where
+        T: Consts + serde::Deserialize<'de>,
+        D: serde::Deserializer<'de>,
+    {
+        let Apart::<T> { mut items, consts } = serde::Deserialize::deserialize(d)?;
+        let places = items.iter_mut().flat_map(Consts::consts);
+        for (place, v) in places.zip(consts) {
+            *place = v;
+        }
+        Ok(items)
+    }
+}
+
 /// Constants (`Option` of each).
 pub(crate) mod const_opt_values {
     use super::*;

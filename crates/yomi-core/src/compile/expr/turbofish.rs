@@ -243,6 +243,14 @@ impl Compiler<'_> {
         }
     }
 
+    /// The type whose type arguments are all written in the path at `pos` (`Slot::<int>::MAX`).
+    pub(in crate::compile) fn explicit_ty(&self, pos: Pos) -> Option<Ty> {
+        let e = self.explicit.iter().rev().find(|e| e.pos == pos)?;
+        let (name, args) = e.ty.as_ref()?;
+        let args: Vec<Ty> = args.iter().cloned().collect::<Option<_>>()?;
+        Some(find_type(&self.types, name)?.ty_with(args.into()))
+    }
+
     /// Puts the type arguments written for the type of the literal `decl` (with `_`) into `s`.
     pub(in crate::compile) fn explicit_literal_args(&mut self, decl: &TypeDecl, s: &mut Bindings) {
         let Some(e) = self

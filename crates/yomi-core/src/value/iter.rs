@@ -36,8 +36,8 @@ pub(crate) enum IterNode {
     StepBy(Arc<IterNode>, usize, bool),
     /// The values of `f(acc, x)` for each `x`; the value held is the last one (the start, before the first element).
     Scan(Arc<IterNode>, Shared<FnValue>, Value),
-    /// A value of a script's type that implements `Iterator`, and the `fn` of its `next` (`&mut self`).
-    User(Value, u32),
+    /// A value of a script's type that implements `Iterator`, and its `next` (`&mut self`).
+    User(Value, Shared<FnValue>),
 }
 
 impl IterNode {
@@ -78,7 +78,7 @@ impl IterNode {
             IterNode::Scan(n, fv, acc) => {
                 n.depth_within(limit) && caps(fv) && acc.depth_within(limit)
             }
-            IterNode::User(v, _) => v.depth_within(limit),
+            IterNode::User(v, fv) => v.depth_within(limit) && caps(fv),
         }
     }
 

@@ -7,7 +7,7 @@ const DOC: &str = r#"{"name":"太郎","age":20,"score":1.5,"ok":true,"none":null
 
 fn get_str(s: &str, p: &str) -> Option<String> {
     match at(s, p)? {
-        Value::String(x) => Some(x),
+        Doc::String(x) => Some(x),
         _ => None,
     }
 }
@@ -103,12 +103,26 @@ fn integer_forms_are_distinguished_from_floats() {
 }
 
 #[test]
+fn minus_zero_is_an_integer() {
+    for (s, dumped) in [
+        ("-0", "0"),
+        (" -0 ", "0"),
+        ("[-0,-0.0,-0e1,1e-0,-1]", "[0,-0.0,-0.0,1.0,-1]"),
+        (r#"{"-0":"\"-0","a":-0}"#, r#"{"-0":"\"-0","a":0}"#),
+    ] {
+        assert_eq!(dump(parse_doc(s).unwrap()).unwrap(), dumped, "{s}");
+    }
+    for s in ["-01", "-", "--0", "1-0"] {
+        assert!(parse_doc(s).is_none(), "{s}");
+    }
+}
+
+#[test]
 fn validity_follows_json_and_the_depth_limit() {
     assert!(parse_doc(" [1, 2] ").is_some());
     assert!(parse_doc("1 2").is_none());
     assert!(parse_doc("").is_none());
     assert!(parse_doc("{'a':1}").is_none());
-    assert!(parse_doc("1e999").is_none());
     let ok = format!("{}{}", "[".repeat(MAX_DEPTH), "]".repeat(MAX_DEPTH));
     let deep = format!("{}{}", "[".repeat(MAX_DEPTH + 1), "]".repeat(MAX_DEPTH + 1));
     assert!(parse_doc(&ok).is_some());
@@ -121,7 +135,7 @@ fn len_and_keys_cover_arrays_and_objects() {
     assert_eq!(at(DOC, "items").unwrap().as_array().map(Vec::len), Some(2));
     let root = at(DOC, "").unwrap();
     assert_eq!(
-        keys(root.as_object().unwrap()),
+        root.as_object().unwrap().keys().collect::<Vec<_>>(),
         ["age", "items", "name", "none", "ok", "score", "x.y"]
     );
 }
@@ -141,11 +155,8 @@ fn output_is_compact_with_sorted_keys() {
 
 #[test]
 fn quote_escapes_only_what_json_requires() {
-    assert_eq!(
-        Value::String("a\"b\\c\n\u{1}日本".into()).to_string(),
-        "\"a\\\"b\\\\c\\n\\u0001日本\""
-    );
-    let q = Value::String("x\ty".into()).to_string();
+    assert_eq!(quote("a\"b\\c\n\u{1}日本"), "\"a\\\"b\\\\c\\n\\u0001日本\"");
+    let q = quote("x\ty");
     assert_eq!(get_str(&q, "").as_deref(), Some("x\ty"));
 }
 
@@ -191,4 +202,47 @@ fn remove_deletes_keys_and_shifts_array_elements() {
     assert_eq!(remove("{}", "a"), None);
     assert_eq!(remove("{}", ""), None);
     assert_eq!(remove("nope", "a"), None);
+}
+
+#[test]
+fn a_number_out_of_the_range_of_float_is_a_number() {
+    let digits = format!("-1{}", "0".repeat(400));
+    for huge in [
+        "1e400",
+        "-1E+400",
+        "12.5e999",
+        "1e99999999999999999999",
+        &digits,
+    ] {
+        let doc = format!(r#"{{"b":[1,{huge},"{huge}",-0],"a":{huge},"a":2,"{huge}":0.5}}"#);
+        assert!(parse_doc(huge).is_some(), "{huge}");
+        let v = at(&doc, "b[1]").unwrap();
+        assert_eq!(kind(&v), "number", "{huge}");
+        assert_eq!((v.as_i64(), v.as_f64()), (None, None), "{huge}");
+        assert_eq!(get_str(&doc, "b[2]").as_deref(), Some(huge));
+        assert_eq!(at(&doc, "a").unwrap().as_i64(), Some(2), "{huge}");
+        // Written as it was
+        assert_eq!(
+            set(&doc, "b[3]", huge).unwrap(),
+            dump(
+                parse_doc(&format!(
+                    r#"{{"a":2,"b":[1,{huge},"{huge}",{huge}],"{huge}":0.5}}"#
+                ))
+                .unwrap()
+            )
+            .unwrap(),
+        );
+        assert_eq!(dump(v).as_deref(), Some(huge));
+    }
+    for (s, dumped) in [
+        ("1e-400", "0.0"),
+        ("1.7976931348623157e308", "1.7976931348623157e+308"),
+    ] {
+        assert_eq!(dump(parse_doc(s).unwrap()).as_deref(), Some(dumped), "{s}");
+    }
+    for s in [
+        "01e400", "1.e400", ".1e400", "1e400e1", "1e", "+1e400", "1e400 1", "--1e400", "1e4_00",
+    ] {
+        assert!(parse_doc(s).is_none(), "{s}");
+    }
 }

@@ -173,6 +173,60 @@ fn default_values_that_double_are_errors() {
     assert_eq!(errors(&script(16)), [DiagCode::TypeTooLarge]);
 }
 
+// @spec: value.default-size
+#[test]
+fn a_result_counts_the_default_of_what_it_holds() {
+    let script = |n: usize| {
+        let rows: String = (0..n).map(|i| format!("b{i}: Result<A, str>, ")).collect();
+        let ints: String = (0..338).map(|i| format!("a{i}: int, ")).collect();
+        format!("struct A {{ {ints} }}\nstruct B {{ {rows} }}\n{END}")
+    };
+    // 1 + 12 * (1 + 339) = 4,081
+    assert_eq!(errors(&script(12)), []);
+    assert_eq!(errors(&script(13)), [DiagCode::TypeTooLarge]);
+}
+
+// @spec: value.type-nesting
+#[test]
+fn type_arguments_that_nest_too_deeply_are_errors_where_the_type_is_written() {
+    let types = top("struct S0<T> { a: T }", |i, p| {
+        if i < 20 {
+            format!("struct S{i}<T> {{ a: S{p}<T> }}")
+        } else {
+            String::new()
+        }
+    });
+    let script = |t: &str| format!("{types}fn f(x: {t}) -> int {{\n  return 1\n}}\n");
+    assert_eq!(errors(&script("S19<S9<int>>")), []);
+    assert_eq!(errors(&script("S19<S19<int>>")), [DiagCode::TypeTooDeep]);
+}
+
+// @spec: const.total-size
+#[test]
+fn default_values_in_place_of_wrong_constants_are_counted() {
+    let ints: String = (0..4000).map(|i| format!("a{i}: int, ")).collect();
+    let script = |n: usize| {
+        let vars: String = (0..n).map(|i| format!("save var v{i}: A = 1\n")).collect();
+        format!("struct A {{ {ints} }}\n{vars}{END}")
+    };
+    // A default value of 4,001 values is counted as 96,024 bytes, and 698 of them fit in 64 MiB
+    assert!(!errors(&script(698)).contains(&DiagCode::ConstTooLarge));
+    let over = errors(&script(699));
+    assert!(over.contains(&DiagCode::ConstTooLarge), "{over:?}");
+    assert!(over.contains(&DiagCode::TypeMismatch));
+}
+
+// @spec: const-fn.eval
+#[test]
+fn a_wrong_use_of_a_const_fn_is_reported_once_its_value_is_known() {
+    let script = |init: &str| {
+        format!("const fn two() -> int {{\n  return 2\n}}\nconst C: int = {init}\n{END}")
+    };
+    assert_eq!(errors(&script("two() + 1")), []);
+    assert_eq!(errors(&script("two() / 0")).len(), 1);
+    assert_eq!(errors(&script("(two(), 1)")).len(), 1);
+}
+
 // @spec: const.total-size
 #[test]
 fn constants_that_double_are_errors() {

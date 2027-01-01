@@ -374,6 +374,20 @@ macro_rules! entry_params {
 entry_params!(LabelEntry);
 entry_params!(FnEntry);
 
+impl FnEntry {
+    /// The index of the `fn` in `program`: the one it points to, or the one of its name if `program` does not hold that
+    /// code.
+    pub(crate) fn index_in(&self, program: &Program) -> Option<u32> {
+        let same = (program.fns.get(self.index)).is_some_and(|c| Arc::ptr_eq(c, &self.code));
+        let index = if same {
+            Some(self.index)
+        } else {
+            find_fn(program, &self.name)
+        };
+        index.and_then(|i| u32::try_from(i).ok())
+    }
+}
+
 /// The signature of a label the host cannot name (a hidden label): no parameters.
 static NO_SIG: crate::program::EntrySig = crate::program::EntrySig {
     params: Vec::new(),

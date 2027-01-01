@@ -982,14 +982,14 @@ dependencies = [
 
 [[package]]
 name = "yomi-contract"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "yomi-core",
 ]
 
 [[package]]
 name = "yomi-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "hashbrown",
  "libm",
@@ -1007,11 +1007,11 @@ dependencies = [
 
 [[package]]
 name = "yomi-derive"
-version = "0.5.1"
+version = "0.5.2"
 
 [[package]]
 name = "yomi-std"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "jiff",
  "libm",

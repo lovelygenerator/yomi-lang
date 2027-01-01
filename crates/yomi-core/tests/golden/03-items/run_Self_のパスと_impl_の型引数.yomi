@@ -1,0 +1,15 @@
+// @spec: impl.self-type
+// ほかから決まらない `Self::e()`・`Self { … }` の型引数は、`impl` のもの
+struct N<T> { v: list<T>, o: Option<T> }
+impl<T> N<T> {
+    fn e() -> Self { let a = Self { v: [], o: None }; a }
+    fn two(a: list<T>, b: Option<T>) -> Self { Self { v: a, o: b } }
+    fn m(self) -> N<T> { let a = Self::e(); let b = Self::two([], None); let c = Self::two(self.v, None); if a.v.is_empty() { c } else { b } }
+    fn k(self) -> int { let a = Self { v: ["x"], o: None }; a.v.len() }
+}
+label start {
+    let n = N { v: [1], o: Some(2) }
+    @ui::say("${n.m()}")
+    @ui::say("${n.k()}")
+    end
+}

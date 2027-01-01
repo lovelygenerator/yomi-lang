@@ -104,6 +104,56 @@ fn check_and_run_compile_dialect_files_with_their_converters() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }
 
+/// The declarations of a host with one stop command and no functions to run.
+const HOST_DECLS: &str = r#"{ "format": "yomi-decls", "version": 3, "commands": [
+    { "name": "stage::bgm", "kind": "stop", "params": [{ "name": "id", "type": "str" }], "returns": null }
+] }"#;
+
+// @spec: dialect-tools.cli-decls
+#[test]
+fn dialect_files_compile_in_a_project_with_a_declaration_file() {
+    let dir = project(
+        &format!("[host]\ndecls = \"host.decls.json\"\n{DIALECTS}"),
+        "a = 2\nb=3\n",
+    );
+    std::fs::write(dir.path().join("host.decls.json"), HOST_DECLS).unwrap();
+    std::fs::write(
+        dir.path().join("src/main.yomi"),
+        "use values\n\nlabel start {\n    if values::a() + values::b() == 5 {\n        @stage::bgm(\"town\")\n    }\n    end\n}\n",
+    )
+    .unwrap();
+    for args in [
+        &["check"][..],
+        &["fix"],
+        &["fmt", "src"],
+        &["run", "--auto"],
+    ] {
+        let out = yomi(dir.path(), args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
+    let written = std::fs::read_to_string(dir.path().join("src/values.kv.yomi")).unwrap();
+    assert_eq!(written, "a = 2\nb = 3\n");
+
+    // The whole declarations of the command (every package is there twice: declared, and to run the converters)
+    std::fs::write(
+        dir.path().join("host.decls.json"),
+        yomi(dir.path(), &["decls"]).stdout,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/main.yomi"),
+        "use values\n\nlabel start {\n    if values::a() == 2 {\n        end\n    }\n}\n",
+    )
+    .unwrap();
+    let out = yomi(dir.path(), &["check"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+}
+
 #[test]
 fn dialect_problems_point_at_the_dialect_file() {
     let dir = project(DIALECTS, "a = 2\nb 3\n");

@@ -99,17 +99,7 @@ impl RegGen<'_> {
             | ExprKind::CallOp { .. } => {
                 unreachable!("expr が扱う")
             }
-            ExprKind::Const(Value::Int(n)) => {
-                let d = self.dst(want);
-                self.emit(RegOp::Int { dst: r(d), n: *n }, line);
-                d
-            }
-            ExprKind::Const(v) => {
-                let d = self.dst(want);
-                let k = self.konst(v.clone());
-                self.emit(RegOp::Const { dst: r(d), k }, line);
-                d
-            }
+            ExprKind::Const(v) => self.const_value(v, want, line),
             ExprKind::Var(PlaceRef::Local(x)) if self.last_uses.contains(&id) => {
                 let d = self.dst(want);
                 self.emit(
@@ -352,8 +342,11 @@ impl RegGen<'_> {
                 })
             }
             ExprKind::Index { base, index } => {
+                if let Some(read) = self.const_read(id) {
+                    return self.index_const(&read, want, line);
+                }
                 let d = self.dst(want);
-                let b = r(self.expr(*base, None));
+                let b = r(self.operand(*base, &[*index]));
                 let i = r(self.expr(*index, None));
                 self.emit(
                     RegOp::Index {
@@ -563,7 +556,7 @@ impl RegGen<'_> {
                 hash,
                 fn_seq,
             } => {
-                let src = r(self.expr(*chan, None));
+                let src = r(self.operand(*chan, &[*value]));
                 let val = r(self.expr(*value, None));
                 let d = self.dst(want);
                 let site = self.out.calls.len() as u32;
@@ -593,6 +586,10 @@ impl RegGen<'_> {
                 let d = self.dst(want);
                 self.emit(RegOp::ContractsOn { dst: r(d) }, line);
                 d
+            }
+            &ExprKind::ContractRng { back } => {
+                self.emit(RegOp::ContractRng { back }, line);
+                self.dst(want)
             }
             ExprKind::ContractFail { kind, info, values } => {
                 let src = values.map(|v| r(self.expr(v, None)));
@@ -627,7 +624,7 @@ impl RegGen<'_> {
                 self.dst(want)
             }
             ExprKind::ChannelOp { chan, op, arg } => {
-                let src = r(self.expr(*chan, None));
+                let src = r(self.operand(*chan, arg.as_slice()));
                 let arg = match arg {
                     Some(a) => r(self.expr(*a, None)),
                     None => src,

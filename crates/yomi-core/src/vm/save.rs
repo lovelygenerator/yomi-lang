@@ -82,7 +82,7 @@ pub(super) const FORMAT_VERSION: u16 = 41;
 /// The revision of the format version: raised by one in the first change after a release that adds a field to a record or
 /// a variant to an enum. Bytes of an older revision are read with the values the added fields have when missing, and those
 /// of a newer one are refused. 0 again when the format version is raised.
-pub(super) const REVISION: u8 = 1;
+pub(super) const REVISION: u8 = 2;
 
 /// The list of shapes of type declarations (`name`, `signature`) reachable from the types of the saved variables
 /// (`roots`). Put into saves and persistent data. Types no saved variable can hold are left out, so the size does not
@@ -382,7 +382,12 @@ fn read_schema<'s>(
         return Ok(alloc::borrow::Cow::Borrowed(s));
     }
     match table::SchemaTable::read(&body.schema) {
-        Some(t) => Ok(alloc::borrow::Cow::Owned(Schema::read(t, body.schema_hash))),
+        Some(mut t) => {
+            if let Some(s) = current {
+                t.follow_traits(&s.table);
+            }
+            Ok(alloc::borrow::Cow::Owned(Schema::read(t, body.schema_hash)))
+        }
         None => fail(LoadErrorKind::Corrupt),
     }
 }
@@ -414,14 +419,26 @@ fn call_position(program: &Program, lc: &LabelCode, ret_pc: usize) -> Position {
 }
 
 /// The value of a saved variable, with the function values it holds (`()` if one of them names no `fn` of the scripts).
-pub(super) fn global_value(program: &Program, v: &SavedValue) -> Value {
-    named_value(program, v).unwrap_or(Value::Unit)
+pub(super) fn global_value(program: &Program, v: &SavedValue, ty: &crate::value::Ty) -> Value {
+    typed_value(program, v, ty).unwrap_or(Value::Unit)
+}
+
+/// [`named_value`] of a value whose type in the program is `ty`.
+pub(super) fn typed_value(
+    program: &Program,
+    v: &SavedValue,
+    ty: &crate::value::Ty,
+) -> Option<Value> {
+    Some(program.with_tables(named_value(program, v)?, ty))
 }
 
 /// The value of a saved variable, with the function values it holds. `None` if one of them names no `fn` of the scripts.
 pub(super) fn named_value(program: &Program, v: &SavedValue) -> Option<Value> {
     let find = |key: Code<&str>, captures: &[Value]| resolve::find_fn(program, key, captures);
-    v.decode_named(&find)
+    match resolve::with_super_methods(program, v) {
+        Some(v) => v.decode_named(&find),
+        None => v.decode_named(&find),
+    }
 }
 
 /// A value saved with its function values named by their `fn`s (unit when one cannot be named).
@@ -535,7 +552,7 @@ impl<'a> Vm<'a> {
         &self,
         program: Arc<Program>,
     ) -> Result<(Vm<'a>, LoadReport), ReloadError> {
-        self.reload_inner(ProgRef::Shared(program))
+        self.reload_inner(ProgRef::shared(program))
     }
 
     /// When [`Vm::reload`] to `program` returns [`ReloadError::PositionLost`], the local variables that are used after the stop
@@ -551,7 +568,7 @@ impl<'a> Vm<'a> {
         };
         cfg.persistent = Some(persistent);
         let program = ProgRef::Borrowed(program);
-        match Vm::load_inner(program, self.registry.clone(), cfg, &bytes) {
+        match Vm::load_inner(program, self.registry.clone(), cfg, &bytes, true) {
             Ok(_) => Vec::new(),
             Err(e) => e.locals,
         }
@@ -564,7 +581,7 @@ impl<'a> Vm<'a> {
             self.save_persistent()
                 .map_err(|_| ReloadError::NotStopped)?,
         );
-        let (mut vm, report) = Vm::load_inner(program, self.registry.clone(), cfg, &bytes)
+        let (mut vm, report) = Vm::load_inner(program, self.registry.clone(), cfg, &bytes, true)
             .map_err(|e| match e.kind {
                 LoadErrorKind::PositionLost(_) => ReloadError::PositionLost(ResolvedBy::LabelStart),
                 _ => ReloadError::Load(e),

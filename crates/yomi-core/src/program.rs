@@ -4,14 +4,15 @@ use crate::prelude::*;
 use crate::value::OptionValue;
 
 mod bytes;
+pub(crate) mod reach;
 mod regop;
 pub(crate) mod typed;
 mod verify;
-pub(crate) use verify::verify;
+pub(crate) use verify::{names_register, verify};
 
 pub(crate) use regop::{
-    AssertSite, ChanOp, ContractInfo, ContractKind, DeferRange, FreeAt, InlineSite, Reg, RegCode,
-    RegOp,
+    AssertSite, ChanOp, ContractInfo, ContractKind, DeferRange, FreeAt, InlineSite, NEXT_INDEX,
+    Reg, RegCode, RegOp,
 };
 
 use alloc::sync::Arc;
@@ -30,8 +31,25 @@ use crate::value::{Ty, TypeDecl, Value};
 pub(crate) enum ProgRef<'a> {
     /// Borrows the `Program` given by the host.
     Borrowed(&'a Program),
-    /// An extended program built by the REPL (shared between copies).
-    Shared(Arc<Program>),
+    /// A program shared through an `Arc` (`Vm::new_shared`), or an extended one built by the REPL. A VM holds it in an `Arc`
+    /// of its own: the instruction loop copies the reference, and VMs on different threads would otherwise count in the
+    /// same place at each call.
+    #[expect(clippy::redundant_allocation)]
+    Shared(Arc<Arc<Program>>),
+}
+
+impl ProgRef<'_> {
+    pub(crate) fn shared(program: Arc<Program>) -> Self {
+        ProgRef::Shared(Arc::new(program))
+    }
+
+    /// The reference for another VM, which may run on another thread.
+    pub(crate) fn for_other_vm(&self) -> Self {
+        match self {
+            ProgRef::Borrowed(p) => ProgRef::Borrowed(p),
+            ProgRef::Shared(p) => ProgRef::shared((**p).clone()),
+        }
+    }
 }
 
 impl core::ops::Deref for ProgRef<'_> {
@@ -373,15 +391,21 @@ pub struct Program {
     pub(crate) host_vars: Vec<String>,
     /// The `struct`s and `enum`s declared by users (in module order, then declaration order).
     pub(crate) types: Vec<TypeDecl>,
+    /// The versioned copies of the types of the frozen schemas (`v2::game::Item`), for the values that `convert` expressions
+    /// make. Instructions number them after `types` ([`Program::decl`]).
+    pub(crate) old_types: Vec<TypeDecl>,
     /// The lines that can have stable IDs (in script order; used by `assign-ids`).
     pub(crate) id_sites: Vec<IdSite>,
     /// The calls of host commands (in module order, then source order).
+    #[serde(with = "bytes::with_consts")]
     pub(crate) command_calls: Vec<crate::tooling::source_map::CommandCall>,
     /// The calls of labels and `fn`s (in module order, then source order).
+    #[serde(with = "bytes::with_consts")]
     pub(crate) unit_calls: Vec<crate::tooling::source_map::UnitCall>,
     /// The string literals of the scripts (in module order, then source order).
     pub(crate) strings: Vec<crate::tooling::source_map::StringLiteral>,
     /// The labels and `fn`s declared in scripts (in module order, then declaration order).
+    #[serde(with = "bytes::with_consts")]
     pub(crate) units: Vec<crate::tooling::source_map::UnitDecl>,
     /// Transitions, calls and spawns of named labels (in module order, then source order).
     #[serde(skip)]
@@ -436,6 +460,9 @@ pub struct Program {
     /// The names of `types` that values carry, made once so that building a value shares them instead of allocating.
     #[serde(skip)]
     pub(crate) value_names: Vec<crate::value::ValueNames>,
+    /// The conditions of the `impl`s in `eq_impls` and `display_impls` that have some (made once instead of at each use).
+    #[serde(skip)]
+    pub(crate) impl_bounds: ImplBounds,
     /// For each `fn`, the default values of its local variables after the parameters (made once instead of at each call).
     #[serde(skip)]
     pub(crate) fn_defaults: Vec<Box<[Value]>>,
@@ -465,6 +492,16 @@ pub struct Program {
     pub(crate) schemas: Arc<crate::value::schema::Schemas>,
 }
 
+/// Kind of values → the type parameters of its `impl` with the traits they must implement.
+pub(crate) type KindBounds = crate::base::hash::HashMap<String, Vec<(String, Vec<String>)>>;
+
+/// The `impl`s of built-in traits that hold only for some type arguments (`impl<T: Show> Display for B<T>`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct ImplBounds {
+    eq: KindBounds,
+    display: KindBounds,
+}
+
 /// Whether values of a type can hold function values ([`Ty::holds_fn`]) and iterators ([`Ty::holds_iter`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Holds {
@@ -489,6 +526,13 @@ impl Holds {
 }
 
 impl Program {
+    /// The type that an instruction names by number: one of `types`, then one of `old_types`.
+    pub(crate) fn decl(&self, ty: u32) -> Option<&TypeDecl> {
+        let i = ty as usize;
+        let old = || self.old_types.get(i - self.types.len());
+        self.types.get(i).or_else(old)
+    }
+
     /// [`Ty::holds_fn`] with the program's types, read from what was found when the program was made for the types of
     /// local variables.
     pub(crate) fn holds_fn(&self, ty: &Ty) -> bool {
@@ -503,17 +547,26 @@ impl Program {
     fn holds(&self, ty: &Ty) -> Holds {
         match self.local_holds.get(ty) {
             Some(h) => *h,
-            None => Holds::of(ty, &self.types),
+            None => self.holds_of(ty),
         }
     }
 
-    fn has_dyn_table(&self, ty: &Ty) -> bool {
-        match ty {
+    fn holds_of(&self, ty: &Ty) -> Holds {
+        let mut h = Holds::of(ty, &self.types);
+        // A `dyn` value with a table holds the function values of the table
+        h.fns |= self.has_dyn_table(ty);
+        h
+    }
+
+    /// Whether values of the type can hold `dyn` values with a table (also in the fields of `struct`s and `enum`s).
+    pub(crate) fn has_dyn_table(&self, ty: &Ty) -> bool {
+        let table = |t: &Ty| match t {
             Ty::Dyn(t) => self
                 .dyn_impls
                 .contains_key(&(t.to_string(), crate::value::DYN_TABLE_TYPE.to_string())),
-            _ => ty.inner().any(|t| self.has_dyn_table(t)),
-        }
+            _ => false,
+        };
+        crate::value::HoldsWalk::run_with(&self.types, &table, false, ty)
     }
 
     /// Whether the value holds a lambda (which a module variable cannot keep: its name in saves changes with its text).
@@ -563,10 +616,7 @@ impl Program {
         let locals = self.labels.iter().flat_map(|l| l.locals.iter());
         for l in locals.chain(self.fns.iter().flat_map(|f| f.locals.iter())) {
             if !out.contains_key(&l.ty) {
-                let mut h = Holds::of(&l.ty, &self.types);
-                // A `dyn` value with a table holds the function values of the table
-                h.fns |= self.has_dyn_table(&l.ty);
-                out.insert(l.ty.clone(), h);
+                out.insert(l.ty.clone(), self.holds_of(&l.ty));
             }
         }
         out
@@ -636,6 +686,11 @@ pub(crate) struct IdSite {
 pub(crate) const LAMBDA_NAME: &str = "<lambda>";
 
 pub(crate) const HIDDEN_ASSOC_NAME: &str = "<assoc>";
+
+/// How the hidden function value of the method `method` of the trait `full` is named after the type it is for.
+pub(crate) fn table_method_name(full: &str, method: &str) -> String {
+    format!("{full}/{method}")
+}
 
 impl Program {
     /// Whether the module is the source of a package (`spec/host/03-packages.md` 3.1a).
@@ -1361,14 +1416,14 @@ impl Program {
             (_, Ty::Param(p)) => params
                 .iter()
                 .find(|(n, _)| *n == **p)
-                .is_none_or(|(_, ts)| ts.iter().all(|t| self.implements_value(v, t))),
+                .is_none_or(|(_, ts)| ts.iter().all(|t| self.implements_bound(v, t))),
             (Value::List(xs), Ty::List(t)) => xs
                 .as_slice()
                 .iter()
                 .all(|x| self.dyn_fits(x, t, params, handle)),
-            (Value::Map(m), Ty::Map(_, vt)) => {
-                m.iter().all(|(_, x)| self.dyn_fits(x, vt, params, handle))
-            }
+            (Value::Map(m), Ty::Map(kt, vt)) => m.iter().all(|(k, x)| {
+                self.dyn_fits(k, kt, params, handle) && self.dyn_fits(x, vt, params, handle)
+            }),
             (Value::Option(OptionValue(Some(x))), Ty::Option(t)) => {
                 self.dyn_fits(x, t, params, handle)
             }
@@ -1416,7 +1471,12 @@ impl Program {
 
     /// Whether the `fn` numbered `f` takes these parameters and returns this type (a script changed since a save can have
     /// changed them).
-    fn fn_has_type(&self, f: u32, params: &[crate::value::Ty], ret: &crate::value::Ty) -> bool {
+    pub(crate) fn fn_has_type(
+        &self,
+        f: u32,
+        params: &[crate::value::Ty],
+        ret: &crate::value::Ty,
+    ) -> bool {
         use crate::value::Ty;
         let Some(code) = self.fns.get(f as usize) else {
             return false;
@@ -1455,6 +1515,164 @@ impl Program {
             && code.ret.as_ref().unwrap_or(&crate::value::Ty::Unit) == ret
     }
 
+    /// `v`, read from a save as a value of the type `ty`, with the method tables that its `dyn` values have in this program:
+    /// a save of a version that kept some of those values without a table has the values alone. One whose methods are not
+    /// found is left as it is (it does not fit the type then).
+    pub(crate) fn with_tables(&self, v: Value, ty: &crate::value::Ty) -> Value {
+        let table = |((_, kind), _): (&(String, String), _)| kind == crate::value::DYN_TABLE_TYPE;
+        if !self.dyn_impls.iter().any(table) {
+            return v;
+        }
+        v.map_dyn(ty, &self.types, &mut |v, t| self.with_table(v, t))
+    }
+
+    /// The value `v` of `dyn t` with its table, if the values of `dyn t` have one and `v` is without it.
+    fn with_table(&self, v: Value, t: &str) -> Value {
+        let table = crate::value::DYN_TABLE_TYPE;
+        let made = || {
+            let entry = self.dyn_impls.get(&(t.to_string(), table.to_string()))?;
+            let key = dispatch_key(&v).filter(|k| *k != table)?;
+            let fns = entry.first()?.1.iter().map(|name| {
+                let site = format!("{HIDDEN_ASSOC_NAME}#{key}:{name}");
+                let f = self
+                    .fns
+                    .iter()
+                    .position(|c| c.site.as_deref() == Some(&site))?;
+                Some(Value::Fn(Shared::new(crate::value::FnValue {
+                    f: f as u32,
+                    captures: Box::new([]),
+                })))
+            });
+            let fns = fns.collect::<Option<Vec<_>>>()?;
+            let i = crate::value::type_index(&self.types, table)?;
+            Some((self.value_names.get(i)?.shape.clone()?, fns))
+        };
+        match made() {
+            Some((shape, fns)) => {
+                let fields = vec![v, Value::List(fns.into())];
+                Value::Struct(Shared::new(crate::value::StructValue::new_typed(
+                    shape, fields,
+                )))
+            }
+            None => v,
+        }
+    }
+
+    /// The `fn` that `impl Eq` gives for `==` of `v`: that of its kind, when the constraints of the `impl` are met by what
+    /// is inside `v`.
+    pub(crate) fn eq_of(&self, v: &Value) -> Option<u32> {
+        let key = dispatch_key(v)?;
+        let f = *self.eq_impls.get(key)?;
+        self.bounds_met(&self.impl_bounds.eq, key, v).then_some(f)
+    }
+
+    /// The `fmt` that `impl Display` gives for the text of `v` (see [`Self::eq_of`]).
+    pub(crate) fn fmt_of(&self, v: &Value) -> Option<u32> {
+        let key = dispatch_key(v)?;
+        let f = *self.display_impls.get(key)?;
+        self.bounds_met(&self.impl_bounds.display, key, v)
+            .then_some(f)
+    }
+
+    /// Whether [`Self::fmt_of`] looks inside `v`.
+    pub(crate) fn fmt_depends(&self, v: &Value) -> bool {
+        let of = &self.impl_bounds.display;
+        !of.is_empty() && dispatch_key(v).is_some_and(|key| of.contains_key(key))
+    }
+
+    fn bounds_met(&self, of: &KindBounds, key: &str, v: &Value) -> bool {
+        of.is_empty()
+            || of.get(key).is_none_or(|params| {
+                crate::value::find_type(&self.types, key)
+                    .is_none_or(|d| self.dyn_fits(v, &d.own_ty(), params, &|_, _| true))
+            })
+    }
+
+    /// Finds [`ImplBounds`].
+    pub(crate) fn make_impl_bounds(&self) -> ImplBounds {
+        let of = |name: &str| {
+            let impls = self.dyn_impls.iter().filter(|((t, _), _)| t == name);
+            impls
+                .filter(|(_, params)| params.iter().any(|(_, ts)| !ts.is_empty()))
+                .map(|((_, kind), params)| (kind.clone(), params.clone()))
+                .collect()
+        };
+        ImplBounds {
+            eq: of("Eq"),
+            display: of("Display"),
+        }
+    }
+
+    /// Whether the value put in for a type parameter implements the trait (or meets the built-in constraint) `t`.
+    fn implements_bound(&self, v: &Value, t: &str) -> bool {
+        let v = match v {
+            Value::Struct(st) if v.has_table() => &st.values()[0],
+            _ => v,
+        };
+        match (t, v) {
+            ("Lerp" | "Default" | "Ord", Value::Int(_) | Value::Float(_) | Value::Fixed(_))
+            | ("Lerp<fixed>", Value::Int(_) | Value::Fixed(_))
+            | ("Default" | "Ord", Value::Bool(_) | Value::Char(_) | Value::Str(_))
+            | ("Default", Value::Unit | Value::List(_) | Value::Map(_) | Value::Option(_)) => true,
+            ("Ord", Value::Unit) => true,
+            ("Default" | "Ord", Value::Tuple(st)) => {
+                st.values().iter().all(|x| self.implements_bound(x, t))
+            }
+            // A `struct` whose fields all have default values
+            ("Default", Value::Struct(st))
+                if crate::value::find_type(&self.types, st.ty()).is_some_and(|d| {
+                    st.shape()
+                        .fields()
+                        .iter()
+                        .all(|f| d.field_default(f).is_some())
+                }) =>
+            {
+                true
+            }
+            // Its own `eq`, or by what is inside
+            ("Eq", _) => self.implements_kind(v, t) || self.meets_inside(v, "=="),
+            ("==" | "Key" | "Serializable", _) => self.meets_inside(v, t),
+            _ => self.implements_kind(v, t),
+        }
+    }
+
+    /// Whether the value and all that is inside it meet a constraint that the contents of a type decide: `Key`,
+    /// `Serializable`, or `==` (`Eq` without an `impl`). The compiler says which `struct`s and `enum`s do (`dyn_impls`).
+    fn meets_inside(&self, v: &Value, t: &str) -> bool {
+        let inside = |x: &Value| self.meets_inside(x, t);
+        match v {
+            Value::Unit
+            | Value::Int(_)
+            | Value::Fixed(_)
+            | Value::Bool(_)
+            | Value::Char(_)
+            | Value::Str(_) => true,
+            Value::Float(_) => t != "Key",
+            Value::Identity(_) => t != "Serializable",
+            Value::Tuple(st) => st.values().iter().all(inside),
+            Value::List(_) | Value::Map(_) | Value::Option(_) | Value::Result(_) if t == "Key" => {
+                false
+            }
+            Value::List(xs) => xs.as_slice().iter().all(inside),
+            Value::Map(m) => m.iter().all(|(k, x)| {
+                (t != "Serializable" || matches!(k, Value::Int(_) | Value::Str(_)))
+                    && inside(k)
+                    && inside(x)
+            }),
+            Value::Option(OptionValue(x)) => x.as_ref().is_none_or(|x| inside(x)),
+            Value::Result(r) => match r.get() {
+                Ok(x) | Err(x) => inside(x),
+            },
+            Value::Struct(_) | Value::Enum(_) => self.implements_kind(v, t),
+            Value::Fn(_)
+            | Value::Label(_)
+            | Value::Iter(_)
+            | Value::Fiber(_)
+            | Value::Sender(_)
+            | Value::Receiver(_) => false,
+        }
+    }
+
     /// Whether the value's kind implements the trait `t` (with the constraints of the `impl` met by the values inside).
     fn implements_value(&self, v: &Value, t: &str) -> bool {
         // A trait whose methods take tables has its `dyn` values with the table (the entry holds the number of methods)
@@ -1476,6 +1694,28 @@ impl Program {
     }
 
     fn implements_kind(&self, v: &Value, t: &str) -> bool {
+        // The built-in types are `Display` without an `impl` (`always_displayed` of the compiler says the same of types)
+        let built_in = match v {
+            Value::Enum(e) => e.ty() == "Ordering",
+            Value::Struct(st) => st.ty() == "Range",
+            Value::Unit
+            | Value::Int(_)
+            | Value::Float(_)
+            | Value::Fixed(_)
+            | Value::Bool(_)
+            | Value::Char(_)
+            | Value::Str(_)
+            | Value::Identity(_)
+            | Value::List(_)
+            | Value::Map(_)
+            | Value::Option(_)
+            | Value::Result(_)
+            | Value::Tuple(_) => true,
+            _ => false,
+        };
+        if built_in && t == "Display" {
+            return true;
+        }
         let Some(key) = dispatch_key(v) else {
             return false;
         };
@@ -1485,10 +1725,19 @@ impl Program {
         if params.iter().all(|(_, ts)| ts.is_empty()) {
             return true;
         }
-        match crate::value::find_type(&self.types, key) {
-            Some(d) => self.dyn_fits(v, &d.own_ty(), params, &|_, _| true),
-            None => true,
-        }
+        let param = |i: usize| {
+            let name = params.get(i).map_or("", |(n, _)| n);
+            Shared::new(crate::value::Ty::Param(name.into()))
+        };
+        let ty = match (v, crate::value::find_type(&self.types, key)) {
+            (_, Some(d)) => d.own_ty(),
+            (Value::List(_), None) => crate::value::Ty::List(param(0)),
+            (Value::Map(_), None) => crate::value::Ty::Map(param(0), param(1)),
+            (Value::Option(_), None) => crate::value::Ty::Option(param(0)),
+            (Value::Result(_), None) => crate::value::Ty::Result(param(0), param(1)),
+            _ => return true,
+        };
+        self.dyn_fits(v, &ty, params, &|_, _| true)
     }
 }
 

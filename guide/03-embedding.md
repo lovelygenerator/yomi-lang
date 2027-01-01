@@ -47,7 +47,7 @@ let mut vm = Vm::new(&program, &reg, config.clone())?;
 
 `compile` は、ソースの並びを型検査して `Program` にします。成功すると警告も返り、誤りは診断の一覧で返ります。コアはファイルを読まないので、ソースはそれぞれ、名前・種類・本文を持つ `Source` で渡します。`approval.script.yomi` は台本DSL（素の行・引用行・安定 ID を書ける）なので `Source::script`、コア言語（`名前.yomi`）なら `Source::core` です。コア言語に台本DSLの構文を書くと、エラー `script_syntax_in_core` になります。ファイルのパスからは、`Source::from_path` で名前と種類が決まります。`Vm` は、`Program` と `Registry` を借りて動きます。`VmConfig` は、実行の上限などの設定です（[07 安全に動かす](07-running-safely.md)）。
 
-借りた参照を持てない場所（ゲームエンジンのコンポーネント・長く生きるタスクなど）に `Vm` を置くときは、`Vm::new_shared(Arc<Program>, Arc<Registry>, config)` を使います。できる `Vm` は、何も借りず（`Vm<'static>`）、`Program` と `Registry` は、最後の `Vm` を捨てたときに解放されます。ロードは `Vm::load_shared` です。
+借りた参照を持てない場所（ゲームエンジンのコンポーネント・長く生きるタスクなど）に `Vm` を置くときは、`Vm::new_shared(Arc<Program>, Arc<Registry>, config)` を使います。できる `Vm` は、何も借りず（`Vm<'static>`）、`Program` と `Registry` は、最後の `Vm` を捨てたときに解放されます。ロードは `Vm::load_shared` です。1 つの `Program` を多くのスレッドの VM で同時に動かすときは、スレッドごとに `program.unshared()` で写しを作ると、文字列や `enum` の値を作る所でスレッドどうしが待ち合いません。
 
 `vm.run()` は、次の停止点か、台本の終わりまで進みます。
 
@@ -65,7 +65,7 @@ match vm.run()? {
 
 `Yield::Stop` は、止まったコマンド（`command`）と、評価済みの引数（`args`）です。ホストは、コマンドの名前で分け、処理をして、`vm.resume(Input::Return(値))` で戻り値を返します。値の型は、登録したコマンドの戻り値と合っていなければなりません。
 
-毎フレームなど、ホストの側で台本を動かす回数を決めるときは、開始ラベルから動かす代わりに、`vm.start_label("main::update", 引数)` でラベルを引数つきで始められます。ラベルの末尾で `Yield::Returned(戻り値)` が返り、VM は待機中に戻ります。`vm.call_fn("main::draw", 引数)` は、`fn` を呼んで値を返します。止まっている間にも呼べて、VM の状態（乱数を含む）は変わりません。毎フレーム呼ぶなら、`program.label_entry("main::update")`・`program.fn_entry("main::draw")` で名前を前もって解決し、`vm.start_label_entry`・`vm.call_fn_entry` で呼べます。画面のボタンなどで、どの停止点からでも決まったラベルへ移るときは、`vm.jump_label("main::map", 引数)` を使います。今の停止点には答えずに捨て、`call` の積み重ねも捨てて、`start_label` と同じようにラベルを始めます（変数・パッケージの状態・履歴は残ります）。捨てた流れの `defer` は、次の `run` の先頭で、移った先のラベルより前に動きます。移る前に `vm.snapshot()` を取っておけば、`restore` で元の停止点へ戻れます。開始ラベルを持たない VM は、`VmConfig::start("")` で作ります（[host/01-execution/](../spec/host/01-execution/README.md) の 1.4b）。
+毎フレームなど、ホストの側で台本を動かす回数を決めるときは、開始ラベルから動かす代わりに、`vm.start_label("main::update", 引数)` でラベルを引数つきで始められます。ラベルの末尾で `Yield::Returned(戻り値)` が返り、VM は待機中に戻ります。`vm.call_fn("main::draw", 引数)` は、`fn` を呼んで値を返します。止まっている間にも呼べて、VM の状態（乱数を含む）は変わりません。そのため、`random` を引く `fn` は、呼ぶたびに同じ値を返します。引く所がないかは、`program.random_draws(&entry, &registry)` で前もって調べられます。毎フレーム呼ぶなら、`program.label_entry("main::update")`・`program.fn_entry("main::draw")` で名前を前もって解決し、`vm.start_label_entry`・`vm.call_fn_entry` で呼べます。画面のボタンなどで、どの停止点からでも決まったラベルへ移るときは、`vm.jump_label("main::map", 引数)` を使います。今の停止点には答えずに捨て、`call` の積み重ねも捨てて、`start_label` と同じようにラベルを始めます（変数・パッケージの状態・履歴は残ります）。捨てた流れの `defer` は、次の `run` の先頭で、移った先のラベルより前に動きます。移る前に `vm.snapshot()` を取っておけば、`restore` で元の停止点へ戻れます。開始ラベルを持たない VM は、`VmConfig::start("")` で作ります（[host/01-execution/](../spec/host/01-execution/README.md) の 1.4b）。
 
 ## 並んで動く流れ（ファイバー）
 

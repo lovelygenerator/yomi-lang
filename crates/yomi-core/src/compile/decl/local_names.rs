@@ -234,10 +234,9 @@ impl Compiler<'_> {
             );
             return;
         }
-        if let Some(rest) = imp
-            .path
-            .strip_prefix(crate::compile::expr::std_names::FLOAT_CONSTS_PATH)
-        {
+        // `self::`, `super::` and `crate::` are read from this module, as in a `use` at the top of it
+        let path = self.use_target(&imp.path);
+        if let Some(rest) = path.strip_prefix(crate::compile::expr::std_names::FLOAT_CONSTS_PATH) {
             let c = match rest.strip_prefix("::") {
                 None if rest.is_empty() => Some(None),
                 Some(c) if crate::compile::expr::std_names::float_const(c).is_some() => {
@@ -252,15 +251,13 @@ impl Compiler<'_> {
                 return;
             }
         }
-        if !imp.path.starts_with("self::")
-            && let Some(&i) = self.module_index.get(&imp.path)
-        {
+        if let Some(&i) = self.module_index.get(&path) {
             let old = self.md_mut().imports.insert(local.clone(), i);
             saved.imports.push((local, old));
             self.import_sites.push(site);
             return;
         }
-        if let Some(pkg) = self.package_path(&imp.path).map(str::to_string) {
+        if let Some(pkg) = self.package_path(&path).map(str::to_string) {
             if imp.aliased {
                 self.name_error(imp.pos, DiagCode::PackageAlias, &imp.path);
                 return;
@@ -270,12 +267,25 @@ impl Compiler<'_> {
             self.import_sites.push(ImportSite { local: pkg, ..site });
             return;
         }
+        // A module or package that another module brought in (`use facade::inner`)
+        let old_module = self.md().imports.get(&local).copied();
+        let packages = self.md().pkg_imports.clone();
+        if self.declare_reexported_use(imp, &path) {
+            let md = self.md();
+            let pkgs: Vec<String> = md.pkg_imports.difference(&packages).cloned().collect();
+            if md.imports.get(&local).copied() != old_module {
+                saved.imports.push((local, old_module));
+            }
+            saved
+                .pkg_imports
+                .extend(pkgs.into_iter().map(|p| (p, false)));
+            return;
+        }
         if self.local_item_use(imp, saved) {
             self.import_sites.push(ImportSite { item: true, ..site });
             return;
         }
         // A command of a package (`use std::text::len`, `use facade::len`)
-        let path = self.use_target(&imp.path);
         if let Some((pkg, cmd, hidden)) = self.command_path(&path) {
             if let Some(decl) = hidden
                 && !self.sees_every_item()
@@ -508,19 +518,20 @@ impl Compiler<'_> {
     /// The `enum` that the path of an `use` in a body names (`Type`, `self::Type`, `module::Type`), with the variant
     /// after it when `variant` (`Type::Variant`). Reports a path that names none.
     fn local_enum(&mut self, path: &str, pos: Pos, variant: bool) -> Option<(u32, Option<String>)> {
+        let target = self.use_target(path);
         let (head, leaf) = if variant {
-            let Some((h, v)) = path.rsplit_once("::") else {
+            let Some((h, v)) = target.rsplit_once("::") else {
                 self.unknown_module(path, pos, true, "module");
                 return None;
             };
             (h, Some(v.to_string()))
         } else {
-            (path, None)
+            (target.as_str(), None)
         };
         let (module, ty) = match head.rsplit_once("::") {
             None => (Some(self.cur_mod), head),
             Some(("self", t)) => (Some(self.cur_mod), t),
-            Some((m, t)) => (self.module_index.get(m).copied(), t),
+            Some((m, t)) => (self.module_by_path(m), t),
         };
         let found = module.and_then(|m| {
             self.modules[m]

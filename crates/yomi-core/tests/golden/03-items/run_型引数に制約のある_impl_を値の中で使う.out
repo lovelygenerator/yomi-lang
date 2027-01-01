@@ -1,0 +1,5 @@
+停止 ui::say("<13> [<13>, <42>] Some(<13>) <13> [<13>] <13> <13>")
+停止 ui::say("true false true true true")
+停止 ui::say("false true Ordering::Equal [<42>, <13>] Some(<42>)")
+停止 ui::say("<13> <13> [<13>]")
+終了

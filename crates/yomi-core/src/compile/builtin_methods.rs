@@ -38,6 +38,7 @@ pub(crate) const BUILTIN_METHODS: &[(&str, &[(&str, &str)])] = &[
             ("wrapping_shl", "(n: int) -> int"),
             ("wrapping_shr", "(n: int) -> int"),
             ("unsigned_shr", "(n: int) -> int"),
+            ("unsigned_rem", "(n: int) -> int"),
         ],
     ),
     (

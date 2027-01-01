@@ -257,6 +257,9 @@ impl<'a> Source<'a> {
     fn dialect(module: impl Into<Cow<'a, str>>, dialect: impl Into<Cow<'a, str>>, text: &'a str) -> Self;
     fn dialect_name(&self) -> Option<&str>;   // SourceKind::Dialect のときだけ Some
 }
+impl Registry {
+    fn set_dialect_registry(&mut self, registry: Registry);   // 変換を動かす登録表（feature unstable-dialect）
+}
 ```
 
 - 方言の名前は識別子。組み込みの DSL 名（`script`・`migrations`・`schema`・`contract`）と `dialect` は使えない（`dialect_failed`。`reason` は `reserved_name`）。同じ名前を 2 回渡すと、あとのもの。 <!-- rule: dialect-config.name -->
@@ -265,6 +268,7 @@ impl<'a> Source<'a> {
 - **補足**：Bevy では、`YomiPlugin::dialect` で渡す（[10.1](10-bevy/01-plugin.md#101-プラグインと登録)）。
 - 方言のファイルの変換が設定にないときは、そのファイルは `dialect_converter_missing`（引数 `name` は方言の名前）。 <!-- rule: dialect-config.missing -->
 - feature `unstable-dialect` がなければ、`SourceKind::Dialect` のソースは `dialect_feature_disabled`（引数 `name` は方言の名前）。 <!-- rule: dialect-config.feature -->
+- **変換を動かす登録表**：変換（`lower`・`format`・`tokens`・`complete`・`actions`）は、コンパイルに渡した登録表で動かす。`Registry::set_dialect_registry(registry)` を呼ぶと、代わりに `registry` で動かす。宣言ファイルから作った登録表（[2.8](02-registry.md#28-宣言ファイル)）は、コマンドを実行する関数を持たないので、これで標準パッケージなどを持つ登録表を渡す。変換のモジュールを含む台本の検査には、もとの登録表を使う（変換のモジュールは、どちらの登録表でもコンパイルできなければならない）。もとの登録表が宣言ファイルからのもののときは、定数の問い合わせ型の値も `registry` で計算する（[2.8](02-registry.md#28-宣言ファイル)）。呼ぶと、`revision` が変わる。 <!-- rule: dialect-config.registry -->
 
 ## 20.4 コンパイル
 
@@ -335,6 +339,7 @@ impl DialectTokenKind { fn as_str(self) -> &'static str; }
 ## 20.7 道具
 
 - `yomi` コマンド：`yomi.toml` の `[dialects]`（[6.22](06-cli/22-project.md)・[6.23](06-cli/23-dependencies.md)）から `CompileOptions::dialect` を作る。`check`・`run`・`test` など台本をコンパイルするコマンド・LSP・MCP・`fmt` が、方言のファイルを扱う。 <!-- rule: dialect-tools.cli -->
+- `yomi` コマンドは、宣言ファイル（`--decls`・`yomi.toml` の `host.decls`）の登録表で検査するとき、変換を、組み込みの登録表に宣言ファイルを足したもの（[2.8a](02-registry.md#28a-宣言ファイルを足すadd_decls)）で動かす。組み込みの登録表と宣言が合わず、足せないときは、組み込みの登録表で動かす。 <!-- rule: dialect-tools.cli-decls -->
 - `yomi` コマンドの方言を作る道具：`yomi dialect new`（変換のひな形・試験の例・`[dialects]` の行）、`yomi dialect test`（試験の例の変換の結果を期待のファイルと比べる）、`yomi dialect lower`（変換の結果を見せる）。[6.26](06-cli/26-dialect.md)。 <!-- rule: dialect-tools.cli-dialect -->
 - **補足**：`yomi-wasm`：`new Yomi({ dialects })`、`dialectLower`（[host/16-wasm.md](16-wasm.md)）。Playground は、方言のファイルを開いているとき、変換した `core` を読み取り専用で横に出す。
 

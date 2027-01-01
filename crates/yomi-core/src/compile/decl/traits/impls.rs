@@ -2,6 +2,28 @@
 
 use super::*;
 
+/// Whether types put in for the type parameters can make `a` and `b` the same type (those of `a` are not those of `b`; that
+/// one stands in several places is not looked at).
+fn can_be_same(a: &Ty, b: &Ty) -> bool {
+    match (a, b) {
+        _ if a == b => true,
+        (Ty::Param(_), _) | (_, Ty::Param(_)) => true,
+        (Ty::List(a), Ty::List(b)) | (Ty::Option(a), Ty::Option(b)) => can_be_same(a, b),
+        (Ty::Map(a, b), Ty::Map(c, d)) | (Ty::Result(a, b), Ty::Result(c, d)) => {
+            can_be_same(a, c) && can_be_same(b, d)
+        }
+        (Ty::Tuple(a), Ty::Tuple(b)) => {
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| can_be_same(a, b))
+        }
+        (Ty::Struct(m, a), Ty::Struct(n, b)) | (Ty::Enum(m, a), Ty::Enum(n, b)) => {
+            m == n && a.iter().zip(b.iter()).all(|(a, b)| can_be_same(a, b))
+        }
+        // (not looked into: said to be the same rather than missed)
+        (Ty::Fn(..), Ty::Fn(..)) | (Ty::Label(..), Ty::Label(..)) => true,
+        _ => false,
+    }
+}
+
 impl Compiler<'_> {
     /// Registers the `impl`s of a module (which trait, for which type). Their methods are checked after the trait methods
     /// are read. Returns the index into `impls` for each `impl` (`None` if it was rejected).
@@ -63,7 +85,7 @@ impl Compiler<'_> {
         let target = target?;
         let key = match &target {
             Ty::Struct(name, args) | Ty::Enum(name, args) => {
-                let own: Vec<Ty> = type_params
+                let own: Vec<Ty> = written_params(&type_params)
                     .iter()
                     .map(|p| Ty::Param(p.name.clone()))
                     .collect();
@@ -90,7 +112,7 @@ impl Compiler<'_> {
             }
             // `impl<T> Trait for list<T>`: the `impl`'s type parameters, in order
             _ if let Some(args) = builtin_args(&target) => {
-                let own: Vec<Ty> = type_params
+                let own: Vec<Ty> = written_params(&type_params)
                     .iter()
                     .map(|p| Ty::Param(p.name.clone()))
                     .collect();
@@ -122,9 +144,7 @@ impl Compiler<'_> {
             return None;
         };
         let own_type = matches!(&target, Ty::Struct(n, _) | Ty::Enum(n, _)
-            if (self.types.iter().skip(self.registry_types).any(|t| *t.name == n[..])
-                && n.rsplit_once("::").is_some_and(|(m, _)| m == self.decl_prefix()))
-                || self.own_package_type(n));
+            if self.own_type(n) || self.own_package_type(n));
         // The REPL can implement any trait for any type (`spec/host/07-repl/`)
         if self.traits[t].module != self.cur_mod && !own_type && self.repl.is_none() {
             let shown = self.trait_shown(&self.traits[t].name.clone());
@@ -144,11 +164,11 @@ impl Compiler<'_> {
             );
             return None;
         }
-        if self.traits[t].name == "Ord" && !self.meets(&target, &Constraint::Eq) {
-            self.constraint_error(d.pos, None, &target, &Constraint::Eq);
-            return None;
-        }
-        if self.impl_index.contains_key(&(t, key.clone())) || self.overlaps_template(t, &key) {
+        let taken = match &template {
+            Some(args) => self.overlaps_templates(t, &key, args),
+            None => self.impl_index.contains_key(&(t, key.clone())),
+        };
+        if taken || self.overlaps_template(t, &key) {
             let shown = self.trait_shown(&self.traits[t].name.clone());
             self.error(
                 d.pos,
@@ -159,7 +179,7 @@ impl Compiler<'_> {
         }
         let assoc_types = self.impl_assoc_types(d, t, &type_params);
         let idx = self.impls.len();
-        self.impl_index.insert((t, key.clone()), idx);
+        self.impl_index.entry((t, key.clone())).or_insert(idx);
         self.impls.push(ImplInfo {
             trait_idx: t,
             key,
@@ -204,10 +224,7 @@ impl Compiler<'_> {
     /// (an instance's `impl` and a template of its trait that fits it).
     fn overlaps_template(&self, t: usize, key: &str) -> bool {
         match &self.traits[t].base {
-            Some((b, args)) => self
-                .impl_index
-                .get(&(*b, key.to_string()))
-                .is_some_and(|&i| self.template_fits(i, args)),
+            Some((b, args)) => self.template_for(*b, key, args).is_some(),
             // A template is checked against the instances' `impl`s once it is in the table (see `declare_impl`)
             None => false,
         }
@@ -220,8 +237,33 @@ impl Compiler<'_> {
             return Some(i);
         }
         let (b, args) = self.traits[t].base.as_ref()?;
-        let &i = self.impl_index.get(&(*b, key.to_string()))?;
-        self.template_fits(i, args).then_some(i)
+        self.template_for(*b, key, args)
+    }
+
+    /// The template of the trait `base` for values of the kind `key` that serves the type arguments `args`.
+    pub(in crate::compile) fn template_for(
+        &self,
+        base: usize,
+        key: &str,
+        args: &[Ty],
+    ) -> Option<usize> {
+        // (the first one is in the table; there are others only where one is)
+        let &first = self.impl_index.get(&(base, key.to_string()))?;
+        (first..self.impls.len()).find(|&i| {
+            let im = &self.impls[i];
+            im.trait_idx == base && im.key == key && self.template_fits(i, args)
+        })
+    }
+
+    /// Whether a template of the trait `base` for the kind `key` already declared can serve an instance that one with the
+    /// arguments `args` serves. (The `fn` is chosen by the instance and the kind of the value, so also when the types of
+    /// the values differ: `C<list<int>>` is `C<T>` for `W<list<int>>` and `C<list<T>>` for `W<int>`.)
+    fn overlaps_templates(&self, base: usize, key: &str, args: &[Ty]) -> bool {
+        self.impls
+            .iter()
+            .filter(|im| im.trait_idx == base && im.key == key)
+            .filter_map(|im| im.trait_args.as_ref())
+            .any(|other| other.iter().zip(args).all(|(a, b)| can_be_same(a, b)))
     }
 
     /// Makes the instances that the templates for the kind of `ty` serve for it (`Convert<str>` for `Wrap<str>`), so that
@@ -252,10 +294,7 @@ impl Compiler<'_> {
                         )
                     })
                     .collect();
-                fits.then_some(())
-                    .and(args)
-                    .filter(|a| !a.iter().any(Ty::contains_param))
-                    .map(|a| (im.trait_idx, a))
+                fits.then_some(()).and(args).map(|a| (im.trait_idx, a))
             })
             .collect();
         for (base, args) in found {
@@ -465,6 +504,10 @@ impl Compiler<'_> {
             let outer =
                 core::mem::replace(&mut self.type_params, self.impls[ii].type_params.clone());
             self.check_impl_supers(t, &target, d.pos, &target_text);
+            // (with the type parameters in scope, and once every `impl Eq` is declared)
+            if self.traits[t].name == "Ord" && !self.meets(&target, &Constraint::Eq) {
+                self.constraint_error(d.pos, None, &target, &Constraint::Eq);
+            }
             for (name, bounds) in self.traits[t].assoc_types.clone() {
                 match self.impls[ii].assoc_types.get(&name).cloned() {
                     Some(ty) => {
@@ -509,6 +552,7 @@ impl Compiler<'_> {
                     continue;
                 }
                 self.trait_impl_methods.insert(flat, (t, m.name.clone()));
+                self.impl_targets.insert(flat, target.clone());
                 if let Ty::Struct(n, _) | Ty::Enum(n, _) = &target {
                     self.trait_impl_self.insert(flat, n.to_string());
                 }

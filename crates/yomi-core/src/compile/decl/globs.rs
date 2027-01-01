@@ -8,7 +8,7 @@ use crate::compile::*;
 use crate::syntax::ast::Import;
 
 /// What the `use path::*` of a module bring in.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in crate::compile) struct Globs {
     /// The modules: index, path written, whether the `use` re-exports (`pub use`), where the `use` starts.
     modules: Vec<(usize, String, Reexport, Pos)>,

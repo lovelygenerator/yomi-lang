@@ -58,10 +58,11 @@ impl Workspace {
         name: &str,
         depth: usize,
     ) -> Option<FoundMethod> {
+        let packages = self.package_paths();
         let snap = self.snapshot();
         let symbols = &snap.analysis.symbols;
         let base = base_type(ty);
-        let (home, ty_name) = type_home(module, base);
+        let (home, ty_name) = type_home(snap, &packages, module, base);
         // A method of an inherent `impl` of the type
         if let Some(id) = symbols.iter().position(|s| {
             s.kind == SymbolKind::Method
@@ -69,7 +70,7 @@ impl Workspace {
                 && s.name == name
                 && s.container
                     .as_deref()
-                    .is_some_and(|c| inherent_impl_of(c) == Some(ty_name))
+                    .is_some_and(|c| inherent_impl_of(c) == Some(ty_name.as_str()))
         }) {
             return Some(FoundMethod {
                 shown: id,
@@ -140,7 +141,8 @@ impl Workspace {
                     && s.container.as_deref() == Some(target)
                     && s.name == field)
                     .then(|| {
-                        type_of_detail(&s.detail).map(|t| qualify(symbols, &impl_module, module, t))
+                        type_of_detail(&s.detail)
+                            .map(|t| qualify(snap, &packages, (&impl_module, module), t))
                     })
                     .flatten()
             });

@@ -1,0 +1,4 @@
+4:21 const_eval_failed error="division_by_zero"
+5:20 type_mismatch expected="bool" found="int"
+6:19 not_constant
+7:36 const_eval_failed error="division_by_zero"

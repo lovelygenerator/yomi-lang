@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Yomi code metrics</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+  // The language and the theme are those chosen in the Playground, which is on the same site
+  const saved = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+  document.documentElement.lang = saved("yomi-playground-lang") ?? (navigator.language.startsWith("ja") ? "ja" : "en");
+  document.documentElement.dataset.theme = saved("yomi-playground-theme") ?? "auto";
+</script>
+<style>
+:root {
+  color-scheme: light dark;
+  --base: light-dark(#fef4f4, #221917);
+  --panel: light-dark(#ffffff, #2d2320);
+  --ink: light-dark(#563f2e, #fef4f4);
+  --soft: light-dark(#7a6250, #cdb9ae);
+  --line: light-dark(#ead9d5, #4a3a35);
+  --main: light-dark(#cb1b45, #e0506f);
+  --link: light-dark(#ad002d, #f58ea4);
+  --test: light-dark(#1e88a8, #2f9abb);
+  --words: light-dark(#8f8325, #9c8f33);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+html[lang="en"] [lang="ja"], html[lang="ja"] [lang="en"] { display: none; }
+body { margin: 0; background: var(--base); color: var(--ink); font: 16px/1.6 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+header, main, footer { max-width: 1180px; margin: auto; padding-inline: max(16px, 3vw); }
+header { padding-block: 32px 8px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; justify-content: space-between; }
+h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.1; margin: 0; }
+h2 { font-size: 26px; line-height: 1.2; margin: 64px 0 4px; }
+h3 { font-size: 18px; margin: 32px 0 4px; }
+p { margin: 8px 0; max-width: 70ch; }
+small, .soft { color: var(--soft); font-size: 14px; }
+a { color: var(--link); text-underline-offset: 3px; overflow-wrap: anywhere; }
+code { font-size: 0.95em; overflow-wrap: anywhere; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; }
+nav a { padding-block: 10px; }
+select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; min-height: 44px; padding: 0 8px; }
+:focus-visible { outline: 2px solid var(--test); outline-offset: 2px; }
+.figures { display: grid; margin-inline: -16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1px; margin-block: 24px 0; background: var(--line); border-block: 1px solid var(--line); }
+.figure { background: var(--base); padding: 16px; display: grid; align-content: start; }
+.figure dt { font-weight: 600; }
+.figure dd { margin: 0; }
+.figure .big { font-size: 40px; line-height: 1.2; font-weight: 600; }
+.figure .change { font-size: 14px; min-height: 1.6em; }
+.figure .note { color: var(--soft); font-size: 14px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; margin: 16px 0 8px; }
+.legend i, .tip i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.tip i { height: 3px; vertical-align: 4px; }
+i.code { background: var(--main); } i.test { background: var(--test); } i.words { background: var(--words); }
+.bar { position: relative; display: grid; grid-template-columns: minmax(70px, 150px) 1fr 70px; gap: 12px; align-items: center; padding: 4px 0; font-size: 14px; }
+.bar .fill { display: flex; gap: 2px; height: 18px; }
+.bar .fill i:last-child { border-radius: 0 4px 4px 0; }
+.bar .value { text-align: right; font-variant-numeric: tabular-nums; }
+.bar:hover .fill, .bar:focus .fill { filter: brightness(1.12); }
+.tip { display: none; position: absolute; z-index: 2; left: 90px; top: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; gap: 2px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.18); pointer-events: none; }
+.bar:hover .tip, .bar:focus .tip { display: grid; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 24px; margin: 32px 0; }
+figure { margin: 0; }
+figcaption b, figcaption small { display: block; }
+svg { width: 100%; max-width: 340px; display: block; }
+svg .axis { stroke: var(--line); fill: none; }
+svg .line { stroke: var(--main); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; fill: none; }
+svg circle { fill: var(--main); stroke: var(--base); stroke-width: 2; }
+svg circle.hit { fill: transparent; stroke: none; }
+svg .dot:hover circle:not(.hit) { r: 6px; }
+svg text { font-size: 11px; fill: var(--soft); }
+svg text.now { fill: var(--ink); font-size: 13px; font-weight: 600; }
+.scroll { overflow-x: auto; margin: 12px 0 24px; }
+table { border-collapse: collapse; font-size: 14px; width: 100%; }
+th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; vertical-align: top; }
+thead th { vertical-align: bottom; font-weight: 600; font-size: 13px; line-height: 1.3; min-width: 64px; }
+tbody th { font-weight: 400; min-width: 130px; }
+th:first-child { text-align: left; position: sticky; left: 0; background: var(--base); padding-left: 0; }
+.sum th, .sum td { font-weight: 600; border-bottom: 0; }
+details { border-bottom: 1px solid var(--line); }
+details details { margin-left: 16px; }
+details details:last-child { border-bottom: 0; }
+summary { cursor: pointer; padding: 10px 0; }
+.lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 0 48px; }
+.lists th:first-child { white-space: normal; }
+dl.terms { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 12px 24px; }
+dl.terms dt { font-weight: 600; }
+dl.terms dd { margin: 0; max-width: 70ch; }
+footer { padding-block: 48px; }
+@media (max-width: 600px) {
+  dl.terms { grid-template-columns: 1fr; gap: 2px; }
+  dl.terms dd { margin-bottom: 14px; }
+  .bar { grid-template-columns: 104px 1fr 58px; gap: 8px; }
+  tbody th { min-width: 110px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1><span lang="en">Yomi code metrics</span><span lang="ja">Yomi のコードの指標</span></h1>
+    <p><b>{{NAME}}</b> · <a href="{{REPOSITORY}}/commit/{{SHA}}"><code>{{SHORT}}</code></a> · {{DATE}}</p>
+  </div>
+  <nav>
+    <a href="../">Playground</a>
+    <a href="{{REPOSITORY}}">GitHub</a>
+    <a href="metrics.json">JSON</a>
+    <select id="lang" aria-label="Language"><option value="en">English</option><option value="ja">日本語</option></select>
+  </nav>
+</header>
+<main>
+  <p>
+    <span lang="en">What the Rust code of Yomi is made of, and the numbers that show whether it gets easier or harder to work with. They are counted from the public source by a small script, so they are approximations.</span>
+    <span lang="ja">Yomi の Rust のコードの内訳と、手を入れやすくなっているか、難しくなっているかを見るための数字です。公開しているソースから小さなスクリプトで数えた、概算の値です。</span>
+  </p>
+  <dl class="figures">{{FIGURES}}</dl>
+
+  <h2><span lang="en">By release</span><span lang="ja">版ごとの推移</span></h2>
+  <p>
+    <span lang="en">Every release is counted again from its tag each time this page is made, so all of them are counted in the same way.</span>
+    <span lang="ja">このページを作るたびに、どの版もタグから数え直します。どの版も、同じ数え方で比べられます。</span>
+  </p>
+  <div class="charts">{{CHARTS}}</div>
+  {{RELEASE_BARS}}
+  {{RELEASES}}
+
+  <h2><span lang="en">By crate</span><span lang="ja">クレート別</span></h2>
+  {{CRATE_BARS}}
+  {{CRATES}}
+  <p>{{LOCKED}}</p>
+
+  <h2><span lang="en">Inside each crate</span><span lang="ja">クレートの中</span></h2>
+  <p>
+    <span lang="en">By directory. A file and the directory of the same name are one row.</span>
+    <span lang="ja">ディレクトリ別の内訳です。同じ名前のファイルとディレクトリは 1 行にまとめます。</span>
+  </p>
+  {{INSIDE}}
+
+  <h2><span lang="en">Places to look at</span><span lang="ja">見ておく所</span></h2>
+  <p>
+    <span lang="en">A long function is not always a hard one: some are one large <code>match</code> that chooses what to do for each instruction.</span>
+    <span lang="ja">長い関数が、いつも難しいとは限りません。命令ごとに処理を選ぶだけの、大きな 1 つの <code>match</code> もあります。</span>
+  </p>
+  <div class="lists">{{LISTS}}</div>
+
+  <h2><span lang="en">What the numbers mean</span><span lang="ja">数字の意味</span></h2>
+  <dl class="terms">
+    <dt><span lang="en">Code, tests, examples</span><span lang="ja">実装・テスト・例</span></dt>
+    <dd><span lang="en">Lines with any code on them. Tests are the files under <code>tests/</code> and <code>benches/</code>, and what is compiled only for tests.</span><span lang="ja">コードのある行です。<code>tests/</code> と <code>benches/</code> のファイルと、テストのときだけコンパイルする部分をテストとします。</span></dd>
+    <dt><span lang="en">Docs and comments</span><span lang="ja">説明とコメント</span></dt>
+    <dd><span lang="en">Lines with only a doc comment, or only another comment. Scripts, guides and the specification are not counted.</span><span lang="ja">ドキュメントコメントだけの行と、それ以外のコメントだけの行です。台本・ガイド・仕様書は数えません。</span></dd>
+    <dt><span lang="en">Can panic</span><span lang="ja">panic しうる所</span></dt>
+    <dd><span lang="en"><code>unwrap()</code>, <code>expect("…")</code>, <code>panic!</code>, <code>unreachable!</code>, <code>todo!</code> and <code>unimplemented!</code> outside tests. <code>assert!</code>, indexes and arithmetic are not counted.</span><span lang="ja">テストの外の <code>unwrap()</code>・<code>expect("…")</code>・<code>panic!</code>・<code>unreachable!</code>・<code>todo!</code>・<code>unimplemented!</code> です。<code>assert!</code>・添字・算術は数えません。</span></dd>
+    <dt><span lang="en">Silenced lints</span><span lang="ja">lint の例外</span></dt>
+    <dd><span lang="en">The <code>allow</code> and <code>expect</code> attributes outside tests. All other warnings of the compiler and Clippy, and public items without documentation, stop the CI.</span><span lang="ja">テストの外の <code>allow</code> と <code>expect</code> の属性です。それ以外のコンパイラと Clippy の警告と、説明のない公開の項目は、CI が止めます。</span></dd>
+    <dt><span lang="en">Test functions</span><span lang="ja">テスト関数</span></dt>
+    <dd><span lang="en">Functions with a test attribute. One of them can run many scripts. The examples in doc comments are tests too, but are not counted.</span><span lang="ja">テストの属性が付いた関数です。1 つで多くの台本を動かすものもあります。ドキュメントコメントの例もテストですが、数えません。</span></dd>
+    <dt><span lang="en">Dependencies</span><span lang="ja">依存</span></dt>
+    <dd><span lang="en">What a crate names in its <code>[dependencies]</code>, with the optional ones.</span><span lang="ja">クレートが <code>[dependencies]</code> に書いているものです。選んで有効にするものも含みます。</span></dd>
+    <dt><span lang="en">Lines of a function</span><span lang="ja">関数の行数</span></dt>
+    <dd><span lang="en">Its lines of code, with the functions inside it. Functions of tests and examples are left out.</span><span lang="ja">コードのある行の数です。中に書いた関数も含みます。テストと例の関数は除きます。</span></dd>
+    <dt><span lang="en">Complexity</span><span lang="ja">複雑度</span></dt>
+    <dd><span lang="en">Cyclomatic complexity: 1 and the number of branches (<code>if</code>, loops, <code>&amp;&amp;</code>, <code>||</code>, and the arms of a <code>match</code> but one). <code>?</code> is not counted.</span><span lang="ja">循環的複雑度です。1 に、分岐（<code>if</code>・ループ・<code>&amp;&amp;</code>・<code>||</code>・<code>match</code> の腕から 1 を引いた数）を足します。<code>?</code> は数えません。</span></dd>
+    <dt><span lang="en">Maintainability</span><span lang="ja">保守性</span></dt>
+    <dd><span lang="en">The index of Visual Studio, from 0 to 100, from the length, the complexity and the number of tokens. Length weighs most: every long function comes near 0. It shows a direction better than a grade.</span><span lang="ja">Visual Studio と同じ式の指数（0〜100）です。長さ・複雑度・字句の数から計算します。長さの影響がいちばん大きく、長い関数はどれも 0 に近くなります。良し悪しの点数としてより、変化の向きを見るのに向きます。</span></dd>
+  </dl>
+</main>
+<footer class="soft">
+  <span lang="en">Made by <a href="{{REPOSITORY}}/tree/{{SHA}}/tools/metrics"><code>tools/metrics</code></a>, which counts tokens and does not expand macros.</span>
+  <span lang="ja"><a href="{{REPOSITORY}}/tree/{{SHA}}/tools/metrics"><code>tools/metrics</code></a> が作ったページです。字句を数えるだけで、マクロは展開しません。</span>
+</footer>
+<script>
+  const choice = document.getElementById("lang");
+  choice.value = document.documentElement.lang;
+  choice.addEventListener("change", () => {
+    document.documentElement.lang = choice.value;
+    try { localStorage.setItem("yomi-playground-lang", choice.value); } catch { /* the choice lasts as long as the page */ }
+  });
+</script>
+</body>
+</html>

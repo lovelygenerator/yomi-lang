@@ -297,7 +297,9 @@ fn functions() -> Vec<Callable> {
                 .unwrap()
                 .0
                 + open;
+            // After `.` and `::` a reserved word needs no `r#` (and `#` marks a number below)
             let name = sig[..open].split('<').next().unwrap();
+            let name = name.strip_prefix("r#").unwrap_or(name);
             let mut params = split(&sig[open + 1..close]);
             let has_self = params
                 .first()

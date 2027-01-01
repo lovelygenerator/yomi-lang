@@ -5,6 +5,7 @@
 
 use crate::compile::*;
 use crate::syntax::ast::Sep;
+use crate::value::OptionValue;
 use crate::vm::VmErrorKind;
 
 impl Compiler<'_> {
@@ -70,16 +71,48 @@ impl Compiler<'_> {
             }
             values.push(v);
         }
+        if self.registry.is_unknown_constant(&info.name) {
+            self.const_unknown = true;
+            return Some(Some(any_of(&info.ret, &self.types)));
+        }
         match pure(&values) {
             Ok(v) if !v.depth_within(crate::value::MAX_VALUE_DEPTH) => {
-                Some(self.const_failed(p, VmErrorKind::too_deep()))
+                Some(self.const_failed(p, VmErrorKind::too_deep(), any_of(&info.ret, &self.types)))
             }
             Ok(v) if v.approx_bytes() > crate::VmConfig::default().max_value_bytes => {
-                Some(self.const_failed(p, VmErrorKind::ValueTooLarge))
+                Some(self.const_failed(
+                    p,
+                    VmErrorKind::ValueTooLarge,
+                    any_of(&info.ret, &self.types),
+                ))
             }
             Ok(v) => Some(Some(v)),
-            Err(err) => Some(self.const_failed(p, VmErrorKind::from(err))),
+            Err(err) => {
+                Some(self.const_failed(p, VmErrorKind::from(err), any_of(&info.ret, &self.types)))
+            }
         }
+    }
+
+    /// The type of what the constant command that `e` calls gives, if `e` is such a call. No diagnostics.
+    pub(super) fn const_command_ret(&mut self, e: &Expr) -> Option<Ty> {
+        let before = self.diags.len();
+        let (package, member) = match e {
+            Expr::QueryCall(package, member, ..) => (package.clone(), member.clone()),
+            Expr::Call(name, _, p, ..) => {
+                let found = self.glob_command(name, *p);
+                self.diags.truncate(before);
+                found?
+            }
+            Expr::Method(base, name, _, _, Sep::Dot) => {
+                let receiver = self.const_quietly(base)?;
+                self.const_method_command(&receiver.ty(), name)?
+            }
+            _ => return None,
+        };
+        let info = self
+            .registry
+            .find_command(&format!("{package}::{member}"))?;
+        info.constant.then(|| info.ret.clone())
     }
 
     /// A tuple struct value `Name(args)` or `module::Name(args)`, as a constant. `None` when `e` is not one.
@@ -244,5 +277,14 @@ impl Compiler<'_> {
                 None
             }
         })
+    }
+}
+
+/// A value of the type `ty`, in place of one that is not known. Not an empty `list` or `None`, which do not tell their type.
+fn any_of(ty: &Ty, types: &[TypeDecl]) -> Value {
+    match ty {
+        Ty::List(t) => Value::List(vec![any_of(t, types)].into()),
+        Ty::Option(t) => Value::Option(OptionValue::some(any_of(t, types))),
+        ty => ty.default_in(types),
     }
 }

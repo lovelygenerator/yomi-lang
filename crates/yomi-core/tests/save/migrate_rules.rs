@@ -182,6 +182,33 @@ fn the_words_of_migrations_are_ordinary_names_elsewhere() {
     assert_eq!(util::run_all(&mut vm, 5), ["15", "<end>"]);
 }
 
+// @spec: migrate.version.migrate-required
+#[test]
+fn an_empty_block_can_be_written_on_one_line() {
+    for block in [
+        "migrate 2 {}",
+        "migrate 2 { }  // nothing to do",
+        "migrate 2 {\n}",
+    ] {
+        let migrate =
+            format!("{block}\nmigrate 3 {{\n    rename v2::main::gold -> main::coins\n}}\n");
+        let v2 = "\nmodule main {\n    save var gold: int\n}\n";
+        let new = "save var coins: int = 0\n";
+        let (prog, warnings) = compile(new, None, &migrate, &[(1, v2), (2, v2)])
+            .unwrap_or_else(|d| panic!("{block}: {d:?}"));
+        assert!(warnings.is_empty(), "{block}: {warnings:?}");
+        assert_eq!(prog.schema_version(), 3, "{block}");
+    }
+    // Statements go on lines of their own
+    let codes = error_codes_of(compile(
+        NEW,
+        None,
+        "migrate 2 { drop v1::main::name }\n",
+        &[(1, OLD_SCHEMA)],
+    ));
+    assert!(codes.contains(&DiagCode::UnexpectedToken), "{codes:?}");
+}
+
 // @spec: migrate.diag.schema-syntax
 #[test]
 fn a_syntax_error_in_a_frozen_schema_is_an_ordinary_syntax_diagnostic() {

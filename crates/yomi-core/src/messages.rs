@@ -126,12 +126,21 @@ fn core_source(lang: Lang) -> &'static str {
     }
 }
 
+/// Sets a number. The numbers of the message format are `f64`: one that it cannot hold is given as text.
+fn set_int(out: &mut FluentArgs<'static>, name: &'static str, n: i64) {
+    if n.unsigned_abs() <= 1 << f64::MANTISSA_DIGITS {
+        out.set(name, n);
+    } else {
+        out.set(name, n.to_string());
+    }
+}
+
 fn fluent_args(args: &[(&'static str, DiagArg)]) -> FluentArgs<'static> {
     let mut out = FluentArgs::new();
     for (name, value) in args {
         match value {
             DiagArg::Str(s) => out.set(*name, s.clone()),
-            DiagArg::Int(n) => out.set(*name, *n),
+            DiagArg::Int(n) => set_int(&mut out, name, *n),
             DiagArg::List(items) => out.set(*name, items.join(", ")),
         }
     }
@@ -380,7 +389,7 @@ impl Messages {
         let mut fluent = FluentArgs::new();
         for (name, value) in args {
             match value {
-                DiagArg::Int(n) => fluent.set(*name, *n),
+                DiagArg::Int(n) => set_int(&mut fluent, name, *n),
                 other => fluent.set(*name, other.to_string()),
             }
         }

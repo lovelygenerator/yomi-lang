@@ -1,4 +1,4 @@
-// @spec: contract.pure.random contract.pure.command contract.pure.write
+// @spec: contract.pure.random contract.pure.command contract.pure.write contract.pure.question
 save var gold: int = 10
 
 #[requires(random(1, 6) > 0)]
@@ -11,8 +11,26 @@ fn spend(n: int) -> int {
     n
 }
 
+fn first(xs: list<int>) -> Option<int> {
+    xs.first()
+}
+
+#[requires(first(xs)? > 0)]
+#[ensures(|r| r == Some(first(xs)?))]
+fn head(xs: list<int>) -> Option<int> {
+    first(xs)
+}
+
+// ラムダの中の `?` は、ラムダから抜けるだけ
+#[requires([xs].iter().filter_map(|x| Some(first(x)? + 1)).count() == 1)]
+fn head2(xs: list<int>) -> Option<int> {
+    first(xs)
+}
+
 label start {
     let _ = roll()
     let _ = spend(1)
+    let _ = head([1])
+    let _ = head2([1])
     end
 }

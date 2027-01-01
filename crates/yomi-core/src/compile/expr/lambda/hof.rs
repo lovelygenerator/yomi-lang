@@ -590,6 +590,67 @@ impl Compiler<'_> {
         )
     }
 
+    /// Compiles the body of a lambda written in the loop of a hidden `fn` (the current body, whose outermost scope has the
+    /// captured values). The values of its parameters are in `slots` and have the types `hints`; `ret` is the type the body
+    /// must have. `reread` says that the loop reads the last of `slots` again after the body: a `mut` parameter is then a
+    /// variable of its own. Returns the type of the body and its value.
+    pub(in crate::compile) fn lambda_in_loop(
+        &mut self,
+        l: &Lambda,
+        slots: &[u32],
+        hints: &[Ty],
+        ret: Option<&Ty>,
+        reread: bool,
+    ) -> (Option<Ty>, ExprId) {
+        let written = self.lambda_ret(l, ret);
+        let ret = written.as_ref().or(ret);
+        let mut copied = None;
+        for (i, (p, (&from, ty))) in l.params.iter().zip(slots.iter().zip(hints)).enumerate() {
+            if l.params[..i].iter().any(|q| q.name == p.name) {
+                self.name_error(p.pos, DiagCode::DuplicateName, &p.name);
+            }
+            self.warn_if_builtin(&p.name, p.pos);
+            let c = self.ctx();
+            let mut slot = from;
+            if p.mutable.is_some() {
+                if reread && i + 1 == slots.len() {
+                    slot = c.locals.len() as u32;
+                    c.locals.push(LocalInfo {
+                        name: p.name.clone(),
+                        ty: ty.clone(),
+                    });
+                    copied = Some((slot, from));
+                }
+                c.locals[slot as usize].name.clone_from(&p.name);
+                c.muts.insert(slot, p.mutable);
+            }
+            c.decl_at.insert(slot, p.pos);
+            c.scopes[0].insert(p.name.clone(), (slot, Some(ty.clone())));
+        }
+        // Places the body passes with `&mut` are in the hidden `fn`: they never overlap those of the call around it
+        let ref_mark = self.ref_log.len();
+        let diag_mark = self.diags.len();
+        let (mut bt, mut body) = self.expr_ir(&l.body, ret);
+        self.keep_unit_tails(diag_mark, &l.body);
+        self.ref_log.truncate(ref_mark);
+        if let Some(want) = ret {
+            self.expect_ty(&l.body, bt.clone(), want.clone());
+            if bt.is_some() {
+                bt = Some(want.clone());
+            }
+        }
+        self.settle_places(&[], Some(body));
+        if let Some((slot, from)) = copied {
+            let line = l.pos.line;
+            let value = self.node(ExprKind::Var(PlaceRef::Local(from)), line);
+            let mut stmts = Vec::new();
+            let place = PlaceRef::Local(slot);
+            self.push_stmt(&mut stmts, StmtKind::Store { place, value }, line);
+            body = self.node(ExprKind::Block { stmts, value: body }, line);
+        }
+        (bt, body)
+    }
+
     /// A higher-order method whose function argument is the lambda literal `l`: one hidden `fn` per call site with the body
     /// of the lambda written in the loop (no function value is made and no call through one is done). The captured values
     /// are passed as extra arguments after `ids` (the arguments before the function). `hints` are the types of the lambda's
@@ -642,32 +703,11 @@ impl Compiler<'_> {
         } else {
             vec![s.x]
         };
-        let mut seen: Vec<&str> = Vec::new();
-        for ((p, slot), ty) in l.params.iter().zip(&slots).zip(hints) {
-            if seen.contains(&p.name.as_str()) {
-                self.name_error(p.pos, DiagCode::DuplicateName, &p.name);
-            }
-            seen.push(&p.name);
-            self.warn_if_builtin(&p.name, p.pos);
-            scope.insert(p.name.clone(), (*slot, Some(ty.clone())));
-        }
         let outer = self.cur.replace(LabelCtx::lambda(locals, scope));
-        for (p, slot) in l.params.iter().zip(&slots) {
-            let c = self.ctx();
-            c.decl_at.insert(*slot, p.pos);
-            if p.mutable.is_some() {
-                c.muts.insert(*slot, p.mutable);
-            }
-        }
-        let (mut bt, body) = self.expr_ir(&l.body, ret);
-        if let Some(want) = ret {
-            self.expect_ty(&l.body, bt.clone(), want.clone());
-            if bt.is_some() {
-                bt = Some(want.clone());
-            }
-        }
+        // `filter` and `find` read the element again after the lambda
+        let reread = matches!(hof, Hof::Filter | Hof::Find);
+        let (bt, body) = self.lambda_in_loop(l, &slots, hints, ret, reread);
         self.warn_unused_mut();
-        self.settle_places(&[], Some(body));
         let mut ctx = core::mem::replace(&mut self.cur, outer).expect("ラムダ式の途中");
         let line = l.pos.line;
         // `xs.map(|b| b.f.g)`: one instruction gathers the fields, without a loop of instructions

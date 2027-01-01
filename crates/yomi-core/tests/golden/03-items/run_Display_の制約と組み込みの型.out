@@ -1,0 +1,5 @@
+停止 ui::say("U3 [Ua] U[P1] U { v: N { v: 1 } } Some(UP2) UU1.5")
+停止 ui::say("F3 [FP3] 3 x P9 (1, c)")
+停止 ui::say("UOrdering::Less U0..3 0..3 Ordering::Less (Some(1), 2)")
+停止 ui::say("3 3 [1, b, P4, Some(2)] 3 [1, 2] 7 int:3 p:P1")
+終了

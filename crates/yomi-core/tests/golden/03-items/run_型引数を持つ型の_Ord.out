@@ -1,0 +1,9 @@
+停止 ui::say("[3, 2, 1]")
+停止 ui::say("false")
+停止 ui::say("true")
+停止 ui::say("true")
+停止 ui::say("true")
+停止 ui::say("true")
+停止 ui::say("false")
+停止 ui::say("Some(1)")
+終了

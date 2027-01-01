@@ -1,0 +1,23 @@
+// @spec: trait.assoc-const const.eval-error trait.assoc-fn.name-priority
+// トレイトの定数を定数式で使うときの診断（値が定数式でない・循環する・型が合わない・2 つのトレイトにある・型引数で決まる）
+trait Limit { const MAX: int; const NAME: str = "n" }
+trait Other { const MAX: int }
+save var count: int = 4
+struct A {}
+struct B {}
+struct C {}
+struct N<T> { v: T }
+impl Limit for A { const MAX: int = count }
+impl Limit for B { const MAX: int = LOOP }
+impl Limit for C { const MAX: int = 1 }
+impl Other for C { const MAX: int = 2 }
+impl Limit for int { const MAX: int = 1 }
+impl<T: Limit> Limit for N<T> { const MAX: int = T::MAX + 1 }
+const FROM_VAR: int = A::MAX
+const LOOP: int = B::MAX
+const TWO: int = C::MAX
+const WRONG: int = A::NAME
+const BY_PARAM: int = N::MAX
+label start {
+    end
+}

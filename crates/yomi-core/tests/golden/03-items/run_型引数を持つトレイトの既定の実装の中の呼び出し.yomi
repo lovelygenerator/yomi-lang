@@ -1,0 +1,15 @@
+// @spec: trait.generic.default-calls-self
+// 既定の実装の中の `self.c()` の型を、位置の型なしで決める
+trait C<T> { fn c(&self) -> T; fn s(self) -> str { "${self.c()}" } fn t(self) -> list<T> { let x = self.c(); [x, self.c()] } }
+impl C<int> for int { fn c(&self) -> int { self } }
+impl C<str> for int { fn c(&self) -> str { "s${self}" } }
+trait O<T> { fn c(&self) -> T; fn s(self) -> str { "${self.c()}" } }
+impl O<int> for bool { fn c(&self) -> int { 1 } }
+label start {
+    let a: list<int> = 1.t()
+    let b: list<str> = 1.t()
+    @ui::say("${a}")
+    @ui::say("${b}")
+    @ui::say("${true.s()}")
+    end
+}

@@ -59,6 +59,14 @@ fn vectors() {
     assert_eq!(g("v(0.0, 5.0).normalize()"), "Vec2 { x: 0.0, y: 1.0 }");
     assert_eq!(g("v(0.0, 0.0).normalize()"), "Vec2 { x: 0.0, y: 0.0 }");
     assert_eq!(
+        g("v(-1.6e308, 1.2e308).normalize()"),
+        "Vec2 { x: -0.7999999999999999, y: 0.6 }"
+    );
+    assert_eq!(
+        g("v(0.0, 0.0).move_towards(v(1.6e308, 1.2e308), 10.0)"),
+        "Vec2 { x: 7.999999999999999, y: 6.0 }"
+    );
+    assert_eq!(
         g("v(0.0, 0.0).lerp(v(10.0, -10.0), 0.25)"),
         "Vec2 { x: 2.5, y: -2.5 }"
     );
@@ -545,14 +553,10 @@ fn an_affine_cannot_be_lerped() {
     let src = "use std::geom\nlabel start {\n    let m = geom::identity().lerp(geom::rotation(1.0), 0.5)\n}\n";
     let mut reg = yomi_core::Registry::new();
     yomi_std::register_all(&mut reg).unwrap();
-    assert!(
-        yomi_core::compile(
-            &[yomi_core::Source::core("main", src)],
-            &reg,
-            &Default::default()
-        )
-        .is_err()
-    );
+    let sources = [yomi_core::Source::core("main", src)];
+    let errors = yomi_core::compile(&sources, &reg, &Default::default()).unwrap_err();
+    let codes: Vec<&str> = errors.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes, ["unknown_method"]);
 }
 
 // @spec: pkg-geom.fixed.overflow
@@ -572,6 +576,87 @@ fn fixed_results_out_of_range_fail_and_steps_between_do_not() {
         "50000000000000.0"
     );
     assert_eq!(f("fv(1.0, 1.0).len()"), "1.4141998291015625");
+}
+
+const HUGE: &str = "100000000000000.0";
+
+// @spec: pkg-geom.fixed.overflow
+#[test]
+fn a_length_out_of_range_does_not_spoil_a_result_in_range() {
+    let max = "FxVec2 { x: 140737488355327.9999847412109375, y: 0.0 }";
+    for (expr, want) in [
+        (
+            "fv(H, H).normalize()",
+            "FxVec2 { x: 0.70709228515625, y: 0.70709228515625 }",
+        ),
+        (
+            "fv(fixed::MIN, fixed::MIN).normalize()",
+            "FxVec2 { x: -0.70709228515625, y: -0.70709228515625 }",
+        ),
+        // The difference of the points is out of range too
+        (
+            "fv(-H, 0.0).move_towards(fv(H, 0.0), 0.0)",
+            "FxVec2 { x: -100000000000000.0, y: 0.0 }",
+        ),
+        (
+            "fv(-H, 0.0).move_towards(fv(H, 0.0), -1.0)",
+            "FxVec2 { x: -100000000000000.0, y: 0.0 }",
+        ),
+        (
+            "fv(-H, 0.0).move_towards(fv(H, 0.0), H)",
+            "FxVec2 { x: 0.0, y: 0.0 }",
+        ),
+        (
+            "fv(fixed::MIN, fixed::MIN).move_towards(fv(fixed::MAX, fixed::MAX), 1.0)",
+            "FxVec2 { x: -140737488355327.29290771484375",
+        ),
+        (
+            "fv(fixed::MIN, 0.0).move_towards(fv(fixed::MAX, 0.0), fixed::MAX)",
+            "FxVec2 { x: -0.0000152587890625, y: 0.0 }",
+        ),
+        ("fv(fixed::MAX, 0.0)", max),
+    ] {
+        let got = f(&expr.replace('H', HUGE));
+        assert!(got.starts_with(want), "{expr}: {got}");
+    }
+    assert_eq!(
+        fx(&"fv(-H, 0.0).dist(fv(H, 0.0))".replace('H', HUGE)),
+        Err(VmErrorKind::FixedOverflow)
+    );
+}
+
+// @spec: pkg-geom.fixed.overflow
+#[test]
+fn the_inverse_of_huge_parts_is_exact() {
+    let m = |a: &str, b: &str, c: &str, d: &str, tx: &str, ty: &str| {
+        let expr = format!(
+            "geom::FxAffine {{ a: {a}, b: {b}, c: {c}, d: {d}, tx: {tx}, ty: {ty} }}.invert()"
+        );
+        fx(&expr)
+    };
+    assert_eq!(
+        m(HUGE, "0.0", "0.0", HUGE, "50000000000000.0", HUGE),
+        Ok("Some(FxAffine { a: 0.0, b: 0.0, c: 0.0, d: 0.0, tx: -0.5, ty: -1.0 })".into())
+    );
+    assert_eq!(
+        m("2.0", "0.0", "0.0", "4.0", HUGE, HUGE),
+        Ok("Some(FxAffine { a: 0.5, b: 0.0, c: 0.0, d: 0.25, tx: -50000000000000.0, ty: -25000000000000.0 })".into())
+    );
+    assert_eq!(
+        m(
+            "fixed::MIN",
+            "0.0",
+            "0.0",
+            "fixed::MIN",
+            "fixed::MIN",
+            "fixed::MIN"
+        ),
+        Ok("Some(FxAffine { a: 0.0, b: 0.0, c: 0.0, d: 0.0, tx: -1.0, ty: -1.0 })".into())
+    );
+    assert_eq!(
+        m("0.5", "0.0", "0.0", "0.5", HUGE, "0.0"),
+        Err(VmErrorKind::FixedOverflow)
+    );
 }
 
 // @spec: pkg-geom.compound-assign

@@ -8,7 +8,7 @@ use crate::host::registry::Registry;
 use crate::program::Program;
 
 /// Only the same version of yomi reads a compiled program, so there are no steps from older format versions.
-const FORMAT: Format = Format::new(b"YOMC", 16, 0, 16, &[]);
+const FORMAT: Format = Format::new(b"YOMC", 18, 0, 18, &[]);
 /// The version of yomi a compiled program can be read by.
 const YOMI_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -86,14 +86,7 @@ impl Program {
         if !left.is_empty() || !crate::program::verify(&program) {
             return Err(corrupt());
         }
-        program.value_names =
-            crate::value::ValueNames::of(&program.types, &mut crate::value::NameCache::default());
-        program.fn_defaults = program.make_fn_defaults();
-        program.typed = program.make_typed();
-        program.typed_labels = program.label_forms();
-        program.mark_typed_loops();
-        program.local_holds = program.make_local_holds();
-        program.global_holds = program.make_global_holds();
+        program.make_derived();
         let schemas = super::save::make_schemas(&program, registry);
         if [&schemas.save, &schemas.persistent]
             .into_iter()
@@ -104,5 +97,45 @@ impl Program {
         }
         program.schemas = alloc::sync::Arc::new(schemas);
         Ok(program)
+    }
+
+    /// Makes what is not in the bytes, from the parts read.
+    fn make_derived(&mut self) {
+        self.value_names = crate::value::ValueNames::of(
+            self.types.iter().chain(&self.old_types),
+            &mut crate::value::NameCache::default(),
+        );
+        self.fn_defaults = self.make_fn_defaults();
+        self.impl_bounds = self.make_impl_bounds();
+        self.typed = self.make_typed();
+        self.typed_labels = self.label_forms();
+        self.mark_typed_loops();
+        self.local_holds = self.make_local_holds();
+        self.global_holds = self.make_global_holds();
+    }
+
+    /// A copy of the program that shares nothing with it that running it counts (strings, type names, constants), unlike
+    /// [`Clone`], which shares the code.
+    ///
+    /// VMs that share one `Program` count the strings, `enum` values, function values and whole constants that scripts
+    /// make from it in one place, so on several threads at once they slow each other down. A host that runs many VMs in
+    /// parallel can make one copy for each thread, share it among the VMs of that thread ([`Vm::new_shared`](crate::Vm::new_shared)), and so avoid it. Making a copy takes about as long as reading the program from bytes.
+    ///
+    /// The copy behaves as the original does, and saves of one load with the other. An entry
+    /// ([`Program::label_entry`], [`Program::fn_entry`]) works only with the program it was made from: make those of the
+    /// copy from the copy.
+    pub fn unshared(&self) -> Program {
+        // The parts that the bytes leave out are named here; the others are read back as new values
+        let bytes = postcard::to_allocvec(self).expect("a program can be written");
+        let mut program: Program =
+            postcard::from_bytes(&bytes).expect("what was just written can be read");
+        program.label_transitions = self.label_transitions.clone();
+        program.sources = self.sources.iter().cloned().collect();
+        program.has_sources = self.has_sources;
+        program.source_kinds = self.source_kinds.clone();
+        program.library = self.library.clone();
+        program.schemas = alloc::sync::Arc::new((*self.schemas).clone());
+        program.make_derived();
+        program
     }
 }

@@ -79,19 +79,33 @@ fn scripts_can_use_commands_and_variables_with_keyword_names() {
 #[test]
 fn keywords_cannot_be_used_as_script_declaration_names() {
     let reg = registry();
-    for bad in [
-        "label start {\n  let end = 1\n}\n",
-        "label start {\n  let jump = 1\n}\n",
-        "save var Some: int = 0\nlabel start {\n  x\n}\n",
-        "label None {\n  x\n}\n",
-        "enum E { Ok }\nlabel start {\n  x\n}\n",
-        "fn Err() {\n}\nlabel start {\n  x\n}\n",
-        "label call {\n  x\n}\n",
-        "struct list {}\nlabel start {\n  x\n}\n",
-        "struct S {\n  a: int\n}\nlabel start {\n  let s = S { a: 1 }\n  let S { end } = s\n}\n",
-        "enum E { end }\nlabel start {\n  x\n}\n",
+    for (bad, want) in [
+        ("label start {\n  let end = 1\n}\n", "unexpected_token"),
+        ("label start {\n  let jump = 1\n}\n", "unexpected_token"),
+        (
+            "save var Some: int = 0\nlabel start {\n  end\n}\n",
+            "builtin_name",
+        ),
+        ("label None {\n  end\n}\n", "builtin_name"),
+        ("enum E { Ok }\nlabel start {\n  end\n}\n", "builtin_name"),
+        ("fn Err() {\n}\nlabel start {\n  end\n}\n", "builtin_name"),
+        ("label call {\n  end\n}\n", "unexpected_token"),
+        (
+            "struct list {}\nlabel start {\n  end\n}\n",
+            "unexpected_token",
+        ),
+        (
+            "struct S {\n  a: int\n}\nlabel start {\n  let s = S { a: 1 }\n  let S { end } = s\n}\n",
+            "unexpected_token",
+        ),
+        (
+            "enum E { end }\nlabel start {\n  end\n}\n",
+            "unexpected_token",
+        ),
     ] {
-        assert!(compile_script(bad, "main", &reg).is_err(), "{bad}");
+        let errors = compile_script(bad, "main", &reg).unwrap_err();
+        let codes: Vec<&str> = errors.iter().map(|d| d.code.as_str()).collect();
+        assert!(codes.contains(&want), "{bad}: {codes:?}");
     }
 }
 

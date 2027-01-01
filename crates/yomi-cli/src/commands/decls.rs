@@ -59,6 +59,12 @@ pub fn read_decls(loc: &Localizer, path: &Path) -> Result<Registry, String> {
     if let Some(p) = crate::project::current() {
         crate::store::allow_tables(&mut reg, &p.store.tables);
     }
+    // The declarations have no functions, and the converters of dialects run while compiling
+    let mut runner = registry();
+    if runner.add_decls(&source).is_err() {
+        runner = registry();
+    }
+    reg.set_dialect_registry(runner);
     Ok(reg)
 }
 

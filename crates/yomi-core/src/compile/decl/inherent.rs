@@ -1,5 +1,7 @@
 //! Compilation: inherent `impl`s (the methods and associated functions of a type).
 
+use crate::compile::decl::assoc_types::written_params;
+use crate::compile::decl::generic::{Bindings, LATE, fresh, unify};
 use crate::compile::*;
 use crate::syntax::ast::{ConstDecl, InherentImplDecl};
 
@@ -20,7 +22,7 @@ impl Compiler<'_> {
     /// Registers the `fn`s of the inherent `impl`s of a module. `fn_base` is the index of the module's first `fn`.
     pub(in crate::compile) fn declare_inherent(&mut self, ast: &Module, fn_base: usize) {
         for d in &ast.inherent_impls {
-            let Some(ty) = self.inherent_target(d) else {
+            let Some((ty, target)) = self.inherent_target(d) else {
                 continue;
             };
             let variants: Vec<String> = match crate::value::find_type(&self.types, &ty) {
@@ -56,6 +58,7 @@ impl Compiler<'_> {
                 };
                 self.inherent.entry(ty.clone()).or_default().push(entry);
                 self.inherent_self.insert(flat, ty.clone());
+                self.impl_targets.insert(flat, target.clone());
                 self.contract_targets.insert(
                     flat,
                     (
@@ -106,6 +109,8 @@ impl Compiler<'_> {
                     state: crate::compile::decl::consts::ConstState::Pending,
                     type_params: Vec::new(),
                     owner,
+                    unknown: false,
+                    me: None,
                 },
             );
             self.note_attrs(
@@ -145,8 +150,8 @@ impl Compiler<'_> {
         Some(Some((midx, assoc_const_name(&ty, name))))
     }
 
-    /// The name of the type that an inherent `impl` is for. `None` (reported) if it cannot have one.
-    fn inherent_target(&mut self, d: &InherentImplDecl) -> Option<String> {
+    /// The name of the type that an inherent `impl` is for, and the type. `None` (reported) if it cannot have one.
+    fn inherent_target(&mut self, d: &InherentImplDecl) -> Option<(String, Ty)> {
         let target_text = crate::syntax::canon::ty(&d.target);
         let outer = self.enter_type_params(&d.type_params, true);
         let target = self.ty_from_name(&d.target);
@@ -163,7 +168,7 @@ impl Compiler<'_> {
             invalid(self, "inherent");
             return None;
         };
-        let own: Vec<Ty> = type_params
+        let own: Vec<Ty> = written_params(&type_params)
             .iter()
             .map(|p| Ty::Param(p.name.clone()))
             .collect();
@@ -179,11 +184,7 @@ impl Compiler<'_> {
                 .iter()
                 .skip(self.registry_types)
                 .any(|t| *t.name == name[..]);
-        let declared_here = (script_type
-            && name
-                .rsplit_once("::")
-                .is_some_and(|(m, _)| m == self.decl_prefix()))
-            || self.own_package_type(name);
+        let declared_here = self.own_type(name) || self.own_package_type(name);
         // The REPL can write one for any type of the script (`spec/host/07-repl/`)
         if **args != *own {
             invalid(self, "type_args");
@@ -193,7 +194,24 @@ impl Compiler<'_> {
             invalid(self, "inherent");
             return None;
         }
-        Some(name.to_string())
+        Some((name.to_string(), target.clone()))
+    }
+
+    /// The type arguments that `Self::name(…)` gives the `fn` `flat` of the inherent `impl`s of `Self` when nothing else
+    /// decides them: those of the `impl` it is written in.
+    fn self_args(&self, flat: u32) -> Bindings {
+        let (Some(me), Some(target)) = (&self.body_self, self.impl_targets.get(&flat)) else {
+            return Bindings::default();
+        };
+        let sig = &self.fn_sigs[flat as usize];
+        let names: Vec<&str> = sig.type_params.iter().map(|p| p.name.as_ref()).collect();
+        let mut s = Bindings::default();
+        if !unify(&fresh(target, &names), me, &mut s) {
+            s.clear();
+        }
+        s.into_iter()
+            .map(|(k, t)| (format!("{LATE}{k}"), t))
+            .collect()
     }
 
     /// The `fn` `name` of the inherent `impl`s of the type `ty` (its full name).
@@ -245,6 +263,11 @@ impl Compiler<'_> {
         if self.private_inherent_use(&f, &written, pos) {
             self.discard_exprs(args);
             return self.failed();
+        }
+        if written.starts_with("Self::") {
+            self.deprecated_use(&crate::compile::attrs::DepKey::Fn(f.flat), pos);
+            let seed = self.self_args(f.flat);
+            return self.fn_call_checked(f.flat, &written, args, (pos, want_value), seed);
         }
         self.fn_call(f.flat, &written, args, (pos, want_value), None)
     }

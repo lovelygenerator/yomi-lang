@@ -1,0 +1,206 @@
+// The converter of the dialect "quiz": `? question` starts a question, `- choice` adds a wrong choice and `* choice` the
+// right one. The file becomes a module with `const COUNT: int` and `label play() -> int` (the number of right answers).
+// A second right choice gets a fix that makes it wrong, and `actions` turns a choice into the other kind (Ctrl+.).
+use dialect
+
+struct Question {
+    line:    int,
+    text:    str,
+    choices: list<str>,
+    answer:  int,
+}
+
+struct Out {
+    core:  str,
+    lines: list<int>,
+}
+
+fn lower(input: dialect::Input) -> dialect::Lowered {
+    let mut problems: list<dialect::Problem> = []
+    let mut questions: list<Question> = []
+    let mut n = 0
+    for raw in input.src.lines() {
+        n += 1
+        let t = raw.trim()
+        if t == "" || t.starts_with("//") {
+            continue
+        }
+        let col = col_of(raw, t)
+        let mark = head(t, 1)
+        let text = tail(t, 1).trim()
+        if mark != "?" && mark != "-" && mark != "*" {
+            problems.push(dialect::Problem::error(n, col, "a line starts with ?, - or *"))
+        } else if text == "" {
+            problems.push(dialect::Problem::error(n, col, "write the text after ${mark}"))
+        } else if mark == "?" {
+            questions.push(Question { line: n, text, choices: [], answer: -1 })
+        } else {
+            if questions.len() == 0 {
+                problems.push(dialect::Problem::error(n, col, "a choice needs a question (? …) before it"))
+                continue
+            }
+            let i = questions.len() - 1
+            let mut q = questions[i]
+            if mark == "*" {
+                if q.answer >= 0 {
+                    let fix = swap(n, col, "-")
+                    problems.push(dialect::Problem::error(n, col, "the question already has a right choice (*)").with_fix(fix.title, fix.edits))
+                }
+                q.answer = q.choices.len()
+            }
+            q.choices.push(text)
+            questions[i] = q
+        }
+    }
+    for q in questions {
+        if q.choices.len() < 2 {
+            problems.push(dialect::Problem::error(q.line, 1, "a question needs two choices or more"))
+        } else if q.answer < 0 {
+            problems.push(dialect::Problem::error(q.line, 1, "a question needs a right choice (*)"))
+        }
+    }
+    let first = if questions.len() > 0 { questions[0].line } else { 1 }
+    let mut out = Out { core: "", lines: [] }
+    out = add(out, first, "pub const COUNT: int = ${questions.len()}")
+    out = add(out, first, "")
+    out = add(out, first, "pub label play() -> int {")
+    out = add(out, first, "    let mut score = 0")
+    for q in questions {
+        let mut choices = ""
+        let mut ids = ""
+        for c in q.choices {
+            let sep = if choices == "" { "" } else { ", " }
+            choices = "${choices}${sep}${quote(c)}"
+            ids = "${ids}${sep}None"
+        }
+        out = add(out, q.line, "    @ui::say(${quote(q.text)})")
+        out = add(out, q.line, "    let ids: list<Option<str>> = [${ids}]")
+        out = add(out, q.line, "    let picked = @ui::choose([${choices}], ids)")
+        out = add(out, q.line, "    if picked == ${q.answer} {")
+        out = add(out, q.line, "        score += 1")
+        out = add(out, q.line, "        @ui::say(\"正解！\")")
+        out = add(out, q.line, "    } else {")
+        out = add(out, q.line, "        @ui::say(${quote("残念。答えは「${q.choices[q.answer.max(0)]}」")})")
+        out = add(out, q.line, "    }")
+    }
+    let last = n.max(1)
+    out = add(out, last, "    return score")
+    out = add(out, last, "}")
+    let mut b = dialect::Builder::new()
+    b.core = out.core
+    b.lines = out.lines
+    b.problems = problems
+    return b.finish()
+}
+
+// On a choice line, the action that turns it into the other kind of choice.
+fn actions(input: dialect::Input, line: int, col: int) -> list<dialect::Action> {
+    let rows = input.src.lines()
+    if line < 1 || line > rows.len() {
+        return []
+    }
+    let raw = rows[line - 1]
+    let t = raw.trim()
+    let at = col_of(raw, t)
+    if t.starts_with("-") {
+        return [swap(line, at, "*")]
+    } else if t.starts_with("*") {
+        return [swap(line, at, "-")]
+    }
+    return []
+}
+
+// Replaces the mark at `col` of line `n` with `mark`.
+fn swap(n: int, col: int, mark: str) -> dialect::Action {
+    let title = if mark == "*" {
+        "Make it the right choice (*)"
+    } else {
+        "Make it a wrong choice (-)"
+    }
+    return dialect::Action::new(title, [dialect::Edit::new(n, col, 1, mark)])
+}
+
+fn format(input: dialect::Input) -> Option<str> {
+    let mut text = ""
+    let mut blank = false
+    for raw in input.src.lines() {
+        let t = raw.trim()
+        if t == "" {
+            blank = text != ""
+            continue
+        }
+        if blank {
+            text = "${text}\n"
+            blank = false
+        }
+        let mark = head(t, 1)
+        if mark == "?" || mark == "-" || mark == "*" {
+            text = "${text}${mark} ${tail(t, 1).trim()}\n"
+        } else {
+            text = "${text}${t}\n"
+        }
+    }
+    return Some(text)
+}
+
+fn tokens(input: dialect::Input) -> list<dialect::Token> {
+    let mut out: list<dialect::Token> = []
+    let mut n = 0
+    for raw in input.src.lines() {
+        n += 1
+        let t = raw.trim()
+        if t == "" {
+            continue
+        }
+        let col = col_of(raw, t)
+        let len = cols(t)
+        if t.starts_with("//") {
+            out.push(dialect::Token::new(n, col, len, dialect::TokenKind::Comment))
+            continue
+        }
+        let mark = head(t, 1)
+        let kind = if mark == "?" {
+            dialect::TokenKind::Keyword
+        } else {
+            dialect::TokenKind::Operator
+        }
+        out.push(dialect::Token::new(n, col, 1, kind))
+        let text = tail(t, 1).trim()
+        if text != "" {
+            let at = col + col_of(tail(t, 1), text)
+            out.push(dialect::Token::new(n, at, cols(text), dialect::TokenKind::Str))
+        }
+    }
+    return out
+}
+
+fn add(out: Out, line: int, code: str) -> Out {
+    let mut lines = out.lines
+    lines.push(line)
+    return Out { core: "${out.core}${code}\n", lines }
+}
+
+fn quote(s: str) -> str {
+    return "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")}\""
+}
+
+// The column (1-based, in characters) of the first `part` in `raw`: `find` gives a byte position, and the columns of
+// `Token`, `Span` and `Problem` are counted in characters.
+fn col_of(raw: str, part: str) -> int {
+    return cols(raw[..raw.find(part).unwrap_or(0)]) + 1
+}
+
+// The number of characters of `s`.
+fn cols(s: str) -> int {
+    return s.graphemes().count()
+}
+
+fn head(s: str, n: int) -> str {
+    let r: str = s.graphemes().take(n).collect()
+    return r
+}
+
+fn tail(s: str, n: int) -> str {
+    let r: str = s.graphemes().skip(n).collect()
+    return r
+}

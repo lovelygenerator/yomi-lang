@@ -175,6 +175,12 @@ impl rand::Rng {
         return rand::rng_new(seed)
     }
 
+    pub fn next_bits(&mut self) -> int {
+        let (next, v) = rand::rng_next_bits(self)
+        self = next
+        return v
+    }
+
     pub fn between<T: Uniform>(&mut self, min: T, max: T) -> T {
         return T::uniform_from(&mut self, min, max)
     }
@@ -213,6 +219,10 @@ impl rand::Rng {
         let (next, v) = rand::rng_split(self)
         self = next
         return v
+    }
+
+    pub fn r#jump(&mut self) {
+        self = rand::rng_jump(self)
     }
 
     pub fn shuffle<T>(&mut self, xs: &mut list<T>) {

@@ -12,6 +12,7 @@ mod binary;
 mod control;
 mod expr;
 mod jumps;
+mod order;
 mod stmt;
 #[cfg(test)]
 mod tests;

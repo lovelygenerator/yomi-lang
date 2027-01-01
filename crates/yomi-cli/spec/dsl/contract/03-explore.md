@@ -24,7 +24,7 @@
 - 「止まった」は、探索がその停止点に着いたこと（答えの前）を数える。2 つ以上の流れが同時に待つときは、流れごとに、その停止点に止まったときに 1 回だけ数える（ほかの流れに答えても、数え直さない）。1 回の `run` で複数の流れが止まったら、止まった順に数える。台本がどのモジュールから呼んだかも問わない（契約のモジュールは、報告の対象を示すだけ）。 <!-- rule: contract-protocol.stopped -->
 - 「起きたこと」として記録する側のコマンド（`before` の前・`never after` の後ろ・`at most`・`eventually`・`leads to` の後ろ）には、`returns <JSON の値>` を付けられる：`protocol @shop::approve returns true before @shop::pay`。付けたコマンドは、止まったときではなく、その値で答えたとき（探索が答えを渡したとき）を数える。値は、コマンドの戻り値の型の値を JSON（[host の 2.8](../../host/02-registry.md#28-宣言ファイル) の値の形）で書く。`<b>`（`before` の後ろ・`never after` の前・`leads to` の前）には付けない（止まった時点では答えがまだない）。 <!-- rule: contract-protocol.recorded -->
 - `before`・`at most`・`never after` を確かめる時と報告は、不変条件と同じ（着くたび。破れた状態から先は探索しない。最短の経路を報告し、同じ規則が同じ停止点で破れたときは最初の 1 つだけ）。`eventually` と `leads to` は、終わり（`ensures` と同じ）に着いたときだけ確かめ、終わらない経路は対象にしない（`terminates within`・`can always end` で確かめる）。同じ状態で複数の規則が破れたときは、`invariant`・`ensures`・`protocol`・`terminates within` の順で最初の 1 つを報告する。 <!-- rule: contract-protocol.checked-when -->
-- 探索の状態の比べには、`protocol` を確かめるための記録（`before`・`never after`・`eventually` は起きたかどうか、`at most` は `<n> + 1` までの回数、`leads to` は `<b>` の後に `<a>` がまだかどうか）を含める。同じ VM の状態でも、記録が違えば別の状態である。 <!-- rule: contract-protocol.state -->
+- 探索の状態の比べには、`protocol` を確かめるための記録（`before`・`never after`・`eventually` は起きたかどうか、`at most` は `<n> + 1` までの回数、`leads to` は `<b>` にまだ止まっていない・その後の `<a>` がまだ・`<a>` に止まった、の 3 つ）を含める。同じ VM の状態でも、記録が違えば別の状態である。 <!-- rule: contract-protocol.state -->
 
 ## 3.3 終わりと入るときの条件（`ensures`・`requires`）
 
@@ -53,3 +53,26 @@
 
 - 台本の契約の属性（[language の 3.10](../../language/03-items/10-contracts.md)）は、探索の実行の中で VM が確かめ、破れは実行時エラー（`requires_failed`・`ensures_failed`・`invariant_failed`）の経路として報告する（[host の 6.27](../../host/06-cli/27-verify.md)）。契約ファイルの `invariant`・`ensures`・`requires` と同じ条件を、両方に書いてもよい（両方で確かめる）。 <!-- rule: contract-attrs.also-checked -->
 - **補足**：契約ファイルの `ensures` はスクリプト全体の終わり、属性の `#[ensures]` は呼んだ側へ戻るとき、と確かめる時が違う。
+
+## 3.7 試さなかった規則
+
+探索の間に一度も確かめる機会のなかった規則は、破れていなくても、成り立つとは言えない。`yomi verify` は、この規則を**試さなかった規則**として知らせる（[host の 6.27](../../host/06-cli/27-verify.md)）。
+
+例：`label never { requires tries > 100 }` は、どの経路も `never` に入らなければ、試さなかった規則である。
+
+- 規則を試したとみなすのは、どれかの種のどれかの経路が、次の表のとおりになったとき。 <!-- rule: contract-untried.when-tried -->
+
+  | 規則 | 試したとみなすとき |
+  | --- | --- |
+  | `invariant` | 停止点・待機中・終わりのどれかに着いた |
+  | `ensures`・`protocol <a> eventually` | 終わりに着いた |
+  | `requires` | そのラベルに入った |
+  | `protocol <a> before <b>` | `<b>` に止まった |
+  | `protocol <a> at most <n>` | `<a>` に止まった。`<n>` が 0 のときは、いつも試したとみなす |
+  | `protocol <a> never after <b>` | `<a>` と `<b>` のそれぞれに止まった（同じ経路でなくてよい） |
+  | `protocol <b> leads to <a>` | `<b>` に止まった経路が、終わりに着いた |
+
+- `returns` を付けたコマンドは、その値で答えた後に次の停止点・待機中・終わりに着いたときに、止まったとみなす。 <!-- rule: contract-untried.returns -->
+- 破れた規則は、試した規則である。破れた状態では、報告した規則だけを試したとみなし、同じ状態のほかの規則は、試したとみなさない（確かめるのは最初に破れた規則までで、その先は探索しないため）。 <!-- rule: contract-untried.broken -->
+- 最初に破れた規則で探索をやめたときは、試さなかった規則を知らせない。 <!-- rule: contract-untried.halted -->
+- `reach`・`terminates within`・`can always end`・`uses`・`modifies` と、台本の契約の属性は、対象にしない。`reach` は、着かなければ破れになる（[3.4](#34-着けることreach)）。 <!-- rule: contract-untried.not-covered -->

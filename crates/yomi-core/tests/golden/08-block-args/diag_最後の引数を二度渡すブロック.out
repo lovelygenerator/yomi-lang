@@ -1,0 +1,5 @@
+21:20 duplicate_argument name="two" arg="items"
+22:20 duplicate_argument name="two" arg="items"
+23:31 duplicate_argument name="main::Pile::add" arg="items"
+24:26 duplicate_argument name="each_of" arg="f"
+25:13 arg_count name="two" expected=2 found=4

@@ -967,6 +967,16 @@ fn launch_uses_the_project_file_found_from_the_program() {
     d.finish();
 }
 
+// @spec: cli-root.drive-top
+#[test]
+fn launch_does_not_search_the_whole_drive() {
+    let mut d = Dap::start("dap_drive_top");
+    d.request("initialize", json!({}));
+    let r = d.request("launch", json!({ "program": "$PATH", "root": "/" }));
+    assert_eq!(r["success"], false, "{r}");
+    d.finish();
+}
+
 /// Stops at the entry of `SCRIPT` with `breakpoint` set on the line after it (line 8), and steps onto that line.
 fn step_onto(test: &str, breakpoint: Value) -> (Dap, Value) {
     let mut d = Dap::start(test);

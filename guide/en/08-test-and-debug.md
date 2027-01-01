@@ -230,6 +230,7 @@ The invariant `amount >= 0` (approval.contract.yomi:4) is false at approval::app
 - By default the search stops at the first broken rule (an invariant or a protocol); `--all` reports every one, and `--json` writes a form for programs.
 - A host command with no other answers is tried with answers made from its return type and the literals of the scripts (the `42` of `if n == 42`, and so on); the commands answered this way are listed.
 - When there are so many states that the search stops at `--max-states`, runs with answers picked at random (1000 by default, `--fuzz-runs`) look further, and a counterexample they find is made shorter and smaller first. `--jobs 4` tries each depth in parallel, and `--search iddfs` uses less memory (the shortest counterexamples are the same).
+- A rule that no path tried (a `requires` of a label that nothing enters, a `protocol` of a command that nothing stops at) is not shown to hold, so it is listed as `was never tried`. `--require-tried` makes it a failure.
 - The MCP `verify` tool checks contracts too (found under `path`, or given in `contracts` as text or as structured JSON).
 - The details are in `spec/dsl/contract/`, `spec/host/22-contract.md` and `spec/host/06-cli/27-verify.md` of the specification.
 

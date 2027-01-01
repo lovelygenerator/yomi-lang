@@ -35,6 +35,7 @@ path_head   = "self" | "crate" | "super" { "::" "super" } ;
   - 台本のどこでも名前だけで書かなければ、警告（`unused_import`。引数 `name` は `use` に書いたパス）。`self::名前`・`名前::…`（型の関連定数・バリアント）で書いても、使ったことになる。`pub use`（`pub(…) use` も）は、ほかのモジュールが使うので、警告しない。 <!-- rule: use.item.unused -->
 - 別名は、`a::util` と `b::util` のように、最後の 1 語が同じモジュールを両方 `use` するときに使える。パッケージ（標準パッケージを含む）には別名を付けられない（`package_alias`）。標準パッケージ・名前空間を持つパッケージは、`use present::audio` のあと `audio::play(…)`、`use sketch::gfx` のあと `gfx::circle(…)` と、名前だけで使う。 <!-- rule: use.alias -->
 - パッケージとモジュールの名前（パス）が同じになったら、エラー（`duplicate_module`）。名前空間を持つパッケージは、`名前空間::名前` の全体が同じときだけ（`sketch/gfx.yomi` と `sketch::gfx`）。名前空間の語で始まる、ほかのモジュール（`sketch.yomi`・`sketch/util.yomi`）は使える。名前空間を持つパッケージ（標準パッケージを除く）の名前と同じ名前のモジュール（`frame.yomi` と `sketch::frame`）も使える（`use` のパスが違う）。両方を `use` すると、`duplicate_import`。ホストが宣言した変数・登録した型・コマンドの旧名（別名）の名前の前半（`ui::text_speed` の `ui`、`game::Chara` の `game`）も、パッケージと同じに、`use` する名前になる。 <!-- rule: use.package-module-clash -->
+  - パッケージと同じ名前のモジュールは、パッケージと同じ名前の型・トレイトも宣言できる（`gfx.yomi` の `struct Shape` と `sketch::gfx` の `gfx::Shape`）。2 つは別の型である。モジュールの側の型の完全な名前（診断・スキーマ・セーブ・ホストに渡る値の名前）は、`crate::` を付けた `crate::gfx::Shape` になる。`gfx::Shape` は、パッケージの型を指す。名前が決まるのは登録表のパッケージによるので、台本がそのパッケージを `use` していなくても同じ。同じ名前の型・トレイトがパッケージになければ、`crate::` は付かない。台本の中での書き方は変わらない（`use gfx` のあと `gfx::Shape`、`use gfx as mine` のあと `mine::Shape`）。 <!-- rule: use.package-module-clash.type-names -->
 - `use` したものは、`@audio::play("bgm", "x")`、`text::to_int(s)`、`chapter2::start` のように、名前を付けて使う。 <!-- rule: use.qualified-access -->
 - `use` していないモジュールのラベル・変数・型は、使えない（`module_not_imported`。引数 `name` は、台本に書いた最後の 1 語）。存在しないモジュールの `use` は `unknown_module`（引数 `name` は `use` に書いたパス、近いパスがあれば `suggestions`）。 <!-- rule: use.not-imported -->
 - 自分のモジュールの中の名前は、名前だけで書く（`score`、`call back()`）。自分のモジュールを指すことをはっきり書くときは、`self::` を付ける（`self::score`、`call self::back()`、`self::Item { … }`、`self::Mood::Happy`）。`self::` は、名前空間をたどる参照（[9.4](04-paths.md)）を書けるところなら、どこにでも書ける（台本の発話行の `self::案内人「…」` も）。メソッドの外（`self` のないところ）で `self.名前` と書くと、`unknown_name`（引数 `name` は `self`）。`名前` がそのモジュールの宣言（変数・定数・`fn`・ラベル・identity）なら、`suggestions` に `self::名前` を入れる（`yomi fix` が直す）。`seen`・`visited` に渡す文字列の中のパスは、名前ではなくモジュールの名前で書く（`"main::start"`。`self::` は使えず、自分のモジュールの名前も書ける）。 <!-- rule: use.own-names -->
@@ -68,7 +69,7 @@ path_head   = "self" | "crate" | "super" { "::" "super" } ;
 
 | コード | 重大度 | 意味 |
 | --- | --- | --- |
-| [`ambiguous_name`](../13-diagnostics/07-codes-modules.md) | エラー | 2 つ以上の `use … ::*` から入る名前を、名前だけで使った（`candidates` は候補の全体のパス） |
+| [`ambiguous_name`](../13-diagnostics/07-codes-modules.md) | エラー | 2 つ以上の `use … ::*` から入る名前を、名前だけで使った（`candidates` は候補の全体のパス）。集めるブロックで省略した名前が、パッケージと同じ名前のモジュールにもあるときも（[8.1](../08-block-args.md)） |
 | [`duplicate_import`](../13-diagnostics/07-codes-modules.md) | エラー | `use` で使う名前が、すでに `use` した名前と重なる（`as` で別名を付けられる） |
 | [`duplicate_module`](../13-diagnostics/07-codes-modules.md) | エラー | 同じ名前のモジュールが複数ある |
 | [`duplicate_name`](../13-diagnostics/05-codes.md) | エラー | 名前が重なっている（ローカル変数を隠す `let` は除く。[5.2](../05-statements/02-let.md) の「シャドーイング」） |

@@ -32,7 +32,8 @@ use crate::host::registry::{CommandId, Kind, RegRef, Registry};
 use crate::program::{ProgRef, Program};
 use crate::syntax::ast::{Module, Pos, TypeDeclKind};
 use crate::syntax::parser::{
-    ANY_IDENTITY, IdentMap, parse_expr_line, scan_identities, scan_imports,
+    ANY_IDENTITY, IdentMap, add_reexported_identities, parse_expr_line, scan_identities,
+    scan_imports, use_path,
 };
 use crate::value::{Ty, Value};
 use crate::vm::InterruptHandle;
@@ -303,7 +304,7 @@ impl<'a> Repl<'a> {
     pub fn empty(registry: &'a Registry, cfg: VmConfig) -> Result<Self, VmError> {
         let (program, _) = compile_modules_with_options(&[], registry, &CompileOptions::default())
             .map_err(|_| misuse(VmErrorKind::Poisoned))?;
-        let base = ProgRef::Shared(Arc::new(program));
+        let base = ProgRef::shared(Arc::new(program));
         let registry = RegRef::Borrowed(registry);
         let vm = Vm::new_inner(base.clone(), registry.clone(), cfg, false)?;
         Self::build(registry, base, vm, None, Vec::new(), None)
@@ -437,7 +438,7 @@ impl<'a> Repl<'a> {
             .iter()
             .position(|x| *x == module)
             .map(|c| (repl_idx, c as u32));
-        run.set_program(ProgRef::Shared(compiled.program), cur)
+        run.set_program(ProgRef::shared(compiled.program), cur)
             .map_err(EvalError::Misuse)?;
         let n_base = base.globals.len();
         for (i, (_, _, v)) in locals.into_iter().enumerate() {
@@ -506,7 +507,7 @@ impl<'a> Repl<'a> {
             return Err(EvalError::NotExpression);
         };
         Ok(CompiledExpr {
-            program,
+            program: (*program).clone(),
             input_label: p.input_label,
             ty,
         })
@@ -569,7 +570,7 @@ impl<'a> Repl<'a> {
         let cur = cur_module
             .and_then(|m| base.modules.iter().position(|x| x == m))
             .map(|c| (repl_idx, c as u32));
-        vm.set_program(ProgRef::Shared(Arc::new(program)), cur)?;
+        vm.set_program(ProgRef::shared(Arc::new(program)), cur)?;
         let n_base = base.globals.len();
         for (i, (_, _, v)) in locals.into_iter().enumerate() {
             vm.set_global(n_base + i, v);
@@ -588,6 +589,14 @@ impl<'a> Repl<'a> {
         for (name, src) in self.base.modules.iter().zip(self.base.sources.iter()) {
             map.insert(name.clone(), scan_identities(src));
         }
+        let named: Vec<(&str, &str)> = self
+            .base
+            .modules
+            .iter()
+            .zip(self.base.sources.iter())
+            .map(|(name, src)| (name.as_str(), src.as_str()))
+            .collect();
+        add_reexported_identities(&mut map, &named);
         let mut usable: HashSet<String> = HashSet::default();
         let mut imports: Vec<String> = Vec::new();
         if let Some(cur) = &self.cur_module {
@@ -595,7 +604,8 @@ impl<'a> Repl<'a> {
                 usable.extend(set.iter().cloned());
             }
             if let Some(i) = self.base.modules.iter().position(|m| m == cur) {
-                imports.extend(scan_imports(&self.base.sources[i]));
+                let used = scan_imports(&self.base.sources[i]);
+                imports.extend(used.iter().map(|path| use_path(&map, cur, path)));
             }
         }
         for d in &self.core.decls {
@@ -769,7 +779,7 @@ impl<'a> Repl<'a> {
             .map(|c| (repl_idx, c as u32));
         let program = Arc::new(program);
         core.vm
-            .set_program(ProgRef::Shared(program.clone()), cur)
+            .set_program(ProgRef::shared(program.clone()), cur)
             .map_err(|_| Vec::new())?;
         let n_base = self.base.globals.len();
         for (i, v) in outcome.vars.iter().enumerate() {

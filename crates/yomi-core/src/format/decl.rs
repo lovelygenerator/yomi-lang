@@ -570,7 +570,7 @@ impl<'a> Formatter<'a> {
         let code = strip_comment(&line.text[off..]).trim();
         match first_word(code) {
             "use" => import_text(&code["use".len()..]).map(|t| Some(format!("use {t}"))),
-            "fn" if self.p.block_args == 0 => {
+            "fn" => {
                 let (text, after, _) = self.label_head_text(line, off, true, None)?;
                 match self.fn_chain(line, after, text)? {
                     (text, None) => Ok(Some(text)),

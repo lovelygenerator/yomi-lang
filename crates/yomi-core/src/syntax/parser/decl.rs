@@ -454,9 +454,15 @@ impl<'a> Parser<'a> {
                 return Err(e);
             }
         };
-        // A `fn` declared in a body is named after the bodies that hold it (`outer::inner`)
+        // A `fn` declared in a body is named after the bodies that hold it (`outer::inner`), with a number when another block
+        // of the body has one of that name (`outer::inner#2`)
         let name = if core::mem::take(&mut self.local_fn) {
-            format!("{}::{name}", self.outer_name)
+            let first = format!("{}::{name}", self.outer_name);
+            let free = |n: &String| self.out.fns.iter().all(|f| f.name != *n);
+            core::iter::once(first.clone())
+                .chain((2..).map(|k| format!("{first}#{k}")))
+                .find(free)
+                .unwrap_or(first)
         } else {
             name
         };

@@ -1,0 +1,8 @@
+停止 ui::say("P { k: 1 }")
+停止 ui::say("1")
+停止 ui::say("a")
+停止 ui::say("Q { k: 3 }")
+停止 ui::say("Q { k: 4 }")
+停止 ui::say("E::A")
+停止 ui::say("4")
+終了

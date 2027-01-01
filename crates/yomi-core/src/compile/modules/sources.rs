@@ -9,15 +9,16 @@ pub(in crate::compile) fn parse_program_modules(
     modules: &[(&str, &str)],
     kinds: &[(String, SourceKind)],
 ) -> Vec<Module> {
-    parse_modules(modules, kinds, &[]).0
+    parse_modules(modules, kinds, &[], &[]).0
 }
 
 /// `kinds` are the file kinds given at compile time; a module not given as a script is a core language file. `lowered` are
-/// the lines that replaced block embeddings.
+/// the lines that replaced block embeddings, and `packages` the packages whose modules are named under them.
 pub(super) fn parse_modules(
     modules: &[(&str, &str)],
     kinds: &[(String, SourceKind)],
     lowered: &[LoweredLines],
+    packages: &[String],
 ) -> (Vec<Module>, Vec<Diagnostic>) {
     let mut asts: Vec<Module> = Vec::new();
     let mut diags: Vec<Diagnostic> = Vec::new();
@@ -26,6 +27,10 @@ pub(super) fn parse_modules(
         idents
             .entry((*name).to_string())
             .or_insert_with(|| scan_identities(source));
+    }
+    if !packages.is_empty() {
+        let packages = packages.iter().cloned().collect();
+        idents.insert(crate::syntax::parser::CRATES.to_string(), packages);
     }
     crate::syntax::parser::add_reexported_identities(&mut idents, modules);
     for (name, source) in modules {
@@ -140,8 +145,9 @@ pub(super) fn declare_modules(
 }
 
 /// Sorts diagnostics by module order, line and column. Modules that are not in `modules` (the `migrations` module and frozen
-/// schema files) come after them: frozen schema files in path order, then `migrations`.
-pub(super) fn sort_diagnostics(diags: &mut [Diagnostic], modules: &[(&str, &str)]) {
+/// schema files) come after them: frozen schema files in path order, then `migrations`. One place read more than once (a
+/// constraint, for the `fn` and for its body) reports the same diagnostic each time: one is kept.
+pub(super) fn sort_diagnostics(diags: &mut Vec<Diagnostic>, modules: &[(&str, &str)]) {
     let order: HashMap<&str, usize> = {
         let mut order = HashMap::default();
         for (i, (name, _)) in modules.iter().enumerate() {
@@ -163,6 +169,14 @@ pub(super) fn sort_diagnostics(diags: &mut [Diagnostic], modules: &[(&str, &str)
             d.col,
         )
     });
+    let mut kept: Vec<Diagnostic> = Vec::with_capacity(diags.len());
+    for d in diags.drain(..) {
+        let same_place = |k: &&Diagnostic| (&k.module, k.line, k.col) == (&d.module, d.line, d.col);
+        if !kept.iter().rev().take_while(same_place).any(|k| *k == d) {
+            kept.push(d);
+        }
+    }
+    *diags = kept;
 }
 
 /// Identity declarations (in module order, then declaration order; duplicates of the same name are errors, so they do not
@@ -186,7 +200,12 @@ pub(super) fn collect_units(
             .map(|(i, p)| UnitParam {
                 name: p.name.clone(),
                 ty: crate::syntax::canon::ty(&p.ty),
-                default: sig.defaults.get(i).cloned().flatten(),
+                default: sig.defaults.get(i).cloned().flatten().map(|v| {
+                    match sig.params.get(i).and_then(Option::as_ref) {
+                        Some(ty) => v.without_tables(ty, &c.types),
+                        None => v,
+                    }
+                }),
                 mut_ref: p.mut_ref.is_some(),
             })
             .collect(),

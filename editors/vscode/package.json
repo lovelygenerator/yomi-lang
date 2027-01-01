@@ -2,9 +2,10 @@
   "name": "yomi",
   "displayName": "Yomi",
   "description": "%description%",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "publisher": "yomi-lang",
   "license": "MIT OR Apache-2.0",
+  "icon": "icon.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/lovelygenerator/yomi-lang",
@@ -32,6 +33,7 @@
     "onDebug"
   ],
   "main": "./extension.js",
+  "l10n": "./l10n",
   "scripts": {
     "test": "node --test test/extension.test.js"
   },
@@ -165,5 +167,8 @@
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1"
   }
 }

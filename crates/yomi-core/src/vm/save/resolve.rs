@@ -4,8 +4,8 @@
 use super::prints::{StopPrint, match_stops};
 use super::*;
 use crate::base::ops::SiteLocals;
-use crate::value::Ty;
-use crate::value::saved::Code;
+use crate::value::saved::{Code, SavedNode};
+use crate::value::{DYN_TABLE_TYPE, Ty};
 
 /// A name in the form `module::label::variable`.
 pub(super) fn local_path(program: &Program, code: &LabelCode, name: &str) -> String {
@@ -85,6 +85,73 @@ pub(in crate::vm) fn find_fn(
         .zip(&code.locals[at..at + captures.len()])
         .all(|(v, l)| v.matches_in(&l.ty, &program.types));
     fits.then_some(f as u32)
+}
+
+/// `v` with the methods of the supertraits put in the tables of its `dyn` values: a save made when the tables had only the
+/// trait's own methods. The added functions are those named for the same type. `None` when no table needs them.
+pub(super) fn with_super_methods(program: &Program, v: &SavedValue) -> Option<SavedValue> {
+    let is_table =
+        |n: &SavedNode| matches!(n, SavedNode::Struct { ty, .. } if **ty == *DYN_TABLE_TYPE);
+    if !v.0.iter().any(is_table) {
+        return None;
+    }
+    let tables: Vec<&[String]> = program
+        .dyn_impls
+        .iter()
+        .filter(|((_, kind), _)| kind == DYN_TABLE_TYPE)
+        .filter_map(|(_, entry)| Some(&entry.first()?.1[..]))
+        .filter(|names| !names.is_empty())
+        .collect();
+    let mut out: Vec<SavedNode> = Vec::with_capacity(v.0.len());
+    let mut changed = false;
+    for node in &v.0 {
+        if is_table(node)
+            && let Some(SavedNode::List(n)) = out.last()
+            && let Some(at) = out.len().checked_sub(1 + *n as usize)
+            && let Some(more) = tables
+                .iter()
+                .find_map(|names| missing_methods(program, &out[at..out.len() - 1], names))
+        {
+            out.pop();
+            out.extend(more);
+            out.push(SavedNode::List((out.len() - at) as u32));
+            changed = true;
+        }
+        out.push(node.clone());
+    }
+    changed.then_some(SavedValue(out))
+}
+
+/// The functions missing at the end of the saved table `have` for the methods `names`, when `have` has the first ones.
+fn missing_methods(
+    program: &Program,
+    have: &[SavedNode],
+    names: &[String],
+) -> Option<Vec<SavedNode>> {
+    let mut of = None;
+    for (node, name) in have.iter().zip(names) {
+        let SavedNode::FnRef { key, n: 0 } = node else {
+            return None;
+        };
+        // What is before the method's name: the type the table is for
+        let head = key.strip_suffix(name.as_str())?;
+        if head.ends_with("::") || of.is_some_and(|h| h != head) {
+            return None;
+        }
+        of = Some(head);
+    }
+    let of = of?;
+    if have.len() >= names.len() {
+        return None;
+    }
+    names[have.len()..]
+        .iter()
+        .map(|name| {
+            let key = format!("{of}{name}");
+            find_fn(program, Code::Fn(&key), &[])?;
+            Some(SavedNode::FnRef { key, n: 0 })
+        })
+        .collect()
 }
 
 /// The id of a type of a local variable or a channel in the type table of the program's saves (0 when it is not there).
@@ -225,10 +292,12 @@ fn fitting(program: &Program, ty: &Ty, saved: &SavedValue, compat: &Compat<'_>) 
         let v = saved.clone().into_value();
         return compat.ok(&v, ty).then_some(v);
     }
-    let find = |key: Code<&str>, captures: &[Value]| find_fn(program, key, captures);
-    match saved.decode_named(&find)? {
-        // Values holding iterators are saved as `()`: rebuilt by replaying, or no longer used
-        Value::Unit if *ty != Ty::Unit => Some(program.default_value(ty)),
+    match typed_value(program, saved, ty)? {
+        // Values holding iterators are saved as `()`: rebuilt by replaying, or no longer used. (Older versions also saved
+        // `()` for a `dyn` value with a table in a field: that value is lost)
+        Value::Unit if *ty != Ty::Unit => {
+            (!program.has_dyn_table(ty)).then(|| program.default_value(ty))
+        }
         v => compat.handles.fits(&v, ty).then_some(v),
     }
 }
@@ -432,9 +501,9 @@ pub(super) fn restore_frames(
     Some((frames, by))
 }
 
-/// Finds a saved call line among the label's `call`s: the stable ID, then the same hash (the nearest to the saved ordinal
-/// when several), then the saved hashes of all the `call`s matched against the current ones (the same rank inside a gap of
-/// the same size). `None` if none finds it.
+/// Finds a saved call line among the label's `call`s: the stable ID, then the only one with the same hash, then the saved
+/// hashes of all the `call`s matched against the current ones (the same hash, or the same rank inside a gap of the same
+/// size). `None` if none finds it.
 pub(super) fn resolve_call(
     code: &LabelCode,
     pos: &Position,
@@ -445,16 +514,6 @@ pub(super) fn resolve_call(
     {
         return Some((i, ResolvedBy::Id));
     }
-    let by_hash = code
-        .calls
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c.hash == pos.hash)
-        .map(|(i, _)| i)
-        .min_by_key(|&i| (i as i64 - i64::from(pos.ordinal)).unsigned_abs());
-    if let Some(i) = by_hash {
-        return Some((i, ResolvedBy::Hash));
-    }
     let prints = |hashes: &mut dyn Iterator<Item = u64>| -> Vec<StopPrint> {
         hashes
             .map(|hash| StopPrint {
@@ -464,14 +523,19 @@ pub(super) fn resolve_call(
             })
             .collect()
     };
-    let old = prints(&mut saved.iter().copied());
-    let new = prints(&mut code.calls.iter().map(|c| c.hash));
-    if old.get(pos.ordinal as usize).map(|s| s.hash) == Some(pos.hash)
-        && let Some(Some((n, by))) = match_stops(&old, &new).get(pos.ordinal as usize)
-    {
-        return Some((*n, *by));
+    let same = || (0..code.calls.len()).filter(|&i| code.calls[i].hash == pos.hash);
+    let mut by = None;
+    if same().count() != 1 && saved.get(pos.ordinal as usize) == Some(&pos.hash) {
+        let old = prints(&mut saved.iter().copied());
+        let new = prints(&mut code.calls.iter().map(|c| c.hash));
+        by = match_stops(&old, &new)[pos.ordinal as usize];
+        if let Some((_, ResolvedBy::Hash)) = by {
+            return by;
+        }
     }
-    None
+    // The matching leaves out a line when there are fewer of them than before
+    let near = same().min_by_key(|&i| (i as i64 - i64::from(pos.ordinal)).unsigned_abs());
+    near.map(|i| (i, ResolvedBy::Hash)).or(by)
 }
 
 /// Finds a saved position among the label's stop points: the stable ID, then the saved fingerprints matched against the

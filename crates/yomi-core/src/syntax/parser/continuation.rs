@@ -46,21 +46,22 @@ pub(crate) fn is_block_header(t: &str) -> bool {
 
 /// Whether the line opens a loop with a label (`'outer: for …`, `'outer: while …`, `'outer: loop {`).
 fn is_labeled_loop_header(t: &str) -> bool {
-    let Some(rest) = t.strip_prefix('\'') else {
-        return false;
-    };
+    labeled_loop_word(t).is_some()
+}
+
+/// The word of the loop that a line with a label opens (`for` of `'outer: for …`).
+fn labeled_loop_word(t: &str) -> Option<&str> {
+    let rest = t.strip_prefix('\'')?;
     let name = rest.len()
         - rest
             .trim_start_matches(|c: char| c == '_' || c.is_alphanumeric())
             .len();
-    let Some(after) = rest[name..].strip_prefix(':') else {
-        return false;
-    };
-    name > 0
-        && matches!(
-            first_word(after.trim_start_matches([' ', '\t'])),
-            "while" | "for" | "loop"
-        )
+    let word = first_word(
+        rest[name..]
+            .strip_prefix(':')?
+            .trim_start_matches([' ', '\t']),
+    );
+    (name > 0 && matches!(word, "while" | "for" | "loop")).then_some(word)
 }
 
 /// Whether the line is a label call that opens its block: `call f() {`, `call f() { a =>`, `let x = call f() {`,
@@ -168,7 +169,8 @@ pub(crate) fn is_statement_line(t: &str) -> bool {
     }
     let word = first_word(t);
     if word.is_empty() {
-        return false;
+        // (`'outer: loop {` can also be an expression)
+        return matches!(labeled_loop_word(t), Some("for" | "while"));
     }
     // `self::name「…」` may be a quote line, so `self` is read like a name here
     if is_reserved(word) && word != "self" {
@@ -184,12 +186,23 @@ pub(crate) fn is_statement_line(t: &str) -> bool {
 /// Whether `rest`, right after the first name of a line, goes on as a place (`::name`, `.name`, `.0`, `[index]`) that is
 /// assigned to or whose updating method is called. `parse_target_stmt` reads the same form; a line that it does not read is text, and
 /// text must not be joined with the next lines.
-fn writes_to_place(mut rest: &str) -> bool {
+fn writes_to_place(rest: &str) -> bool {
+    place_use(rest).is_some()
+}
+
+/// What a line does with the place it starts with ([`writes_to_place`]).
+#[derive(PartialEq)]
+enum PlaceUse {
+    Assign,
+    Method,
+}
+
+fn place_use(mut rest: &str) -> Option<PlaceUse> {
     loop {
         if let Some(r) = rest.strip_prefix("::") {
             let word = first_word(r);
             if word.is_empty() {
-                return false;
+                return None;
             }
             rest = &r[word.len()..];
         } else if let Some(r) = rest.strip_prefix('.') {
@@ -197,22 +210,22 @@ fn writes_to_place(mut rest: &str) -> bool {
             if word.is_empty() {
                 let digits = r.trim_start_matches(|c: char| c.is_ascii_digit());
                 if digits.len() == r.len() {
-                    return false;
+                    return None;
                 }
                 rest = digits;
                 continue;
             }
             rest = &r[word.len()..];
             if rest.starts_with('(') {
-                return STATEMENT_METHODS.contains(&word);
+                return STATEMENT_METHODS
+                    .contains(&word)
+                    .then_some(PlaceUse::Method);
             }
         } else if rest.starts_with('[') {
-            let Some(close) = closing_bracket(rest) else {
-                return false;
-            };
+            let close = closing_bracket(rest)?;
             rest = &rest[close + 1..];
         } else {
-            return assign_op_at(rest).is_some();
+            return assign_op_at(rest).map(|_| PlaceUse::Assign);
         }
     }
 }
@@ -317,9 +330,22 @@ pub(crate) fn string_open(open: &[(char, usize)]) -> bool {
     matches!(open.last(), Some(('"' | 'R', _)))
 }
 
-/// A pending `if`/`else` (`b`), `match` (`m`) or `loop` (`l`) whose `{` is still to come: its depth, kind, and whether the
-/// `=` of `if let` is still to come.
-type Pending = Option<(usize, char, bool)>;
+/// The pending `if`/`else` (`b`), `match` (`m`) and `loop` (`l`) whose `{` is still to come, the outermost first (`if (if a
+/// { 1 } else { 2 }) == 1 {`, also without the `( )`): the depth, the kind, and whether the `=` of `if let` is still to come.
+type Pending = Vec<(usize, char, bool)>;
+
+/// Adds the pending word `p`. Those that are deeper cannot get a `{` any more.
+fn set_pending(pend: &mut Pending, p: (usize, char, bool)) {
+    pend.retain(|&(d, ..)| d <= p.0);
+    pend.push(p);
+}
+
+/// The kind of the `{` at `depth` that a pending word waits for (which then waits no more).
+fn take_pending(pend: &mut Pending, depth: usize) -> Option<char> {
+    pend.retain(|&(d, ..)| d <= depth);
+    pend.pop_if(|&mut (d, _, equals)| d == depth && !equals)
+        .map(|(_, k, _)| k)
+}
 
 fn count(
     text: &str,
@@ -329,7 +355,7 @@ fn count(
     all: bool,
     open: &mut Vec<(char, usize)>,
 ) -> Option<usize> {
-    count_from(text, (from, to), (header, all), open, &mut None)
+    count_from(text, (from, to), (header, all), open, &mut Vec::new())
 }
 
 fn count_from(
@@ -368,6 +394,8 @@ fn count_from(
     }
     // The depth of a `=>` right before (only whitespace after it so far)
     let mut arrow: Option<usize> = None;
+    // The block of an `if` or a `match` closed right before (only whitespace after it so far): its depth and kind
+    let mut closed: Option<(usize, char)> = None;
     while i < to {
         let c = b[i];
         if in_str {
@@ -400,26 +428,35 @@ fn count_from(
             if !prev_word {
                 let depth = open.len();
                 match &text[i..end] {
-                    "if" | "else" => *pend = Some((depth, 'b', false)),
-                    "match" => *pend = Some((depth, 'm', false)),
+                    // `else if` waits for one `{`
+                    "if" if text[..i].trim_end().ends_with("else")
+                        && pend.last() == Some(&(depth, 'b', false)) => {}
+                    "if" | "else" => set_pending(pend, (depth, 'b', false)),
+                    "match" => set_pending(pend, (depth, 'm', false)),
                     // A `loop` expression (`x.loop` is a name)
                     "loop" if !text[..i].trim_end().ends_with('.') => {
-                        *pend = Some((depth, 'l', false))
+                        set_pending(pend, (depth, 'l', false))
                     }
                     "let" => {
-                        if let Some((d, 'b', false)) = *pend
-                            && d == depth
+                        if let Some((d, 'b', equals)) = pend.last_mut()
+                            && *d == depth
                         {
-                            *pend = Some((d, 'b', true));
+                            *equals = true;
                         }
                     }
                     _ => {}
                 }
             }
             arrow = None;
+            closed = None;
             i = end;
             continue;
         }
+        let before = if matches!(c, b' ' | b'\t') {
+            None
+        } else {
+            closed.take()
+        };
         match c {
             b' ' | b'\t' => {}
             b'\'' if let Some(end) = super::char_literal_end(text, i).filter(|&e| e <= to) => {
@@ -446,7 +483,7 @@ fn count_from(
             }
             b'/' if b.get(i + 1) == Some(&b'/') => return Some(i),
             b'=' if b.get(i + 1) == Some(&b'>') => {
-                *pend = None;
+                pend.retain(|&(d, ..)| d < open.len());
                 arrow = Some(open.len());
                 i += 2;
                 continue;
@@ -455,10 +492,10 @@ fn count_from(
                 let compare = matches!(b.get(i + 1), Some(b'='))
                     || (i > 0 && matches!(b[i - 1], b'=' | b'!' | b'<' | b'>'));
                 if !compare
-                    && let Some((d, k, true)) = *pend
-                    && d == open.len()
+                    && let Some((d, _, equals)) = pend.last_mut()
+                    && *d == open.len()
                 {
-                    *pend = Some((d, k, false));
+                    *equals = false;
                 }
                 arrow = None;
             }
@@ -472,8 +509,10 @@ fn count_from(
                 let kind = if arrow == Some(depth) {
                     'b'
                 } else {
-                    match *pend {
-                        Some((d, k, false)) if d == depth => k,
+                    match take_pending(pend, depth) {
+                        Some(k) => k,
+                        // The block before was a block argument in the head (`if xs.any() { … } {`)
+                        None if let Some((_, k)) = before.filter(|&(d, _)| d == depth) => k,
                         // The body of a lambda (`|x| {`), read as the items of a block argument
                         _ if after_call
                             || text[..i].trim_end().ends_with('|')
@@ -489,7 +528,6 @@ fn count_from(
                         _ => '{',
                     }
                 };
-                *pend = None;
                 arrow = None;
                 let each = text[..i].trim_end().ends_with(".each");
                 if all || !(open.is_empty() && (header || each)) {
@@ -507,9 +545,12 @@ fn count_from(
                     *o == want
                         || (want == '{' && matches!(o, 'b' | 'm' | 'k' | 'l' | 'q' | 's' | '$'))
                 }) && let Some((o, _)) = open.pop()
-                    && o == '$'
                 {
-                    in_str = true;
+                    match o {
+                        '$' => in_str = true,
+                        'b' | 'm' => closed = Some((open.len(), o)),
+                        _ => {}
+                    }
                 }
             }
             _ => arrow = None,
@@ -938,7 +979,7 @@ impl<'a> Parser<'a> {
             return Ok(None);
         }
         // An `if` or a `match` of one line can have its `{` on a later one
-        let mut pend = None;
+        let mut pend = Vec::new();
         let mut before = Vec::new();
         count_from(
             raw,
@@ -947,7 +988,9 @@ impl<'a> Parser<'a> {
             &mut before,
             &mut pend,
         );
-        pend = pend.filter(|_| before.len() == open.len());
+        if before.len() != open.len() {
+            pend.clear();
+        }
         let mut first_open = open.first().copied().unwrap_or(('(', 0));
         // A string literal that goes on to the next line keeps the spaces at the end of the line
         let mut text = if string_open(&open) {
@@ -1021,7 +1064,6 @@ impl<'a> Parser<'a> {
                 };
                 text.truncate(at);
                 text.push(BLOCK_MARK);
-                pend = None;
                 match block {
                     Ok(b) => blocks.push((at, b)),
                     Err(e) => {
@@ -1227,6 +1269,7 @@ impl<'a> Parser<'a> {
         if !matches!(word, "let" | "if" | "match" | "true" | "false" | "Self")
             && !super::is_exit_word(word)
             && is_statement_line(t)
+            && place_use(&t[word.len()..]) != Some(PlaceUse::Method)
         {
             let c = closed(self);
             return Ok((

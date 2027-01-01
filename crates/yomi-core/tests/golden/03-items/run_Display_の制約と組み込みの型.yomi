@@ -1,0 +1,29 @@
+// @spec: builtin-trait.display-built-in constraint.display
+// 組み込みの型は、`impl` がなくても `Display` を満たす（`T: Display`・`dyn Display`・条件つきの `impl`・親トレイト）
+struct U<T> { v: T }
+impl<T: Display> Display for U<T> {
+    fn fmt(self) -> str { "U${self.v}" }
+}
+struct F<T> { v: T }
+impl<T: Display> Display for F<T> {
+    fn fmt(self) -> str { "F${self.v.fmt()}" }
+}
+struct N { v: int }
+struct P { v: int }
+impl Display for P { fn fmt(self) -> str { "P${self.v}" } }
+trait Named: Display { fn nm(self) -> str }
+impl Named for int { fn nm(self) -> str { "int" } }
+impl Named for P { fn nm(self) -> str { "p" } }
+fn show<T: Display>(x: T) -> str { x.fmt() }
+fn both<T: Named>(x: T) -> str { "${x.nm()}:${x.fmt()}" }
+const D: dyn Display = [1, 2]
+save var s: dyn Display = 7
+label start {
+    @ui::say("${U { v: 3 }} ${[U { v: "a" }]} ${U { v: [P { v: 1 }] }} ${U { v: N { v: 1 } }} ${Some(U { v: P { v: 2 } })} ${U { v: U { v: 1.5 } }}")
+    @ui::say("${F { v: 3 }} ${[F { v: P { v: 3 } }]} ${show(3)} ${show("x")} ${show(P { v: 9 })} ${show((1, 'c'))}")
+    @ui::say("${U { v: 1.cmp(2) }} ${U { v: 0..3 }} ${show(0..3)} ${show(1.cmp(2))} ${show((Some(1), 2))}")
+    let d: dyn Display = 3
+    let e: list<dyn Display> = [1, "b", P { v: 4 }, Some(2)]
+    @ui::say("${d.fmt()} ${d} ${e} ${show(d)} ${D.fmt()} ${s.fmt()} ${both(3)} ${both(P { v: 1 })}")
+    end
+}

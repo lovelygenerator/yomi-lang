@@ -91,6 +91,21 @@ fn the_edition_key_is_reserved_and_every_value_is_an_error() {
 }
 
 #[test]
+fn the_top_of_a_drive_is_not_a_place_for_modules() {
+    let (project, issues) = read("[modules]\nroot = \"/\"\n");
+    assert!(project.is_none());
+    assert_eq!(codes(&issues), ["project_file_root"]);
+    assert_eq!(issues[0].args, [("value", "/".to_string())]);
+    // The project directory itself may be there
+    let text = format!("[modules]\nroot = \".\"\n{HEAD}");
+    let (project, issues) = parse(Path::new("/yomi.toml"), &text, "0.4.0");
+    assert!(project.is_some() && issues.is_empty(), "{issues:?}");
+    assert!(super::is_drive_top(Path::new("/")));
+    assert!(!super::is_drive_top(Path::new("")));
+    assert!(!super::is_drive_top(Path::new("no/such/directory")));
+}
+
+#[test]
 fn wrong_types_and_lint_codes_are_errors() {
     let (project, issues) = read(
         "modules = 1\n[host]\ndecls = 3\n[lints]\nunused_variable = \"forbid\"\nunknown_name = \"allow\"\n",

@@ -5,9 +5,10 @@ use crate::compile::*;
 use crate::ir::ValueArm;
 use crate::syntax::ast::{IfCond, IfExpr, MatchExpr, ValueBlock};
 
-/// Whether the type of an expression is decided only by the type expected where it is written.
+/// Whether the type expected where an expression is written can change its type (an integer literal), or decides it.
 fn needs_hint(e: &Expr) -> bool {
     match e {
+        Expr::Tuple(xs, _) => xs.iter().any(needs_hint),
         Expr::None(_) | Expr::Int(..) | Expr::Lambda(_) => true,
         Expr::Call(n, ..) if n == "Ok" || n == "Err" || n == "todo" => true,
         Expr::Call(n, a, ..) if n == "collect" => a.iter().all(needs_hint),
@@ -178,24 +179,20 @@ impl Compiler<'_> {
         hint: Option<&Ty>,
     ) -> (Option<Ty>, Vec<ExprId>) {
         let n = branches.len();
-        let later: Vec<bool> = branches
-            .iter()
-            .map(|(_, vb)| {
-                vb.value
-                    .as_ref()
-                    .is_some_and(|v| needs_hint(v) || self.position_only(v))
-            })
-            .collect();
-        let mut order: Vec<usize> = (0..n).filter(|&i| !later[i]).collect();
-        // `Ok(x)` decides the type of a lambda passed to `Result::and_then`, so it goes before a branch of only `Err(e)`
-        let decides = |i: &usize| {
-            let v = branches[*i].1.value.as_ref();
-            v.is_some_and(|v| self.decides_open_result(v))
+        // 0: decides the type; 1: `Ok(x)`, which decides the type of a lambda passed to `Result::and_then`; 2: has a type
+        // that another can change (`1`); 3: takes the type of the others (`None`)
+        let round = |v: &Expr| match (needs_hint(v), self.position_only(v)) {
+            (false, false) => 0,
+            _ if self.decides_open_result(v) => 1,
+            (true, false) => 2,
+            _ => 3,
         };
-        let (first, rest): (Vec<usize>, Vec<usize>) =
-            (0..n).filter(|&i| later[i]).partition(decides);
-        order.extend(first);
-        order.extend(rest);
+        let rounds: Vec<u8> = branches
+            .iter()
+            .map(|(_, vb)| vb.value.as_ref().map_or(0, round))
+            .collect();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&i| rounds[i]);
         let mut ids = vec![None; n];
         let mut ty: Option<Ty> = None;
         let mut failed = false;
@@ -275,6 +272,8 @@ impl Compiler<'_> {
                 ty: None,
                 hint: hint.cloned(),
                 any: false,
+                literals: Vec::new(),
+                decided: hint.is_some(),
             });
         let outer = self.fn_block_enter();
         self.value_depth += 1;
@@ -311,6 +310,10 @@ impl Compiler<'_> {
         self.value_depth -= 1;
         self.fn_block_exit(outer);
         let vl = self.ctx().value_loops.pop().expect("loop の式");
+        if let (None, false, [(v, _), ..]) = (&vl.ty, vl.decided, &vl.literals[..]) {
+            // No value decided the type
+            self.expr_ir(v, None);
+        }
         if !vl.any {
             self.error(
                 l.pos,

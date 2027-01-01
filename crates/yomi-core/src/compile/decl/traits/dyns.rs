@@ -170,54 +170,57 @@ impl Compiler<'_> {
         Some(self.traits.len() - 1)
     }
 
-    /// For each `impl`, the type parameters with the traits they must implement (for checking `dyn` values from outside).
+    /// For each trait and kind of values with an `impl`, the type parameters with what they must meet (for choosing
+    /// `impl Display` and `impl Eq` by a value, and for checking `dyn` values from outside), and the kinds that meet it.
     pub(in crate::compile) fn dyn_impls(&self) -> crate::program::DynImpls {
-        self.impls
-            .iter()
-            .enumerate()
-            .flat_map(|(i, im)| self.served_traits(i).into_iter().map(move |t| (t, im)))
-            .map(|(t, im)| {
-                (
-                    (self.traits[t].name.clone(), im.key.clone()),
-                    dyn_params(im),
-                )
-            })
-            .chain((0..self.traits.len()).filter_map(|t| {
+        let mut bounds = super::bounds::Bounds::new(self);
+        for (i, im) in self.impls.iter().enumerate() {
+            for t in self.served_traits(i) {
+                bounds.add_impl(t, im);
+            }
+        }
+        self.bound_dyn_impls(&mut bounds);
+        let mut out = bounds.finish();
+        for tr in &self.traits {
+            if let Some(of) = self.table_dyn(&tr.name) {
+                let key = (tr.name.clone(), crate::value::DYN_TABLE_TYPE.to_string());
+                out.insert(key, vec![self.table_entry(of)]);
+            }
+        }
+        out
+    }
+
+    /// The number of methods in the table of the `dyn` values of the trait `t`, with their names (a save made by an older
+    /// version can have a value without some of them: `Program::with_tables`).
+    fn table_entry(&self, t: usize) -> (String, Vec<String>) {
+        let names: Vec<String> = self
+            .table_methods(t)
+            .into_iter()
+            .map(|(t, m)| {
                 let tr = &self.traits[t];
-                self.table_dyn(&tr.name).map(|of| {
-                    let key = (tr.name.clone(), crate::value::DYN_TABLE_TYPE.to_string());
-                    (
-                        key,
-                        vec![(self.traits[of].methods.len().to_string(), Vec::new())],
-                    )
-                })
-            }))
-            .chain(self.bound_dyn_impls())
-            .collect()
+                crate::program::table_method_name(&tr.name, &tr.methods[m].name)
+            })
+            .collect();
+        (names.len().to_string(), names)
     }
 
     /// The entries of [`Self::dyn_impls`] for `dyn Bag<Item = int>`: those of `Bag` whose `impl` gives the associated
     /// types (or may give them, by its type parameters).
-    fn bound_dyn_impls(&self) -> crate::program::DynImpls {
-        let mut out = crate::program::DynImpls::default();
-        for tr in &self.traits {
+    fn bound_dyn_impls(&self, bounds: &mut super::bounds::Bounds<'_, '_>) {
+        for (t, tr) in self.traits.iter().enumerate() {
             let Some((of, binds)) = &tr.bound else {
                 continue;
             };
             for (i, im) in self.impls.iter().enumerate() {
-                if !self.served_traits(i).contains(of) {
-                    continue;
-                }
-                let fits = binds.iter().all(|(n, want)| {
+                let fits = |(n, want): &(String, Ty)| {
                     self.assoc_of(&im.target, *of, n)
                         .is_some_and(|got| got == *want || got.contains_param())
-                });
-                if fits {
-                    out.insert((tr.name.clone(), im.key.clone()), dyn_params(im));
+                };
+                if self.served_traits(i).contains(of) && binds.iter().all(fits) {
+                    bounds.add_impl(t, im);
                 }
             }
         }
-        out
     }
 
     /// For each method slot, the `fn` to call for each kind of value.

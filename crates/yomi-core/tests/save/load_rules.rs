@@ -182,16 +182,16 @@ fn options(vm: &Vm<'_>) -> Vec<String> {
 
 // @spec: position.choice
 #[test]
-fn a_choice_is_listed_again_from_the_saved_state_and_an_empty_list_restarts_the_label() {
+fn a_choice_that_reads_persistent_data_is_listed_again_and_an_empty_list_restarts_the_label() {
     let reg = choice_registry();
-    let src = "save var gold: int = 5\nlabel start {\n  gold += 1\n  choice {\n    「買う」 if gold > 3 => gold -= 3\n    「帰る」 => end\n  }\n}\n";
+    let src = "save var gold: int = 5\npersistent var wins: int = 5\nlabel start {\n  gold += 1\n  choice {\n    「買う」 if wins > 3 => gold -= 3\n    「帰る」 => end\n  }\n}\n";
     let old = compile_script(src, "main", &reg).unwrap();
     let mut vm = Vm::new(&old, &reg, VmConfig::default()).unwrap();
     vm.run().unwrap();
     let bytes = vm.save().unwrap();
-    // The condition changed: the list is made again with the saved `gold` (6)
+    // The condition changed
     let stricter = compile_script(
-        &src.replace("「帰る」 =>", "「帰る」 if gold > 100 =>"),
+        &src.replace("「帰る」 =>", "「帰る」 if wins > 100 =>"),
         "main",
         &reg,
     )
@@ -202,8 +202,8 @@ fn a_choice_is_listed_again_from_the_saved_state_and_an_empty_list_restarts_the_
     assert_eq!(var(&vm2, "gold"), Value::Int(6));
     // No option is left: back to the start of the label
     let none = compile_script(
-        &src.replace("if gold > 3", "if gold > 100")
-            .replace("「帰る」 =>", "「帰る」 if gold > 100 =>"),
+        &src.replace("if wins > 3", "if wins > 100")
+            .replace("「帰る」 =>", "「帰る」 if wins > 100 =>"),
         "main",
         &reg,
     )

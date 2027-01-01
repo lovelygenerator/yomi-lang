@@ -278,7 +278,7 @@ label start {
   - 場所の値がラベルの型でなければ、エラー（`type_mismatch`）。場所の式は、引数より先に計算する。 <!-- rule: label-value.call.type -->
 - `fn` の中では、値を読む・渡す・返すことはできるが、`call`・`spawn` はできない（`not_allowed_in_fn`）。 <!-- rule: label-value.in-fn -->
 - **置ける場所**：名前のある `fn` の値と同じで、`save var`・`persistent var`・`const` にも置ける（[3.3](03-items/03-module-variables.md)）。セーブには `モジュール::ラベル` の名前で入る。ロードで、その名前のラベルがない・型が合わないときの扱いも、`fn` の値と同じ（[host の 4.3](../host/04-save/03-body.md)）。 <!-- rule: label-value.where -->
-- `==`・`!=`・`map` のキー・`${}` には使えない（[4.3](04-types/03-values.md)）。 <!-- rule: label-value.no-compare -->
+- `==`・`!=`・`map` のキーには使えない。`${}` に埋め込むと `<label>`（[4.3](04-types/03-values.md)）。 <!-- rule: label-value.no-compare -->
 - 値にしたラベルは、呼ばれているものとして数える（`label_falls_through` の警告を出さない）。ラベルの遷移の一覧（[host の 13.9](../host/13-source-map.md#139-ラベルの遷移の一覧programlabel_transitions)）では、値の呼び出しの行き先を、値として使われていて型が同じラベルのすべてとする。 <!-- rule: label-value.counts-as-called -->
 
 ### 診断

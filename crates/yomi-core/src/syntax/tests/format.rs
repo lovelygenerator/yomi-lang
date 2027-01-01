@@ -1128,3 +1128,87 @@ fn long_one_line_blocks_with_a_return_a_let_or_a_lambda_are_split_by_their_state
     assert_eq!(fmt(&src), want);
     assert_eq!(fmt(&want), want);
 }
+
+#[test]
+fn comments_in_a_head_written_over_lines_go_with_the_line_that_opens_the_block() {
+    let cases = [
+        (
+            "fn f(a: int) -> str {\ng(if\na > 0 { // x\n\"p\" // y\n} else { \"\" })\n}\n",
+            "fn f(a: int) -> str {\n    g(if a > 0 {  // x\n        \"p\"  // y\n    } else {\n        \"\"\n    })\n}\n",
+        ),
+        (
+            "fn f(a: int) -> int {\n    g(if // w\n    a > 0 { // x\n        1\n    } else if\n    a < 0 { // y\n        2 // z\n    } else {\n        3\n    })\n}\n",
+            "fn f(a: int) -> int {\n    // w\n    g(if a > 0 {  // x\n        1\n    } else if a < 0 {  // y\n        2  // z\n    } else {\n        3\n    })\n}\n",
+        ),
+        (
+            "fn f(a: int) -> int {\n    g(match\n    a { // x\n        0 => 1 // y\n        _ => 2\n    })\n}\n",
+            "fn f(a: int) -> int {\n    g(match a {  // x\n        0 => 1,  // y\n        _ => 2,\n    })\n}\n",
+        ),
+        (
+            "fn f(a: int) -> int {\n    let v = if h(a,\n    2) > 0 { // x\n        1 // y\n    } else {\n        3\n    }\n    v\n}\n",
+            "fn f(a: int) -> int {\n    let v = if h(a, 2) > 0 {  // x\n        1  // y\n    } else {\n        3\n    }\n    v\n}\n",
+        ),
+    ];
+    for (src, want) in cases {
+        assert_eq!(fmt_core(src), want, "{src}");
+        assert_eq!(fmt_core(want), want, "{want}");
+    }
+}
+
+#[test]
+fn an_updating_method_with_more_after_it_and_a_fn_in_a_block_with_a_value_are_formatted() {
+    let cases = [
+        (
+            "label start {\n@xs.pop().unwrap_or( 0 )\nxs.pop().unwrap_or( 0 )\n@xs.push( 1 )\nxs.push( 1 )\n}\n",
+            "label start {\n    xs.pop().unwrap_or(0)\n    xs.pop().unwrap_or(0)\n    @xs.push(1)\n    xs.push(1)\n}\n",
+        ),
+        (
+            "fn f() -> int {\nlet g = |x: int| {\nfn t( n: int )->int {\nfn u()->int { 2 }\nn+u()\n}\nt( x )\n}\ng( 1 )\n}\n",
+            "fn f() -> int {\n    let g = |x: int| {\n        fn t(n: int) -> int {\n            fn u() -> int { 2 }\n            n + u()\n        }\n        t(x)\n    }\n    g(1)\n}\n",
+        ),
+        (
+            "fn f() -> int {\n'o: for i in 0..( if a { 1 } else { 2 } ) {\nbreak 'o\n}\nlet r = if (if a { 1 } else { 2 }) == 1 { 1 } else { 2 }\nr\n}\n",
+            "fn f() -> int {\n    'o: for i in 0..if a { 1 } else { 2 } {\n        break 'o\n    }\n    let r = if if a { 1 } else { 2 } == 1 { 1 } else { 2 }\n    r\n}\n",
+        ),
+    ];
+    for (src, want) in cases {
+        assert_eq!(fmt_core(src), want, "{src}");
+        assert_eq!(fmt_core(want), want, "{want}");
+    }
+}
+
+#[test]
+fn a_comment_of_a_line_joined_with_one_that_has_its_own_goes_before_it() {
+    let src = "fn f(a: bool) -> int {\nreturn if a { 1 } else { 2 // x\n} // y\n}\n";
+    let want = "fn f(a: bool) -> int {\n    // x\n    return if a { 1 } else { 2 }  // y\n}\n";
+    assert_eq!(fmt_core(src), want);
+    assert_eq!(fmt_core(want), want);
+}
+
+#[test]
+fn an_if_statement_with_else_if_on_one_line_is_formatted() {
+    for body in [
+        "if a>1{\"p\"}else if a>0{\"q\"}else{\"r\"}",
+        "if a > 1 { return \"p\" } else if a > 0 { return \"q\" } else { return \"r\" }",
+        "if a > 1 { \"p\" } else if a > 0 { \"q\" } else if a > -1 { \"r\" } else { \"s\" } // c",
+        "if let 1 = a { \"p\" } else if a > 0 && if a == 2 { true } else { false } { \"q\" } else { \"r\" }",
+        "if a > 1 { if a > 3 { \"p\" } else if a > 2 { \"q\" } else { \"r\" } } else if a > 0 { \"s\" } else { \"t\" }",
+    ] {
+        let src = format!("fn f(a: int) -> str {{\n{body}\n}}\n");
+        let out = fmt_core(&src);
+        let line = body
+            .replace(
+                "a>1{\"p\"}else if a>0{\"q\"}else{\"r\"}",
+                "a > 1 { \"p\" } else if a > 0 { \"q\" } else { \"r\" }",
+            )
+            .replace(" // c", "  // c");
+        assert_eq!(out, format!("fn f(a: int) -> str {{\n    {line}\n}}\n"));
+        assert_eq!(fmt_core(&out), out);
+    }
+}
+
+#[test]
+fn a_comment_after_an_element_that_closes_a_block_stays_with_it() {
+    let src = "label s {\n    @ui::say(\n        order(\"\") { o =>\n            o + 1\n            o\n        },  // c\n        other,  // d\n    )  // e\n    end\n}\n";
+    assert_eq!(fmt_core(src), src);
+}

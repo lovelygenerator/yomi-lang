@@ -174,6 +174,100 @@ fn names_in_a_module_sharing_a_package_name_resolve_to_the_module() {
     );
 }
 
+/// A package with a source that declares its types (with a private field).
+struct Art;
+impl Package for Art {
+    const NAME: &'static str = "art";
+    const NAMESPACE: Option<&'static str> = Some("kit");
+    type State = ();
+    type Persistent = ();
+    type Cues = ();
+    fn register(reg: &mut PackageReg<'_, Self>) {
+        reg.source(
+            "pub struct Dot { n: int }\n\npub const TEN: Dot = Dot { n: 10 }\n\npub fn dot(n: int) -> Dot {\n    Dot { n }\n}\n\npub infix fn plus(a: Dot, b: Dot) -> Dot {\n    Dot { n: a.n + b.n }\n}\n\npub fn sum(items: list<Dot>) -> int {\n    let mut t = 0\n    for i in items {\n        t += i.n\n    }\n    t\n}\n",
+        );
+    }
+}
+
+/// A package whose types and functions are registered by the host.
+struct Sheet;
+
+#[derive(yomi_core::YomiType, Clone, Debug, PartialEq)]
+#[yomi(namespace = "sheet")]
+struct Row {
+    n: i64,
+}
+
+impl Package for Sheet {
+    const NAME: &'static str = "sheet";
+    const NAMESPACE: Option<&'static str> = Some("kit");
+    type State = ();
+    type Persistent = ();
+    type Cues = ();
+    fn register(reg: &mut PackageReg<'_, Self>) {
+        reg.ty::<Row>();
+        reg.query("sheet::row", |_: &Ctx<Sheet>, n: i64| Row { n });
+        reg.query("sheet::sum", |_: &Ctx<Sheet>, rows: Vec<Row>| -> i64 {
+            rows.iter().map(|r| r.n).sum()
+        });
+    }
+}
+
+/// The value of `f()` of the first of the modules (core language).
+fn value_of_f(modules: &[(&str, &str)]) -> yomi_core::Value {
+    use yomi_core::{Vm, VmConfig};
+
+    let mut r = Registry::new();
+    r.package::<Art>().unwrap();
+    r.package::<Sheet>().unwrap();
+    let sources: Vec<yomi_core::Source<'_>> = modules
+        .iter()
+        .map(|(m, s)| yomi_core::Source::core(*m, s))
+        .collect();
+    let (p, _) = yomi_core::compile(&sources, &r, &yomi_core::CompileOptions::default())
+        .unwrap_or_else(|d| panic!("{modules:?}: {d:?}"));
+    let mut vm = Vm::new(&p, &r, VmConfig::default().start("")).unwrap();
+    vm.call_fn(&format!("{}::f", modules[0].0), vec![]).unwrap()
+}
+
+// @spec: collect-block.short-names use.package-module-clash
+#[test]
+fn names_are_omitted_in_a_module_sharing_the_name_of_the_package() {
+    use yomi_core::Value;
+
+    let art = "use kit::art\n\nfn f() -> int {\n    art::sum() {\n        dot(2)\n        dot(3) plus TEN\n    }\n}\n";
+    let sheet = "use kit::sheet\n\nfn f() -> int {\n    sheet::sum() {\n        row(2)\n        row(3)\n    }\n}\n";
+    // The name of the module makes no difference
+    for module in ["main", "art", "x::art"] {
+        assert_eq!(value_of_f(&[(module, art)]), Value::Int(15), "{module}");
+    }
+    for module in ["main", "sheet"] {
+        assert_eq!(value_of_f(&[(module, sheet)]), Value::Int(5), "{module}");
+    }
+    // The module's own names come first, as in any module
+    let own = format!("{art}\nfn dot(n: int) -> art::Dot {{\n    art::dot(n * 100)\n}}\n");
+    assert_eq!(value_of_f(&[("art", &own)]), Value::Int(510));
+    // In a block of the module's own type nothing changes
+    let mine = "struct Mark { n: int }\n\nfn mark(n: int) -> Mark {\n    Mark { n }\n}\n\nfn count(items: list<Mark>) -> int {\n    items.len()\n}\n\nfn f() -> int {\n    count() {\n        mark(1)\n        mark(2)\n    }\n}\n";
+    assert_eq!(value_of_f(&[("art", mine)]), Value::Int(2));
+}
+
+// @spec: use.package-module-clash
+#[test]
+fn a_module_sharing_the_name_of_a_package_does_not_hide_the_fields_of_the_package_from_its_source()
+{
+    use yomi_core::Value;
+
+    let main = "use kit::art\n\nfn f() -> int {\n    art::sum([art::dot(4)])\n}\n";
+    let other = "pub fn name() -> str {\n    \"art\"\n}\n";
+    assert_eq!(value_of_f(&[("main", main), ("art", other)]), Value::Int(4));
+    // The fields stay private to the package
+    let mut r = Registry::new();
+    r.package::<Art>().unwrap();
+    let peek = "use kit::art\n\nfn f() -> int {\n    art::dot(4).n\n}\n";
+    assert_eq!(codes(&[("art", peek)], &r), [DiagCode::PrivateField]);
+}
+
 /// Test helper: compiles one script module, with the warnings.
 fn compile_script_with_warnings(
     source: &str,

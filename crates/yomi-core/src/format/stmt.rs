@@ -1018,13 +1018,24 @@ impl Formatter<'_> {
                 _ => false,
             },
         };
-        // Without `@`, `list.push(…)` and the like are read as other statements, so they keep it
-        if keep || crate::syntax::parser::continuation::is_statement_line(&text[1..]) {
+        // Without `@`, `list.push(…)` and the like are read as other statements, so they keep it (not when more follows, as
+        // in `list.pop().unwrap_or(0)`)
+        let goes_on = matches!(st, Stmt::MethodCall(Expr::Method(base, ..), _) if !is_place(base));
+        if keep || !goes_on && crate::syntax::parser::continuation::is_statement_line(&text[1..]) {
             text
         } else {
             self.dropped.borrow_mut().push((at.line, at.col));
             text[1..].to_string()
         }
+    }
+}
+
+/// Whether `e` is a variable with fields and indices.
+fn is_place(e: &Expr) -> bool {
+    match e {
+        Expr::Name(..) | Expr::Qualified(..) => true,
+        Expr::Field(base, ..) | Expr::Index(base, ..) => is_place(base),
+        _ => false,
     }
 }
 

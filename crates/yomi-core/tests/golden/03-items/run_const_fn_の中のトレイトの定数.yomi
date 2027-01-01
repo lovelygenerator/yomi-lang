@@ -1,0 +1,16 @@
+// @spec: trait.assoc-const const-fn.allowed
+// const fn・フィールドと引数の既定値の中のトレイトの定数
+trait D { const M: int; const S: list<int> = [1, 2] }
+struct A {}
+impl D for A { const M: int = dbl(4) }
+const fn dbl(x: int) -> int { x * 2 }
+const fn q() -> int { A::M + 1 }
+const Q: int = q()
+struct S { f: int = A::M, g: list<int> = A::S }
+fn f(x: int = A::M) -> int { x }
+label start {
+    @ui::say("${f()}")
+    @ui::say("${S { .. }}")
+    @ui::say("${Q}")
+    end
+}

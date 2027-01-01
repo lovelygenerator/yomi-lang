@@ -148,8 +148,8 @@ pub struct ChildResult {
 #[derive(Debug, Clone)]
 pub struct PlayState {
     pub modules: Arc<Vec<(String, String)>>,
-    /// The modules that are scripts (written as `name.script.yomi` in the sandbox).
-    pub scripts: Arc<Vec<String>>,
+    /// The DSL of the modules that are not in the core language (written as `name.<dsl>.yomi` in the sandbox).
+    pub dsls: Arc<Vec<(String, String)>>,
     pub entry: String,
     pub decls: Option<Arc<String>>,
     pub settings: crate::project::SandboxSettings,

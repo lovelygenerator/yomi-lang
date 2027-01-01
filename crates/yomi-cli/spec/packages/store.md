@@ -158,7 +158,7 @@ const HEROES: store::Table<Hero> = store::Table { name: "hero" }
 | `str` | 文字列 | `TEXT` |
 | `Option<T>`（T が上の型か、引数のない `enum`） | 値がない（`NULL`）か、T のセル | 同じ（`NULL` を許す） |
 | 引数のない列挙子だけの値 | 文字列（列挙子の名前） | `TEXT` |
-| それ以外（`list`・`map`・`struct`・引数のある列挙子・`fixed`・タプル） | 文字列（`json::to_string` と同じ形の JSON） | `TEXT` |
+| それ以外（`list`・`map`・`struct`・引数のある列挙子・`fixed`・`char`・タプル） | 文字列（`json::to_string` と同じ形の JSON） | `TEXT` |
 
 - 読むとき、表にない列のフィールドは、既定値（[language の 3.4](../language/03-items/04-structs-enums.md)）があればそれ、`Option` なら `None`、ほかは失敗。`struct` にない列は無視する。値のないセル（`NULL`）は、`Option` でないフィールドでは、ない列と同じに扱う。読み方は、`json::from_str`（[packages/json.md](json.md)）と同じ規則による。 <!-- rule: pkg-store.table.missing-column -->
 - **ホストの責務**：表の作り方（作成・変更）は、ホストの責務。台本からは作らない（`SqliteStore::migrate`）。`struct` から表の定義を作る・ずれを確かめるには、`schema` モジュール（下の「ホスト（Rust）」）を使う。`yomi` コマンドでは、`yomi.toml` の `[store.tables]` に表と型を書くと、`yomi store schema` が SQL を書き出し、実行の前にずれを確かめる（[host/06-cli/24-store.md](../host/06-cli/24-store.md)）。

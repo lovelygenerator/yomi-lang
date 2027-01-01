@@ -297,11 +297,6 @@ fn no_value_of_the_project_file_reaches_outside() {
         let what: String = toml.chars().take(400).collect();
         // The second run meets what the first left (the lock file and the cache)
         for args in [&["check"][..], &["run", "--auto"], &["store", "schema"]] {
-            // Looks for modules on the whole drive: it ends, but only after minutes (elsewhere it stops at a directory
-            // that cannot be read)
-            if cfg!(windows) && args[0] == "store" && toml.contains("root = \"/\"") {
-                continue;
-            }
             place.yomi(args, &what);
         }
     });

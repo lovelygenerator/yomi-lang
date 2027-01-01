@@ -67,7 +67,9 @@
 //! - **Declaration files and JSON** (feature `json`): `Registry::export_decls` writes a declaration file;
 //!   `Registry::from_decls` makes a registry for checking only; `Registry::add_decls` adds the declarations to a registry
 //!   that can run, with stand-in functions, so scripts using the host's commands can be explored. `Value::to_json` and
-//!   `Program::value_from_json` pass values as JSON (for hosts that are not written in Rust).
+//!   `Program::value_from_json` pass values as JSON (for hosts that are not written in Rust). To check dialect files with
+//!   a registry for checking only, give it one that can run their converters (`Registry::set_dialect_registry`, feature
+//!   `unstable-dialect`).
 //! - **Reference texts** (feature `reference`): `reference::Reference` reads descriptions (English and Japanese) and
 //!   examples of commands, types, variables, constants and operators from TOML files keyed by the registered name;
 //!   `Registry::set_reference` makes the registry's descriptions follow the chosen language. Every `Reference` also
@@ -158,6 +160,7 @@ pub use syntax::keywords::{
     ContextualPosition, KEYWORDS, Keyword, KeywordKind, is_builtin_type_name,
     is_builtin_value_name, is_name_char, is_reserved, keyword,
 };
+pub use tooling::draws::RandomDraw;
 pub use tooling::source_map::{
     Body, BodyKind, BodyPart, CallArg, CommandCall, IdentityDecl, LabelTransition, ModuleVariable,
     OriginKind, SourcePos, SourceRange, StopPoint, StopPosition, StringLiteral, TextSpan,

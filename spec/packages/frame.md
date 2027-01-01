@@ -114,7 +114,7 @@ label start {
 - **補足**：`countdown` は描かずに毎フレーム時間を数え、描く流れ（本流）は `frame::next` で描く。同じフレームでは、どちらも同じ `dt` を受け取る。
 - **ホストの責務**：`frame::size` を呼ばないときの大きさは、ホストが決める。
 - **ホストの責務**：`frame::next` の図形に `gfx::Shape::Ime(位置)`（`gfx::ime(x, y)`）があれば、ホストは、次のフレームまで IME を有効にし、変換の候補をその位置（ふつうはカーソルの下）の近くに出す。なければ IME を無効にする（キーはそのまま `keys_*` と `text` に届く）。IME を持たないホストは、`Ime` を無視し、`preedit` をいつも空にする。
-- ロードしたとき、止まっていた `frame::next` の `shapes` は、いまの台本の `fn` で作り直される（[host の 4.4](../host/04-save/04-position.md)）。 <!-- rule: pkg-frame.after-load -->
+- ロードしたとき、止まっていた `frame::next` の `shapes` は、保存したときのまま戻る（[host の 4.6](../host/04-save/06-load.md)）。いまの台本の `fn` で描くのは、次のフレームから。リロードでは、すぐ作り直す。 <!-- rule: pkg-frame.after-load -->
 
 ## コマンド
 

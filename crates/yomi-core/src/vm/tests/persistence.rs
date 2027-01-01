@@ -198,3 +198,52 @@ fn what_local_types_hold_is_found_once_and_matches_the_types() {
     assert!(!program.local_holds.contains_key(&other));
     assert_eq!(program.holds_fn(&other), other.holds_fn(&program.types));
 }
+
+/// `list<int>` and `int` as `dyn Sub`, whose methods take the functions of a type argument.
+const TABLES: &str = "trait Make { fn make() -> int }\nimpl Make for int { fn make() -> int { 5 } }\ntrait F { fn f(&self) -> int }\ntrait Sub: F { fn z(&self) -> int { 1 } }\nimpl<T: Make> F for list<T> { fn f(&self) -> int { T::make() } }\nimpl<T: Make> Sub for list<T> {}\nimpl F for int { fn f(&self) -> int { self } }\nimpl Sub for int {}\nstruct Held { d: dyn Sub }\nsave var one: dyn Sub = 7\nsave var many: list<dyn Sub> = [7]\nsave var held: Held = Held { d: 7 }\nlabel start {\n  let xs = [1]\n  let d: dyn Sub = xs\n  many.push(d)\n  held = Held { d: d }\n  a\n  b ${one.f()} ${many[0].z()} ${many[1].f()} ${held.d.f()}\n}\n";
+
+/// The value without the tables of its `dyn` values (`keep` 0), or with only their first `keep` methods.
+fn with_older_tables(v: Value, ty: &crate::value::Ty, p: &Program, keep: usize) -> Value {
+    v.map_dyn(ty, &p.types, &mut |v, _| {
+        let Value::Struct(st) = &v else { return v };
+        let [inner, Value::List(fns)] = st.values() else {
+            return v;
+        };
+        // (a list never went without its table: calling its methods failed)
+        if keep == 0 && !matches!(inner, Value::List(_)) {
+            return inner.clone();
+        }
+        let keep = keep.max(1);
+        let fns: Vec<Value> = fns.as_slice().iter().take(keep).cloned().collect();
+        let fields = vec![inner.clone(), Value::List(fns.into())];
+        Value::Struct(Shared::new(crate::value::StructValue::new(
+            st.shape().clone(),
+            fields,
+        )))
+    })
+}
+
+// @spec: trait.dyn-save trait.dyn-method-table
+#[test]
+fn a_dyn_value_saved_without_its_whole_table_gets_it_when_loaded() {
+    let reg = registry();
+    let prog = compile_ok(TABLES);
+    for keep in [0, 1, 2] {
+        let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+        advance(&mut vm);
+        let expected = vm.globals.clone();
+        for (g, v) in prog.globals.iter().zip(&mut vm.globals) {
+            *v = with_older_tables(v.clone(), &g.ty, &prog, keep);
+        }
+        assert_eq!(
+            format!("{expected:?}") == format!("{:?}", vm.globals),
+            keep == 2
+        );
+        let (mut loaded, report) =
+            Vm::load(&prog, &reg, VmConfig::default(), &vm.save().unwrap()).unwrap();
+        assert_ne!(report.resolved_by, ResolvedBy::LabelStart);
+        assert_eq!(format!("{expected:?}"), format!("{:?}", loaded.globals));
+        loaded.resume(Input::Return(Value::Unit)).unwrap();
+        assert_eq!(advance(&mut loaded).unwrap(), "b 7 1 5 5", "{keep}");
+    }
+}

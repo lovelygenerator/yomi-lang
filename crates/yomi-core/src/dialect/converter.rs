@@ -205,7 +205,8 @@ pub(super) fn call(
         clock: None,
         ..VmConfig::default()
     };
-    let mut vm = Vm::new(program, registry, cfg).map_err(|e| Call::Failed(e.kind.code()))?;
+    let mut vm =
+        Vm::new(program, registry.for_dialects(), cfg).map_err(|e| Call::Failed(e.kind.code()))?;
     vm.call_fn(&format!("{converter}::{name}"), args)
         .map_err(|e| match e.kind {
             VmErrorKind::EntryNotFound(_)

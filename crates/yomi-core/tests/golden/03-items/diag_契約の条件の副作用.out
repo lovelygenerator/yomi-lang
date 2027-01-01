@@ -1,2 +1,4 @@
 4:12 contract_side_effect what="random" name="random"
 9:12 old_outside_ensures
+18:21 contract_side_effect what="question" name=""
+19:34 contract_side_effect what="question" name=""

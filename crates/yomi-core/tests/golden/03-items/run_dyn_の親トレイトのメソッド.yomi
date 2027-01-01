@@ -1,0 +1,26 @@
+// @spec: trait.super.constraint trait.dyn-method-table
+// `impl` の型引数の関連関数を使うトレイトの dyn で、親トレイトのメソッドを呼ぶ
+trait Make { fn make() -> int }
+trait F { fn f(&self) -> int }
+trait Sub: F { fn z(&self) -> int { 1 } }
+impl Make for int { fn make() -> int { 5 } }
+impl<T: Make> F for list<T> { fn f(&self) -> int { T::make() } }
+impl<T: Make> Sub for list<T> {}
+impl F for int { fn f(&self) -> int { 70 } }
+impl Sub for int { fn z(&self) -> int { 71 } }
+label start {
+    let l: list<int> = []
+    let d: dyn Sub = l
+    let i: dyn Sub = 7
+    let ds: list<dyn Sub> = [l, 7]
+    @ui::say("${d.f()}")
+    @ui::say("${d.z()}")
+    @ui::say("${F::f(d)}")
+    @ui::say("${Sub::z(d)}")
+    @ui::say("${i.f()}")
+    @ui::say("${i.z()}")
+    @ui::say("${F::f(i)}")
+    @ui::say("${ds.map(|q| q.f())}")
+    @ui::say("${ds[0].f() + ds[1].z()}")
+    end
+}

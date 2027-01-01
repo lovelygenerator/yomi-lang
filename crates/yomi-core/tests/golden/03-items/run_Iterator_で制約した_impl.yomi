@@ -1,0 +1,17 @@
+// @spec: trait.impl-types trait.assoc-type.paths
+// `impl<A: Iterator<Item = int>, B: Iterator> Iterator for Two<A, B>`
+struct Two<A, B> { a: A, b: B, f: bool }
+impl<A: Iterator<Item = int>, B: Iterator> Iterator for Two<A, B> {
+    type Item = int
+    fn next(&mut self) -> Option<int> { if self.b.next().is_some() { self.a.next() } else { None } }
+}
+struct C { n: int }
+impl Iterator for C {
+    type Item = int
+    fn next(&mut self) -> Option<int> { self.n += 1; if self.n > 3 { None } else { Some(self.n) } }
+}
+label start {
+    let t = Two { a: C { n: 0 }, b: C { n: 1 }, f: true }
+    @ui::say("${t.collect()}")
+    end
+}

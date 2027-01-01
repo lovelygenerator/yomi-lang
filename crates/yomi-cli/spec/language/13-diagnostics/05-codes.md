@@ -34,7 +34,7 @@
 | `legacy_sort_value` | `method`・`new` | エラー | [3.1](../03-items/01-functions.md) | その場で並べ替える `sort` などの値を受けた（値を返す版は `new`） |
 | `mut_ref_required` | `name`、`arg` | エラー | [3.1](../03-items/01-functions.md) | 書き換える引数（`&mut`）に、`&mut` を付けずに渡した（`name` は呼び出し先、`arg` は引数の名前か、名前がなければ 1 から数えた位置） |
 | `unexpected_mut_ref` | `name`、`arg` | エラー | [3.1](../03-items/01-functions.md)、[5.4](../05-statements/04-conditions.md) | 書き換える引数でない引数に、`&mut` を付けて渡した。値を返す `match`・`if let` の対象に書いたときは、`name` は空で `arg` は `value` |
-| `mut_ref_conflict` | `name`、`what`（`call`・`head`） | エラー | [3.1](../03-items/01-functions.md)、[5.4](../05-statements/04-conditions.md) | 1 つの呼び出しで、重なる場所を `&mut` で 2 回渡した（`call`）、または先頭の `&mut 場所` と重なる場所を、本体で書き換えた（`head`）。`name` は場所の始まりの変数 |
+| `mut_ref_conflict` | `name`、`what`（`call`・`head`・`alternatives`） | エラー | [3.1](../03-items/01-functions.md)、[5.4](../05-statements/04-conditions.md) | 1 つの呼び出しで、重なる場所を `&mut` で 2 回渡した（`call`）、先頭の `&mut 場所` と重なる場所を、本体で書き換えた（`head`）、または先頭の `&mut 場所` を調べるパターンの `|` の選択肢で、同じ名前が違う位置の場所を指した（`alternatives`）。`name` は場所の始まりの変数 |
 | `stop_in_mut_head` | `what` | エラー | [5.4](../05-statements/04-conditions.md) | 先頭に `&mut 場所` を書いた `for`・`if let`・`while let`・`match` の本体に、止まるものを書いた。`what` は書いたもの（`@ui::say`・`call`・`choice` など） |
 | `invalid_mut_ref` | `what` | エラー | [3.1](../03-items/01-functions.md) | `&mut` を書けない引数に書いた。`what` は `label`（ラベルの引数）・`default`（既定値を付けた書き換える引数） |
 | `missing_field` | `name`、`type` | エラー | [3.4](../03-items/04-structs-enums.md) | `struct` のリテラル・名前つきのフィールドを持つバリアントの値に無いフィールド |
@@ -76,6 +76,7 @@
 | `impl_signature_mismatch` | `name` | エラー | [3.6](../03-items/06-traits.md) | `impl` のメソッドの引数・戻り値の型が、トレイトの宣言と違う |
 | `invalid_impl_target` | `type`、`reason`（`type`・`type_args`・`inherent`） | エラー | [3.6](../03-items/06-traits.md)、[3.7](../03-items/07-impl.md) | `type`：実装できない型（`Iter`・関数の型・`dyn`・タプル・`Range`）に `impl` を書いた。`type_args`：型引数に、`impl` の型引数をそのまま並べない形（`Pair<int, B>`・`list<int>`）を書いた。`inherent`：同じモジュールで宣言した `struct`・`enum` でない型に固有の `impl` を書いた（[3.7](../03-items/07-impl.md)） |
 | `structural_trait_impl` | `type` | エラー | [3.6](../03-items/06-traits.md) | 型の形で決まるトレイト（`Key`・`Serializable`）を `impl` で実装しようとした |
+| `type_param_unknown` | `name`（型引数）、`trait` | エラー | [12.9](../12-builtins/09-traits.md) | `Eq`・`Ord`・`Display` の `impl` の本体で、型引数が何の型かで決まるもの（`T::default()` など）を使った |
 | `invalid_operator_type` | `type` | エラー | [3.6](../03-items/06-traits.md) | 演算子のトレイトの右辺の型・`Output` に、書けない型（関数の型・`dyn` など）を書いた |
 | `orphan_impl` | `trait`、`type` | エラー | [3.6](../03-items/06-traits.md) | 型のモジュールでもトレイトのモジュールでもない場所に `impl` を書いた |
 | `conflicting_impl` | `trait`、`type` | エラー | [12.9](../12-builtins/09-traits.md) | 組み込みの変換と重なる `impl`：`impl From<A> for B` があるのに `impl Into<B> for A` を書いた（逆も）、自分自身への `impl From<T> for T` を書いた |

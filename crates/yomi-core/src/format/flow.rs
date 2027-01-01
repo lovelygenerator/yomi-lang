@@ -98,15 +98,12 @@ fn find_flows(line: &Line<'_>, from: usize) -> Option<Vec<(usize, usize, Expr)>>
             }
             let w = &text[i..end];
             let keyword = (w == "if" || w == "match") && !is_name_place(text, i, end);
-            if !prev && i != from && keyword {
+            // `if a { … } else if b { … }`: the statement goes on
+            let goes_on = header && depth == 0 && text[..i].trim_end().ends_with("else");
+            if !prev && i != from && keyword && !goes_on {
                 let mut ep = ExprParser::new(line, i);
                 let e = match ep.parse_flow() {
                     Ok(e) => e,
-                    // `if a { … } else if b {`: the statement goes on, with a block that opens on this line
-                    Err(_) if header && depth == 0 && text[..i].trim_end().ends_with("else") => {
-                        i = end;
-                        continue;
-                    }
                     // `for x in xs { if a { b } }`: a statement in a one-line block, written with its block
                     Err(_) if in_one_line_block(&text[from..], i - from) => {
                         i = end;
@@ -402,7 +399,13 @@ impl Formatter<'_> {
         }
         let inside = |l: u32| lines.iter().any(|(a, b)| *a <= l && l < *b);
         let outside = joined.comments.iter().filter(|c| !inside(c.line));
-        let comments = outside.cloned().collect();
+        let mut comments: Vec<_> = outside.cloned().collect();
+        // (so does the comment at the end of the line where it closes)
+        for (first, last) in lines.iter().rev() {
+            for c in comments.iter_mut().filter(|c| c.line == *last) {
+                c.line = *first;
+            }
+        }
         let mut skip = Vec::new();
         for (_, _, e) in &flows {
             statement_ranges(e, &mut skip);
@@ -473,11 +476,20 @@ impl Formatter<'_> {
             let text = self.pool[k].text.clone();
             if self.pool[k].only {
                 self.out.push(Out::Line(d, text));
-            } else if let Some(Out::Line(_, last)) = self.out.last_mut() {
-                last.push_str("  ");
-                last.push_str(&text);
-            } else {
-                self.out.push(Out::Line(d, text));
+                continue;
+            }
+            match self.out.last_mut() {
+                // The line has a comment of its own (`} // b` after `{ 2 // a`): this one goes on a line before it
+                Some(Out::Line(depth, last)) if comment_of(last).is_some() => {
+                    let inner = *depth + usize::from(last.starts_with('}'));
+                    let at = self.out.len() - 1;
+                    self.out.insert(at, Out::Line(inner, text));
+                }
+                Some(Out::Line(_, last)) => {
+                    last.push_str("  ");
+                    last.push_str(&text);
+                }
+                _ => self.out.push(Out::Line(d, text)),
             }
         }
     }
@@ -506,6 +518,29 @@ impl Formatter<'_> {
             text.push_str(&c);
         }
         self.out.push(Out::Line(d, text));
+    }
+
+    /// Writes the line that opens a block, whose source goes from the line `from` to the line of its `{` (just before the
+    /// block's lines `src`): the last comment at the end of one of these lines goes after it, and the others before it.
+    fn emit_head(&mut self, d: usize, text: String, from: Option<u32>, src: &Src) {
+        let (Some(from), Some(lines)) = (from, src.0) else {
+            self.emit(d, text, from, None);
+            return;
+        };
+        let mut found: Vec<&mut PoolCmt> = self
+            .pool
+            .iter_mut()
+            .filter(|c| {
+                !c.used && c.line <= from.max(lines.start as u32) && (c.only || c.line >= from)
+            })
+            .collect();
+        found.sort_by_key(|c| c.line);
+        found.iter_mut().for_each(|c| c.used = true);
+        let end = found.iter().rposition(|c| !c.only);
+        let end = end.map(|k| found.remove(k).text.clone());
+        let before = found.into_iter().map(|c| Out::Line(d, c.text.clone()));
+        self.out.extend(before);
+        self.emit(d, text, None, end);
     }
 
     /// The markers of a line (start, end, number), in order.
@@ -673,7 +708,7 @@ impl Formatter<'_> {
         anchor: Option<u32>,
     ) -> (String, Option<u32>) {
         let head = format!("{prefix}if {} {{", canon::if_cond(&i.cond));
-        self.emit(d, head, anchor.or(Some(i.pos.line)), None);
+        self.emit_head(d, head, anchor.or(Some(i.pos.line)), &i.then.src);
         self.block_lines(d + 1, &i.then);
         let mut cur = i;
         loop {
@@ -681,12 +716,12 @@ impl Formatter<'_> {
             match (&cur.otherwise.stmts[..], &cur.otherwise.value) {
                 ([], Some(Expr::If(inner))) => {
                     let text = format!("}} else if {} {{", canon::if_cond(&inner.cond));
-                    self.emit(d, text, at, None);
+                    self.emit_head(d, text, at, &inner.then.src);
                     self.block_lines(d + 1, &inner.then);
                     cur = inner;
                 }
                 _ => {
-                    self.emit(d, "} else {".to_string(), at, None);
+                    self.emit_head(d, "} else {".to_string(), at, &cur.otherwise.src);
                     self.block_lines(d + 1, &cur.otherwise);
                     let end = cur.otherwise.src.0.map(|s| s.close as u32 + 1);
                     return ("}".to_string(), end);
@@ -703,7 +738,7 @@ impl Formatter<'_> {
         anchor: Option<u32>,
     ) -> (String, Option<u32>) {
         let head = format!("{prefix}match {} {{", canon::expr(&m.scrutinee));
-        self.emit(d, head, anchor.or(Some(m.pos.line)), None);
+        self.emit_head(d, head, anchor.or(Some(m.pos.line)), &m.src);
         for arm in &m.arms {
             self.arm(d + 1, arm);
         }
@@ -729,11 +764,11 @@ impl Formatter<'_> {
             let names: Vec<&str> = b.params.iter().map(|(n, _)| n.as_str()).collect();
             format!(" {} =>", names.join(", "))
         };
-        self.emit(
+        self.emit_head(
             d,
             format!("{prefix}{{{params}"),
             anchor.or(Some(b.pos.line)),
-            None,
+            &b.src,
         );
         if let Some(s) = b.src.0 {
             self.p.block_args += 1;
@@ -786,7 +821,7 @@ impl Formatter<'_> {
             .map_or(String::new(), |n| format!("'{}: ", n.0));
         let word = if l.block { "" } else { "loop " };
         let head = format!("{prefix}{label}{word}{{");
-        self.emit(d, head, anchor.or(Some(l.pos.line)), None);
+        self.emit_head(d, head, anchor.or(Some(l.pos.line)), &l.src);
         let Some(s) = l.src.0 else {
             return ("}".to_string(), anchor);
         };
@@ -834,7 +869,7 @@ impl Formatter<'_> {
         {
             self.emit(d, format!("{head}{},", canon::block(b)), at, None);
         } else {
-            self.emit(d, format!("{head}{{"), at, None);
+            self.emit_head(d, format!("{head}{{"), at, &b.src);
             self.block_lines(d + 1, b);
             let end = b.src.0.map(|s| s.close as u32 + 1);
             self.emit(d, "}".to_string(), end, None);

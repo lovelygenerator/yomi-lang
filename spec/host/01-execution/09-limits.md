@@ -120,6 +120,7 @@ impl Vm {
 - `run` の間、VM は、次の**確認点**でトークンを見る。中断が求められていれば、実行時エラー `Interrupted`（コード `interrupted`）を返す。
   - `run` を始めたとき。 <!-- rule: interrupt.checked.run-start -->
   - 命令を実行している間、一定の命令数ごと（間隔は実装が決め、1024 命令以下）。`fn` の中も含む。 <!-- rule: interrupt.checked.instructions -->
+  - 1 つの命令が反復子から要素を取り出している間、要素を 1 つ取り出すごと（`it.count()`・`nth`・`skip` など、台本の関数を呼ばないものも）。 <!-- rule: interrupt.checked.iterator -->
   - 副作用型・問い合わせ型のコマンドの関数から戻ったとき。 <!-- rule: interrupt.checked.command-return -->
 - 停止点で止まっている VM は、トークンを見ない。止まっている間に中断を求めたときは、次の `run` の始めで `Interrupted` になる。 <!-- rule: interrupt.not-while-stopped -->
 - 中断の求めは、VM が `Interrupted` を返しても、取り消されない。ホストが `reset` を呼ぶまで、そのトークンを見る VM の `run` は、すべて `Interrupted` になる（共有したトークンで、まとめて止められる）。 <!-- rule: interrupt.request-stays -->

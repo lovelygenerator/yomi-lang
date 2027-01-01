@@ -54,6 +54,9 @@ impl Walker<'_, '_> {
                         for (_, value) in &v.defaults {
                             self.expr(value);
                         }
+                        if let Some(value) = &v.disc {
+                            self.expr(value);
+                        }
                     }
                 }
             }

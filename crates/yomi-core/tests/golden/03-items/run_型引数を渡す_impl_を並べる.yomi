@@ -1,0 +1,13 @@
+// @spec: trait.generic.impl-params
+// `C<Option<T>>` と `C<list<T>>` は、同じ値に当たらない
+trait C<T> { fn c(&self) -> T }
+struct W<T> { v: T }
+impl<T> C<Option<T>> for W<T> { fn c(&self) -> Option<T> { Some(self.v) } }
+impl<T> C<list<T>> for W<T> { fn c(&self) -> list<T> { [self.v] } }
+label start {
+    let x: list<int> = W { v: 1 }.c()
+    let y: Option<int> = W { v: 1 }.c()
+    @ui::say("${x}")
+    @ui::say("${y}")
+    end
+}

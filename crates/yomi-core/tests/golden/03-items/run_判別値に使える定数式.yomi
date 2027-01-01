@@ -1,0 +1,29 @@
+// @spec: type-decl.discriminant const.constant-expr
+const K: int = 4
+
+const fn next(n: int) -> int {
+    n + 1
+}
+
+enum Level {
+    Low = K,
+    Mid,
+    High = K + 6,
+    Top = next(K) * 3,
+    Bits = 1 << 5,
+    Later = AFTER,
+    Least = -9223372036854775807 - 1,
+    Greatest = 9223372036854775807,
+}
+
+const AFTER = 70
+
+label start {
+    let low = [to_int(Level::Low), to_int(Level::Mid), to_int(Level::High), to_int(Level::Top)]
+    @ui::say("${low}")
+    let rest = [to_int(Level::Bits), to_int(Level::Later)]
+    @ui::say("${rest}")
+    let ends = [to_int(Level::Least), to_int(Level::Greatest)]
+    @ui::say("${ends}")
+    end
+}

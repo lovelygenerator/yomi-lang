@@ -1,0 +1,8 @@
+8:35 type_mismatch expected="dyn main::Shape" found="str"
+9:27 type_mismatch expected="dyn main::Shape" found="main::Sq"
+10:34 type_mismatch expected="dyn main::Shape" found="main::Sq"
+12:39 type_mismatch expected="dyn main::Shape" found="main::Sq"
+13:48 type_mismatch expected="dyn main::Shape" found="float"
+14:36 type_mismatch expected="dyn main::Shape" found="main::Sq"
+15:31 type_mismatch expected="dyn main::Shape" found="main::Sq"
+18:28 type_mismatch expected="dyn main::Shape" found="main::Sq"

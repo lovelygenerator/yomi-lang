@@ -19,6 +19,22 @@ impl Compiler<'_> {
             .map_or_else(|| self.md().name.clone(), |(p, _)| p.clone())
     }
 
+    /// The full name of the type or trait `name` declared in the current module: `module::name`, or `crate::module::name`
+    /// in a module of the scripts when a package of the module's name has a type or trait of that name (`gfx::Shape` is
+    /// then the package's).
+    pub(in crate::compile) fn decl_name(&self, name: &str) -> String {
+        let full = crate::base::ident::join(&self.decl_prefix(), name);
+        if self.package_names.contains(&full) && self.cur_package().is_none() {
+            return crate::base::ident::join(crate::base::ident::SCRIPT_CRATE, &full);
+        }
+        full
+    }
+
+    /// Whether the type with the full name `ty` is declared in the current module.
+    pub(in crate::compile) fn own_type(&self, ty: &str) -> bool {
+        self.type_modules.get(ty) == Some(&self.cur_mod)
+    }
+
     /// The package whose source the current module is (its own source or a module under it).
     pub(in crate::compile) fn cur_package(&self) -> Option<&str> {
         self.pkg_modules
@@ -520,9 +536,16 @@ impl Compiler<'_> {
                 .iter()
                 .map(|tp| tp.default.as_ref().and_then(|d| self.ty_from_name(d)))
                 .collect();
+            // The constraints can name the parameters (`T: Mul<T, Output = T> = float`)
+            let map: Vec<(String, Ty)> = type_params
+                .iter()
+                .zip(&type_defaults)
+                .filter_map(|(tp, d)| Some((tp.name.to_string(), d.clone()?)))
+                .collect();
             for ((tp, d), ast) in type_params.iter().zip(&type_defaults).zip(&l.type_params) {
                 if let Some(d) = d {
-                    self.check_bounds(tp, d, ast.pos, &[]);
+                    let tp = self.decided_bounds(tp, &map);
+                    self.check_bounds(&tp, d, ast.pos, &map);
                 }
             }
         }
@@ -1100,25 +1123,11 @@ impl Compiler<'_> {
     /// dependency, the root library), the module's own name for the source of a host package (`std::log`), and `""` for
     /// the program's own modules.
     pub(in crate::compile) fn crate_root(&self, midx: usize) -> String {
-        let name = &self.modules[midx].name;
-        let head = name.split("::").next().unwrap_or(name);
-        // The sources of a package that the host registered are a crate of their own, whose root is the package's own
-        // module (`std::log`; `gamekit::ui` for `gamekit::ui::widgets`)
-        if let Some((key, _)) = self.pkg_modules.iter().find(|(_, m)| **m == midx) {
-            return match key.split_once("::") {
-                Some((_, rel)) => name
-                    .strip_suffix(rel)
-                    .and_then(|r| r.strip_suffix("::"))
-                    .unwrap_or(name)
-                    .to_string(),
-                None => name.clone(),
-            };
-        }
-        if self.packages.iter().any(|p| p == head) {
-            head.to_string()
-        } else {
-            String::new()
-        }
+        crate_root_of(
+            (midx, &self.modules[midx].name),
+            &self.pkg_modules,
+            &self.packages,
+        )
     }
 
     /// Where a declaration of the current module written with `pub(…)` can be used. `pub(in path)` and `pub(super)`
@@ -1260,11 +1269,11 @@ impl Compiler<'_> {
             .iter()
             .any(|d| *d.name == *ty);
         let owner = if registered {
-            self.pkg_modules.get(m)
+            self.pkg_modules.get(m).copied()
         } else {
-            self.module_index.get(m).or_else(|| self.pkg_modules.get(m))
+            self.type_modules.get(ty).copied()
         };
-        let Some(&owner) = owner else {
+        let Some(owner) = owner else {
             return false;
         };
         let scope = self.field_scopes.get(&(ty.to_string(), field.to_string()));
@@ -1294,16 +1303,13 @@ impl Compiler<'_> {
 
     /// [`Compiler::private_use`] for the type at `idx` of `types` (whose name is `module.TypeName`).
     pub(in crate::compile) fn private_type_use(&mut self, idx: u32, pos: Pos) -> bool {
-        let Some((m, name)) = self.types[idx as usize].name.rsplit_once("::") else {
+        let full = self.types[idx as usize].name.to_string();
+        let Some((m, name)) = full.rsplit_once("::") else {
             return false;
         };
-        let (m, name) = (m.to_string(), name.to_string());
-        match self
-            .module_index
-            .get(&m)
-            .or_else(|| self.pkg_modules.get(&m))
-        {
-            Some(&midx) => self.private_use(midx, &name, pos),
+        let owner = self.type_modules.get(&full);
+        match owner.or_else(|| self.pkg_modules.get(m)) {
+            Some(&midx) => self.private_use(midx, name, pos),
             None => false,
         }
     }
@@ -1580,4 +1586,30 @@ fn names_written(source: &str) -> HashSet<String> {
         }
     }
     out
+}
+
+/// [`Compiler::crate_root`] of the module `name` with the index `midx`.
+pub(in crate::compile) fn crate_root_of(
+    (midx, name): (usize, &str),
+    pkg_modules: &HashMap<String, usize>,
+    packages: &[String],
+) -> String {
+    let head = name.split("::").next().unwrap_or(name);
+    // The sources of a package that the host registered are a crate of their own, whose root is the package's own module
+    // (`std::log`; `gamekit::ui` for `gamekit::ui::widgets`)
+    if let Some((key, _)) = pkg_modules.iter().find(|(_, m)| **m == midx) {
+        return match key.split_once("::") {
+            Some((_, rel)) => name
+                .strip_suffix(rel)
+                .and_then(|r| r.strip_suffix("::"))
+                .unwrap_or(name)
+                .to_string(),
+            None => name.to_string(),
+        };
+    }
+    if packages.iter().any(|p| p == head) {
+        head.to_string()
+    } else {
+        String::new()
+    }
 }

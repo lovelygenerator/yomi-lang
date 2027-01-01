@@ -151,9 +151,39 @@ impl Compiler<'_> {
                     && crate::compile::expr::operators::OpTrait::of_binary(bin)
                         .is_some_and(|ot| self.op_impls.iter().any(|o| o.op == ot))))
         {
-            let place = place_expr(module, name, path, pos);
-            let whole = Expr::Binary(bin, Box::new(place), Box::new(value.clone()), pos);
-            self.assign((module, name, path), AssignOp::Set, &whole, pos, out);
+            let hint = t.clone();
+            let (indices, tys) = target
+                .as_ref()
+                .map(|t| (t.indices.clone(), t.index_tys.clone()))
+                .unwrap_or_default();
+            // The place is written twice, but its indices are evaluated once
+            let mut done = indices.into_iter().zip(tys);
+            let path: Vec<PathElem> = path
+                .iter()
+                .map(|p| match p {
+                    PathElem::Index(e, ip) => {
+                        let e = match done.next() {
+                            Some((id, ty)) if !reads_only(e) => self.held(id, ty, e.pos(), out),
+                            _ => e.clone(),
+                        };
+                        PathElem::Index(e, *ip)
+                    }
+                    field => field.clone(),
+                })
+                .collect();
+            // As in the other compound assignments, the value is evaluated before the place is read
+            let value = if bin.is_bit() && matches!(hint, Ty::Int | Ty::Bool) && !reads_only(value)
+            {
+                match self.expr_ir(value, Some(&hint)) {
+                    (Some(ty), id) => self.held(id, ty, value.pos(), out),
+                    (None, _) => return,
+                }
+            } else {
+                value.clone()
+            };
+            let place = place_expr(module, name, &path, pos);
+            let whole = Expr::Binary(bin, Box::new(place), Box::new(value), pos);
+            self.assign((module, name, &path), AssignOp::Set, &whole, pos, out);
             return;
         }
         if let Some(TargetInfo {
@@ -175,22 +205,33 @@ impl Compiler<'_> {
         let hint = target.as_ref().and_then(|t| t.ty.clone());
         // An `@command(...)` that is the whole right-hand side of `=` receives the return value. The right-hand side of a compound
         // assignment is an expression
+        let written = core::mem::take(&mut self.ctx().written);
         let (found, value_id) = if op == AssignOp::Set {
             self.rhs(value, hint.as_ref())
         } else {
             self.expr_ir(value, hint.as_ref())
         };
-        let Some(TargetInfo {
+        let by_value = core::mem::replace(&mut self.ctx().written, written);
+        self.ctx().written.extend(&by_value);
+        let Some(mut target) = target else {
+            return;
+        };
+        let value_id = if op == AssignOp::Set
+            && !target.indices.is_empty()
+            && self.can_stop(value, value_id)
+        {
+            self.keep_across_stop(&mut target, path, value_id, &by_value, out)
+        } else {
+            value_id
+        };
+        let TargetInfo {
             place,
             ty,
             steps,
             indices,
             field,
             ..
-        }) = target
-        else {
-            return;
-        };
+        } = target;
         if let Some((t, f)) = &field {
             let written = (op == AssignOp::Set).then_some(value);
             self.check_field_value(t, f, written, value.pos());
@@ -271,6 +312,111 @@ impl Compiler<'_> {
         self.push_stmt(out, kind, pos.line);
     }
 
+    /// Stores the value `id` in a hidden variable, and gives the expression that reads it.
+    fn held(&mut self, id: ExprId, ty: Ty, pos: Pos, out: &mut Vec<StmtId>) -> Expr {
+        let slot = self.hold("$held", (id, ty.clone()), pos, out);
+        let c = self.ctx();
+        let name = c.locals[slot as usize].name.clone();
+        if let Some(scope) = c.scopes.last_mut() {
+            scope.insert(name.clone(), (slot, Some(ty)));
+        }
+        Expr::Name(name, pos)
+    }
+
+    /// For `xs[i] = <a call that can stop>`: a save made while it waits keeps only the variables, so the indices must not
+    /// be in temporaries then. Those whose value cannot change are evaluated again after the call, and the others and the
+    /// value go into hidden variables. `written`: the local variables that the value writes. Gives the value to put in.
+    #[inline(never)]
+    fn keep_across_stop(
+        &mut self,
+        target: &mut TargetInfo,
+        path: &[PathElem],
+        value: ExprId,
+        written: &HashSet<u32>,
+        out: &mut Vec<StmtId>,
+    ) -> ExprId {
+        let Some(ty) = target.ty.clone() else {
+            return value;
+        };
+        let exprs = path.iter().filter_map(|p| match p {
+            PathElem::Index(e, _) => Some(e),
+            PathElem::Field(..) => None,
+        });
+        for ((e, id), t) in exprs.zip(&mut target.indices).zip(&target.index_tys) {
+            let pos = e.pos();
+            if matches!(self.ctx().ir.exprs[*id].kind, ExprKind::Const(_)) {
+                continue;
+            }
+            if !self.stays(e, written) {
+                let slot = self.hold("$held", (*id, t.clone()), pos, out);
+                *id = self.node(ExprKind::Var(PlaceRef::Local(slot)), pos.line);
+                continue;
+            }
+            // Its error comes before the call
+            if !matches!(e, Expr::Name(..)) {
+                self.push_stmt(out, StmtKind::Eval(*id), pos.line);
+                let diags = self.diags.len();
+                (_, *id) = self.expr_ir(e, Some(t));
+                self.diags.truncate(diags);
+            }
+        }
+        let line = self.ctx().ir.exprs[value].line;
+        let slot = self.hold("$got", (value, ty), Pos { line, col: 1 }, out);
+        let got = self.node(ExprKind::Var(PlaceRef::Local(slot)), line);
+        self.ctx().ir.movable.insert(got);
+        got
+    }
+
+    /// Whether the right-hand side `e`, compiled to `id`, can stop: a stop call, also with `?`. The other commands do not.
+    fn can_stop(&mut self, e: &Expr, id: ExprId) -> bool {
+        match e {
+            Expr::Try(inner, _) => crate::syntax::ast::is_stop_call(inner),
+            Expr::Command(call) if !call.question => {
+                matches!(self.ctx().ir.exprs[id].kind, ExprKind::Stop(_))
+            }
+            e => crate::syntax::ast::is_stop_call(e),
+        }
+    }
+
+    /// Whether the index `e` has the same value after a call that wrote the local variables `written`: made of literals,
+    /// `const`s and other local variables.
+    fn stays(&self, e: &Expr, written: &HashSet<u32>) -> bool {
+        match e {
+            Expr::Name(n, _) => match self.lookup(n) {
+                Some((local, slot, _)) => local && !written.contains(&slot),
+                None => self.is_const(n),
+            },
+            Expr::Field(base, _, _, Sep::Dot) => self.stays(base, written),
+            Expr::Unary(_, x, _) => self.stays(x, written),
+            Expr::Binary(_, a, b, _) | Expr::Index(a, b, _) => {
+                self.stays(a, written) && self.stays(b, written)
+            }
+            Expr::Qualified(..) => false,
+            _ => reads_only(e),
+        }
+    }
+
+    /// Stores a value in a new hidden variable.
+    fn hold(
+        &mut self,
+        prefix: &str,
+        (id, ty): (ExprId, Ty),
+        pos: Pos,
+        out: &mut Vec<StmtId>,
+    ) -> u32 {
+        let name = self.ctx().hidden_name(prefix);
+        let slot = self.contract_local(name, ty);
+        self.push_stmt(
+            out,
+            StmtKind::Store {
+                place: PlaceRef::Local(slot),
+                value: id,
+            },
+            pos.line,
+        );
+        slot
+    }
+
     /// Decides the target of an assignment or update (the variable and how to follow fields and indices). Index expressions
     /// are compiled here (evaluated before the value). If it cannot be resolved, emits a diagnostic and returns `None`.
     pub(in crate::compile) fn target(
@@ -311,11 +457,12 @@ impl Compiler<'_> {
                     return None;
                 };
                 // A lambda cannot change its parameters or the outer variables it captured (its own `let`s are not in the
-                // outermost scope)
+                // outermost scope). Nor can the hidden label of a command arm of `select` or of a `spawn` block.
                 if local
                     && self.cur.as_ref().is_some_and(|c| {
                         !c.muts.contains_key(&slot)
-                            && c.name == crate::compile::expr::lambda::LAMBDA_NAME
+                            && (c.name == crate::compile::expr::lambda::LAMBDA_NAME
+                                || !c.in_fn && c.lambda_returns.is_some())
                             && c.scopes
                                 .first()
                                 .and_then(|s| s.get(v))
@@ -429,7 +576,11 @@ impl Compiler<'_> {
                 return None;
             };
             match item {
-                PathItem::Field(f, fp) if expr::is_tuple_index(f) || matches!(t, Ty::Tuple(_)) => {
+                // (`id.0` of a tuple struct is a field)
+                PathItem::Field(f, fp)
+                    if matches!(t, Ty::Tuple(_))
+                        || (expr::is_tuple_index(f) && !matches!(t, Ty::Struct(..))) =>
+                {
                     let Ty::Tuple(ts) = &t else {
                         self.error(
                             fp,
@@ -559,5 +710,18 @@ pub(in crate::compile) fn written_lambda(e: &Expr) -> Option<Pos> {
         Expr::StructLit(_, fields, ..) => fields.iter().find_map(|f| written_lambda(&f.value)),
         Expr::Call(n, args, ..) if n == "Ok" || n == "Err" => args.iter().find_map(written_lambda),
         _ => None,
+    }
+}
+
+/// Whether evaluating the expression again gives the same value and does nothing else: literals and variables, and what is
+/// made of them.
+fn reads_only(e: &Expr) -> bool {
+    match e {
+        Expr::Int(..) | Expr::Bool(..) | Expr::Name(..) | Expr::Qualified(..) => true,
+        Expr::Str(parts, ..) => parts.iter().all(|p| matches!(p, StrPart::Text(..))),
+        Expr::Field(base, _, _, Sep::Dot) => reads_only(base),
+        Expr::Unary(_, x, _) => reads_only(x),
+        Expr::Binary(_, a, b, _) | Expr::Index(a, b, _) => reads_only(a) && reads_only(b),
+        _ => false,
     }
 }

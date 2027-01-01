@@ -217,9 +217,9 @@ fn runtime_error_location_is_fn_name_and_line_in_fn() {
 #[test]
 fn load_returns_to_label_start_when_stop_args_fail_inside_fn() {
     let reg: &'static Registry = Box::leak(Box::new(registry()));
-    // When saved, it does not divide by 0, but the script changed and the `fn` in the arguments divides by 0
-    let old = "fn q(x: int) -> int {\n  return 10 / (x + 1)\n}\nsave var d: int = 0\nlabel start {\n  一 ${q(d)} #a\n}\n";
-    let new = "fn q(x: int) -> int {\n  return 10 / (x + 0)\n}\nsave var d: int = 0\nlabel start {\n  一 ${q(d)} #a\n}\n";
+    // Arguments that read persistent data are made again. When saved, it does not divide by 0, but the script changed and the `fn` in the arguments divides by 0
+    let old = "fn q(x: int) -> int {\n  return 10 / (x + 1)\n}\npersistent var d: int = 0\nlabel start {\n  一 ${q(d)} #a\n}\n";
+    let new = "fn q(x: int) -> int {\n  return 10 / (x + 0)\n}\npersistent var d: int = 0\nlabel start {\n  一 ${q(d)} #a\n}\n";
     let old_prog = compile_ok(old);
     let mut vm = Vm::new(&old_prog, reg, VmConfig::default()).unwrap();
     assert_eq!(text_of(&vm.run().unwrap()), "一 10");

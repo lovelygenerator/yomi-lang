@@ -115,6 +115,21 @@ let mut rng = rand::Rng::new(42)
 let card = rng.choose([1, 2, 3])
 ''']
 
+[commands."rand::Rng::jump"]
+doc = "自分を 2^128 回分進める。1 つの種から、重ならない列を用途ごとに作るときに使う。"
+examples = ['''
+let mut map = rand::Rng::new(42)
+let mut loot = map
+loot.jump()
+''']
+
+[commands."rand::Rng::next_bits"]
+doc = "次の 64 ビットを、そのまま `int` に読み替えた値（負にもなる）。1 回引く。"
+examples = ['''
+let mut rng = rand::Rng::new(42)
+let slot = rng.next_bits().unsigned_rem(6)
+''']
+
 [commands."rand::Rng::split"]
 doc = "次の 64 ビットを種にした、別の並びの生成器を作る。元の生成器は 1 回進む。"
 examples = ['''

@@ -37,6 +37,18 @@ impl Compiler<'_> {
                     _ => true,
                 });
             }
+            // One written in the `( )` by its place
+            let named = rest.iter().any(|a| matches!(a, Expr::Named(..)));
+            if !named
+                && rest.len() == params.len()
+                && let (Some(arg), Some(twice)) = (&last.name, rest.pop())
+            {
+                self.error(
+                    twice.pos(),
+                    DiagCode::DuplicateArgument,
+                    vec![("name", s(callee)), ("arg", s(arg))],
+                );
+            }
             let mut out = self.arrange_args(callee, &rest, others, b.pos);
             out.push(block.clone());
             return out;
@@ -146,7 +158,7 @@ impl Compiler<'_> {
         if written == "todo" {
             return self.is_builtin_generic("todo");
         }
-        if self.lookup(written).is_some() {
+        if self.lookup(written).is_some() || self.registry.find_command(written).is_some() {
             return false;
         }
         if let Some(f) = self.lookup_fn(written) {
@@ -260,7 +272,11 @@ impl Compiler<'_> {
             .iter()
             .enumerate()
             .map(|(i, a)| {
-                let hint = sig.params.get(i).and_then(Option::as_ref);
+                let Some(hint) = sig.params.get(i) else {
+                    self.discard_exprs(core::slice::from_ref(a));
+                    return (None, self.error_node());
+                };
+                let hint = hint.as_ref();
                 let name = sig.names.get(i).map(String::as_str);
                 let is_mut = sig.is_mut(i);
                 let (t, id) = self.arg_ir((written, i, name), a, hint, is_mut, &mut direct);
@@ -757,6 +773,10 @@ impl Compiler<'_> {
             && self.registry.command_id(name).is_none()
             && let Some(m) = self.omitted_fn(name)
         {
+            if self.omitted_clash(&m, name, p) {
+                self.discard_exprs(args);
+                return self.failed();
+            }
             return self.query_call(&m, name, args, p, (spans, true));
         }
         self.builtin_call(name, args, p)
@@ -794,6 +814,8 @@ impl Compiler<'_> {
         let Some(b) = Builtin::from_name(name) else {
             if self.md().label_map.contains_key(name) {
                 self.error(p, DiagCode::NameNotCallable, vec![("name", s(name))]);
+            } else if name == "old" && !self.md().poisoned.contains(name) {
+                self.error(p, DiagCode::OldOutsideEnsures, vec![]);
             } else if !self.md().poisoned.contains(name) && !self.ambiguous_glob(name, p) {
                 let candidates: Vec<&str> = BUILTIN_NAMES
                     .iter()

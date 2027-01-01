@@ -513,6 +513,7 @@ fn build_types(reg: &mut Registry, root: &Json) -> JResult<HashMap<String, bool>
                 .collect(),
             member_aliases: aliases,
             defaults: Vec::new(),
+            host: false,
         };
         parsed.push((
             i,
@@ -1011,7 +1012,8 @@ fn command_flags(reg: &mut Registry, c: &Json, name: &str, last: usize, path: &s
             let v = reg.natives[last].ret.default_in(&reg.types);
             let pure: crate::host::registry::PureFn = Arc::new(move |_: &[Value]| Ok(v.clone()));
             reg.set_pure(name, pure)
-                .map_err(|e| reg_err(e, &join(path, "constant")))?
+                .map_err(|e| reg_err(e, &join(path, "constant")))?;
+            alloc::sync::Arc::make_mut(&mut reg.natives[last]).no_value = true;
         }
         Some(_) => {
             return Err(err(DeclErrorKind::WrongType, &join(path, "constant")));

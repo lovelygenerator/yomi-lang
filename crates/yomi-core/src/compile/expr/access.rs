@@ -93,9 +93,13 @@ impl Compiler<'_> {
     /// A struct field `expr.name`.
     /// Counts a `.N` written directly on the variable `name` and warns at the third one in the same body.
     pub(in crate::compile) fn note_tuple_index(&mut self, name: &str, pos: Pos) {
-        let Some((local, slot, _)) = self.lookup(name) else {
+        let Some((local, slot, ty)) = self.lookup(name) else {
             return;
         };
+        // The fields of a tuple struct
+        if matches!(ty, Some(Ty::Struct(..))) {
+            return;
+        }
         let Some(c) = self.cur.as_mut() else {
             return;
         };

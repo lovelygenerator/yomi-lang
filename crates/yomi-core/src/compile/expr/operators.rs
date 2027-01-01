@@ -2,6 +2,7 @@
 //! host registered). An operator is resolved statically from the types of its operands and becomes a call of the `fn` of
 //! the `impl` (or of the host's query).
 
+use crate::compile::decl::assoc_types::written_params;
 use crate::compile::*;
 
 /// An operator trait: its name, method and operator.
@@ -144,8 +145,8 @@ pub(in crate::compile) fn builtin_op_type(op: OpTrait, lhs: &Ty, rhs: Option<&Ty
     let num = matches!(lhs, Ty::Int | Ty::Float | Ty::Fixed);
     let same = rhs == Some(lhs);
     let ok = match op {
-        OpTrait::Add | OpTrait::Sub | OpTrait::Mul | OpTrait::Div => num && same,
-        OpTrait::Rem => matches!(lhs, Ty::Int | Ty::Fixed) && same,
+        OpTrait::Add => (num || *lhs == Ty::Str) && same,
+        OpTrait::Sub | OpTrait::Mul | OpTrait::Div | OpTrait::Rem => num && same,
         OpTrait::BitAnd | OpTrait::BitOr | OpTrait::BitXor => {
             matches!(lhs, Ty::Int | Ty::Bool) && same
         }
@@ -183,6 +184,16 @@ pub(in crate::compile) struct OpImpl {
     pub(in crate::compile) decl: Option<(usize, usize)>,
 }
 
+/// A type parameter with an operator constraint given a type whose operator takes tables (see
+/// [`Compiler::note_op_tables`]): the module and position, and the `fn` of the operator.
+pub(in crate::compile) struct OpTableUse {
+    at: (usize, Pos),
+    f: u32,
+    param: String,
+    ty: Ty,
+    constraint: Constraint,
+}
+
 impl Compiler<'_> {
     /// Adds the operators that the host registered.
     pub(in crate::compile) fn declare_host_operators(&mut self) {
@@ -208,8 +219,7 @@ impl Compiler<'_> {
         let target_text = crate::syntax::canon::ty(&d.target);
         let outer = self.enter_type_params(&d.type_params, true);
         let lhs = self.ty_from_name(&d.target);
-        let own_params: Vec<Ty> = self
-            .type_params
+        let own_params: Vec<Ty> = written_params(&self.type_params)
             .iter()
             .map(|p| Ty::Param(p.name.clone()))
             .collect();
@@ -295,8 +305,7 @@ impl Compiler<'_> {
         }
         let mine = |this: &Self, t: &Ty| {
             matches!(t, Ty::Struct(n, _) | Ty::Enum(n, _)
-                if this.types.iter().skip(this.registry_types).any(|x| *x.name == n[..])
-                    && n.rsplit_once("::").is_some_and(|(m, _)| m == this.md().name))
+                if this.own_type(n))
         };
         let builtin = |t: &Ty| {
             matches!(
@@ -382,6 +391,7 @@ impl Compiler<'_> {
                 if let Ty::Struct(n, _) | Ty::Enum(n, _) = &lhs {
                     self.trait_impl_self.insert(flat, n.to_string());
                 }
+                self.impl_targets.insert(flat, lhs.clone());
                 let sig = &self.fn_sigs[flat as usize];
                 let want: Vec<Option<Ty>> = core::iter::once(Some(lhs.clone()))
                     .chain(rhs.clone().map(Some))
@@ -457,6 +467,44 @@ impl Compiler<'_> {
         }
         self.find_op(op, ty, rhs)
             .is_some_and(|(out, _)| out == *output)
+    }
+
+    /// Notes that the type parameter `param` with the operator constraint `c` gets the type `ty` at `pos`, when the `fn` of
+    /// its operator takes tables. An operator on a type parameter chooses the `fn` by the kinds of the operands and has no
+    /// tables to pass, so the constraint is met only if the body does not use them (see `check_op_tables`).
+    pub(in crate::compile) fn note_op_tables(
+        &mut self,
+        param: &str,
+        ty: &Ty,
+        c: &Constraint,
+        pos: Pos,
+    ) {
+        let Constraint::Op { name, rhs, .. } = c else {
+            return;
+        };
+        let op = OpTrait::from_name(name);
+        let found = op.and_then(|op| self.find_op(op, ty, rhs.as_ref()));
+        if let Some((_, OpTarget::Fn(Some(f)))) = found
+            && self.dicts.contains_key(&f)
+        {
+            self.op_table_uses.push(OpTableUse {
+                at: (self.cur_mod, pos),
+                f,
+                param: param.to_string(),
+                ty: ty.clone(),
+                constraint: c.clone(),
+            });
+        }
+    }
+
+    /// Reports the constraints of [`Self::note_op_tables`] that are not met, once every body is compiled.
+    pub(in crate::compile) fn check_op_tables(&mut self) {
+        for u in core::mem::take(&mut self.op_table_uses) {
+            if self.uses_tables.contains(&u.f) {
+                self.cur_mod = u.at.0;
+                self.constraint_error(u.at.1, Some(&u.param), &u.ty, &u.constraint);
+            }
+        }
     }
 
     /// The operator constraint `op` of the type parameter `ty` whose right-hand side is `rhs`: its result.
@@ -535,10 +583,19 @@ impl Compiler<'_> {
             (a, b) if a == b => Vec::new(),
             _ => return None,
         };
+        let names: Vec<&str> = o.type_params.iter().map(|p| p.name.as_ref()).collect();
+        let decided = map.iter();
+        let decided = decided
+            .map(|(n, t)| (crate::compile::decl::generic::fresh_name(n), t.clone()))
+            .collect();
         let ok = o.type_params.iter().all(|p| {
             map.iter()
                 .find(|(n, _)| **n == *p.name)
-                .is_none_or(|(_, t)| p.constraints.iter().all(|c| self.meets(t, c)))
+                .is_none_or(|(_, t)| {
+                    p.constraints
+                        .iter()
+                        .all(|c| self.meets_put(t, c, &names, &decided))
+                })
         });
         ok.then_some(map)
     }
@@ -597,13 +654,33 @@ impl Compiler<'_> {
         (found.len() == 1).then(|| found.remove(0))
     }
 
-    /// The call node of an operator implementation.
+    /// The tables that the `fn` `f` of an operator's `impl` takes for the type parameters of the `impl`, when its left
+    /// operand is of the type `lhs`.
+    fn op_tables(&mut self, f: u32, lhs: &Ty, pos: Pos) -> Vec<ExprId> {
+        if !self.dicts.contains_key(&f) {
+            return Vec::new();
+        }
+        let of = |o: &&OpImpl| matches!(o.target, OpTarget::Fn(Some(g)) if g == f);
+        let map = self.op_impls.iter().find(of);
+        let map = map
+            .and_then(|o| self.op_binding(o, lhs))
+            .unwrap_or_default();
+        let fresh = crate::compile::decl::generic::fresh_name;
+        let s = map.into_iter().map(|(n, t)| (fresh(&n), t)).collect();
+        self.dict_args(f, &s, pos)
+    }
+
+    /// The call node of an operator implementation, whose left operand is of the type `lhs`.
     pub(in crate::compile) fn op_call(
         &mut self,
         target: OpTarget,
-        args: Vec<ExprId>,
-        line: u32,
+        (lhs, pos): (&Ty, Pos),
+        mut args: Vec<ExprId>,
     ) -> ExprId {
+        let line = pos.line;
+        if let OpTarget::Fn(Some(f)) = target {
+            args.extend(self.op_tables(f, lhs, pos));
+        }
         match target {
             OpTarget::Fn(Some(f)) => self.node(ExprKind::CallFn { f, args }, line),
             OpTarget::Fn(None) => self.error_node(),
@@ -668,6 +745,9 @@ impl Compiler<'_> {
         } else if self.lookup(name).is_none()
             && let Some(m) = self.omitted_fn(name)
         {
+            if self.omitted_clash(&m, name, p) {
+                return Err(());
+            }
             // The module of the collected type, or the source of its package (`spec/host/03-packages.md` 3.1a).
             let module = match self.import_or_path(&m) {
                 Some(i) => Some(i),

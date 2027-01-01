@@ -56,6 +56,8 @@ impl<'a> Compiler<'a> {
             local_replay: false,
             module_last,
             pkg_modules: HashMap::default(),
+            package_names: HashSet::default(),
+            type_modules: HashMap::default(),
             cur_mod: 0,
             globals: Vec::new(),
             sigs: vec![Sig::default(); total_labels],
@@ -94,6 +96,8 @@ impl<'a> Compiler<'a> {
             inherent: HashMap::default(),
             inherent_self: HashMap::default(),
             trait_impl_self: HashMap::default(),
+            impl_targets: HashMap::default(),
+            body_self: None,
             dicts: HashMap::default(),
             body_dicts: Vec::new(),
             pending_assoc: Vec::new(),
@@ -104,7 +108,12 @@ impl<'a> Compiler<'a> {
             templates: HashSet::default(),
             self_dispatch: Vec::new(),
             lambda_no_dicts: false,
+            body_by_value: None,
+            table_used: false,
+            uses_tables: HashSet::default(),
+            op_table_uses: Vec::new(),
             assoc_consts: HashMap::default(),
+            trait_consts: HashMap::default(),
             op_impls: Vec::new(),
             infix_fns: HashSet::default(),
             trait_slots: 0,
@@ -129,6 +138,7 @@ impl<'a> Compiler<'a> {
             trait_impl_methods: HashMap::default(),
             trait_contracts: HashMap::default(),
             in_contract: false,
+            contract_calls: false,
             next_contract: None,
             keep_variables: options.keep_variables,
             migrate: options.migrate,
@@ -151,6 +161,8 @@ impl<'a> Compiler<'a> {
             lambda_sites: HashMap::default(),
             instance_defaults: Vec::new(),
             table_traits: HashSet::default(),
+            untyped_dyns: Vec::new(),
+            dicts_decided: false,
             param_subst: Vec::new(),
             hofs: HashMap::default(),
             opt_fns: HashMap::default(),
@@ -180,6 +192,7 @@ impl<'a> Compiler<'a> {
             const_fn_body: None,
             const_run: Default::default(),
             const_stand_in: false,
+            const_unknown: false,
         }
     }
 
@@ -290,6 +303,7 @@ impl<'a> Compiler<'a> {
         for (m, ast) in asts.iter().enumerate() {
             self.cur_mod = m;
             self.declare_inherent(ast, fn_base[m]);
+            self.note_trait_consts(asts, &impl_slots[m]);
         }
         for (m, ast) in asts.iter().enumerate() {
             for (i, f) in ast.fns.iter().enumerate() {
@@ -316,6 +330,10 @@ impl<'a> Compiler<'a> {
             self.declare_consts(ast);
         }
         self.compute_consts();
+        for (m, ast) in asts.iter().enumerate() {
+            self.cur_mod = m;
+            self.decide_discriminants(ast, &type_slots[m]);
+        }
         self.keep_field_defaults();
         for (m, ast) in asts.iter().enumerate() {
             self.cur_mod = m;
@@ -337,6 +355,7 @@ impl<'a> Compiler<'a> {
         }
         self.decide_dicts(asts, fn_base);
         self.fill_projections();
+        self.give_const_tables();
         self.check_const_fn_values();
     }
 

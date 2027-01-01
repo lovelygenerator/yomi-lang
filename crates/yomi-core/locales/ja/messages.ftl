@@ -34,6 +34,7 @@ vm-invalid_random_range = random の最小（{ $min }）が最大（{ $max }）�
 vm-invalid_random_stream = 乱数の系列の名前は 1〜64 バイトにしてください（'{ $name }'）
 vm-too_many_random_streams = 1 つの VM で使える名前つきの乱数の系列は { $limit } 個までです
 vm-invalid_clamp_range = clamp の下限（{ $lo }）が上限（{ $hi }）より大きいです
+vm-negative_divisor = unsigned_rem の割る数が負です（{ $n }）
 vm-negative_exponent = pow の指数が負です（{ $exp }）
 vm-negative_sqrt = 負の数（{ $x }）の平方根は求められません
 vm-empty_remap_range = remap の元の範囲が空です（両端が { $from }）
@@ -299,6 +300,7 @@ diag-expr_too_long = 式が長すぎます（項は { $limit } 個まで）
 diag-type_too_deep = 型の入れ子が深すぎます（{ $limit } 段まで）
 diag-type_too_large = 型が大きすぎます（中に入る型や値は { $limit } 個まで）
 diag-const_too_large = 定数と初期値の値が、合わせて大きすぎます（{ $limit } バイトまで）
+diag-type_param_unknown = 'impl { $trait }' の本体では、'{ $name }' が何の型かで決まるもの（'{ $name }::default()' など）を使えません。この実装は値だけを見て選ばれるので、'{ $name }' の型が分かりません
 diag-block_too_deep = ブロックの入れ子が深すぎます（{ $limit } 段まで）
 diag-too_many_registers = ラベル・fn 1 つが使うレジスタが多すぎます（{ $limit } 個まで）
 diag-invalid_operation = この型には '{ $op }' を使えません: { $type }
@@ -340,7 +342,7 @@ diag-invalid_break_value = { $reason ->
 }
 diag-unlabeled_break_in_block = '{ $what }' ではラベルつきのブロックを抜けられません（break 'ラベル 値 と書きます）
 diag-duplicate_discriminant = バリアント '{ $name }' の判別値 { $value } が、ほかのバリアントと重なっています
-diag-ambiguous_name = '{ $name }' は複数の use …::* から来ています: { $candidates }（パスを付けて書きます）
+diag-ambiguous_name = '{ $name }' は、ここでは複数の名前を指せます: { $candidates }（パスを付けて書きます）
 diag-cyclic_type_alias = 型の別名 '{ $name }' が、ほかの別名を通して自分自身を指しています
 diag-open_range_not_allowed = 端のない範囲は、list・str の部分の添字（xs[2..]）、get の引数（s.get(2..)）とパターンにだけ書けます
 diag-char_literal_too_long = 文字（char）のリテラルには 1 文字だけ書けます。文字列は "{ $text }"（str）と書きます
@@ -585,7 +587,7 @@ diag-legacy_sort_value = { $method ->
    *[other] '{ $method }()' はその場で書き換え、値を返しません。新しい列は '{ $new }()' で作ります
 }
 diag-unqualified_variant_pattern = '{ $type }' のバリアント '{ $name }' は型名をつけて '{ $expected }' と書きます
-diag-assign_in_lambda = ラムダ式の本体では、引数と捕捉した変数 '{ $name }' を変えられません
+diag-assign_in_lambda = ここでは '{ $name }' を変えられません。ラムダ式の本体・'select' のコマンドの腕の引数・'spawn' のブロックは、外側の変数の写しを受け取ります
 diag-mut_ref_required = '{ $name }' の引数 '{ $arg }' は呼び出し元の場所を書き換えるので、&mut 場所 で渡します
 diag-unexpected_mut_ref = { $arg ->
         [value] &mut は、書き換える引数に渡すときと、for・if let・while let・文の match の先頭にだけ書けます
@@ -594,6 +596,7 @@ diag-unexpected_mut_ref = { $arg ->
 diag-mut_ref_not_place = '{ $name }' は渡されたものを書き換えるので、場所（変数・フィールド・添字・タプルの要素）を渡します
 diag-mut_ref_conflict = { $what ->
         [head] '{ $name }' は、&mut で回している（調べている）場所と重なるので、ここでは書き換えられません（書き換えたあとに、その場所の名前を使わなければ書けます。for の本体では、つねに書けません）
+        [alternatives] '{ $name }' は、'|' の選択肢ごとに違う位置の場所を指すので、&mut では束縛できません（選択肢ごとに腕を分けます）
        *[call] 1 つの呼び出しで、'{ $name }' の重なる場所を &mut で 2 回渡しています
     }
 diag-stop_in_mut_head = &mut の場所を回す for と、&mut の場所を調べる if let・while let・match の本体では止まれないので、{ $what ->
@@ -672,6 +675,7 @@ diag-contract_side_effect = { $what ->
     [lambda] 契約の条件にはラムダを書けません
     [block] 契約の条件にはブロックを書けません
     [mut_ref] 契約の条件には &mut を書けません
+    [question] 契約の条件に '?' は書けません（確かめている関数から抜けてしまうため。'unwrap_or'・'is_some'・'match' を使ってください）
    *[other] 契約の条件には '{ $name }' を書けません
 }
 diag-old_outside_ensures = old(…) は #[ensures] の条件の中だけで使えます

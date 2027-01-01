@@ -19,6 +19,9 @@ pub(in crate::compile) const ASSOC_CALL: &str = "$assoc:";
 /// (a call through the trait does not know which `fn` it reaches).
 pub(in crate::compile) const TRAIT_DICTS: u32 = u32::MAX / 2;
 
+/// Names (of type parameters, of local variables) with their types.
+type NamedTys = Vec<(String, Ty)>;
+
 /// A hidden parameter of a `fn`: the function value of the associated `fn` `method` of the trait `trait_idx` for the type
 /// parameter `param`.
 #[derive(Clone, Debug)]
@@ -31,11 +34,20 @@ pub(in crate::compile) struct DictSlot {
 impl Compiler<'_> {
     /// The type that the head of `Type::name(…)` names, if it names one. A type without its type arguments takes them from
     /// the type expected where the call is (`hint`).
-    fn assoc_head_ty(&mut self, head: &Expr, hint: Option<&Ty>) -> Option<Ty> {
+    pub(in crate::compile) fn assoc_head_ty(
+        &mut self,
+        head: &Expr,
+        hint: Option<&Ty>,
+    ) -> Option<Ty> {
         let same_kind = |t: Option<&Ty>, name: &str| match t {
             Some(t @ (Ty::Struct(n, _) | Ty::Enum(n, _))) if &n[..] == name => Some(t.clone()),
             _ => None,
         };
+        if let (Expr::Name(n, _), Some(me)) = (head, &self.body_self)
+            && n == "Self"
+        {
+            return Some(me.clone());
+        }
         if let Some(idx) = self.type_index_of(head) {
             let decl = &self.types[idx as usize];
             if let Some(t) = same_kind(hint, &decl.name) {
@@ -80,14 +92,26 @@ impl Compiler<'_> {
 
     /// Whether `Type::name` is an associated `fn` of a trait of the type `idx` (a variant of that name comes first).
     pub(in crate::compile) fn assoc_fn_of(&self, idx: u32, name: &str) -> bool {
-        let decl = &self.types[idx as usize];
-        if let TypeKind::Enum { variants } = &decl.kind
-            && variants.iter().any(|v| *v.name == *name)
-        {
+        let ty = self.types[idx as usize].ty_with(Shared::default());
+        !self.has_variant(&ty, name) && !self.assoc_candidates(&ty, name).is_empty()
+    }
+
+    /// Whether `Type::name(args)` calls an associated `fn` of a trait of the type `idx`: also `Type::from(x)` of a type
+    /// without an `impl From`, as every type is `From` itself.
+    pub(in crate::compile) fn calls_assoc_fn(&self, idx: u32, name: &str, args: &[Expr]) -> bool {
+        let ty = self.types[idx as usize].ty_with(Shared::default());
+        self.assoc_fn_of(idx, name)
+            || !self.has_variant(&ty, name) && self.trait_from_candidates(&[], name, args).is_some()
+    }
+
+    /// Whether `ty` is an `enum` with the variant `name`.
+    pub(in crate::compile) fn has_variant(&self, ty: &Ty, name: &str) -> bool {
+        let Ty::Enum(n, _) = ty else {
             return false;
-        }
-        let ty = decl.ty_with(Shared::default());
-        !self.assoc_candidates(&ty, name).is_empty()
+        };
+        let decl = find_type(&self.types, n);
+        matches!(decl.map(|d| &d.kind), Some(TypeKind::Enum { variants })
+            if variants.iter().any(|v| *v.name == *name))
     }
 
     /// The traits with an associated `fn` `name` that `ty` implements (trait index, method index).
@@ -125,13 +149,18 @@ impl Compiler<'_> {
         pos: Pos,
         want_value: bool,
     ) -> Option<Typed> {
-        let hint = self.call_hint(pos);
+        let hint = self.explicit_ty(pos).or_else(|| self.call_hint(pos));
         let ty = self.assoc_head_ty(head, hint.as_ref())?;
         self.instantiate_templates(&ty);
         let found = self.assoc_candidates(&ty, name);
-        let &(t, method) = found.first()?;
+        let ty = self.expected_self(ty, head, hint, &found);
         let written = format!("{}::{name}", crate::syntax::canon::expr(head));
-        if let Some(from) = self.trait_from_candidates(&found, name, args) {
+        // (also without an `impl From` of the type: every type is `From` itself)
+        let from = self.trait_from_candidates(&found, name, args);
+        if from.is_none() {
+            found.first()?;
+        }
+        if let Some(from) = from {
             return Some(self.trait_from_call(
                 &ty,
                 &found,
@@ -157,7 +186,21 @@ impl Compiler<'_> {
             );
             return Some(self.failed());
         }
-        Some(self.assoc_call_of(&ty, (t, method), &written, args, (pos, want_value)))
+        Some(self.assoc_call_of(&ty, found[0], &written, args, (pos, want_value)))
+    }
+
+    /// The type of `Self` in `Self::name(…)`, which gives `ty`. For a `fn` whose value holds `Self`, the type expected
+    /// where the call is (`hint`) decides its type arguments, as for the type written by its name.
+    fn expected_self(&self, ty: Ty, head: &Expr, hint: Option<Ty>, found: &[(usize, usize)]) -> Ty {
+        let (Expr::Name(n, _), Some(hint), Some(&(t, m))) = (head, hint, found.first()) else {
+            return ty;
+        };
+        let ret = &self.traits[t].methods[m].sig.ret;
+        let by_self = matches!(ret, RetTy::Ty(r) if *r == Ty::Param("Self".into()));
+        if n == "Self" && by_self && type_key(&ty) == type_key(&hint) {
+            return hint;
+        }
+        ty
     }
 
     /// The type expected where the call at `pos` is.
@@ -182,6 +225,10 @@ impl Compiler<'_> {
             return self.param_assoc_call(p, (t, method), written, args, (pos, want_value));
         }
         let tm = &self.traits[t].methods[method];
+        // A `dyn` value finds the method by the value in it
+        if matches!(ty, Ty::Dyn(_)) && tm.has_self {
+            return self.trait_call(t, method, written, args, pos, want_value);
+        }
         let (name, default, sig) = (tm.name.clone(), tm.default, tm.sig.clone());
         let imp = type_key(ty).and_then(|key| self.impl_for(t, &key));
         let own = imp.and_then(|i| {
@@ -290,6 +337,31 @@ impl Compiler<'_> {
         }
     }
 
+    /// Whether the `impl`s of the trait `t` are chosen at run time by the value alone (in `${}`, `==`, `sort`, inside a
+    /// `list`), which does not tell what their type parameters are: their methods take no hidden values.
+    pub(in crate::compile) fn chosen_by_value(&self, t: usize) -> bool {
+        matches!(
+            &self.traits[t].name[..],
+            "Eq" | "Ord" | crate::compile::decl::traits::DISPLAY
+        )
+    }
+
+    /// Reports a use of what only the type put in for the type parameter `param` tells, where it is not known.
+    pub(in crate::compile) fn undecided_param(&mut self, param: &str, pos: Pos) {
+        let (code, args) = match &self.body_by_value {
+            Some(of) => (
+                DiagCode::TypeParamUnknown,
+                vec![("name", s(param)), ("trait", s(of))],
+            ),
+            None => (DiagCode::CannotInferType, Vec::new()),
+        };
+        // One call can need several members of the type
+        let told = |d: &Diagnostic| d.code == code && (d.line, d.col) == (pos.line, pos.col);
+        if !self.diags.last().is_some_and(told) {
+            self.error(pos, code, args);
+        }
+    }
+
     /// `T::name(args)` for a type parameter `T` whose constraints include the trait `t`: a call of the hidden function value.
     fn param_assoc_call(
         &mut self,
@@ -304,11 +376,12 @@ impl Compiler<'_> {
             return self.assoc_call_by_self((t, method), written, args, pos);
         }
         if self.lookup(&name).is_none() {
-            // Every body that can name `T` gets the hidden values of its constraints, so the type was not decided
+            // Every other body that can name `T` gets the hidden values of its constraints, so the type was not decided
             self.discard_exprs(args);
-            self.error(pos, DiagCode::CannotInferType, Vec::new());
+            self.undecided_param(param, pos);
             return self.failed();
         }
+        self.table_used = true;
         self.expr_ir(&Expr::Call(name, args.to_vec(), pos, Box::default()), None)
     }
 
@@ -414,8 +487,9 @@ impl Compiler<'_> {
         )
     }
 
-    /// The type of the hidden function value of the associated `fn` `method` of `t` for `ty`.
-    fn dict_ty(&self, ty: &Ty, t: usize, method: usize) -> (Vec<Ty>, Ty) {
+    /// The type of the hidden function value of the associated `fn` `method` of `t` for `ty`. `own` gives the types of the
+    /// type parameters that the method has of its own.
+    fn dict_ty(&self, ty: &Ty, (t, method): (usize, usize), own: &[(String, Ty)]) -> (Vec<Ty>, Ty) {
         let sig = &self.traits[t].methods[method].sig;
         // `Self` and its associated types (`Self::Item`, `Self::Item::X`)
         let assoc: Vec<(&str, Ty)> = sig
@@ -430,6 +504,7 @@ impl Compiler<'_> {
             .collect();
         let map: Vec<(&str, &Ty)> = core::iter::once(("Self", ty))
             .chain(assoc.iter().map(|(name, ty)| (*name, ty)))
+            .chain(own.iter().map(|(name, ty)| (name.as_str(), ty)))
             .collect();
         let ps = sig
             .params
@@ -458,6 +533,7 @@ impl Compiler<'_> {
         self.table_traits = (0..self.impls.len())
             .filter(|&i| !self.own_param_slots(&self.impls[i].type_params).is_empty())
             .map(|i| self.impls[i].trait_idx)
+            .filter(|&t| !self.chosen_by_value(t))
             .collect();
         for (m, ast) in asts.iter().enumerate() {
             let assoc: HashSet<usize> = ast
@@ -505,15 +581,36 @@ impl Compiler<'_> {
                 }
             }
         }
-        self.decide_method_dicts();
+        for i in 0..self.op_impls.len() {
+            let o = &self.op_impls[i];
+            if let crate::compile::expr::operators::OpTarget::Fn(Some(f)) = o.target {
+                let slots = self.own_param_slots(&o.type_params);
+                if !slots.is_empty() {
+                    self.dicts.insert(f, slots);
+                }
+            }
+        }
+        self.decide_method_dicts(0..self.traits.len());
+        self.dicts_decided = true;
+    }
+
+    /// The hidden parameters of the methods of an instance made after [`Self::decide_dicts`] (`Convert<str>` first used in
+    /// a body), whose default bodies are its own copies.
+    pub(in crate::compile) fn decide_instance_dicts(&mut self, t: usize) {
+        if self.dicts_decided {
+            self.decide_method_dicts(t..t + 1);
+        }
     }
 
     /// The hidden parameters of the trait methods that take `self` and have type parameters of their own: the same for
     /// every `fn` of the method (each `impl`'s and the default body), as the call through the trait does not know which
     /// it reaches. They follow the trait's declaration; each `fn` names them with its own type parameters, by position.
-    fn decide_method_dicts(&mut self) {
+    fn decide_method_dicts(&mut self, traits: core::ops::Range<usize>) {
         let mut fns: Vec<(usize, usize, u32)> = Vec::new();
         for (t, tr) in self.traits.iter().enumerate() {
+            if !traits.contains(&t) {
+                continue;
+            }
             for (mi, m) in tr.methods.iter().enumerate() {
                 if let Some(f) = m.default.filter(|_| m.has_self) {
                     fns.push((t, mi, f));
@@ -521,13 +618,16 @@ impl Compiler<'_> {
             }
         }
         for ii in &self.impls {
+            if !traits.contains(&ii.trait_idx) {
+                continue;
+            }
             for (mi, m) in self.traits[ii.trait_idx].methods.iter().enumerate() {
                 if let Some(&f) = ii.methods.get(&m.name).filter(|_| m.has_self) {
                     fns.push((ii.trait_idx, mi, f));
                 }
             }
         }
-        for t in 0..self.traits.len() {
+        for t in traits {
             for mi in 0..self.traits[t].methods.len() {
                 let m = &self.traits[t].methods[mi];
                 if !m.has_self {
@@ -547,7 +647,7 @@ impl Compiler<'_> {
         let mut before: HashMap<u32, Vec<DictSlot>> = HashMap::default();
         for ii in 0..self.impls.len() {
             let slots = self.own_param_slots(&self.impls[ii].type_params);
-            if slots.is_empty() {
+            if slots.is_empty() || self.chosen_by_value(self.impls[ii].trait_idx) {
                 continue;
             }
             for &(t, mi, f) in &fns {
@@ -563,12 +663,18 @@ impl Compiler<'_> {
                 continue;
             }
             let mut slots = Vec::new();
+            // (with those of the supertraits whose methods it can call)
             if self.passes_methods(t) {
-                slots.extend((0..self.traits[t].methods.len()).map(|m| DictSlot {
-                    param: "Self".to_string(),
-                    trait_idx: t,
-                    method: m,
-                }));
+                let methods = self.table_methods(t).into_iter();
+                slots.extend(
+                    methods
+                        .filter(|&(s, _)| self.passes_methods(s))
+                        .map(|(s, m)| DictSlot {
+                            param: "Self".to_string(),
+                            trait_idx: s,
+                            method: m,
+                        }),
+                );
             }
             // The body as written, with the trait's own type parameters, is only checked (each instance runs its copy)
             if self.traits[t].base.is_none() {
@@ -583,9 +689,7 @@ impl Compiler<'_> {
         for (t, mi, f) in fns {
             let own = self.method_own_params(t, mi);
             let want = written_params(&self.traits[t].methods[mi].sig.type_params).len() - own;
-            let Some(sig) = self.fn_sigs.get(f as usize) else {
-                continue;
-            };
+            let sig = self.fn_sig(f);
             let sig_params = written_params(&sig.type_params);
             let Some(start) = sig_params.len().checked_sub(want) else {
                 continue;
@@ -652,18 +756,18 @@ impl Compiler<'_> {
     /// The hidden parameters of the `fn` `flat` as local variables (name, type).
     pub(in crate::compile) fn dict_locals(&self, flat: u32) -> Vec<(String, Ty)> {
         self.dicts.get(&flat).map_or_else(Vec::new, |slots| {
-            slots
-                .iter()
-                .map(|d| {
-                    let (ps, r) =
-                        self.dict_ty(&Ty::Param(d.param.clone().into()), d.trait_idx, d.method);
-                    (
-                        self.dict_local_name(&d.param, d.trait_idx, d.method),
-                        Ty::Fn(ps.into(), Shared::new(r)),
-                    )
-                })
-                .collect()
+            slots.iter().map(|d| self.dict_local(d)).collect()
         })
+    }
+
+    /// The hidden parameter `d` as a local variable (name, type).
+    fn dict_local(&self, d: &DictSlot) -> (String, Ty) {
+        let param = Ty::Param(d.param.clone().into());
+        let (ps, r) = self.dict_ty(&param, (d.trait_idx, d.method), &[]);
+        (
+            self.dict_local_name(&d.param, d.trait_idx, d.method),
+            Ty::Fn(ps.into(), Shared::new(r)),
+        )
     }
 
     /// The hidden arguments of a call of the `fn` `flat`, for the decided type parameters `s`.
@@ -676,6 +780,16 @@ impl Compiler<'_> {
         let slots = self.dicts.get(&flat).cloned().unwrap_or_default();
         let sig = self.fn_sig(flat);
         let names: Vec<&str> = sig.type_params.iter().map(|p| p.name.as_ref()).collect();
+        self.dict_args_of(&slots, &names, s, pos)
+    }
+
+    fn dict_args_of(
+        &mut self,
+        slots: &[DictSlot],
+        names: &[&str],
+        s: &Bindings,
+        pos: Pos,
+    ) -> Vec<ExprId> {
         slots
             .iter()
             .map(|d| {
@@ -685,7 +799,7 @@ impl Compiler<'_> {
                 );
                 let mut d = d.clone();
                 if self.is_open_instance(d.trait_idx) {
-                    match self.instance_with(d.trait_idx, &names, s) {
+                    match self.instance_with(d.trait_idx, names, s) {
                         Some(t) => d.trait_idx = t,
                         // Reported as a type that cannot be inferred
                         None => return self.node(ExprKind::Const(Value::Unit), pos.line),
@@ -710,9 +824,10 @@ impl Compiler<'_> {
         if let Ty::Param(u) = ty {
             let name = self.dict_local_name(u, d.trait_idx, d.method);
             if self.lookup(&name).is_some() {
+                self.table_used = true;
                 return self.expr_ir(&Expr::Name(name, pos), None).1;
             }
-            self.error(pos, DiagCode::CannotInferType, Vec::new());
+            self.undecided_param(u, pos);
             return self.node(ExprKind::Const(Value::Unit), pos.line);
         }
         let key = format!("{ty:?}/{}/{}", d.trait_idx, d.method);
@@ -723,10 +838,9 @@ impl Compiler<'_> {
             }));
             return self.node(ExprKind::Const(v), pos.line);
         }
-        // A table that needs itself (not made by the calls that type parameters allow)
-        if self.dicts_making.contains(&key) {
-            self.error(pos, DiagCode::CannotInferType, Vec::new());
-            return self.node(ExprKind::Const(Value::Unit), pos.line);
+        // A table that needs itself (a default body gets the table it is in): the same `fn` with the same captures
+        if let Some((_, f, names)) = self.dicts_making.iter().find(|(k, ..)| *k == key) {
+            return self.hidden_fn_again(*f, names.clone(), pos);
         }
         let plain = !ty.contains_param();
         if plain {
@@ -734,15 +848,24 @@ impl Compiler<'_> {
                 .insert(key.clone(), self.fn_total + self.lambdas.len() as u32);
             self.lambda_no_dicts = true;
         } else {
-            self.dicts_making.push(key);
+            let f = self.fn_total + self.lambdas.len() as u32;
+            let names = self.hidden_names();
+            self.dicts_making.push((key, f, names));
         }
-        let (ps, ret) = self.dict_ty(ty, d.trait_idx, d.method);
+        let scope = self.type_params.len();
+        let (own, hidden) = self.enter_method_params(d.trait_idx, d.method);
+        let (mut ps, ret) = self.dict_ty(ty, (d.trait_idx, d.method), &own);
+        let written = ps.len();
+        ps.extend(hidden.iter().map(|(_, t)| t.clone()));
         let k = self.pending_assoc.len();
         self.pending_assoc
             .push((ty.clone(), (d.trait_idx, d.method)));
         let params: Vec<LambdaParam> = (0..ps.len())
             .map(|i| LambdaParam {
-                name: format!("$a{i}"),
+                name: match i.checked_sub(written) {
+                    Some(k) => hidden[k].0.clone(),
+                    None => format!("$a{i}"),
+                },
                 pos,
                 mutable: None,
                 ty: None,
@@ -751,6 +874,7 @@ impl Compiler<'_> {
             .collect();
         let args = ps
             .iter()
+            .take(written)
             .enumerate()
             .map(|(i, p)| {
                 let a = Expr::Name(format!("$a{i}"), pos);
@@ -768,13 +892,16 @@ impl Compiler<'_> {
         };
         let f = self.lambdas.len();
         let id = self.lambda_expr(&lam, Some(&ps), Some(&ret)).1;
+        self.type_params.truncate(scope);
         // Named in saves by what it calls, not by the order the compiler made it in
         let what = format!(
-            "{}#{}:{}/{}",
+            "{}#{}:{}",
             crate::program::HIDDEN_ASSOC_NAME,
             ty.name(),
-            self.traits[d.trait_idx].name,
-            self.traits[d.trait_idx].methods[d.method].name
+            crate::program::table_method_name(
+                &self.traits[d.trait_idx].name,
+                &self.traits[d.trait_idx].methods[d.method].name
+            )
         );
         let site = if plain {
             what
@@ -802,6 +929,74 @@ impl Compiler<'_> {
         id
     }
 
+    /// Enters the type parameters that the method `method` of the trait `t` has of its own (`fn show<U: Make>(&self, u: U)`),
+    /// under names used once, for the body of a hidden function value of it. Returns the names given to them, and the
+    /// parameters it takes after the written ones, as a call through the trait passes them: their hidden values.
+    fn enter_method_params(&mut self, t: usize, method: usize) -> (NamedTys, NamedTys) {
+        let tps = self.traits[t].methods[method].sig.type_params.clone();
+        let own: Vec<String> = written_params(&tps)[self.method_own_params(t, method)..]
+            .iter()
+            .map(|p| p.name.to_string())
+            .collect();
+        if own.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let n = self.lambdas.len();
+        // (with their associated types, `U::Item`)
+        let of_own = |p: &TypeParam| own.iter().any(|o| p.name.split("::").next() == Some(o));
+        let tps: Vec<TypeParam> = tps.into_iter().filter(of_own).collect();
+        let given: Vec<(String, Ty)> = tps
+            .iter()
+            .map(|p| {
+                let ty = Ty::Param(format!("$m{n}:{}", p.name).into());
+                (p.name.to_string(), ty)
+            })
+            .collect();
+        let map: Vec<(&str, &Ty)> = given.iter().map(|(p, t)| (p.as_str(), t)).collect();
+        let mut renamed = Vec::new();
+        for p in &tps {
+            let constraints: Vec<Constraint> = p
+                .constraints
+                .iter()
+                .map(|c| self.put_in_constraint(c, &map))
+                .collect();
+            renamed.push(TypeParam::new(format!("$m{n}:{}", p.name), constraints));
+        }
+        let slots = self.own_param_slots(written_params(&renamed));
+        self.type_params.extend(renamed);
+        let hidden = slots.iter().map(|d| self.dict_local(d)).collect();
+        (given, hidden)
+    }
+
+    /// The names of the hidden values that a body has, in the order in which a function value in it captures them (see
+    /// `captures_of`).
+    fn hidden_names(&mut self) -> Vec<String> {
+        let scopes = &self.ctx().scopes;
+        let mut names: Vec<String> = scopes.iter().flat_map(|sc| sc.keys()).cloned().collect();
+        names.retain(|n| n.starts_with(DICT_PREFIX));
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The hidden function value `f` inside its own body, which captured the hidden values `names`.
+    fn hidden_fn_again(&mut self, f: u32, names: Vec<String>, pos: Pos) -> ExprId {
+        self.table_used = true;
+        let captures: Vec<ExprId> = names
+            .into_iter()
+            .map(|n| self.expr_ir(&Expr::Name(n, pos), None).1)
+            .collect();
+        let kind = if captures.is_empty() {
+            ExprKind::Const(Value::Fn(Shared::new(crate::value::FnValue {
+                f,
+                captures: Box::new([]),
+            })))
+        } else {
+            ExprKind::MakeFn { f, captures }
+        };
+        self.node(kind, pos.line)
+    }
+
     /// Whether a constraint of the trait `t` passes all its methods as hidden function values: an open instance
     /// (`C: Convert<T>`), or a trait with an `impl` that needs them (see `table_traits`).
     pub(in crate::compile) fn passes_methods(&self, t: usize) -> bool {
@@ -820,12 +1015,25 @@ impl Compiler<'_> {
         if let Some((of, _)) = &self.traits[t].bound {
             t = *of;
         }
+        // `dyn Convert<int>`: an `impl` of the instance, or one with type parameters of the trait
         let base = self.traits[t].base.as_ref().map_or(t, |(b, _)| *b);
-        self.table_traits.contains(&base).then_some(t)
+        (self.table_traits.contains(&t) || self.table_traits.contains(&base)).then_some(t)
     }
 
-    /// A `dyn` value of a trait whose methods take tables: the value and one function value per method, each calling
-    /// the method of `ty` with its tables (a vtable).
+    /// The methods in the table of the `dyn` values of the trait `t` (trait index, method index): its own, then those of its
+    /// supertraits.
+    pub(in crate::compile) fn table_methods(&self, t: usize) -> Vec<(usize, usize)> {
+        let all = |t: usize| (0..self.traits[t].methods.len()).map(move |m| (t, m));
+        let supers = self.super_constraints(&self.traits[t].name);
+        let supers = supers.iter().filter_map(|c| match c {
+            Constraint::Trait(n) => self.trait_index(n),
+            _ => None,
+        });
+        all(t).chain(supers.flat_map(all)).collect()
+    }
+
+    /// A `dyn` value of a trait whose methods take tables: the value and one function value per method (its supertraits'
+    /// too), each calling the method of `ty` with its tables (a vtable).
     pub(in crate::compile) fn dyn_with_table(
         &mut self,
         ty: &Ty,
@@ -833,15 +1041,7 @@ impl Compiler<'_> {
         value: ExprId,
         pos: Pos,
     ) -> ExprId {
-        let mut items = Vec::new();
-        for method in 0..self.traits[t].methods.len() {
-            let d = DictSlot {
-                param: String::new(),
-                trait_idx: t,
-                method,
-            };
-            items.push(self.dict_arg(ty, &d, pos));
-        }
+        let items = self.table_fns(ty, t, pos);
         let table = self.node(ExprKind::List(items), pos.line);
         let ty = self
             .types
@@ -859,8 +1059,24 @@ impl Compiler<'_> {
         )
     }
 
+    /// The function values in the table of the trait `t` for a value of the type `ty`.
+    pub(in crate::compile) fn table_fns(&mut self, ty: &Ty, t: usize, pos: Pos) -> Vec<ExprId> {
+        self.table_methods(t)
+            .into_iter()
+            .map(|(trait_idx, method)| {
+                let d = DictSlot {
+                    param: String::new(),
+                    trait_idx,
+                    method,
+                };
+                self.dict_arg(ty, &d, pos)
+            })
+            .collect()
+    }
+
     /// `recv.name(args)` for a receiver of the type parameter `param` constrained by the open instance `t`
-    /// (`C: Convert<T>`): a call of the hidden function value. `args` include the receiver first.
+    /// (`C: Convert<T>`): a call of the hidden function value. `args` include the receiver first. `None` where that is a
+    /// call through the trait.
     pub(in crate::compile) fn open_method_call(
         &mut self,
         param: &str,
@@ -870,7 +1086,54 @@ impl Compiler<'_> {
     ) -> Option<Typed> {
         let name = self.dict_local_name(param, t, method);
         self.lookup(&name)?;
+        // Its own type parameters are decided by a call through the trait (see `pass_tables`)
+        let tps = written_params(&self.traits[t].methods[method].sig.type_params).len();
+        if self.method_own_params(t, method) < tps {
+            return None;
+        }
+        self.table_used = true;
         Some(self.expr_ir(&Expr::Call(name, args.to_vec(), pos, Box::default()), None))
+    }
+
+    /// The hidden function value of the method `method` of the trait `t` for the type parameter `param`, if the body being
+    /// compiled has it.
+    pub(in crate::compile) fn hidden_method(
+        &mut self,
+        param: &str,
+        (t, method): (usize, usize),
+        pos: Pos,
+    ) -> Option<ExprId> {
+        let name = self.dict_local_name(param, t, method);
+        self.lookup(&name)?;
+        self.table_used = true;
+        Some(self.expr_ir(&Expr::Name(name, pos), None).1)
+    }
+
+    /// The `fn` that the method `method` (taking `self`) of the trait `t` calls on a value of the type `ty`, and the tables
+    /// it takes for the type parameters of its `impl` (for a default body, of `Self`). `None` when it takes none.
+    pub(in crate::compile) fn impl_tables(
+        &mut self,
+        (t, method): (usize, usize),
+        ty: &Ty,
+        pos: Pos,
+    ) -> Option<(u32, Vec<ExprId>)> {
+        let i = type_key(ty).and_then(|key| self.impl_for(t, &key))?;
+        let tm = &self.traits[t].methods[method];
+        let own = self.impls[i].methods.get(&tm.name).copied();
+        let f = own.or(tm.default)?;
+        let own_slots = self.dicts.get(&(TRAIT_DICTS + tm.slot)).map_or(0, Vec::len);
+        let mut slots = self.dicts.get(&f)?.clone();
+        slots.truncate(slots.len() - own_slots);
+        if slots.is_empty() {
+            return None;
+        }
+        let mut s = Bindings::default();
+        s.insert(fresh_name("Self"), ty.clone());
+        let im = &self.impls[i];
+        let names: Vec<String> = im.type_params.iter().map(|p| p.name.to_string()).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        unify(&fresh(&im.target, &names), ty, &mut s);
+        Some((f, self.dict_args_of(&slots, &names, &s, pos)))
     }
 
     /// `$assoc:index(args)`: the body of a hidden function value.
@@ -926,7 +1189,19 @@ impl Compiler<'_> {
         let Some(got) = got else {
             return self.failed();
         };
-        if got == *ty {
+        let same = match (&got, ty) {
+            // `Pair::from(p)`: the type arguments are those of `p`
+            (Ty::Struct(a, _), Ty::Struct(b, args)) | (Ty::Enum(a, _), Ty::Enum(b, args))
+                if args.is_empty() =>
+            {
+                a == b
+            }
+            // (`list::from(xs)`: see `assoc_head_ty`)
+            (Ty::List(_), Ty::List(t)) | (Ty::Option(_), Ty::Option(t)) if **t == Ty::Unit => true,
+            (Ty::Map(..), Ty::Map(k, _)) if **k == Ty::Unit => true,
+            _ => got == *ty,
+        };
+        if same {
             return (Some(got), id);
         }
         let pick = found.iter().copied().find(|(t, _)| {

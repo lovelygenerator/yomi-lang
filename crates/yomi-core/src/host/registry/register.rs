@@ -198,9 +198,11 @@ impl Registry {
             infix: false,
             internal: false,
             skip_on_replay: false,
+            random: false,
             muts,
             type_param: None,
             pure: None,
+            no_value: false,
             ranges: Vec::new(),
             returns_range: None,
         }));
@@ -260,9 +262,11 @@ impl Registry {
             infix: false,
             internal: false,
             skip_on_replay: false,
+            random: false,
             muts: Vec::new(),
             type_param: None,
             pure: None,
+            no_value: false,
             ranges: Vec::new(),
             returns_range: None,
         }));

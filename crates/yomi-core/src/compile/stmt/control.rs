@@ -243,25 +243,7 @@ impl Compiler<'_> {
                 "missing"
             }
             (LoopKind::Value(i), Some(v)) => {
-                let (slot, ty, hint) = {
-                    let vl = &self.ctx().value_loops[i];
-                    (vl.slot, vl.ty.clone(), vl.hint.clone())
-                };
-                let want = ty.clone().or(hint);
-                let (found, id) = self.expr_ir(v, want.as_ref());
-                match ty {
-                    Some(t) => self.expect_ty(v, found, t),
-                    None => self.ctx().value_loops[i].ty = found,
-                }
-                self.ctx().value_loops[i].any = true;
-                self.push_stmt(
-                    out,
-                    StmtKind::Store {
-                        place: PlaceRef::Local(slot),
-                        value: id,
-                    },
-                    pos.line,
-                );
+                self.store_break_value(i, v, pos, out);
                 return true;
             }
             (_, None) => return true,
@@ -275,6 +257,67 @@ impl Compiler<'_> {
             vec![("reason", s(reason))],
         );
         false
+    }
+
+    /// Stores the value `v` of a `break` that leaves the `loop` expression `i`. While all the values so far are literals, the
+    /// first one of another type decides theirs.
+    #[inline(never)]
+    fn store_break_value(&mut self, i: usize, v: &Expr, pos: Pos, out: &mut Vec<StmtId>) {
+        let vl = &mut self.ctx().value_loops[i];
+        vl.any = true;
+        let (slot, ty, hint, decided) = (vl.slot, vl.ty.clone(), vl.hint.clone(), vl.decided);
+        let place = PlaceRef::Local(slot);
+        let literal = !decided && self.takes_later_type(v);
+        let value = if literal && ty.is_none() && self.position_only(v) {
+            self.error_node()
+        } else {
+            let want = ty.as_ref().or(hint.as_ref());
+            let own = !decided && !literal && !self.position_only(v);
+            let (found, id) = self.expr_ir(v, want.filter(|_| !own));
+            match (ty, found) {
+                (Some(t), Some(f)) if !own || f == t => self.expect_ty(v, Some(f), t),
+                (t, Some(f)) => {
+                    let (errors, before) = (self.error_count(), self.diags.len());
+                    for (e, stmt) in self.ctx().value_loops[i].literals.clone() {
+                        let (got, value) = self.expr_ir(&e, Some(&f));
+                        self.expect_ty(&e, got, f.clone());
+                        self.ctx().ir.stmts[stmt].kind = StmtKind::Store { place, value };
+                    }
+                    if let Some(t) = t.filter(|_| self.error_count() > errors) {
+                        // They cannot have the type of this one
+                        self.diags.truncate(before);
+                        self.expect_ty(v, Some(f), t);
+                    } else {
+                        self.ctx().value_loops[i].ty = Some(f);
+                    }
+                }
+                _ => {}
+            }
+            id
+        };
+        self.push_stmt(out, StmtKind::Store { place, value }, pos.line);
+        let vl = &mut self.ctx().value_loops[i];
+        match out.last() {
+            Some(&stmt) if literal => vl.literals.push((v.clone(), stmt)),
+            _ => vl.decided = true,
+        }
+    }
+
+    /// Whether `e` is a literal whose type the type expected where it is can change, and that means the same anywhere in
+    /// the body.
+    fn takes_later_type(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Int(..) | Expr::None(_) => true,
+            Expr::Unary(UnOp::Neg, x, _) => matches!(**x, Expr::Int(..)),
+            Expr::Some(x, _) => self.takes_later_type(x),
+            Expr::List(xs, _) | Expr::Tuple(xs, _) => xs.iter().all(|x| self.takes_later_type(x)),
+            Expr::Map(entries, _) => entries
+                .iter()
+                .all(|(k, v)| self.takes_later_type(k) && self.takes_later_type(v)),
+            _ => self
+                .as_variant_ref(e)
+                .is_some_and(|vr| vr.args.iter().all(|x| self.takes_later_type(x))),
+        }
     }
 
     /// `for name in expr { ... }`. Evaluates the expression (a `list`), puts it in hidden local variables (the copied `list`
@@ -401,7 +444,7 @@ impl Compiler<'_> {
             // A script's type that implements `Iterator`: the iterator its `next` makes
             Some(t) if let Some((slot, item)) = self.user_iter(&t) => {
                 kind = ForKind::Iter;
-                iter_id = self.user_iter_node(iter_id, slot, iter.pos());
+                iter_id = self.user_iter_node((&t, iter_id), slot, iter.pos());
                 let ity = crate::compile::expr::iter::iter_ty(item.clone());
                 (Some(Ty::Int), Some(item), Some(ity))
             }

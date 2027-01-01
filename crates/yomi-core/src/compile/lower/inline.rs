@@ -332,6 +332,17 @@ impl Copy<'_> {
                 index: r(index),
                 path: self.path(path),
             },
+            IndexConst {
+                dst,
+                k,
+                index,
+                path,
+            } => IndexConst {
+                dst: r(dst),
+                k: self.konst(k),
+                index: r(index),
+                path: self.path(path),
+            },
             GetField { dst, src, field } => GetField {
                 dst: r(dst),
                 src: r(src),
@@ -827,6 +838,7 @@ fn allowed(op: &RegOp) -> bool {
             | CheckIndex { .. }
             | LoadIndexField { .. }
             | IndexField { .. }
+            | IndexConst { .. }
             | GetField { .. }
             | IdField { .. }
             | AddI { .. }

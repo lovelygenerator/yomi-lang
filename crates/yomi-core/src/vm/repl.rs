@@ -40,7 +40,7 @@ impl<'a> Vm<'a> {
     /// generator and history). The original VM is unchanged. The copy gets a new number.
     pub(crate) fn fork(&self) -> Vm<'a> {
         Vm {
-            program: self.program.clone(),
+            program: self.program.for_other_vm(),
             registry: self.registry.clone(),
             cfg: self.cfg.clone(),
             host_entry: self.host_entry,
@@ -67,6 +67,7 @@ impl<'a> Vm<'a> {
             sync_marks: Vec::new(),
             iter_depth: 0,
             kept_frames: Vec::new(),
+            contract_rngs: Vec::new(),
             sync_value: None,
             #[cfg(feature = "dev")]
             dbg_last: None,

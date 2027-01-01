@@ -1,0 +1,10 @@
+// @spec: trait.impl-types
+// 組み込みの制約（Ord）を満たさない値の表示
+struct B<T> { v: T }
+struct NoOrd { a: int }
+impl<T: Ord> Display for B<T> { fn fmt(self) -> str { "ord" } }
+label start {
+    @ui::say("${B { v: 1 }}")
+    @ui::say("${B { v: NoOrd { a: 1 } }}")
+    end
+}

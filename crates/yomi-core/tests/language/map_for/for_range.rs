@@ -86,15 +86,20 @@ fn for_expression_must_be_list() {
 
 #[test]
 fn for_header_syntax_errors() {
-    for src in [
-        "label start {\n  for 3 in [1] {\n  }\n}\n",
-        "label start {\n  for x [1] {\n  }\n}\n",
-        "label start {\n  for x in {\n  }\n}\n",
-        "label start {\n  for in [1] {\n  }\n}\n",
-        "label start {\n  for x in [1]\n}\n",
+    for (src, want) in [
+        (
+            "label start {\n  for 3 in [1] {\n  }\n}\n",
+            "unexpected_token",
+        ),
+        ("label start {\n  for x [1] {\n  }\n}\n", "unexpected_token"),
+        ("label start {\n  for x in {\n  }\n}\n", "unexpected_eol"),
+        (
+            "label start {\n  for in [1] {\n  }\n}\n",
+            "unexpected_token",
+        ),
+        ("label start {\n  for x in [1]\n}\n", "unexpected_eol"),
     ] {
-        let codes = compile_codes(src);
-        assert!(!codes.is_empty(), "{src}");
+        assert_eq!(compile_codes(src), [want], "{src}");
     }
 }
 

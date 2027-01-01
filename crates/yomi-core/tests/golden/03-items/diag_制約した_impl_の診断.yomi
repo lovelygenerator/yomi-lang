@@ -1,0 +1,28 @@
+// @spec: trait.impl-types impl.self-type trait.generic.impl-params from-into.reflexive constraint.ord constraint.operator.met
+// 制約を満たさない型の値のメソッド、`impl` の本体の `Self` の型、演算子の `impl` が型引数の関連関数を使う型を渡す `T: Add`、同じ値に当たる `impl`、`From` のない型の from
+trait Q { fn q(self) -> int }
+trait Conv<T> { fn conv(&self) -> T }
+struct Sum<T> { v: T }
+impl<T: Add<Output = T>> Q for Sum<T> { fn q(self) -> int { 1 } }
+struct Free<T> { v: T }
+impl<T> Ord for Free<T> { fn cmp(self, o: Self) -> Ordering { Ordering::Equal } }
+struct Held { f: fn(int) -> int }
+impl Ord for Held { fn cmp(self, o: Self) -> Ordering { Ordering::Equal } }
+struct Wrap<T> { v: list<T> }
+impl<T> Wrap<T> { fn other(self) -> int { let ints: list<int> = self.v; let me: Self = self; let one: int = me; one } }
+impl<T> Conv<T> for Wrap<T> { fn conv(&self) -> T { self.v[0] } }
+impl<T> Conv<list<T>> for Wrap<T> { fn conv(&self) -> list<T> { self.v } }
+struct Plain { k: int }
+trait Unit { fn one() -> int }
+impl Unit for int { fn one() -> int { 1 } }
+struct Len<U> { v: int, u: U }
+impl<U: Unit> Add for Len<U> { type Output = Len<U>; fn add(self, o: Self) -> Len<U> { Len { v: self.v + U::one(), u: self.u } } }
+fn sum<T: Add<Output = T>>(a: T, b: T) -> T { a + b }
+label start {
+    let a = Sum { v: true }.q()
+    let p = Plain::from(1)
+    let len = Len { v: 1, u: 2 }
+    let fine = len + len
+    let bad = sum(len, len)
+    end
+}

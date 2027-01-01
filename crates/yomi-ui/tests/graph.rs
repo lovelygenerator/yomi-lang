@@ -323,13 +323,15 @@ fn a_pan_with_a_wrong_scale_is_not_shown() {
 fn without_the_feature_a_script_with_a_graph_does_not_compile() {
     let mut reg = Registry::new();
     yomi_ui::register(&mut reg).unwrap();
-    for call in ["ui::graph()", "ui::link(\"a\", \"b\")", "ui::Dir::Right"] {
+    for (call, code) in [
+        ("ui::graph()", "unknown_command"),
+        ("ui::link(\"a\", \"b\")", "unknown_command"),
+        ("ui::Dir::Right", "path_after_value"),
+    ] {
         let src = format!("use ui\n\nlabel start {{\n  let _x = {call}\n}}\n");
         let sources = [Source::core("main", &src)];
-        assert!(
-            compile(&sources, &reg, &CompileOptions::default()).is_err(),
-            "{call}"
-        );
+        let errors = compile(&sources, &reg, &CompileOptions::default()).unwrap_err();
+        assert_eq!(errors[0].code.as_str(), code, "{call}");
     }
 }
 

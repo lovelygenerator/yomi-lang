@@ -1,0 +1,36 @@
+// @spec: builtin-trait.by-value
+struct W<T> { v: T }
+trait Mk {
+    fn mk() -> int
+    const K: int
+}
+impl Mk for int {
+    fn mk() -> int { 5 }
+    const K: int = 3
+}
+trait Area { fn area(&self) -> int }
+impl<T: Mk> Area for list<T> { fn area(&self) -> int { T::mk() } }
+impl Area for int { fn area(&self) -> int { self } }
+fn help<T: Mk>(x: T) -> int { T::mk() }
+impl<T: Default> Display for W<T> {
+    fn fmt(self) -> str { "${T::default()}" }
+}
+impl<T: Mk> Eq for W<T> {
+    fn eq(self, o: Self) -> bool { T::K == help(o.v) }
+}
+struct A<T> { v: T }
+impl<T: Area> Display for A<T> {
+    fn fmt(self) -> str { "${self.v.area()}" }
+}
+impl<T: Mk> Eq for A<T> {
+    fn eq(self, o: Self) -> bool {
+        let f = || help(o.v)
+        f() == 1
+    }
+}
+impl<T: Mk> Ord for A<T> {
+    fn cmp(self, o: Self) -> Ordering { int::mk().cmp(int::K) }
+}
+label start {
+    end
+}

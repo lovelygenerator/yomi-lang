@@ -286,7 +286,10 @@ fn no_plan_for_scripts_with_compile_errors() {
         &mut rng,
     )
     .unwrap_err();
-    assert!(!err.is_empty());
+    assert_eq!(
+        err.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(),
+        ["unknown_label"]
+    );
 }
 
 // @spec: texts-require-ids.assign-ids
@@ -295,7 +298,9 @@ fn require_text_ids_passes_after_adding() {
     let reg = registry();
     let src = "identity 案内人 = \"案内人\"\nlabel start {\n  あ\n  案内人「い」\n  choice {\n    「は」 => jump start\n    「ひ」 => jump start\n  }\n}\n";
     let strict = CompileOptions::default().require_text_ids(true);
-    assert!(compile_modules_strict(src, &reg, &strict).is_err());
+    let errors = compile_modules_strict(src, &reg, &strict).unwrap_err();
+    let codes: Vec<&str> = errors.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes, ["missing_text_id"; 4]);
     let (_, out) = run(src);
     assert!(compile_modules_strict(&out, &reg, &strict).is_ok());
 }

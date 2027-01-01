@@ -1,0 +1,35 @@
+// @spec: trait.method-type-params trait.dispatch
+// `fn h<U: Make>(&self, u: U)` を持つトレイトの、型引数の関連関数を使う `impl`
+trait Make { fn make() -> int }
+trait Bag { type Item; fn it(&self) -> Self::Item }
+trait F { fn f(&self) -> int; fn h<U: Make>(&self, u: U) -> int { self.f() * 100 + U::make() } fn w<U: Bag>(&self, u: U) -> U::Item { u.it() } fn p<U>(&self, u: U) -> list<U> { [u, u] } fn q<U: Add<Output = U>, V: Make + Default>(&self, u: U, v: V) -> (U, int) { (u + u, V::make()) } fn mh<U: Make>(&mut self, u: U) -> int { U::make() } }
+impl Make for int { fn make() -> int { 5 } }
+impl Make for str { fn make() -> int { 6 } }
+impl Bag for int { type Item = str; fn it(&self) -> str { "i" } }
+impl<T: Make> F for list<T> { fn f(&self) -> int { T::make() } }
+impl F for int { fn f(&self) -> int { self } }
+struct S<T> { v: list<T> }
+impl<T: Make> F for S<T> { fn f(&self) -> int { T::make() } fn h<V: Make>(&self, u: V) -> int { T::make() * 1000 + V::make() } }
+struct N<T> { v: T }
+impl<T: F + Make> F for N<T> { fn f(&self) -> int { self.v.f() + T::make() } fn h<U: Make>(&self, u: U) -> int { self.v.h(u) + self.v.h(3) * 10000 } }
+fn pf<X: F>(x: X) -> int { x.f() }
+fn kk<X: F, U: Make>(x: X, u: U) -> int { x.h(u) + x.h("a") * 10000 }
+fn g<U: Make>(v: list<U>, u: U) -> int { kk(v, u) }
+fn all<X: F>(x: X) -> str { let a: str = x.w(3); let b: list<int> = x.p(4); let c = x.q("z", 1); "${a}${b}${c}" }
+label start {
+    @ui::say("${[1].h("a")}")
+    @ui::say("${F::h([1], "a")}")
+    @ui::say("${S { v: [1] }.h("a")}")
+    @ui::say("${F::h(S { v: [1] }, "a")}")
+    @ui::say("${pf([1])}")
+    @ui::say("${kk([1], 1)}")
+    @ui::say("${kk(S { v: ["x"] }, 1)}")
+    @ui::say("${kk(7, "b")}")
+    @ui::say("${g([1], 1)}")
+    @ui::say("${g(["q"], "q")}")
+    @ui::say("${all([1])}")
+    @ui::say("${all(8)}")
+    @ui::say("${N { v: 2 }.h("q")}")
+    @ui::say("${kk(N { v: 2 }, "q")}")
+    end
+}

@@ -30,7 +30,7 @@ target       = name_path { "." any_name | "." tuple_index | "[" expression "]" }
 assign_op    = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
 
 let_else_stmt = "let" let_pattern "=" bind_value "else" block ;   (* 下の「let … else」 *)
-let_pattern  = pattern ;   (* 7.1。名前だけ・`_`・リテラルだけのものを除く *)
+let_pattern  = pattern ;   (* 7.1。外側が名前だけ・`_`・リテラル・範囲・`None`・`[…]`・`名前 @ …` のものを除く *)
 let_tuple_stmt = "let" ( tuple_pat | tuple_struct_pat ) [ ":" type ] "=" bind_value ;   (* タプルの分解（4.3）とタプル構造体の分解（3.4）。tuple_pat・tuple_struct_pat は 7.1 *)
 let_struct_stmt = "let" [ type ] "{" field_bind { "," field_bind } [ "," [ ".." ] ] "}" "=" bind_value ;   (* 下の「構造体の分解」。末尾の `..` は書かないのと同じ *)
 field_bind   = "mut" identifier | any_name [ "as" [ "mut" ] ( identifier | "_" ) ] | any_name ":" "_" ;   (* 名前だけの形は、予約語を書けない。mut は 5.2 *)
@@ -38,7 +38,7 @@ if_stmt      = "if" condition block [ "else" ( if_stmt | block ) ] ;   (* patter
 while_stmt   = "while" condition block ;
 condition    = cond_term { "&&" cond_term } ;            (* 下の「条件の let」 *)
 cond_term    = "let" pattern "=" scrutinee | expression ;
-scrutinee    = expression | stop_call | mut_head ;       (* 一番外に && と || を含まない式。stop_call（`?` とブロックなし）は 2.3 *)
+scrutinee    = expression | stop_call | mut_head ;       (* 一番外に && と || を含まない式。stop_call（`?` とブロックなし）は 2.3 で、条件が let の 1 つだけのときに書ける *)
 mut_head     = "&" "mut" target ;                        (* 5.4 の「先頭の `&mut 場所`」 *)
 for_stmt     = "for" loop_vars "in" ( [ "&" ] expression | mut_head ) block   (* `&` は値と同じ。3.1 の「読むだけの参照の形」 *)
              | postfix "." "each" "{" loop_vars "=>" { statement } "}" ;   (* each。`for` の糖衣 *)

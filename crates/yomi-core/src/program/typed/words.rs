@@ -320,7 +320,9 @@ impl TypedStep<'_> {
                     return None;
                 }
                 let regs = at.base as usize..(at.base + fc.reg.regs) as usize;
-                let words = at.places.is_empty()
+                // A value moved out on its last read leaves a word, but the variable still has a size of its own
+                let words = all_words(&fc.locals)
+                    && at.places.is_empty()
                     && ret.is_word()
                     && s.get(regs.clone())?.iter().all(|k| k.is_word());
                 let (mut to, mut n) = (0, 0);

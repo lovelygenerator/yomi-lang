@@ -1,0 +1,27 @@
+// @spec: trait.super.constraint trait.dyn-method-table
+// 親トレイトが Iterator の dyn の next
+trait Make { fn make() -> int }
+impl Make for int { fn make() -> int { 5 } }
+trait P: Iterator { fn nm(&self) -> str }
+struct C<T> { n: int, x: list<T> }
+impl<T: Make> Iterator for C<T> {
+    type Item = int
+    fn next(&mut self) -> Option<int> {
+        self.n += 1
+        if self.n > 2 {
+            return None
+        }
+        Some(self.n * T::make())
+    }
+}
+impl<T: Make> P for C<T> { fn nm(&self) -> str { "nm${T::make()}" } }
+label start {
+    let v: list<int> = []
+    let mut d: dyn P<Item = int> = C { n: 0, x: v }
+    let n: Option<int> = d.next()
+    @ui::say("${n}")
+    @ui::say("${d.nm()}")
+    @ui::say("${d.next()}")
+    @ui::say("${d.next()}")
+    end
+}

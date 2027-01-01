@@ -15,6 +15,7 @@ use crate::value::{ChannelId, FiberId, JOIN_ERROR_TYPE};
 mod cancel;
 mod channels;
 mod held;
+pub(in crate::vm) use held::collect_handles;
 mod host;
 mod schedule;
 
@@ -929,14 +930,14 @@ impl Vm<'_> {
             };
             return Ok(Ok((i as i64, val)));
         }
+        if has_else {
+            return Ok(Ok((n as i64, Value::Unit)));
+        }
         if self_join {
             return Err(VmErrorKind::Deadlock {
                 receiving: Vec::new(),
                 reason: "self_join",
             });
-        }
-        if has_else {
-            return Ok(Ok((n as i64, Value::Unit)));
         }
         let limit = self.cfg.max_fibers;
         if !commands.is_empty() && self.fibers.parked.len() + 1 + commands.len() > limit as usize {

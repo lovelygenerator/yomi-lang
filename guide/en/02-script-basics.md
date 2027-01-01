@@ -744,7 +744,7 @@ fn wind(t: float) -> float {
 }
 ```
 
-`text::wrap` counts wide characters as 2. Passing `stream` to `rand::shuffle` draws from a separate stream, so shuffling a deck does not change the sequence of the battle's random numbers. When you write the rules of a game as `fn`s that take a state and return it, keep a generator in the state as a value, `rand::Rng` (`rand::Rng::new(seed)`), and draw with `s.rng.between(1, 6)`. The functions of each package are listed in the specification, `spec/packages/`.
+`text::wrap` counts wide characters as 2. Passing `stream` to `rand::shuffle` draws from a separate stream, so shuffling a deck does not change the sequence of the battle's random numbers. When you write the rules of a game as `fn`s that take a state and return it, keep a generator in the state as a value, `rand::Rng` (`rand::Rng::new(seed)`), and draw with `s.rng.between(1, 6)`. To make a sequence for each use from one seed, move a copy on with `jump()`. To draw the same values as rules written in Rust, use `rng.next_bits().unsigned_rem(6)` (`rng.next_u64() % 6` in Rust). The functions of each package are listed in the specification, `spec/packages/`.
 
 ## Next
 

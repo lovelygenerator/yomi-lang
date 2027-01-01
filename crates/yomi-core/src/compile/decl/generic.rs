@@ -108,22 +108,142 @@ fn collect_fresh(t: &Ty, out: &mut Vec<String>) {
     }
 }
 
+/// Whether the types of the parameters of a lambda come from where it is.
+fn has_untyped(l: &crate::syntax::ast::Lambda) -> bool {
+    l.params.iter().any(|p| p.ty.is_none())
+}
+
 impl Compiler<'_> {
-    /// Whether the type of `e` comes only from the type expected where it is: `None`, an empty `[]`, a call of a `fn`
-    /// with a type parameter that no parameter has (`wait(0.2)`), and `list`s and `Some` of those. Such arguments and
-    /// elements are compiled after the others, whose types they can then use.
+    /// Whether the type of `e`, or a part of it, comes only from the type expected where it is: `None`, an empty `[]`, a
+    /// lambda whose parameters have no types, a call or a value that leaves a type parameter undecided (`wait(0.2)`,
+    /// `Tree::Leaf`, `id(None)`), and what holds those. Such arguments, elements and branches are compiled after the others,
+    /// whose types they can then use.
     pub(in crate::compile) fn position_only(&self, e: &Expr) -> bool {
         match e {
             Expr::None(_) | Expr::DefaultLiteral(..) => true,
             Expr::List(items, _) => items.iter().all(|i| self.position_only(i)),
-            Expr::Some(inner, _) => self.position_only(inner),
-            Expr::Call(name, ..) => self.return_only_generic(name),
-            Expr::QueryCall(m, member, ..) => self.return_only_generic(&format!("{m}::{member}")),
+            Expr::Map(entries, _) => {
+                entries.iter().all(|(k, _)| self.position_only(k))
+                    || entries.iter().all(|(_, v)| self.position_only(v))
+            }
+            Expr::Tuple(items, _) => items.iter().any(|i| self.position_only(i)),
+            Expr::Some(inner, _) | Expr::Named(_, inner, _) => self.position_only(inner),
+            Expr::Lambda(l) => l.ret.is_none() && self.position_only(&l.body) || has_untyped(l),
+            Expr::If(i) => {
+                let mut values = i.then.value.iter().chain(&i.otherwise.value);
+                values.all(|v| self.position_only(v))
+            }
+            Expr::Match(m) => {
+                let mut values = m.arms.iter().filter_map(|a| a.body.value.as_ref());
+                values.all(|v| self.position_only(v))
+            }
+            Expr::StructLit(tr, fields, None, _) => self.leaves_open_literal(tr, fields),
+            Expr::Call(name, args, ..) => self
+                .variant_leaves_open(e)
+                .unwrap_or_else(|| self.call_leaves_open(name, args)),
+            Expr::QueryCall(m, member, args, ..) => self
+                .variant_leaves_open(e)
+                .unwrap_or_else(|| self.call_leaves_open(&format!("{m}::{member}"), args)),
+            Expr::Name(..)
+            | Expr::Qualified(..)
+            | Expr::Field(_, _, _, Sep::Path)
+            | Expr::Method(_, _, _, _, Sep::Path) => self.variant_leaves_open(e).unwrap_or(false),
             _ => false,
         }
     }
 
-    fn return_only_generic(&self, written: &str) -> bool {
+    /// The order to compile the parts of a value in: as written, but those that take their type from the others
+    /// ([`Self::position_only`]) after them.
+    pub(in crate::compile) fn typing_order<'e>(
+        &self,
+        parts: impl Iterator<Item = &'e Expr>,
+    ) -> Vec<usize> {
+        let last: Vec<bool> = parts.map(|e| self.position_only(e)).collect();
+        let mut order: Vec<usize> = (0..last.len()).collect();
+        order.sort_by_key(|&i| last[i]);
+        order
+    }
+
+    /// Whether a type parameter in `params` is in none of `parts` (declared types, with what is written for each) whose type
+    /// is decided by what is written.
+    fn leaves_open<'t>(
+        &self,
+        params: &[TypeParam],
+        parts: impl Iterator<Item = (&'t Ty, Option<&'t Expr>)>,
+    ) -> bool {
+        let mut open: Vec<&str> = params.iter().map(|p| p.name.as_ref()).collect();
+        for (t, e) in parts {
+            if open.is_empty() {
+                return false;
+            }
+            if open.iter().any(|p| t.mentions_param(p)) && !e.is_some_and(|e| self.position_only(e))
+            {
+                open.retain(|p| !t.mentions_param(p));
+            }
+        }
+        !open.is_empty()
+    }
+
+    /// Whether `e` is a variant of an `enum` whose type parameters its arguments leave undecided (`None` if it is not a
+    /// variant).
+    #[inline(never)]
+    fn variant_leaves_open(&self, e: &Expr) -> Option<bool> {
+        let vr = self.as_variant_ref(e)?;
+        let decl = &self.types[vr.ty as usize];
+        if decl.params.is_empty() {
+            return Some(false);
+        }
+        let TypeKind::Enum { variants } = &decl.kind else {
+            return Some(false);
+        };
+        let Some(v) = variants.iter().find(|v| *v.name == *vr.variant) else {
+            return Some(false);
+        };
+        Some(self.leaves_open(
+            &decl.params,
+            v.args.iter().enumerate().map(|(i, t)| (t, vr.args.get(i))),
+        ))
+    }
+
+    /// Whether the literal of a `struct` or of a variant with named fields leaves a type parameter undecided.
+    #[inline(never)]
+    fn leaves_open_literal(&self, tr: &TypeRef, fields: &[FieldInit]) -> bool {
+        let ty = match (self.variant_lit_target(tr, None), &tr.module) {
+            (Some(ty), _) => Some(ty),
+            (None, None) => self.md().type_map.get(&tr.name).copied(),
+            (None, Some((m, _))) => self
+                .import_or_path(m)
+                .and_then(|i| self.modules[i].type_map.get(&tr.name).copied()),
+        };
+        let Some(decl) = ty.map(|i| &self.types[i as usize]) else {
+            return false;
+        };
+        if decl.params.is_empty() {
+            return false;
+        }
+        let decls: Vec<(&str, &Ty)> = match &decl.kind {
+            TypeKind::Struct { fields } => fields.iter().map(|(n, t)| (n.as_ref(), t)).collect(),
+            TypeKind::Enum { variants } => {
+                let Some(v) = variants.iter().find(|v| *v.name == *tr.name) else {
+                    return false;
+                };
+                let names = v.fields.iter().flatten().map(|n| n.as_ref());
+                names.zip(&v.args).collect()
+            }
+        };
+        let parts = decls.into_iter().map(|(n, t)| {
+            let written = fields.iter().find(|f| f.name == n);
+            (t, written.map(|f| &f.value))
+        });
+        self.leaves_open(&decl.params, parts)
+    }
+
+    /// Whether a call of the `fn` named `written` leaves one of its type parameters undecided.
+    #[inline(never)]
+    fn call_leaves_open(&self, written: &str, args: &[Expr]) -> bool {
+        if matches!(written, "Ok" | "Err") && self.is_builtin_generic(written) {
+            return true;
+        }
         let flat = match self.lookup_fn(written) {
             Some(f) => f,
             None => match crate::base::ident::split_last(written) {
@@ -138,12 +258,17 @@ impl Compiler<'_> {
             },
         };
         let sig = &self.fn_sigs[flat as usize];
-        sig.type_params.iter().any(|tp| {
-            !sig.params
-                .iter()
-                .flatten()
-                .any(|t| t.mentions_param(&tp.name))
-        })
+        if sig.type_params.is_empty() {
+            return false;
+        }
+        let parts = sig.params.iter().enumerate().filter_map(|(i, t)| {
+            let named = args.iter().find(
+                |a| matches!(a, Expr::Named(n, ..) if sig.names.get(i).is_some_and(|m| m == n)),
+            );
+            let positional = args.get(i).filter(|a| !matches!(a, Expr::Named(..)));
+            Some((t.as_ref()?, named.or(positional)))
+        });
+        self.leaves_open(&sig.type_params, parts)
     }
 
     /// Whether the `fn` has type parameters.
@@ -225,6 +350,11 @@ impl Compiler<'_> {
                 s = tried;
             }
         }
+        // The type arguments used only when nothing else decides them (see [`LATE`])
+        let late: Vec<(String, Ty)> = s
+            .iter()
+            .filter_map(|(k, t)| Some((k.strip_prefix(LATE)?.to_string(), t.clone())))
+            .collect();
         let mut ids: Vec<Option<ExprId>> = vec![None; args.len()];
         // The arguments are compiled in three rounds: those with a type of their own, then number literals (without
         // `fx`) for a parameter whose type is a type parameter of its own, then those whose type comes only from where
@@ -261,6 +391,9 @@ impl Compiler<'_> {
             for (i, (a, p)) in args.iter().zip(&sig.params).enumerate() {
                 if round[i] != pass {
                     continue;
+                }
+                if !late.is_empty() && self.position_only(a) {
+                    fill_late(&late, p.as_ref(), &mut s);
                 }
                 let (got, id) = match (a, p) {
                     (Expr::Lambda(l), Some(Ty::Fn(ps, r))) if pass == 2 => {
@@ -313,6 +446,9 @@ impl Compiler<'_> {
             .into_iter()
             .map(|i| i.expect("どの引数も読んだ"))
             .collect();
+        for (k, t) in late {
+            s.entry(k).or_insert(t);
+        }
         ok &= self.bind_assoc(&sig.type_params, &mut s).is_ok();
         if let (true, Some(_)) = (ok, dicts_of) {
             self.open_call_params(&sig.type_params, &mut s, pos);
@@ -365,14 +501,31 @@ impl Compiler<'_> {
         want: &Ty,
         s: &mut HashMap<String, Ty>,
     ) -> ExprId {
+        self.type_arg_typed(e, want, s).1
+    }
+
+    /// [`Self::type_arg_value`], also giving the type of the value.
+    pub(in crate::compile) fn type_arg_typed(
+        &mut self,
+        e: &Expr,
+        want: &Ty,
+        s: &mut HashMap<String, Ty>,
+    ) -> Typed {
         let hint = bound(want, s);
-        let (got, id) = self.expr_ir(e, hint.as_ref());
-        if let Some(got) = got
-            && !unify(want, &got, s)
+        let (got, id) = match (e, want, &hint) {
+            // Its parameters can be decided when what it returns is not
+            (Expr::Lambda(l), Ty::Fn(ps, r), None) => {
+                let ps: Option<Vec<Ty>> = ps.iter().map(|t| bound(t, s)).collect();
+                self.lambda_expr(l, ps.as_deref(), bound(r, s).as_ref())
+            }
+            _ => self.expr_ir(e, hint.as_ref()),
+        };
+        if let Some(got) = &got
+            && !unify(want, got, s)
         {
             self.type_mismatch(e.pos(), &shown(want, s), &got.name());
         }
-        id
+        (got, id)
     }
 
     /// The type of a value of the declaration `decl` once its fields are compiled: every type argument must be decided and
@@ -453,6 +606,19 @@ impl Compiler<'_> {
             }
         }
         ok.then_some(args)
+    }
+}
+
+/// Before the name (renamed with [`fresh`]) of a type parameter in a seed: the type it has only when neither the arguments
+/// nor the expected type decide it (`Self::empty()` in `impl<T> Stack<T>`).
+pub(in crate::compile) const LATE: &str = "$late:";
+
+/// Decides the type parameters in `ty` that nothing has decided yet by `late`.
+pub(in crate::compile) fn fill_late(late: &[(String, Ty)], ty: Option<&Ty>, s: &mut Bindings) {
+    for (k, t) in late {
+        if ty.is_some_and(|ty| ty.mentions_param(k)) {
+            s.entry(k.clone()).or_insert_with(|| t.clone());
+        }
     }
 }
 

@@ -752,8 +752,9 @@ fn a_type_decided_later_is_decided_inside_a_compound_value() {
 #[test]
 fn shifts_take_two_ints() {
     for e in ["1.0 << 1.0", "1 << 1.0", "1.0 >> 1"] {
-        assert!(
-            !compile_codes(&format!("label start {{\n  let x = {e}\n}}\n")).is_empty(),
+        assert_eq!(
+            compile_codes(&format!("label start {{\n  let x = {e}\n}}\n")),
+            ["invalid_operation"],
             "{e}"
         );
     }

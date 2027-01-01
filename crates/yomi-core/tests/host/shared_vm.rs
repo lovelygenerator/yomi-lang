@@ -150,3 +150,44 @@ fn compile_script(
 ) -> Result<yomi_core::Program, Vec<yomi_core::Diagnostic>> {
     compile_script_with_warnings(source, module, registry).map(|(p, _)| p)
 }
+
+// @spec: program-unshared.parallel program-unshared.same program-unshared.entries
+#[test]
+fn an_unshared_copy_behaves_as_the_original() {
+    let reg = registry();
+    let src = "struct Card { name: str, cost: int }\nconst CARDS = [Card { name: \"a\", cost: 1 }, Card { name: \"b\", cost: 2 }]\nsave var n: int = 0\nfn cost(i: int) -> int { return CARDS[i].cost }\nlabel start {\n  n = n + 1\n  ${CARDS[n].name} #one\n  二行目 ${cost(1)} #two\n}\n";
+    let original = program(src, &reg);
+    let copy = Arc::new(original.unshared());
+    assert_eq!(original.to_bytes(&reg), copy.to_bytes(&reg));
+    let mut a = started(original.clone(), reg.clone());
+    // A save of one goes on in the other
+    let mut b = Vm::load_shared(
+        copy.clone(),
+        reg.clone(),
+        VmConfig::default(),
+        &a.save().unwrap(),
+    )
+    .unwrap()
+    .0;
+    assert_eq!(a.current(), b.current());
+    for vm in [&mut a, &mut b] {
+        vm.resume(Input::Return(Value::Unit)).unwrap();
+        assert_eq!(text(&vm.run().unwrap()), Value::Str("二行目 2".into()));
+    }
+    let entry = original.fn_entry("cost").unwrap();
+    assert_eq!(
+        a.call_fn_entry(&entry, vec![Value::Int(0)]),
+        Ok(Value::Int(1))
+    );
+    assert_eq!(
+        b.call_fn_entry(&entry, vec![Value::Int(0)])
+            .unwrap_err()
+            .kind,
+        yomi_core::VmErrorKind::EntryNotFound("cost".into())
+    );
+    let entry = copy.fn_entry("cost").unwrap();
+    assert_eq!(
+        b.call_fn_entry(&entry, vec![Value::Int(0)]),
+        Ok(Value::Int(1))
+    );
+}

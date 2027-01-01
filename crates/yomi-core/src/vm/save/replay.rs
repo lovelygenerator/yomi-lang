@@ -710,6 +710,8 @@ impl<'a> Vm<'a> {
         if !self.same_state(main) {
             return Err(ReplayFallback::StateDiffers);
         }
+        // What the host said each stop point has waited is not one of the inputs (the numbers of the stops are the same)
+        self.load_waited(&main.fibers);
         let body = persistent::parse(&persistent, self.program.schemas.persistent.as_ref())
             .map_err(|_| ReplayFallback::Error)?;
         self.apply_persistent(body)
@@ -718,11 +720,17 @@ impl<'a> Vm<'a> {
         let State::Stopped { ordinal } = self.state else {
             return Err(ReplayFallback::Error);
         };
-        if !self.program.labels[self.label].stops[ordinal as usize].fn_args {
-            match self.rebuild_yield(ordinal) {
-                Ok(Some(y)) => self.install_current(y, ordinal),
-                _ => return Err(ReplayFallback::Error),
-            }
+        let again = !self.program.labels[self.label].stops[ordinal as usize].fn_args;
+        let program = self.program.clone();
+        let compat = Compat {
+            changed: Default::default(),
+            handles: Handles::new(&program, None),
+        };
+        let shown = main.shown.as_ref();
+        match self.restore_yield(ordinal, shown, main.position.hash, &compat) {
+            Ok(Some(y)) => self.install_current(y, ordinal),
+            _ if again => return Err(ReplayFallback::Error),
+            _ => {}
         }
         self.clear_cues();
         Ok(())
@@ -833,16 +841,23 @@ impl<'a> Vm<'a> {
                     ))
                 })
                 .collect();
+            // Saves of older versions also have ended fibers and channels that no variable holds
+            let ends: Vec<_> = (f.ends.iter())
+                .filter(|e| cur.fibers.ends.iter().any(|x| x.fiber == e.fiber))
+                .collect();
+            let channels: Vec<_> = (f.channels.iter())
+                .filter(|c| cur.fibers.channels.iter().any(|x| x.id == c.id))
+                .collect();
             bytes_of(&(
                 f.cur,
                 &f.cur_root,
                 f.cur_seq,
                 flows,
-                &f.ends,
+                ends,
                 f.last,
                 f.seq,
                 &f.rng_now,
-                &f.channels,
+                channels,
                 (f.last_channel, f.cur_origin, f.cur_from),
             ))
         };
@@ -858,7 +873,7 @@ impl<'a> Vm<'a> {
     pub(in crate::vm) fn duplicate(&self) -> Vm<'a> {
         Vm {
             names: Default::default(),
-            program: self.program.clone(),
+            program: self.program.for_other_vm(),
             registry: self.registry.clone(),
             cfg: self.cfg.clone(),
             host_entry: self.host_entry,
@@ -885,6 +900,7 @@ impl<'a> Vm<'a> {
             sync_marks: Vec::new(),
             iter_depth: 0,
             kept_frames: Vec::new(),
+            contract_rngs: Vec::new(),
             sync_value: None,
             #[cfg(feature = "dev")]
             dbg_last: None,

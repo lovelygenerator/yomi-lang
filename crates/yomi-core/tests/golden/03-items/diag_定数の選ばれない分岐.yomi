@@ -1,0 +1,9 @@
+// @spec: const.constant-expr const.type op.bitwise-wrong-type
+const A = if true { 1 } else { missing }
+const B = if false { missing } else { 1 }
+const C = if true { 1 } else { 1 / 0 }
+const D = if true { 1 } else { "a" }
+const E = if true { None } else { None }
+const F = !1.5
+const G = -"a"
+const H = +"a"

@@ -1,0 +1,5 @@
+停止 ui::say("[1] [0, 1, 2] None Some(2) 0")
+停止 ui::say("2 0 0 2")
+停止 ui::say("[[], [1]] Some([]) map { 1: [] }")
+停止 ui::say("intstr [] true 0.5")
+終了

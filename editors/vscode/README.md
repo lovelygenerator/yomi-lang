@@ -6,11 +6,25 @@ Syntax highlighting for `.yomi` files (core language files `name.yomi` and scrip
 
 ## Getting started
 
+<a id="install-yomi"></a>
+
 1. Put the `yomi` command on your PATH (`cargo install yomi-cli`, or a prebuilt binary from the Releases). If it is not on the PATH, write its path in the setting `yomi.server.path`.
 2. Install the extension (from the Marketplace, or a `.vsix` from the Releases with "Install from VSIX").
 3. Open a `.yomi` file: the Language Server starts.
 
 To work on the extension: run `npm ci` in this directory, open it in VS Code and press F5. Build a `.vsix` with `npx @vscode/vsce package`.
+
+<a id="update-yomi"></a>
+
+### Updating `yomi`
+
+The extension and the `yomi` command have versions of their own, and this extension needs `yomi` 0.5.1 or later. With an older one, correct scripts may be shown as errors. The extension tells you when the command is too old, or not found.
+
+1. Close all the windows of VS Code. On Windows, `yomi.exe` cannot be replaced while the Language Server is running.
+2. Run `cargo install yomi-cli --locked`, or replace the prebuilt binary with the one from the Releases.
+3. Check that `yomi --version` shows the new version, and open VS Code again.
+
+If the version is still the old one, another `yomi` comes first on the PATH (`where.exe yomi` on Windows and `which -a yomi` elsewhere show them all), or `yomi.server.path` points to an old one.
 
 ## Settings
 

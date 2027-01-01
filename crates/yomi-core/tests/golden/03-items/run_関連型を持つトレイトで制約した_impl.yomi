@@ -1,0 +1,34 @@
+// @spec: trait.impl-types impl.type-params trait.assoc-type.paths
+// `impl<B: Bag> … for H<B>`（Bag が関連型を持つ）
+trait Bag { type Item; fn first(&self) -> Self::Item }
+struct A {}
+impl Bag for A { type Item = int; fn first(&self) -> int { 7 } }
+struct S1 {}
+impl Bag for S1 { type Item = str; fn first(&self) -> str { "s" } }
+struct H<B> { b: B }
+impl<B: Bag> H<B> { fn n(self) -> int { 1 } fn g(&self) -> B::Item { self.b.first() } }
+trait Q { fn q(self) -> int { 2 } fn w(&self) -> int }
+impl<B: Bag> Q for H<B> { fn w(&self) -> int { 3 } }
+trait Bg2 { type Out; fn o(&self) -> Self::Out }
+impl<B: Bag> Bg2 for H<B> { type Out = B::Item; fn o(&self) -> B::Item { self.b.first() } }
+trait L { fn l(&self) -> int }
+impl<B: Bag> L for list<B> { fn l(&self) -> int { self.len() } }
+impl<B: Bag> Display for H<B> { fn fmt(self) -> str { "H${self.b.first()}" } }
+impl<B: Bag> Add for H<B> { type Output = int; fn add(self, o: Self) -> int { 9 } }
+fn get<X: Bg2>(x: X) -> X::Out { x.o() }
+label start {
+    let h = H { b: A {} }
+    let g = H { b: S1 {} }
+    @ui::say("${h.n()}")
+    @ui::say("${h.g() + 1}")
+    @ui::say("${h.q() + h.w()}")
+    @ui::say("${h.o() + 1}")
+    @ui::say("${g.o()}")
+    @ui::say("${get(g)}")
+    @ui::say("${get(h) + 1}")
+    @ui::say("${[A {}].l()}")
+    @ui::say("${h}")
+    @ui::say("${[g]}")
+    @ui::say("${h + h}")
+    end
+}

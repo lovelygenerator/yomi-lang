@@ -145,6 +145,15 @@ impl Package for Rand {
         .charge_by_size()
         .internal();
         reg.query_const("rand::rng_new", Rng::new).internal();
+        reg.query("rand::rng_jump", |_: &Ctx<Rand>, mut rng: Rng| {
+            rng.jump();
+            rng
+        })
+        .internal();
+        reg.query("rand::rng_next_bits", |_: &Ctx<Rand>, rng: Rng| {
+            rng.drawing(|r| Ok(r.next_u64().cast_signed()))
+        })
+        .internal();
         reg.query("rand::rng_split", |_: &Ctx<Rand>, mut rng: Rng| {
             let other = rng.split();
             (rng, other)
@@ -237,6 +246,14 @@ impl Rng {
         let other = Self::from(&yomi_core::Rng::from_seed(r.next_u64()));
         *self = Self::from(&r);
         other
+    }
+
+    /// Goes on by 2^128 draws at once (`jump` in scripts): `Rng::new(seed)` jumped `i` times is the `i`-th of sequences that do
+    /// not overlap.
+    pub fn jump(&mut self) {
+        let mut r = yomi_core::Rng::from_state((*self).into()).expect("checked when made");
+        r.jump();
+        *self = Self::from(&r);
     }
 
     /// Draws with `f`, giving the advanced generator and the value.

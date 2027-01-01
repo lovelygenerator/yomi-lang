@@ -118,8 +118,23 @@ fn encode(v: &Value, out: &mut Vec<u8>) {
             }
         }
         Value::Unit => out.push(0x0f),
+        Value::Char(c) => {
+            out.push(0x10);
+            out.extend_from_slice(&u32::from(*c).to_le_bytes());
+        }
         // Not `Serializable`, so the type check keeps them out
-        _ => out.push(0xff),
+        Value::Identity(_)
+        | Value::Fn(_)
+        | Value::Iter(_)
+        | Value::Fiber(_)
+        | Value::Sender(_)
+        | Value::Receiver(_)
+        | Value::Label(_) => out.push(0xff),
+        // `Value` can get new kinds: each needs a tag of its own
+        _ => {
+            debug_assert!(false, "no bytes for {}", v.ty().name());
+            out.push(0xff);
+        }
     }
 }
 

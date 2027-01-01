@@ -54,6 +54,16 @@ fn requires_failure_names_the_values() {
     assert_eq!(b.values, [("price".to_string(), "-1".to_string())]);
 }
 
+// @spec: contract.when.config
+#[test]
+fn a_program_says_whether_its_scripts_have_contracts() {
+    assert!(compile_ok(PRICE).has_contracts());
+    let label = "#[requires(n > 0)]\nlabel start(n: int = 1) {\n  ${n}\n}\n";
+    assert!(compile_ok(label).has_contracts());
+    let none = "fn buy(price: int) -> int {\n  price * 2\n}\n\nlabel start {\n  ${buy(3)}\n}\n";
+    assert!(!compile_ok(none).has_contracts());
+}
+
 // @spec: contract.when.config vm-config.contracts
 #[test]
 fn skipped_contracts_are_not_checked() {
@@ -92,6 +102,17 @@ fn a_failed_ensures_gives_the_old_values_of_its_own_condition() {
     assert_eq!(values, ["return=3", "old#2=2"]);
 }
 
+// @spec: contract.old
+#[test]
+fn each_ensures_is_checked_with_the_old_values_it_names() {
+    // Each condition holds only for its own values, in this order: 1, 20, 300
+    let src = "#[ensures(|r| r == old(a) + 320)]\n#[ensures(|r| r == old(b) * 15 + old(c) / 300 + 20)]\n#[ensures(|r| r - old(c) == 21)]\nfn sum(a: int, b: int, c: int) -> int {\n  a + b + c\n}\n\nlabel start {\n  ${sum(1, 20, 300)}\n}\n";
+    let reg = registry();
+    let prog = compile_ok(src);
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    assert_eq!(text_of(&vm.run().unwrap()), "321");
+}
+
 // @spec: contract.trait.applies-to-impls
 #[test]
 fn trait_conditions_hold_for_every_impl() {
@@ -125,7 +146,7 @@ fn label_ensures_is_checked_on_return() {
     assert_eq!(kind.code(), "ensures_failed");
 }
 
-// @spec: contract.pure.write contract.bool
+// @spec: contract.pure.write contract.bool contract.old
 #[test]
 fn conditions_must_be_pure() {
     let reg = registry();
@@ -142,6 +163,17 @@ fn conditions_must_be_pure() {
         ),
         ["old_outside_ensures"]
     );
+    for body in [
+        "old(k)",
+        "let n = old(k) + 1\n  n",
+        "if old(k) > 0 { 1 } else { 2 }",
+    ] {
+        let src = format!("#[ensures(|r| r > old(k))]\nfn f(k: int) -> int {{\n  {body}\n}}\n");
+        assert_eq!(codes(&src), ["old_outside_ensures"], "{body}");
+        // A `fn` of the script with that name
+        let own = format!("{src}fn old(n: int) -> int {{\n  n\n}}\n");
+        assert_eq!(codes(&own), [""; 0], "{body}");
+    }
     assert_eq!(
         codes(
             "#[requires(k)]\nfn f(k: int) -> int {\n  k\n}\n\nlabel start {\n  let _ = f(1)\n}\n"
@@ -245,11 +277,27 @@ fn a_lambda_is_allowed_only_as_an_argument_and_its_body_is_checked_too() {
     let reg = registry();
     let codes = |cond: &str| {
         let src = format!(
-            "#[requires({cond})]\nfn f(xs: list<int>) -> int {{\n  xs.len()\n}}\n\nlabel start {{\n  let _ = f([1])\n}}\n"
+            "#[requires({cond})]\nfn f(xs: list<int>) -> int {{\n  xs.len()\n}}\n\nlabel start {{\n  let _ = f([1])\n}}\n\nfn each(xs: list<int>, ok: fn(int) -> bool) -> bool {{\n  xs.all(ok)\n}}\n\nfn any<T>(xs: list<T>, ok: fn(T) -> bool) -> bool {{\n  xs.any(ok)\n}}\n"
         );
         util::error_codes(&src, &reg)
     };
-    assert_eq!(codes("xs.iter().all(|x| x > 0)"), [""; 0]);
+    for cond in [
+        "xs.iter().all(|x| x > 0)",
+        "each(xs, |x| x > 0)",
+        "each(xs: xs, ok: |x: int| x > 0)",
+        "xs.each(|x| x > 0)",
+        "any(xs, |x| x > 0)",
+    ] {
+        assert_eq!(codes(cond), [""; 0], "{cond}");
+    }
+    for cond in [
+        "each(xs, |x| x > random(0, 1))",
+        "any(xs, |x| x > random(0, 1))",
+        "each(xs, if xs == [] { |x| x > 0 } else { |x| x > 1 })",
+        "Some(|x: int| x > 0) != None",
+    ] {
+        assert_eq!(codes(cond)[0], "contract_side_effect", "{cond}");
+    }
     assert_eq!(
         codes("xs.iter().all(|x| x > random(0, 1))"),
         ["contract_side_effect"]
@@ -340,4 +388,265 @@ fn conditions_added_to_a_label_keep_positions_inside_forms_with_hidden_variables
             assert!(text_of(&vm.run().unwrap()).starts_with("left "), "{body}");
         }
     }
+}
+
+/// The ways to a body with `$E` (the conditions) and `$B` (what it runs), returning `$R` for `x: $T`: the declarations
+/// and the lines of `start` that go through it with `$V`.
+const EXITS: [(&str, &str, &str); 6] = [
+    ("fn", "$E\nfn f(x: $T) -> $R {\n  $B\n}\n", "${f($V) == $V}"),
+    (
+        "method",
+        "struct S { n: int }\nimpl S {\n  $E\n  fn f(&self, x: $T) -> $R {\n    $B\n  }\n}\n",
+        "${S { n: 1 }.f($V) == $V}",
+    ),
+    (
+        "trait contract",
+        "struct S { n: int }\ntrait F {\n  $E\n  fn f(&self, x: $T) -> $R\n}\nimpl F for S {\n  fn f(&self, x: $T) -> $R {\n    $B\n  }\n}\n",
+        "${S { n: 1 }.f($V) == $V}",
+    ),
+    (
+        "dyn",
+        "struct S { n: int }\ntrait F {\n  $E\n  fn f(&self, x: $T) -> $R\n}\nimpl F for S {\n  fn f(&self, x: $T) -> $R {\n    $B\n  }\n}\nfn through(s: dyn F, x: $T) -> $R {\n  s.f(x)\n}\n",
+        "${through(S { n: 1 }, $V) == $V}",
+    ),
+    (
+        "generic fn",
+        "$E\nfn f<U>(x: $T, u: U) -> $R {\n  $B\n}\n",
+        "${f($V, \"u\") == $V}",
+    ),
+    (
+        "label",
+        "$E\nlabel f(x: $T) -> $R {\n  $B\n}\n",
+        "let got = call f($V)\n  ${got == $V}",
+    ),
+];
+
+/// Runs `$B` through each of [`EXITS`]: the lines shown and the code of the error.
+fn exits(
+    ty: &str,
+    cond: &str,
+    body: &str,
+    value: &str,
+    contracts: ContractCheck,
+) -> Vec<(String, String)> {
+    let reg = registry();
+    let run = |(name, decls, call): (&str, &str, &str)| {
+        let src = format!(
+            "fn pass(n: int) -> int {{\n  n\n}}\n{decls}\nlabel start {{\n  {call}\n  end\n}}\n"
+        )
+        .replace("$E", cond)
+        .replace("$B", body)
+        .replace("$T", ty)
+        .replace("$R", ty)
+        .replace("$V", value);
+        let prog = compile_ok(&src);
+        let mut cfg = VmConfig::default();
+        cfg.contracts = contracts;
+        let mut vm = Vm::new(&prog, &reg, cfg).unwrap();
+        let shown = match vm.run() {
+            Ok(y) => text_of(&y),
+            Err(e) => format!("{} {:?}", e.kind.code(), info(&e.kind).values),
+        };
+        (name.to_string(), shown)
+    };
+    EXITS.map(run).to_vec()
+}
+
+// @spec: contract.when.ensures contract.when.config option.question.type result.question
+#[test]
+fn ensures_is_checked_where_a_question_mark_returns() {
+    const OPT: &str = "Option<int>";
+    const RES: &str = "Result<int, str>";
+    let last = |v: &str| format!("ensures_failed [(\"return\", \"{v}\")]");
+    for (ty, cond, body, value, want) in [
+        (
+            OPT,
+            "|r| r != None",
+            "let y = x?\n  return Some(y)",
+            "None",
+            last("None"),
+        ),
+        (
+            OPT,
+            "|r| r != None",
+            "return Some(pass(x?) + 1 - 1)",
+            "None",
+            last("None"),
+        ),
+        (
+            OPT,
+            "|r| r != None",
+            "let y = x?\n  return Some(y)",
+            "Some(3)",
+            "true".into(),
+        ),
+        (
+            OPT,
+            "|r| r == None",
+            "let y = x?\n  return Some(y)",
+            "None",
+            "true".into(),
+        ),
+        (
+            OPT,
+            "|r| r != None",
+            "for _ in 0..2 {\n    if true {\n      let _ = x?\n    }\n  }\n  return Some(1)",
+            "None",
+            last("None"),
+        ),
+        (
+            RES,
+            "|r| r.is_ok()",
+            "let y = x?\n  return Ok(y)",
+            "Err(\"no\")",
+            last("Err(no)"),
+        ),
+        (
+            RES,
+            "|r| r != Err(\"other\")",
+            "let y = x?\n  return Ok(y)",
+            "Err(\"no\")",
+            "true".into(),
+        ),
+        (
+            RES,
+            "|r| r.is_ok()",
+            "return Ok(x?)",
+            "Ok(2)",
+            "true".into(),
+        ),
+    ] {
+        let cond = format!("#[ensures({cond})]");
+        for (way, got) in exits(ty, &cond, body, value, ContractCheck::Check) {
+            assert_eq!(got, want, "{way}: {cond} {body} {value}");
+        }
+        for (way, got) in exits(ty, &cond, body, value, ContractCheck::Skip) {
+            assert_eq!(got, "true", "{way}: {cond} {body} {value}");
+        }
+    }
+}
+
+// @spec: contract.when.ensures contract.old from-into.question
+#[test]
+fn a_question_mark_checks_old_values_converted_errors_and_before_defers() {
+    let src = "struct Low { n: int }
+struct Bad { text: str }
+impl From<Low> for Bad {
+  fn from(e: Low) -> Bad {
+    Bad { text: \"low ${e.n}\" }
+  }
+}
+save var gold: int = 5
+fn take(n: int) -> Result<int, Low> {
+  if n > 9 {
+    return Err(Low { n: n })
+  }
+  Ok(n)
+}
+#[ensures(|r| r != Err(Bad { text: \"low 11\" }))]
+#[ensures(|r| gold == old(gold) || r.is_ok())]
+label pay(n: int, m: int) -> Result<int, Bad> {
+  defer gold += 100
+  gold += m
+  let left = take(n)?
+  return Ok(left)
+}
+label start {
+  let a = call pay(1, 1)
+  @ui::say(\"${a.is_ok()} ${gold}\")
+  let b = call pay(10, 0)
+  @ui::say(\"${b.is_err()} ${gold}\")
+  let _ = call pay(N, M)
+  end
+}
+";
+    for (n, m, condition, values) in [
+        ("11", "0", "r != Err(Bad { text: \"low 11\" })", 1),
+        ("12", "1", "gold == old(gold) || r.is_ok()", 2),
+    ] {
+        let src = src.replace('N', n).replace('M', m);
+        let (kind, texts) = breach(&src, VmConfig::default());
+        assert_eq!(texts, ["true 106", "true 206"]);
+        assert_eq!(kind.code(), "ensures_failed");
+        assert_eq!(info(&kind).condition, condition);
+        assert_eq!(info(&kind).values.len(), values);
+    }
+}
+
+// @spec: contract.pure.random contract.when.config
+#[test]
+fn what_a_condition_calls_leaves_the_random_numbers_as_they_were() {
+    // Each part goes on a declaration of `DECLS`; every condition holds and runs `rr` in its own way
+    const DECLS: &str = "fn rr() -> int { random(1, 100) }
+fn pick(p: fn(int) -> bool) -> bool { p(1) }
+fn big(x: int) -> bool { rr() > x - 100 }
+#[requires(rr() > 0)]
+#[ensures(|r| r < rr() + 100)]
+fn nested(n: int) -> int { n }
+struct Coin { n: int }
+impl Eq for Coin {
+  fn eq(&self, other: &Coin) -> bool { rr() > 0 && self.n == other.n }
+}
+impl Ord for Coin {
+  fn cmp(&self, other: &Coin) -> Ordering { if rr() > 0 { self.n.cmp(other.n) } else { Ordering::Equal } }
+}
+impl Display for Coin {
+  fn fmt(&self) -> str { \"<${rr()}>\" }
+}
+impl Coin {
+  fn rolled(self) -> int { self.n + rr() }
+}
+";
+    let conditions = [
+        "rr() > 0",
+        "n == 0 || rr() > 0",
+        "if rr() > 50 { true } else { rr() > 0 }",
+        "nested(rr()) > 0",
+        "pick(big)",
+        "[1, 2].iter().all(|x| rr() > x - 100)",
+        "[3, 1].iter().map(|x| x + rr()).sum() > 0",
+        "[Coin { n: 1 }] == [Coin { n: 1 }]",
+        "[Coin { n: 1 }].contains(&Coin { n: 1 })",
+        "Coin { n: 1 } < Coin { n: 2 }",
+        "\"${Coin { n: 1 }}\" != \"\"",
+        "\"${[Coin { n: 1 }]}\".len() > 0",
+        "Coin { n: 1 }.rolled() > 0",
+    ];
+    for cond in conditions {
+        let bodies = [
+            format!("#[requires({cond})]\nfn f(n: int) -> int {{ n + random(1, 1000) }}\n"),
+            format!(
+                "#[ensures(|r| r > 0 && ({cond}))]\nfn f(n: int) -> int {{ n + random(1, 1000) }}\n"
+            ),
+            format!(
+                "#[ensures(|r| old(({cond})) && r > 0)]\n#[ensures(|_| {cond})]\nfn f(n: int) -> int {{\n  if n > 2 {{\n    return random(1, 1000)\n  }}\n  random(1, 9)\n}}\n"
+            ),
+            format!(
+                "trait Roll {{\n  #[requires({cond})]\n  fn roll(&self, n: int) -> int\n}}\nimpl Roll for Coin {{\n  fn roll(&self, n: int) -> int {{ n + self.n + random(1, 1000) }}\n}}\nfn f(n: int) -> int {{ Coin {{ n: 5 }}.roll(n) }}\n"
+            ),
+        ];
+        for body in bodies {
+            let src = format!(
+                "{DECLS}{body}fn many() -> int {{\n  let mut t = 0\n  for i in 1..=5 {{\n    t += f(i) * i\n  }}\n  t\n}}\nlabel start {{\n  ${{f(1)}} ${{random(1, 1000000)}}\n  ${{many()}} ${{random(1, 1000000)}}\n  end\n}}\n"
+            );
+            same_with_and_without_checks(&src);
+        }
+        let cond = cond.replace("n == 0", "gold == 0");
+        same_with_and_without_checks(&format!(
+            "#![invariant({cond})]\n{DECLS}save var gold: int = 0\n#[requires({cond})]\n#[ensures(|_| {cond})]\nlabel shop() -> int {{\n  shop ${{random(1, 1000000)}}\n  return random(1, 1000)\n}}\nlabel start {{\n  a ${{random(1, 1000000)}}\n  let n = call shop()\n  b $n ${{random(1, 1000000)}}\n}}\n"
+        ));
+    }
+}
+
+/// Runs `src` with its contracts checked and not checked: the texts are the same.
+#[track_caller]
+fn same_with_and_without_checks(src: &str) {
+    let run = |contracts| {
+        let mut cfg = VmConfig::default();
+        cfg.contracts = contracts;
+        texts_with(src, &registry(), cfg, 10)
+    };
+    let checked = run(ContractCheck::Check);
+    assert_eq!(checked, run(ContractCheck::Skip), "{src}");
+    assert!(checked.len() > 2, "{checked:?}\n{src}");
 }

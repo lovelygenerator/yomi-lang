@@ -130,6 +130,78 @@ fn iterators_across_stop_points_are_replayed() {
     }
 }
 
+// @spec: load.replay.carried saved-flows.saved
+#[test]
+fn ended_fibers_and_channels_that_no_variable_holds_do_not_stop_a_replay() {
+    let before = [
+        "spawn par()",
+        "let _ = spawn par()",
+        "spawn par()\n  spawn par()",
+        "let _ = channel::<int>()",
+        "call quiet()",
+        "let h = spawn par()\n  let r = h.join()",
+    ];
+    for lines in before {
+        let src = format!(
+            "label par() -> int {{\n  return 3\n}}\nlabel quiet() {{\n  spawn par()\n}}\nlabel held() {{\n  let mut it = [4, 5].iter()\n  a ${{it.next()}}\n  b ${{it.next()}}\n}}\nlabel start {{\n  {lines}\n  first\n  call held()\n  {}\n  call held()\n}}\n",
+            lines.replace("let ", "let x")
+        );
+        let reg = registry();
+        let prog = compile_ok(&src, &reg);
+        let plain = run_plain(&prog, &reg);
+        // One save in each run, since a load leaves nothing in the temporaries
+        for (at, text) in plain[..plain.len() - 1].iter().enumerate() {
+            let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+            vm.run().unwrap();
+            for _ in 0..at {
+                vm.resume(Input::Return(answer(&vm))).unwrap();
+                vm.run().unwrap();
+            }
+            let bytes = vm.save().unwrap();
+            let (loaded, report) = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap();
+            assert_eq!(
+                loaded.current().map(util::text_of).as_ref(),
+                Some(text),
+                "{src}: {report:?}"
+            );
+            let replayed = matches!(report.replay, Some(ReplayResult::Replayed { .. }));
+            // `held` holds its iterator there
+            assert!(replayed || at % 2 == 0, "{src}: {report:?}");
+        }
+    }
+}
+
+// @spec: saved-flows.waited load.replay.carried
+#[test]
+fn the_waited_time_of_every_fiber_goes_through_a_replay() {
+    let src = "label a {\n  let mut it = [1, 2].iter()\n  a1\n  a2 ${it.next()}\n}\nlabel b {\n  b1\n  b2\n}\nlabel start {\n  let xs = [1, 2].iter()\n  let h = spawn a()\n  spawn b()\n  first\n  let r = h.join()\n  ${xs.sum()}\n}\n";
+    let reg = registry();
+    let prog = compile_ok(src, &reg);
+    let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+    vm.run().unwrap();
+    for id in [0, 2, 1] {
+        vm.resume_fiber(FiberId::new(id), Input::Return(Value::Unit))
+            .unwrap();
+        vm.run().unwrap();
+        let waiting: Vec<FiberId> = (vm.fibers().into_iter())
+            .filter(|f| vm.waited(*f).is_some())
+            .collect();
+        assert!(!waiting.is_empty());
+        for (i, f) in waiting.iter().enumerate() {
+            let time = core::time::Duration::from_millis(100 * (i as u64 + 1) + u64::from(id));
+            vm.set_waited(*f, time).unwrap();
+        }
+        let bytes = vm.save().unwrap();
+        let (loaded, report) = Vm::load(&prog, &reg, VmConfig::default(), &bytes).unwrap();
+        assert!(matches!(report.replay, Some(ReplayResult::Replayed { .. })));
+        for f in waiting {
+            assert_eq!(loaded.waited(f), vm.waited(f), "{f:?}");
+        }
+        assert_eq!(loaded.save().unwrap(), bytes);
+        vm = loaded;
+    }
+}
+
 // @spec: fn-value.lookup fn-value.format-insensitive
 #[test]
 fn a_lambda_whose_text_changed_is_not_found() {

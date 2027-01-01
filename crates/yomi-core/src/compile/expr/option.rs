@@ -436,6 +436,14 @@ impl Compiler<'_> {
         pos: Pos,
         hint: Option<&Ty>,
     ) -> Typed {
+        // In the condition itself it would leave the `fn` (in a lambda there, only the lambda)
+        let in_lambda = self
+            .cur
+            .as_ref()
+            .is_some_and(|c| c.name == crate::compile::expr::lambda::LAMBDA_NAME);
+        if !in_lambda && self.contract_impure(pos, "question", "") {
+            return self.failed();
+        }
         // The type expected for `f(x)?` gives the call `Result<that, E>` (`Option<that>`) by the return type of the `fn`,
         // which decides type parameters only the result has (`let c: Config = json::from_str(s)?`)
         let call = matches!(
@@ -546,6 +554,9 @@ impl Compiler<'_> {
                         }
                         None => id,
                     };
+                    if self.ctx().contract.is_some() {
+                        return self.checked_try(id, Shared::unwrap_or_clone(content), true, pos);
+                    }
                     let node = self.node(ExprKind::TryResult(id), pos.line);
                     if !self.defer_try(node, pos) {
                         return self.failed();
@@ -557,6 +568,9 @@ impl Compiler<'_> {
         }
         match t {
             Some(Ty::Option(content)) if ok => {
+                if self.ctx().contract.is_some() {
+                    return self.checked_try(id, Shared::unwrap_or_clone(content), false, pos);
+                }
                 let node = self.node(ExprKind::Try(id), pos.line);
                 if !self.defer_try(node, pos) {
                     return self.failed();
@@ -569,6 +583,75 @@ impl Compiler<'_> {
                 self.failed()
             }
         }
+    }
+
+    /// `?` in a body with `#[ensures]`, which checks the conditions as `return` does: `match id { Some(v) => v, None =>
+    /// { return None } }`, or with `Ok(v)` and `Err(e)`.
+    #[inline(never)]
+    fn checked_try(&mut self, id: ExprId, content: Ty, is_result: bool, pos: Pos) -> Typed {
+        if self.ctx().defer_at.is_some() {
+            self.error(pos, DiagCode::NotAllowedInDefer, vec![("what", s("?"))]);
+            return self.failed();
+        }
+        let line = pos.line;
+        let bound = |c: &mut Self, ty: Ty| {
+            let name = c.ctx().hidden_name("$try");
+            let slot = c.contract_local(name, ty);
+            let read = c.node(ExprKind::Var(PlaceRef::Local(slot)), line);
+            c.ctx().ir.movable.insert(read);
+            (Box::new(Pat::Bind(slot, line)), read)
+        };
+        let (inner, value) = bound(self, content.clone());
+        let (passes, leaves, returned) = match (&self.ctx().ret, is_result) {
+            (RetTy::Ty(Ty::Result(_, e)), true) => {
+                let e = (**e).clone();
+                let (err, read) = bound(self, e);
+                let returned = self.node(
+                    ExprKind::Result {
+                        ok: false,
+                        value: read,
+                    },
+                    line,
+                );
+                (
+                    Pat::Result(true, inner, line),
+                    Pat::Result(false, err, line),
+                    returned,
+                )
+            }
+            _ => (
+                Pat::Some(inner, line),
+                Pat::None(line),
+                self.node(ExprKind::Const(Value::none()), line),
+            ),
+        };
+        let mut stmts = Vec::new();
+        let returned = self.contract_exit(Some(returned), line, &mut stmts);
+        let returned = self.before_return(returned, pos, &mut stmts);
+        self.push_stmt(&mut stmts, StmtKind::Return(returned), line);
+        let never = self.node(ExprKind::Const(Value::Unit), line);
+        let left = self.node(
+            ExprKind::Block {
+                stmts,
+                value: never,
+            },
+            line,
+        );
+        let arm = |pat, value| crate::ir::ValueArm {
+            pat,
+            guard: None,
+            value,
+            line,
+        };
+        let arms = vec![arm(passes, value), arm(leaves, left)];
+        let node = self.node(
+            ExprKind::Match {
+                scrutinee: id,
+                arms,
+            },
+            line,
+        );
+        (Some(content), node)
     }
 
     /// The `fn` that turns an error of type `from` into `to` for `?`: the `from` of `impl From<from> for to` (one without

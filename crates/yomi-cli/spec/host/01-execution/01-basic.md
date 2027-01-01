@@ -135,3 +135,7 @@ impl Vm {
 - 振る舞い・エラー・セーブのバイト列は、借りる版と同じである。借りる `Vm` のセーブを `load_shared` で読める（逆も）。 <!-- rule: vm-shared.same-behavior -->
 - `reload_shared` の新しい `Vm` は、新しい `Program` を持ち、登録表は、いまの `Vm` と同じものを持つ。 <!-- rule: vm-shared.reload -->
 - `Program` と `Registry` は、それを持つ最後の `Vm`（`reload`・`reload_shared` で作った `Vm`、`Repl::attach` の `Repl` を含む）を捨てたときに解放される。 <!-- rule: vm-shared.lifetime -->
+- **何も共有しない写し**：`Program::unshared(&self) -> Program` は、中身が同じで、文字列・型の名前・定数を元と共有しない `Program` を返す（`clone` は共有する）。
+  - 1 つの `Program` を共有した VM を複数のスレッドで同時に動かすと、文字列・`enum` の値・関数の値・定数そのものを値として作る所で、スレッドどうしが待ち合って遅くなる。スレッドごとに写しを 1 つ作り、そのスレッドの VM で共有すると、待ち合わない。値は同じになる。 <!-- rule: program-unshared.parallel -->
+  - 振る舞い・セーブのバイト列は元と同じで、一方のセーブをもう一方で読める。REPL 用のソースや、[13 章](../13-source-map.md) の一覧も写る。 <!-- rule: program-unshared.same -->
+  - 名前を解決した印（`LabelEntry`・`FnEntry`。[1.4b](04-run-resume.md#14b-待機中ラベルを始めるラベルへ移るfn-を呼ぶ)）は、写しから取り直す（元の印は `entry_not_found`）。 <!-- rule: program-unshared.entries -->

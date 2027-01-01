@@ -369,6 +369,18 @@ pub fn find(start: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Whether `path` is the top of a file system (`/`, or a drive such as `C:\`), also through `..` or a symbolic link. It
+/// cannot be given as the directory to search for modules: the search would read the whole drive.
+pub fn is_drive_top(path: &Path) -> bool {
+    let real = if path.as_os_str().is_empty() {
+        std::fs::canonicalize(".")
+    } else {
+        std::fs::canonicalize(path)
+    };
+    let real = real.unwrap_or_else(|_| path.to_path_buf());
+    real.has_root() && real.parent().is_none()
+}
+
 /// The directory to start searching from for a command given `file` (its directory), or the current directory.
 pub fn start_of(file: Option<&Path>) -> PathBuf {
     file.and_then(Path::parent)
@@ -523,6 +535,14 @@ pub fn parse(path: &Path, text: &str, current: &str) -> (Option<Project>, Vec<Is
                 ("modules", "root") => {
                     if let Some(s) = string(&full, v, &mut issues) {
                         project.root = join(dir, &s);
+                        // The project directory itself may be there (`/yomi.toml`); then every search is of the drive
+                        if is_drive_top(&project.root) && !is_drive_top(&join(dir, ".")) {
+                            issues.push(Issue::error(
+                                v.span().start,
+                                "project_file_root",
+                                vec![("value", s)],
+                            ));
+                        }
                     }
                 }
                 ("modules", "entry") => entry = string(&full, v, &mut issues),

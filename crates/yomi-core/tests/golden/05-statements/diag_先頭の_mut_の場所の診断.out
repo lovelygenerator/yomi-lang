@@ -15,4 +15,4 @@
 30:66 stop_in_mut_head what="@ui::say"
 32:9 type_mismatch expected="main::E" found="(_, _)"
 35:35 mut_ref_conflict name="ls" what="head"
-36:17 mut_ref_not_place name="b"
+36:17 mut_ref_conflict name="b" what="alternatives"

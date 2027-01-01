@@ -35,6 +35,7 @@ pub(crate) fn parse_fields_private(ep: &mut ExprParser<'_>) -> PResult<ParsedFie
     }
     loop {
         ep.skip_ws()?;
+        no_attribute(ep)?;
         let at = ep.here();
         if decl::word_then_space(ep.rest(), "private") {
             return Err(PErr {
@@ -91,8 +92,21 @@ pub(crate) fn parse_fields_private(ep: &mut ExprParser<'_>) -> PResult<ParsedFie
     })
 }
 
-/// `pub` written where it cannot go inside an `enum` (before a variant or a variant's field): `pub_not_allowed`.
+/// An attribute on a field or a variant: `misplaced_attribute`.
+fn no_attribute(ep: &ExprParser<'_>) -> PResult<()> {
+    match super::attrs::attr_name(ep.rest()) {
+        Some(name) => Err(PErr {
+            code: DiagCode::MisplacedAttribute,
+            args: vec![("name", DiagArg::Str(name.to_string()))],
+            pos: ep.here(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// What cannot be written before a variant or a variant's field: `pub` (`pub_not_allowed`) and attributes.
 pub(super) fn pub_in_enum(ep: &ExprParser<'_>, what: &str) -> PResult<()> {
+    no_attribute(ep)?;
     if decl::read_vis(ep.rest()).is_some() {
         return Err(PErr {
             code: DiagCode::PubNotAllowed,

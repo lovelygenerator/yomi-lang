@@ -1,0 +1,30 @@
+// @spec: const.constant-expr module-var.constant-init
+struct Money { n: int }
+impl Display for Money {
+    fn fmt(&self) -> str { "¥${self.n}" }
+}
+struct Name { s: str }
+impl Eq for Name {
+    fn eq(&self, other: &Self) -> bool { self.s.len() == other.s.len() }
+}
+struct Bag { m: Money, k: Name }
+const M = Money { n: 3 }
+const K = Name { s: "ab" }
+const BAG = Bag { m: M, k: K }
+
+const T1 = "${M}"
+const T2 = "${[M]} ${1}"
+const T3 = "${Some((1, M))}"
+const T4 = "${BAG}"
+const E1 = K == Name { s: "cd" }
+const E2 = [K] != [K]
+const E3 = Some(BAG) == Some(BAG)
+const E4 = (1, K) == (1, K)
+save var t: str = "${M}"
+save var e: bool = K == K
+struct Card { cost: str = "${M}" }
+fn price(x: str = "${M}") -> str { x }
+
+// The parts without them are constants
+const N1 = "${M.n} ${K.s}"
+const N2 = K.s == "ab"

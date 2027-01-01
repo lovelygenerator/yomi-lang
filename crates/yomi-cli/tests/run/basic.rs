@@ -475,3 +475,38 @@ fn save_load_and_texts_without_a_path_are_told_and_stay_at_the_stop_point() {
         ":save needs a file path\n:load needs a file path\n:texts needs a file path\n"
     );
 }
+
+// @spec: load.replay.after-edit
+#[test]
+fn a_load_that_goes_back_to_the_checkpoint_says_so() {
+    let dir = scratch("load-checkpoint");
+    let file = dir.join("m.yomi");
+    let script = |list: &str| {
+        format!(
+            "label start {{\n    @ui::say(\"one\")\n    let it = {list}.iter()\n    @ui::say(\"two\")\n    @ui::say(\"${{it.sum()}}\")\n}}\n"
+        )
+    };
+    let save = dir.join("a.sav");
+    let save = save.to_str().unwrap();
+    let path = file.to_str().unwrap();
+    std::fs::write(&file, script("[1, 2]")).unwrap();
+    run("en", path, &[], &format!("\n:save {save}\n:quit\n"));
+    let o = run("en", path, &[], &format!(":load {save}\n:quit\n"));
+    assert_eq!(o.stdout, format!("one\nloaded from {save}\ntwo\n"));
+    // The line between the two stop points takes another answer: the replay comes to another place
+    std::fs::write(
+        &file,
+        script("[1, 2]").replace("    let it", "    @ui::say(\"new\")\n    let it"),
+    )
+    .unwrap();
+    let o = run("en", path, &[], &format!(":load {save}\n:quit\n"));
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let lines: Vec<&str> = o.stdout.lines().collect();
+    assert_eq!(lines.len(), 4, "{}", o.stdout);
+    assert!(
+        lines[2].contains("goes on from that earlier point"),
+        "{}",
+        o.stdout
+    );
+    assert_eq!(lines[3], "one");
+}

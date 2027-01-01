@@ -286,5 +286,6 @@ fn in_a_script_label_a_leading_dot_is_a_plain_line_but_a_fn_body_continues() {
 fn leading_dots_are_limited_to_256_lines() {
     let src = |n: usize| format!("fn f() {{\n  let a = xs{}\n}}\n", "\n    .g()".repeat(n));
     assert!(parse_core(&src(100)).1.is_empty());
-    assert!(!parse_core(&src(257)).1.is_empty());
+    let codes: Vec<DiagCode> = (parse_core(&src(257)).1.iter()).map(|d| d.code).collect();
+    assert_eq!(codes, [DiagCode::ExprTooLong]);
 }

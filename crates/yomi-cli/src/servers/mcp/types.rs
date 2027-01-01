@@ -653,7 +653,7 @@ pub struct VerifyParams {
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct VerifyResult {
     /// The report (breaches of `uses` and `modifies`, broken rules with the shortest answers to reach them, the `reach`
-    /// lines met, error
+    /// lines met, the rules never tried, error
     /// paths, unanswered stops and the number of states); null when no report could be made (compile errors, errors in
     /// the contracts, killed, output cut)
     pub report: Option<serde_json::Value>,

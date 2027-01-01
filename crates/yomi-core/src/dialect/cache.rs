@@ -85,7 +85,17 @@ impl DialectCache {
         match found {
             Some(at) => to_front(&mut self.entries, at),
             None => {
-                let result = crate::compile::compile_modules_with_options(&picked, registry, &opts);
+                let compile = |r| crate::compile::compile_modules_with_options(&picked, r, &opts);
+                let mut result = compile(registry);
+                if registry.dialect_registry.is_some()
+                    && let Ok((program, _)) = &mut result
+                {
+                    // The program that runs must come from the registry that runs it
+                    match compile(registry.for_dialects()) {
+                        Ok((p, _)) => *program = p,
+                        Err(d) => result = Err(d),
+                    }
+                }
                 self.entries.insert(
                     0,
                     ConverterEntry {

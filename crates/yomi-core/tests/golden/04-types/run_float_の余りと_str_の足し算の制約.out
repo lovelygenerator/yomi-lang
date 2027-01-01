@@ -1,0 +1,6 @@
+停止 ui::say("1.5")
+停止 ui::say("1")
+停止 ui::say("xy")
+停止 ui::say("pqr")
+停止 ui::say("3")
+終了

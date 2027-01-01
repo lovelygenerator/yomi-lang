@@ -11,7 +11,8 @@ impl Server {
         &self,
         Parameters(p): Parameters<PlayStartParams>,
     ) -> Result<Json<PlayStepResult>, ErrorData> {
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
+        let files = &given.files;
         let decls = match &p.decls {
             Some(path) => Some(std::fs::read_to_string(path).map_err(|e| {
                 self.invalid(
@@ -23,12 +24,12 @@ impl Server {
         };
         let base = play::PlayState {
             settings: crate::project::SandboxSettings {
-                step_rate: self.project_of(&p.path)?.and_then(|p| p.step_rate),
-                ..Default::default()
+                lints: Default::default(),
+                ..given.settings(self.project_of(&p.path)?.as_ref())
             },
-            entry: files[entry].module.clone(),
-            scripts: std::sync::Arc::new(scripts_of(&files)),
-            modules: std::sync::Arc::new(files.into_iter().map(|f| (f.module, f.source)).collect()),
+            entry: files[given.entry].module.clone(),
+            dsls: std::sync::Arc::new(dsls_of(files)),
+            modules: std::sync::Arc::new(modules_of(files)),
             decls: decls.map(std::sync::Arc::new),
             save: Vec::new(),
             persistent: Vec::new(),

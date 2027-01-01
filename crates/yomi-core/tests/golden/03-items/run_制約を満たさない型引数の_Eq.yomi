@@ -1,0 +1,24 @@
+// @spec: trait.impl-types
+// `impl` の制約を満たさない値は、`impl` の eq でなく、フィールドごとに比べる
+trait Sh {}
+impl Sh for int {}
+struct B<T> { v: T }
+impl<T: Sh> Eq for B<T> { fn eq(self, o: Self) -> bool { true } }
+fn g<T: Eq>(a: T, b: T) -> bool { a == b }
+label start {
+    let a = B { v: "x" }
+    let b = B { v: "y" }
+    let c = B { v: 1 }
+    let d = B { v: 2 }
+    @ui::say("${a == b}")
+    @ui::say("${c == d}")
+    @ui::say("${a != b}")
+    @ui::say("${[a] == [b]}")
+    @ui::say("${[c] == [d]}")
+    @ui::say("${[a].contains(b)}")
+    @ui::say("${[c].contains(d)}")
+    @ui::say("${g(a, b)}")
+    @ui::say("${g(c, d)}")
+    @ui::say("${Some(a) == Some(b)}")
+    end
+}

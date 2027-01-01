@@ -1,0 +1,14 @@
+// @spec: trait.generic.impl-params
+// `fn f<T>(w: W<T>) -> T { w.c() }`
+trait C<T> { fn c(&self) -> T; fn d(&self) -> list<T> }
+struct W<T> { v: T }
+impl<T> C<T> for W<T> { fn c(&self) -> T { self.v } fn d(&self) -> list<T> { [self.c(), self.c()] } }
+fn f<T>(w: W<T>) -> T { w.c() }
+fn g<T>(w: W<T>) -> list<T> { w.d() }
+label start {
+    @ui::say("${f(W { v: 1 })}")
+    @ui::say("${f(W { v: "a" })}")
+    @ui::say("${g(W { v: "a" })}")
+    @ui::say("${W { v: 1 }.d()}")
+    end
+}

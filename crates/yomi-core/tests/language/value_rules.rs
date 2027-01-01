@@ -531,7 +531,9 @@ fn a_declaration_named_visited_hides_the_builtin_and_one_error_fails_the_compila
     let warned = "label start {\n    let unused = 1\n    end\n}\n";
     assert!(compile_modules(&[("main", warned)], &reg).is_ok());
     let wrong = "label start {\n    let unused = 1\n    let x: int = \"a\"\n    end\n}\n";
-    assert!(compile_modules(&[("main", wrong)], &reg).is_err());
+    let errors = compile_modules(&[("main", wrong)], &reg).unwrap_err();
+    let codes: Vec<&str> = errors.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes, ["type_mismatch"]);
 }
 
 // @spec: private-field.default-value module.use-first choice.core-file

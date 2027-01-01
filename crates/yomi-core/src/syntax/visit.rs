@@ -29,83 +29,79 @@ pub(crate) enum ChildMut<'a> {
 }
 
 macro_rules! visitors {
-    ($child:ident, $children:ident, $of_stmt:ident, $of_expr:ident, $iter:ident, $deref:ident, $exprs:ident, $($mut:tt)?) => {
-        /// Calls `f` with the statement lists held by the expressions written directly in `st` (not those of the
-        /// statements in its own bodies, and not those inside a lambda).
-        pub(crate) fn $of_stmt(
-            st: &$($mut)? Stmt,
-            f: &mut dyn FnMut(&$($mut)? [Stmt], Holder),
-        ) {
+    ($child:ident, $children:ident, $in_stmt:ident, $of_stmt:ident, $of_expr:ident, $iter:ident, $deref:ident, $exprs:ident, $($mut:tt)?) => {
+        /// Calls `f` with the expressions written directly in `st` (not those of the statements in its own bodies).
+        fn $in_stmt(st: &$($mut)? Stmt, f: &mut dyn FnMut(&$($mut)? Expr)) {
             match st {
                 Stmt::Let { init, .. }
                 | Stmt::LetStruct { init, .. }
                 | Stmt::LetElse { init, .. }
-                | Stmt::LetTuple { init, .. } => $of_expr(init, f),
+                | Stmt::LetTuple { init, .. } => f(init),
                 Stmt::Assign { path, value, .. } => {
                     path.$iter().for_each(|p| {
                         if let PathElem::Index(e, _) = p {
-                            $of_expr(e, f);
+                            f(e);
                         }
                     });
-                    $of_expr(value, f);
+                    f(value);
                 }
                 Stmt::ListMethod { path, args, .. } => {
                     path.$iter().for_each(|p| {
                         if let PathElem::Index(e, _) = p {
-                            $of_expr(e, f);
+                            f(e);
                         }
                     });
-                    args.$iter().for_each(|e| $of_expr(e, f));
+                    args.$iter().for_each(|e| f(e));
                 }
-                Stmt::If { arms, .. } => arms.$iter().for_each(|(c, _)| $of_expr(c, f)),
+                Stmt::If { arms, .. } => arms.$iter().for_each(|(c, _)| f(c)),
                 Stmt::IfChain { terms, .. } | Stmt::WhileLet { terms, .. } => {
                     terms.$iter().for_each(|t| match t {
-                        CondTerm::Bool(e) | CondTerm::Let(_, e) => $of_expr(e, f),
+                        CondTerm::Bool(e) | CondTerm::Let(_, e) => f(e),
                     });
                 }
-                Stmt::While { cond, .. } => $of_expr(cond, f),
-                Stmt::For { iter, .. } => $of_expr(iter, f),
+                Stmt::While { cond, .. } => f(cond),
+                Stmt::For { iter, .. } => f(iter),
                 Stmt::Match { scrutinee, arms, .. } => {
-                    $of_expr(scrutinee, f);
+                    f(scrutinee);
                     arms.$iter()
                         .filter_map(|a| a.guard.$deref())
-                        .for_each(|g| $of_expr(g, f));
+                        .for_each(|g| f(g));
                 }
                 Stmt::Select { arms, .. } => arms.$iter().for_each(|a| {
-                    $of_expr(&$($mut)? a.target, f);
+                    f(&$($mut)? a.target);
                     if let SelectArmKind::Send(e) = &$($mut)? a.kind {
-                        $of_expr(e, f);
+                        f(e);
                     }
                     if let Some(g) = &$($mut)? a.guard {
-                        $of_expr(g, f);
+                        f(g);
                     }
                 }),
-                Stmt::Break(_, _, Some(e)) => $of_expr(e, f),
-                Stmt::Return { value: Some(e), .. } => $of_expr(e, f),
-                Stmt::Yield { args, .. } => args.$iter().for_each(|e| $of_expr(e, f)),
-                Stmt::Call(c) => c.$exprs().for_each(|e| $of_expr(e, f)),
-                Stmt::Command(c) => c.args.$iter().for_each(|e| $of_expr(e, f)),
-                Stmt::MethodCall(e, _) | Stmt::Collect(e, _) => $of_expr(e, f),
+                Stmt::Break(_, _, Some(e)) => f(e),
+                Stmt::Return { value: Some(e), .. } => f(e),
+                Stmt::Yield { args, .. } => args.$iter().for_each(|e| f(e)),
+                Stmt::Call(c) => c.$exprs().for_each(|e| f(e)),
+                Stmt::Command(c) => c.args.$iter().for_each(|e| f(e)),
+                Stmt::MethodCall(e, _) | Stmt::Collect(e, _) => f(e),
                 // The line is read both ways, and only one of them is compiled
                 Stmt::Tail(t) => {
-                    $of_expr(&$($mut)? t.expr, f);
+                    f(&$($mut)? t.expr);
                     if let Some(s) = &$($mut)? t.stmt {
-                        $of_stmt(s, f);
+                        $in_stmt(s, f);
                     }
                 }
                 Stmt::Sugar(l) => l.parts.$iter().for_each(|p| {
                     if let StrPart::Interp(e, _) = p {
-                        $of_expr(e, f);
+                        f(e);
                     }
                 }),
                 Stmt::Choice { options, .. } => options.$iter().for_each(|o| {
                     o.parts.$iter().for_each(|p| {
                         if let StrPart::Interp(e, _) = p {
-                            $of_expr(e, f);
+                            f(e);
                         }
                     });
                     if let Some(c) = &$($mut)? o.cond {
-                        $of_expr(c, f);
+                        f(c);
                     }
                 }),
                 Stmt::Break(_, _, None)
@@ -118,6 +114,15 @@ macro_rules! visitors {
                 | Stmt::LocalFn { .. }
                 | Stmt::Defer { .. } => {}
             }
+        }
+
+        /// Calls `f` with the statement lists held by the expressions written directly in `st` (not those of the
+        /// statements in its own bodies, and not those inside a lambda).
+        pub(crate) fn $of_stmt(
+            st: &$($mut)? Stmt,
+            f: &mut dyn FnMut(&$($mut)? [Stmt], Holder),
+        ) {
+            $in_stmt(st, &mut |e| $of_expr(e, f));
         }
 
         /// Calls `f` with what is written directly in `e`, in the order written: its expressions, and the statement lists
@@ -229,6 +234,7 @@ macro_rules! visitors {
 visitors!(
     Child,
     each_child,
+    exprs_in_stmt,
     bodies_of_stmt,
     bodies_of_expr,
     iter,
@@ -238,6 +244,7 @@ visitors!(
 visitors!(
     ChildMut,
     each_child_mut,
+    exprs_in_stmt_mut,
     bodies_of_stmt_mut,
     bodies_of_expr_mut,
     iter_mut,
@@ -246,41 +253,49 @@ visitors!(
     mut
 );
 
-/// Whether `e` has a `return` that leaves the `fn`, label or lambda that `e` is written in.
-pub(crate) fn has_return(e: &Expr) -> bool {
-    let mut found = false;
-    bodies_of_expr(e, &mut |b, _| found = found || returns(b));
+/// Whether `e` has a `return` or a `?` that leaves the `fn`, label or lambda that `e` is written in.
+pub(crate) fn leaves_early(e: &Expr) -> bool {
+    let mut found = matches!(e, Expr::Try(..));
+    if !found {
+        each_child(e, &mut |c| {
+            found = found
+                || match c {
+                    Child::Expr(x) => leaves_early(x),
+                    Child::Held(body, _) => body_leaves(body),
+                };
+        });
+    }
     found
 }
 
-fn returns(body: &[Stmt]) -> bool {
+fn body_leaves(body: &[Stmt]) -> bool {
     body.iter().any(|st| {
         let mut found = match st {
             Stmt::Return { .. } => true,
             Stmt::If {
                 arms, else_body, ..
-            } => arms.iter().any(|(_, b)| returns(b)) || returns(else_body),
+            } => arms.iter().any(|(_, b)| body_leaves(b)) || body_leaves(else_body),
             Stmt::IfChain {
                 body, else_body, ..
-            } => returns(body) || returns(else_body),
+            } => body_leaves(body) || body_leaves(else_body),
             Stmt::While { body, .. }
             | Stmt::WhileLet { body, .. }
             | Stmt::For { body, .. }
             | Stmt::Scope { body, .. }
-            | Stmt::Defer { body, .. } => returns(body),
-            Stmt::LetElse { else_body, .. } => returns(else_body),
-            Stmt::Match { arms, .. } => arms.iter().any(|a| returns(&a.body)),
+            | Stmt::Defer { body, .. } => body_leaves(body),
+            Stmt::LetElse { else_body, .. } => body_leaves(else_body),
+            Stmt::Match { arms, .. } => arms.iter().any(|a| body_leaves(&a.body)),
             Stmt::Select {
                 arms, else_body, ..
             } => {
-                arms.iter().any(|a| returns(&a.body))
-                    || else_body.as_ref().is_some_and(|b| returns(b))
+                arms.iter().any(|a| body_leaves(&a.body))
+                    || else_body.as_ref().is_some_and(|b| body_leaves(b))
             }
-            Stmt::Choice { options, .. } => options.iter().any(|o| returns(&o.body)),
+            Stmt::Choice { options, .. } => options.iter().any(|o| body_leaves(&o.body)),
             _ => false,
         };
         if !found {
-            bodies_of_stmt(st, &mut |b, _| found = found || returns(b));
+            exprs_in_stmt(st, &mut |e| found = found || leaves_early(e));
         }
         found
     })

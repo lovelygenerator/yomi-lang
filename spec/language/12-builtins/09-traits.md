@@ -34,6 +34,8 @@ fn show(h: Hp) -> str {
 - `impl Eq for 型 { fn eq(self, other: Self) -> bool }` で、その型の `==`・`!=` の意味を決める。その型を含む型（`list<型>`、その型のフィールドを持つ `struct` など）の比較と、`list` の `contains` も、この `eq` を使う。実装しなければ、中身の比較。`eq` は、両方の値が同じ型のときだけ呼ばれる。`impl Eq` した型と、それを含む型は、`map` のキーにできない（`invalid_map_key`。制約 `Key` も満たさない。[4.1](../04-types/01-overview.md)、[3.1](../03-items/01-functions.md)）。`impl Eq` も、組み込みの型・ホストの型には書けない（`orphan_impl`）。 <!-- rule: builtin-trait.eq -->
 - `impl Ord for 型 { fn cmp(self, other: Self) -> Ordering }` で、その型を並べ替えのキーにできる（`sort`・`sort_by_key`・`min_by_key`・`max_by_key`・`min`・`max`）。`Ordering` は組み込みの `enum`（`Ordering::Less`・`Ordering::Equal`・`Ordering::Greater`）。`Eq` を満たす型だけが実装できる（`constraint_not_met`）。`cmp` が `Ordering::Equal` を返すときは `eq` も真を返すように書く（守らなければ、並べ替えの結果は決まらない）。比べる演算子（`<` `<=` `>` `>=`）も、この `cmp` で決まる（[6.1](../06-expressions/01-overview.md)）。 <!-- rule: builtin-trait.ord -->
 - `Key` は実装できない（`structural_trait_impl`。引数 `type`）。 <!-- rule: builtin-trait.key-not-implementable -->
+- `Eq`・`Ord`・`Display` の `impl` は、値だけを見て選ばれる（`list` の中の値の比較や表示にも効くため。その値の型引数が何かは分からない）。そのため、これらの `impl` の本体では、`impl` の型引数が何の型かで決まるもの（`T::default()` のような関連関数・関連定数、それを必要とする `fn` の呼び出し）を使えない（`type_param_unknown`。引数 `name`・`trait`）。型引数の値のメソッド（`self.v.name()`）は使える（関連関数を使う `impl` のメソッドになりうるものを除く。そのときも `type_param_unknown`）。 <!-- rule: builtin-trait.by-value -->
+  - `impl` の型引数に制約があるとき（`impl<T: Key> Eq for B<T>`）、`Eq`・`Display` の `impl` は、値の中の型引数の値が制約を満たすときだけ使う。満たさない値（`B<float>`）は、`impl` のない型と同じく、中身で比べ、決まった形で表示する。値から型引数の型が決まらないとき（`None`・空の `list`・引数のないバリアント・`dyn` に入れた値）と、制約がほかの型引数を含むとき（`X: Add<Y, Output = X>`）は、満たすものとして扱う。 <!-- rule: builtin-trait.by-value.constraints -->
 
 ### `Lerp`
 
@@ -52,7 +54,8 @@ fn show(h: Hp) -> str {
 
 ### `Display`
 
-- `impl Display for 型 { fn fmt(self) -> str }` で、その型の値の `${}` での文字列を決める。文字列の `${}`、`x.to_string()`、ほかの値の中（`list` の要素・`struct` のフィールド・`Option` の中身など。`[a, b]` の各要素）にも効く。実装しない型は、決まった形（[6.1](../06-expressions/01-overview.md)）のまま。REPL・デバッガ・診断・JSON は、`Display` を使わず決まった形で表示する。利用者の `struct`・`enum` だけが実装でき、組み込みの型・ホストの型には書けない（`orphan_impl`）。`fmt` は `fn` と同じく停止せず、中の実行時エラーは、その `fn` の中のエラーとして報告する。`fmt` の中で自分の値を `${self}` と書くと、終わらない呼び出しになる（呼び出しの深さの上限で実行時エラー）。制約 `T: Display` と `dyn Display` を書ける（実装した型だけが満たす）。 <!-- rule: builtin-trait.display -->
+- `impl Display for 型 { fn fmt(self) -> str }` で、その型の値の `${}` での文字列を決める。文字列の `${}`、`x.to_string()`、ほかの値の中（`list` の要素・`struct` のフィールド・`Option` の中身など。`[a, b]` の各要素）にも効く。実装しない型は、決まった形（[6.1](../06-expressions/01-overview.md)）のまま。REPL・デバッガ・診断・JSON は、`Display` を使わず決まった形で表示する。利用者の `struct`・`enum` だけが実装でき、組み込みの型・ホストの型には書けない（`orphan_impl`）。`fmt` は `fn` と同じく停止せず、中の実行時エラーは、その `fn` の中のエラーとして報告する。`fmt` の中で自分の値を `${self}` と書くと、終わらない呼び出しになる（呼び出しの深さの上限で実行時エラー）。制約 `T: Display` と `dyn Display` を書ける。 <!-- rule: builtin-trait.display -->
+- 制約 `Display` は、`impl Display` した型のほか、組み込みの型（`int`・`float`・`fixed`・`bool`・`char`・`str`・`()`・`Identity`・`Range`・`Ordering`・`list`・`map`・`Option`・`Result`・タプル）が、中身の型によらず満たす。`x.fmt()` は `"${x}"` と同じ文字列を返す（組み込みの型の値にじかに `3.fmt()` とは書けない。`to_string()` を使う）。`impl` のない利用者の型、関数の型、`Iter` は満たさない。`impl<T: Display> Display for U<T>` は、`U<int>` にも、`impl Display` した型を入れた `U<P>` にも効く。 <!-- rule: builtin-trait.display-built-in -->
   ```yomi
   struct Money { gold: int }
 
@@ -208,6 +211,7 @@ fn show(h: Hp) -> str {
 | [`orphan_impl`](../13-diagnostics/05-codes.md) | エラー | 型のモジュールでもトレイトのモジュールでもない場所に `impl` を書いた |
 | [`structural_trait_impl`](../13-diagnostics/05-codes.md) | エラー | 型の形で決まるトレイト（`Key`・`Serializable`）を `impl` で実装しようとした |
 | [`type_mismatch`](../13-diagnostics/07-codes-modules.md) | エラー | 型が合わない |
+| [`type_param_unknown`](../13-diagnostics/05-codes.md) | エラー | `Eq`・`Ord`・`Display` の `impl` の本体で、型引数が何の型かで決まるものを使った |
 | [`unexpected_token`](../13-diagnostics/05-codes.md) | エラー | 思いがけない字句 |
 
 ### Rust との違い

@@ -36,6 +36,9 @@ fn hashes_are_pinned_to_the_byte_encoding() {
         shown("", "hash::of(map { \"y\": 2, \"x\": 1 })"),
         "-2629325056341651508"
     );
+    // The bytes 0x10 and the code point in 4 bytes
+    assert_eq!(shown("", "hash::of('a')"), "986386831926069582");
+    assert_eq!(shown("", "hash::of('😀')"), "2948686231637039536");
 }
 
 // @spec: pkg-hash.equal-values
@@ -58,6 +61,15 @@ fn equal_values_hash_the_same_and_different_ones_do_not() {
         "false"
     );
     assert_eq!(shown(decls, "hash::of(1.5) == hash::of(1.5fx)"), "false");
+    for (a, b, same) in [
+        ("'a'", "'a'", "true"),
+        ("'a'", "'b'", "false"),
+        ("'a'", "\"a\"", "false"),
+        ("[Some('a')]", "[Some('b')]", "false"),
+    ] {
+        let expr = format!("hash::of({a}) == hash::of({b})");
+        assert_eq!(shown(decls, &expr), same, "{expr}");
+    }
     assert_eq!(
         shown(decls, "hash::of([1, 2]) == hash::of((1, 2))"),
         "false"

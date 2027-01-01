@@ -1759,3 +1759,57 @@ fn a_program_cache_reuses_and_redoes_the_lowering_of_an_embedding() {
         );
     }
 }
+
+// @spec: decls-load.dialects dialect-config.registry
+#[test]
+fn a_declaration_only_registry_runs_the_converters_with_the_registry_given_for_them() {
+    let sources = [
+        Source::core("kv", KV),
+        Source::dialect("values", "kv", "a=2\nb = 3\n"),
+        Source::core("main", MAIN),
+    ];
+    let mut decls = Registry::from_decls(&registry().export_decls()).unwrap();
+    let errs = yomi_core::compile(&sources, &decls, &options()).unwrap_err();
+    assert_eq!(codes(&errs), ["dialect_failed"], "{errs:?}");
+    assert!(reason(&errs[0]).contains("runtime_error"));
+
+    let before = decls.revision();
+    decls.set_dialect_registry(registry());
+    assert_ne!(decls.revision(), before);
+    assert!(decls.is_decl_only());
+    yomi_core::compile(&sources, &decls, &options()).unwrap();
+    let formatted = format_dialect(&sources, &decls, &options(), "values").unwrap();
+    assert_eq!(formatted.as_deref(), Some("a = 2\nb = 3\n"));
+    assert_eq!(
+        dialect_tokens(&sources, &decls, &options(), "values"),
+        dialect_tokens(&sources, &registry(), &options(), "values")
+    );
+}
+
+// @spec: dialect-config.registry
+#[test]
+fn the_converters_are_still_checked_with_the_declarations() {
+    #[derive(Debug, Clone, Default)]
+    struct Extra;
+    impl yomi_core::Package for Extra {
+        const NAME: &'static str = "extra";
+        type State = ();
+        type Persistent = ();
+        type Cues = ();
+        fn register(reg: &mut yomi_core::PackageReg<'_, Self>) {
+            reg.query("extra::one", |_: &yomi_core::Ctx<Extra>| 1i64);
+        }
+    }
+    let conv = format!("use extra\n{KV}\nfn one() -> int {{\n    return extra::one()\n}}\n");
+    let sources = [
+        Source::core("kv", &conv),
+        Source::dialect("values", "kv", "a = 2\n"),
+    ];
+    let mut decls = Registry::from_decls(&registry().export_decls()).unwrap();
+    let mut runner = registry();
+    runner.package::<Extra>().unwrap();
+    yomi_core::compile(&sources, &runner, &options()).unwrap();
+    decls.set_dialect_registry(runner);
+    let errs = yomi_core::compile(&sources, &decls, &options()).unwrap_err();
+    assert!(errs.iter().all(|d| d.module == "kv"), "{errs:?}");
+}

@@ -1,0 +1,7 @@
+# For `yomi check` and editors opened on this repository. The playground itself does not read it.
+[project]
+name = "quiz_example"
+version = "0.1.0"
+
+[dialects]
+quiz = "quiz"

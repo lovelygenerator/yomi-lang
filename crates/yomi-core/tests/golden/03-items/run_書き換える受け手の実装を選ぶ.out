@@ -1,0 +1,4 @@
+警告 14:9 unused_variable name="zy"
+停止 ui::say("Hits { n: 3 }")
+停止 ui::say("1")
+終了

@@ -1,0 +1,24 @@
+// @spec: impl.self-type
+// `impl<T> N<T>` の中の `Self::e()`・`Self { … }` の型引数を、位置の型と引数が決める
+struct N<T> { v: list<T> }
+impl<T> N<T> {
+    fn e() -> Self { Self { v: [] } }
+    fn of(x: T) -> Self { Self { v: [x] } }
+    fn a(self) -> int { let a: N<int> = Self::e(); a.v.len() }
+    fn b(self) -> N<str> { Self::of("a") }
+    fn c(self) -> int { Self::of(1).v[0] + 1 }
+    fn d(self) -> list<str> { let w = Self { v: ["q"] }; w.v }
+    fn g(self) -> N<int> { Self { v: [3] } }
+}
+trait Mk { fn mk() -> Self; fn go(self) -> int }
+impl<T> Mk for N<T> { fn mk() -> N<T> { N { v: [] } } fn go(self) -> int { let a: N<int> = Self::mk(); a.v.len() } }
+label start {
+    let n = N { v: [true] }
+    @ui::say("${n.a()}")
+    @ui::say("${n.b()}")
+    @ui::say("${n.c()}")
+    @ui::say("${n.d()}")
+    @ui::say("${n.g()}")
+    @ui::say("${n.go()}")
+    end
+}

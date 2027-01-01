@@ -1,0 +1,7 @@
+2:32 not_constant
+3:22 not_constant
+5:32 type_mismatch expected="int" found="str"
+6:21 cannot_infer_type
+7:11 invalid_operation op="!" type="float"
+8:11 invalid_operation op="-" type="str"
+9:11 invalid_operation op="+" type="str"

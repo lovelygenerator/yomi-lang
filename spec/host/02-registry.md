@@ -370,7 +370,10 @@ reg.var::<i64>("game::chapter", Kind::Save, 1)?;
 - `params` の `allowed_keys` は、許すキーの印（[2.4](#24-登録の書き方)）のある `map` の引数のときだけ、`{ "by": 値の引数の名前, "keys": { 値: [キー, …] } }`（キーは昇順。キーのない値は省く）で入る（なければ省く）。キーに説明を付けたときは、加えて `"docs": { 値: { キー: 説明 } }`（説明のあるものだけ）。読むと、同じ印とキーを持つ（`by` の引数の `allowed` を先に読む）。 <!-- rule: decls.param-allowed-keys -->
 - `params` の `range` と、コマンドの `returns_range`、型のフィールドの `range` は、範囲（[2.4](#24-登録の書き方)・[2.5](#25-rust-の型と-yomi-の型の対応)）のあるときだけ、`{ "min": 下限, "max": 上限 }`（ない端は省く）で入る。読むと、同じ範囲を持つ。`int` でないもの・下限が上限より大きいものは、読み込みの誤り。 <!-- rule: decls.ranges -->
 - `infix`（コマンド）は、中置で呼べる問い合わせ型（[2.4](#24-登録の書き方) の `.infix()`）のときだけ `true` で書き出し、なければ `false` として読む。 <!-- rule: decls.infix -->
-- `constant`（コマンド）は、定数の問い合わせ型（[2.4](#24-登録の書き方) の `query_const`）のときだけ `true` で書き出し、なければ `false` として読む。問い合わせ型でない・書き換える引数・型引数を持つコマンドに `true` があると、読み込みのエラー（`Registry` の `InvalidParams`）。宣言ファイルから作った・足した登録表では、定数式の中の呼び出しは型を確かめ、値は戻り値の型の初期値になる（コマンドの本当の値ではない。`from_decls` の登録表は検査にだけ使い、`add_decls` で足したコマンドも初期値を返すため）。 <!-- rule: decls.constant -->
+- `constant`（コマンド）は、定数の問い合わせ型（[2.4](#24-登録の書き方) の `query_const`）のときだけ `true` で書き出し、なければ `false` として読む。問い合わせ型でない・書き換える引数・型引数を持つコマンドに `true` があると、読み込みのエラー（`Registry` の `InvalidParams`）。宣言ファイルの登録表は、コマンドの関数を持たないので、値を次のように扱う。 <!-- rule: decls.constant -->
+  - `from_decls` で作った登録表では、定数式の中の呼び出しの型だけを確かめ、値は分からないものとする。その値から決まる診断（0 での割り算、`const fn` の計算の失敗など）は出さない。値の分からない呼び出しを使わない定数と `const fn` は計算し、診断も出す。 <!-- rule: decls.constant-unknown -->
+  - `set_dialect_registry`（[20.3](20-dialects.md#203-設定)）で渡した登録表に、名前・引数・戻り値の型が同じコマンドがあれば、その関数で値を計算する。 <!-- rule: decls.constant-dialect-registry -->
+  - `add_decls` で足したコマンドの値は、戻り値の型の初期値になる（実行したときに初期値を返すため）。 <!-- rule: decls.constant-added -->
 - `internal`（コマンド）は、パッケージのソースの中からだけ呼べるコマンド（[3.1a](03-packages.md#31a-パッケージのソース)）のときだけ `true` で書き出し、なければ `false` として読む。 <!-- rule: decls.internal -->
 - `type_params`（コマンド）は、型引数を持つ問い合わせ型（[2.4b](#24b-型引数を持つコマンド)）・停止型（[2.4c](#24c-型引数を持つ停止型)）のときだけ書き出す。要素は 1 つで、`name` は `T`、`bound` は制約の名前（`Eq`・`Ord`・`Key`・`Serializable`。なければ省く）。ほかの形・副作用型のコマンドは、読み込みのエラー（`InvalidValue`）。引数・戻り値の型には、2 つめの型引数 `U`（[2.4c](#24c-型引数を持つ停止型)）も書ける（`type_params` には書かない）。 <!-- rule: decls.type-params -->
 - 型のフィールドの `allowed`・`allowed_docs` は、許す値の印（[2.5](#25-rust-の型と-yomi-の型の対応)）のあるフィールドのときだけ、コマンドの引数と同じ形で入る（なければ省く）。読むと、同じ印と値を持つ。 <!-- rule: decls.field-allowed -->
@@ -389,6 +392,7 @@ reg.var::<i64>("game::chapter", Kind::Save, 1)?;
 ### 読み込み（`from_decls`）
 
 - 作った登録表は、台本のコンパイル（検査・LSP・`assign-ids`）にだけ使える。`Registry::is_decl_only()` が真で、コマンドを実行する関数を持たない。`Vm::new` は `VmErrorKind::DeclOnlyRegistry`、`Vm::load` は `LoadErrorKind::DeclOnlyRegistry` を返す。 <!-- rule: decls-load.usable-for -->
+- 方言（[20 章](20-dialects.md)）のファイルを含む台本のコンパイルは、変換を実行するので、変換を動かす登録表も渡す（`Registry::set_dialect_registry`。[20.3](20-dialects.md#203-設定)）。渡さなければ、変換は `dialect_failed`（`reason` は `runtime_error`、`detail` は `decl_only_registry`）になる。 <!-- rule: decls-load.dialects -->
 - 書き出した宣言から作った登録表で、同じ台本は、同じ診断（コード・位置・引数）になる。`export_decls` → `from_decls` → `export_decls` は、同じ文字列になる。 <!-- rule: decls-load.same-diagnostics -->
 - パッケージ（ソースを含む）を、コマンド・変数・型より先に登録する（ソースの型を使えるように）。型は、使う型を先に登録する順に並べ替えて登録する（互いに使い合う型は `RecursiveType`）。名前の重なり・型の誤りなどの登録のエラーは、`DeclErrorKind::Registry`。 <!-- rule: decls-load.packages-first -->
 - 壊れた入力でも、パニックしない。誤り（`DeclError`）は、種類（`DeclErrorKind::code()`：`syntax`・`too_large`・`too_deep`・`not_decls`・`unsupported_version`・`missing_field`・`wrong_type`・`invalid_type`・`invalid_value`・`registry`・`out_of_range`）と、場所（`commands[3].params[0].type` の形）を持つ。入力の大きさは 16 MiB まで、JSON の入れ子は 128 まで、型の名前の入れ子は 34 までで、超えると `too_large`・`too_deep`。 <!-- rule: decls-load.no-panic -->

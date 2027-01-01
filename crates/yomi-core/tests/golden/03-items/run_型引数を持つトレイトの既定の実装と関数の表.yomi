@@ -1,0 +1,30 @@
+// @spec: trait.generic.default-calls-self trait.dyn-method-table
+// インスタンスごとの既定の実装が、その型の関連関数に届く
+trait Make { fn make() -> int }
+impl Make for int { fn make() -> int { 5 } }
+impl Make for str { fn make() -> int { 6 } }
+trait C<T> { fn c(&self) -> T; fn l(&self) -> list<T> { [self.c()] }; fn ll(&self) -> list<T> { self.l() } }
+impl<T: Make> C<int> for list<T> { fn c(&self) -> int { T::make() } }
+impl<T: Make> C<str> for list<T> { fn c(&self) -> str { "s${T::make()}" } }
+impl C<int> for int { fn c(&self) -> int { self } }
+fn g<X: C<int>>(x: X) -> list<int> { x.ll() }
+label start {
+    let a: list<int> = [1].l()
+    let b: list<str> = [1].ll()
+    let c: list<int> = ["q"].ll()
+    let la = [1]
+    let lb = ["q"]
+    let d: dyn C<int> = la
+    let e: dyn C<str> = lb
+    @ui::say("${a}")
+    @ui::say("${b}")
+    @ui::say("${c}")
+    @ui::say("${d.ll()}")
+    @ui::say("${e.l()}")
+    @ui::say("${3.ll()}")
+    @ui::say("${g(3)}")
+    @ui::say("${g(["q"])}")
+    let i: dyn C<int> = 8
+    @ui::say("${i.l()}")
+    end
+}

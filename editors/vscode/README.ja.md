@@ -6,11 +6,25 @@
 
 ## 使い方
 
+<a id="install-yomi"></a>
+
 1. `yomi` コマンドを PATH に置く（`cargo install yomi-cli`、または Releases のビルド済みのバイナリ）。PATH にないときは、設定 `yomi.server.path` にパスを書く。
 2. 拡張を入れる（Marketplace から、または Releases の `.vsix` を「VSIX からのインストール」で）。
 3. `.yomi` ファイルを開くと、Language Server が動く。
 
 拡張を開発するとき：このディレクトリで `npm ci` してから、VS Code でこのディレクトリを開いて F5 で試す。`.vsix` は `npx @vscode/vsce package` で作る。
+
+<a id="update-yomi"></a>
+
+### `yomi` の更新
+
+拡張と `yomi` コマンドは、版が別々に進む。この拡張には `yomi` 0.5.1 以降が要る。それより古いと、正しい台本がエラーと表示されることがある。コマンドが古いときと見つからないときは、拡張が知らせる。
+
+1. VS Code のウィンドウをすべて閉じる。Windows では、Language Server が動いている間は `yomi.exe` を置き換えられない。
+2. `cargo install yomi-cli --locked` を実行するか、Releases のビルド済みのバイナリに置き換える。
+3. `yomi --version` で新しい版になったことを確かめ、VS Code を開く。
+
+古い版のままなら、PATH の先にある別の `yomi` が使われているか（Windows は `where.exe yomi`、ほかは `which -a yomi` で全部見える）、設定 `yomi.server.path` が古い `yomi` を指している。
 
 ## 設定
 

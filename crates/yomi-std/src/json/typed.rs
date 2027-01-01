@@ -6,11 +6,12 @@ use crate::prelude::*;
 use alloc::collections::{BTreeMap as HashMap, BTreeSet as HashSet};
 use core::fmt::Write as _;
 
-use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use yomi_core::{
     EnumValue, Fixed, MAX_VALUE_DEPTH, MapData, Shared, StructShape, StructValue, Ty, TypeArg,
     TypeKind, Value, YomiType,
 };
+
+use super::document::{self, J, write_str};
 
 /// An error of `json::from_str` (`json::Error`).
 #[derive(Debug, Clone, PartialEq, Eq, YomiType)]
@@ -44,69 +45,6 @@ pub enum ErrorKind {
     OutOfRange,
     /// An object has the same key twice.
     DuplicateKey,
-}
-
-/// A parsed document. Objects keep their keys in order, repeated keys included (they are reported, not merged).
-enum J {
-    Null,
-    Bool(bool),
-    Int(i64),
-    UInt(u64),
-    Float(f64),
-    Str(String),
-    Arr(Vec<J>),
-    Obj(Vec<(String, J)>),
-}
-
-impl<'de> Deserialize<'de> for J {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        d.deserialize_any(JVisitor)
-    }
-}
-
-struct JVisitor;
-
-impl<'de> Visitor<'de> for JVisitor {
-    type Value = J;
-
-    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("a JSON value")
-    }
-    fn visit_unit<E>(self) -> Result<J, E> {
-        Ok(J::Null)
-    }
-    fn visit_bool<E>(self, b: bool) -> Result<J, E> {
-        Ok(J::Bool(b))
-    }
-    fn visit_i64<E>(self, n: i64) -> Result<J, E> {
-        Ok(J::Int(n))
-    }
-    fn visit_u64<E>(self, n: u64) -> Result<J, E> {
-        Ok(i64::try_from(n).map_or(J::UInt(n), J::Int))
-    }
-    fn visit_f64<E>(self, x: f64) -> Result<J, E> {
-        Ok(J::Float(x))
-    }
-    fn visit_str<E>(self, s: &str) -> Result<J, E> {
-        Ok(J::Str(s.to_string()))
-    }
-    fn visit_string<E>(self, s: String) -> Result<J, E> {
-        Ok(J::Str(s))
-    }
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<J, A::Error> {
-        let mut out = Vec::new();
-        while let Some(v) = seq.next_element()? {
-            out.push(v);
-        }
-        Ok(J::Arr(out))
-    }
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<J, A::Error> {
-        let mut out = Vec::new();
-        while let Some((k, v)) = map.next_entry::<String, J>()? {
-            out.push((k, v));
-        }
-        Ok(J::Obj(out))
-    }
 }
 
 /// A step of a path.
@@ -181,11 +119,7 @@ pub(super) fn from_str(s: &str, arg: &TypeArg, max_bytes: usize) -> Result<Value
     if super::nesting_exceeds_limit(s) {
         return Err(err((ErrorKind::TooDeep, String::new())));
     }
-    let mut de = serde_json::Deserializer::from_str(s);
-    de.disable_recursion_limit();
-    let doc = J::deserialize(&mut de)
-        .and_then(|j| de.end().map(|()| j))
-        .map_err(|_| err((ErrorKind::Syntax, String::new())))?;
+    let doc = document::read(s).ok_or_else(|| err((ErrorKind::Syntax, String::new())))?;
     if let Some(f) = duplicate(&doc, &mut Vec::new()) {
         return Err(err(f));
     }
@@ -220,14 +154,16 @@ impl Decoder<'_> {
         Ok(match (ty, j) {
             (Ty::Int, J::Int(n)) => Value::Int(*n),
             (Ty::Int, J::UInt(_)) => return Err(fail(ErrorKind::OutOfRange, path)),
+            (Ty::Int | Ty::Float | Ty::Fixed, J::Huge(_)) => {
+                return Err(fail(ErrorKind::OutOfRange, path));
+            }
             // An integer too large for `u64` is read as a float
             (Ty::Int, J::Float(x)) if x.fract() == 0.0 && x.abs() >= 9.223_372_036_854_776e18 => {
                 return Err(fail(ErrorKind::OutOfRange, path));
             }
             (Ty::Float, J::Int(n)) => Value::Float(*n as f64),
             (Ty::Float, J::UInt(n)) => Value::Float(*n as f64),
-            (Ty::Float, J::Float(x)) if x.is_finite() => Value::Float(*x),
-            (Ty::Float, J::Float(_)) => return Err(fail(ErrorKind::OutOfRange, path)),
+            (Ty::Float, J::Float(x)) => Value::Float(*x),
             (Ty::Fixed, J::Str(t)) => match Fixed::parse_decimal(t) {
                 Some(x) => Value::Fixed(x),
                 None if t.trim().parse::<f64>().is_ok() => {
@@ -247,6 +183,13 @@ impl Decoder<'_> {
             (Ty::Unit, J::Null) => Value::Unit,
             (Ty::Bool, J::Bool(b)) => Value::Bool(*b),
             (Ty::Str, J::Str(t)) => Value::Str(t.as_str().into()),
+            (Ty::Char, J::Str(t)) => {
+                let mut chars = t.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => Value::Char(c),
+                    _ => return Err(wrong(path)),
+                }
+            }
             (Ty::List(t), J::Arr(items)) => {
                 let mut out = Vec::with_capacity(items.len());
                 for (i, v) in items.iter().enumerate() {
@@ -479,10 +422,6 @@ pub(super) fn write(v: &Value, pretty: bool) -> String {
     out
 }
 
-fn write_str(s: &str, out: &mut String) {
-    out.push_str(&serde_json::Value::String(s.to_string()).to_string());
-}
-
 fn newline(indent: Option<usize>, out: &mut String) {
     if let Some(level) = indent {
         out.push('\n');
@@ -602,8 +541,20 @@ fn write_value(v: &Value, indent: Option<usize>, out: &mut String) {
                 }
             });
         }
+        Value::Char(c) => write_str(c.encode_utf8(&mut [0; 4]), out),
         // Not `Serializable`: the compiler does not let them through
-        _ => out.push_str("null"),
+        Value::Identity(_)
+        | Value::Fn(_)
+        | Value::Iter(_)
+        | Value::Fiber(_)
+        | Value::Sender(_)
+        | Value::Receiver(_)
+        | Value::Label(_) => out.push_str("null"),
+        // `Value` can get new kinds: each needs a form of its own
+        _ => {
+            debug_assert!(false, "no JSON for {}", v.ty().name());
+            out.push_str("null");
+        }
     }
 }
 

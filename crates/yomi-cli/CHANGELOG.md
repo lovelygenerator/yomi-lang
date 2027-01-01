@@ -2,6 +2,21 @@
 
 Changes to the `yomi-cli` crate. Up to and including 0.5.0, all the crates shared one version, and their changes are listed in the repository's `CHANGELOG.md` (some changes of 0.5.0 are here instead). From then on, `yomi-cli` has its own version.
 
+## 0.5.2 (2027-01-01)
+
+### Added
+
+- `yomi verify` lists the rules of the contracts that no path tried, such as a `requires` of a label that nothing enters or a `protocol` of a command that nothing stops at. They used to be counted in "Every rule holds". `--require-tried` makes them a failure, the JSON has them in `untried`, and the HTML report and `yomi report` (as needing attention) show them too.
+- The VS Code extension is on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=yomi-lang.yomi). It has an icon now, and tells you when your `yomi` is too old or missing. Its changes are in [its own changelog](https://github.com/lovelygenerator/yomi-lang/blob/main/editors/vscode/CHANGELOG.md).
+
+### Fixed
+
+- `yomi check`, the Language Server, `yomi mcp` and other commands that check scripts could not read dialect files in a project with a declaration file (`decls` of `[host]` in `yomi.toml`, or `--decls`): every one was `dialect_failed` with `decl_only_registry`. `yomi run` and `yomi test` were not affected.
+- `yomi check`, the Language Server and `yomi mcp` reported `const_eval_failed` for every constant that calls a `const fn`, and `division_by_zero` and the like for constants made from standard queries such as `text::len`, in a project with a declaration file. `yomi run` and `yomi test` were not affected.
+- The tools of `yomi mcp` did not read `[dialects]` of the project (or of its dependencies) found from `path`, so every dialect file was `dialect_converter_missing`. `check` and `fix` now also leave out the warnings in dependencies, as `yomi check` does.
+- `yomi store schema` and other commands read the whole drive when `modules.root` of `yomi.toml` or `--root` was the top of a drive (`/`, `C:\`), which took minutes on Windows. It is an error now, also for `root` of `yomi mcp` and `yomi dap`.
+- `yomi run` did not say when `:load` or `:reload` went back to an earlier stop point because the inputs could not be given again (a script that holds an iterator). It does now.
+
 ## 0.5.1 (2026-12-31)
 
 ### Security

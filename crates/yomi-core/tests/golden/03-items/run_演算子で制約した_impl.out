@@ -1,0 +1,13 @@
+警告 10:63 unused_variable name="x"
+警告 11:63 unused_variable name="x"
+警告 12:68 unused_variable name="x"
+警告 13:53 unused_variable name="x"
+停止 ui::say("1")
+停止 ui::say("1")
+停止 ui::say("2")
+停止 ui::say("3")
+停止 ui::say("4")
+停止 ui::say("3")
+停止 ui::say("ab")
+停止 ui::say("1")
+終了

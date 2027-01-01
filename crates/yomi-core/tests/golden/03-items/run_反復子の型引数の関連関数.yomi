@@ -1,0 +1,39 @@
+// @spec: iter.user-iterator builtin-trait.iterator-constraint trait.assoc-fn.type-param
+// `next` が型引数の関連関数を使う型も、`for`・`Iter` のメソッド・`T: Iterator`・`dyn Iterator` で回せる
+struct Fill<T> {
+    n: int,
+    v: T,
+}
+impl<T: Default> Iterator for Fill<T> {
+    type Item = T
+    fn next(&mut self) -> Option<T> {
+        if self.n == 0 {
+            return None
+        }
+        self.n -= 1
+        Some(T::default())
+    }
+}
+struct Up { n: int }
+impl Iterator for Up {
+    type Item = int
+    fn next(&mut self) -> Option<int> {
+        if self.n > 2 {
+            return None
+        }
+        self.n += 1
+        Some(self.n)
+    }
+}
+fn two<I: Iterator>(i: I) -> int { i.take(2).count() }
+label start {
+    for x in (Fill { n: 2, v: "a" }) {
+        @ui::say("[${x}]")
+    }
+    @ui::say("${Fill { n: 3, v: 7 }.map(|x| x + 1).collect()} ${two(Fill { n: 3, v: 7 })} ${two(Up { n: 2 })}")
+    let its: list<dyn Iterator<Item = int>> = [Fill { n: 2, v: 9 }, Up { n: 0 }]
+    for it in its {
+        @ui::say("${it.map(|x| x + 5).collect()}")
+    }
+    end
+}

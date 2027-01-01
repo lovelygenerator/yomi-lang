@@ -20,6 +20,7 @@ struct SaveBody {
     rng_streams: Vec<(Name, [u64; 4])>,     // 名前つきの乱数の系列（名前の昇順）
     replay: Option<ReplayBody>,             // 反復子を持ったまま止まっているときの、再生の記録（下の「再生の記録」）
     fibers: FibersBody,                     // ファイバーとチャネル（下の「ファイバー」）
+    shown: Option<Shown>,                   // 停止点が見せていたもの（下の「停止点が見せていたもの」）。待機中は None
 }
 ```
 
@@ -196,7 +197,7 @@ struct VariantDef {
 - `postcard` で読め、スキーマ表の長さ（[4.2](02-structure.md)）をちょうど使い切る。文字列は UTF-8。 <!-- rule: schema-table.check.postcard -->
 - 文字列表の 0 番が空文字列で、同じ文字列が 2 つない。`StrId`・`TypeId` が範囲にある（`TypeId` の 8〜15 は現れない）。 <!-- rule: schema-table.check.strings -->
 - `name`（変数・型・トレイト・型引数・フィールド・バリアント）が空でない（タプルの形のバリアントの引数の名前は 0）。`path` は、モジュールに属さない組み込みの宣言（`Ordering`・`Range` など）と組み込みのトレイトの制約では空（0）になる。`flags` と `kind`・`shape` に、決めていない値がない。 <!-- rule: schema-table.check.names -->
-- 同じパスと名前の宣言・変数が 2 つない。1 つの宣言の中で、フィールド・バリアント・型引数の名前が重ならない。 <!-- rule: schema-table.check.duplicates -->
+- 同じパスと名前の宣言・変数が 2 つない。例外として、ホストの宣言（`flags` が 1）と台本の宣言が 1 つずつ同じ名前のときは、台本の宣言のパスに `crate::` を付けて読む（0.5.1 までが書いたセーブ。[4.6](06-load.md)）。1 つの宣言の中で、フィールド・バリアント・型引数の名前が重ならない。 <!-- rule: schema-table.check.duplicates -->
 - `Apply` の `decl` が、型引数を持つ `Struct`・`Enum` を指し、`args` の数が書いた型引数（名前に `::` を含まないもの）の数と同じ。`Param` は、宣言の項目の中にだけ現れ、その宣言の型引数（型引数の関連型を含む）の数より小さい。 <!-- rule: schema-table.check.apply -->
 - 複合型（2〜12）の項目が指す `TypeId` は、組み込みの型、宣言の項目、または自分より前の複合型の項目（宣言をまたがない再帰はない）。変数表の型は `Param` を含まない。 <!-- rule: schema-table.check.type-ids -->
 - 入れ子の深さ（`MAX_TYPE_DEPTH`。再帰する部分は 1 回と数える）を超えない。 <!-- rule: schema-table.check.depth -->
@@ -262,6 +263,19 @@ struct InputBody {
 - `save var`・`persistent var` の関数の値（名前のある `fn` だけ。[language の 3.3](../../language/03-items/03-module-variables.md)）も、同じ形で入れる。名前の関数がない・型が合わないときは、その変数を、型の変わった変数と同じに扱う（[4.6](06-load.md)）。 <!-- rule: fn-value.module-vars -->
 - ラベルの値（[language の 10.6](../../language/10-labels.md#106-ラベルの値)）は、値の節 `LabelRef(名前)` で、`モジュール::ラベル` の名前だけを入れる。ロードは、今の台本のその名前のラベルにする。ない・型が合わないときの扱いは、関数の値と同じ。 <!-- rule: fn-value.labels -->
 - メソッドの表を持つ `dyn` の値（[language の 3.6](../../language/03-items/06-traits.md) の「`dyn` の値とメソッドの表」）は、`Dyn` の節（前の 2 つの値が、元の値と、表の関数の値の `list`。上の「値の節」）で入れる。`save var`・`persistent var` の中でも同じ。表の関数の値の名前は、`<assoc>#型:トレイト/メソッド`（型引数を持つ `fn` の中で作ったものは、その前に `モジュール::ラベル` を付け、後ろに `:番号`）。ロードで見つからなければ、ローカル変数はほかの関数の値と同じく位置をラベルの先頭へ戻し、変数は型が変わった変数と同じく `LoadPolicy` に従う。 <!-- rule: fn-value.dyn -->
+
+### 停止点が見せていたもの
+
+```rust
+struct Shown {
+    args: Vec<SavedValue>,                // 停止点の引数。差し替え表で置き換える前のもの
+    values: Vec<Vec<String>>,             // `${式}` の値（履歴の記録の `values` と同じ並び）
+    options: Vec<u32>,                    // `choice` のとき、一覧に入れた選択肢の番号（書いた順の 0 から）。ほかは空
+}
+```
+
+- 停止点で止まっている流れごとに持つ。ロードは、停止点の引数をここから戻す（[4.6](06-load.md) の「停止点の引数を戻す」）。 <!-- rule: save.field.shown -->
+- **補足**：`args` に関数の値があるときは、「関数の値」と同じ形で入れる。名前のない関数の値を含む引数は `()` として入れるので、ロードでは作り直す。
 
 ### ファイバー
 
@@ -351,6 +365,7 @@ struct FlowBody {
     seq: u64,                             // 止まった通し番号（待っている停止点の順）
     origin: Option<Origin>,               // この流れを始めた流れの番号と、その流れが始めた流れの番号と、もとの始めた流れの番号（本流は None）
     from: u32,                            // 今のラベルに入ったときの `last`
+    shown: Option<Shown>,                 // その流れの停止点が見せていたもの。停止点で止まっていなければ None
 }
 ```
 

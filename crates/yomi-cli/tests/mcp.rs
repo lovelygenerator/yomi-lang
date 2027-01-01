@@ -259,6 +259,61 @@ fn format_returns_the_standard_form_or_the_syntax_errors() {
     assert!(!s["diagnostics"].as_array().unwrap().is_empty());
 }
 
+// @spec: dialect-tools.cli-decls
+#[test]
+fn check_runs_dialect_converters_in_a_project_with_a_declaration_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write(
+        "yomi.toml",
+        "[project]\nname = \"game\"\nversion = \"0.1.0\"\n[host]\ndecls = \"host.json\"\n[dialects]\none = \"one\"\n",
+    );
+    write(
+        "host.json",
+        "{ \"format\": \"yomi-decls\", \"version\": 3 }",
+    );
+    write(
+        "one.yomi",
+        "use dialect\n\npub fn lower(input: dialect::Input) -> dialect::Lowered {\n    let mut b = dialect::Builder::new()\n    b.line(1, input.src.trim())\n    return b.finish()\n}\n\npub fn format(input: dialect::Input) -> Option<str> {\n    return Some(\"${input.src.trim()}  // formatted\\n\")\n}\n",
+    );
+    write("values.one.yomi", "pub fn a() -> int { 1 }\n");
+    write(
+        "main.yomi",
+        "use values\n\nlabel start {\n    if values::a() == 1 {\n        end\n    }\n}\n",
+    );
+    let mut c = Client::start("en");
+    let given = json!({ "path": dir.join("main.yomi").to_str().unwrap() });
+    for tool in ["check", "fix"] {
+        let r = c.call(tool, given.clone());
+        assert_eq!(r["result"]["structuredContent"]["ok"], true, "{tool}: {r}");
+    }
+    let r = c.call("model", given.clone());
+    assert_eq!(
+        r["result"]["structuredContent"]["diagnostics"],
+        json!([]),
+        "{r}"
+    );
+    // In a child process, which gets the files and the dialects of the project
+    let r = c.call("test", given.clone());
+    assert_eq!(r["result"]["structuredContent"]["exit_code"], 0, "{r}");
+    let r = c.call("play_start", given.clone());
+    assert_eq!(r["result"]["structuredContent"]["ended"], true, "{r}");
+    let r = c.call("texts_template", given);
+    assert_eq!(
+        r["result"]["structuredContent"]["diagnostics"],
+        json!([]),
+        "{r}"
+    );
+    // A dialect file is formatted by the converter of its project
+    let values = json!({ "path": dir.join("values.one.yomi").to_str().unwrap() });
+    let r = c.call("format", values);
+    assert_eq!(
+        r["result"]["structuredContent"]["formatted"], "pub fn a() -> int { 1 }  // formatted\n",
+        "{r}"
+    );
+}
+
 // @spec: mcp.decls-errors
 #[test]
 fn check_with_decls_uses_the_registry_of_the_declaration_file() {
@@ -904,6 +959,22 @@ fn test_explores_frames_with_frame_args() {
     let s = &r["result"]["structuredContent"];
     assert_eq!(s["exit_code"], 1, "{r}");
     assert_eq!(s["report"]["errors"].as_array().unwrap().len(), 1, "{r}");
+}
+
+// @spec: cli-root.drive-top
+#[test]
+fn the_whole_drive_is_not_searched_for_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().join("main.yomi");
+    std::fs::write(&main, "label start {\n    end\n}\n").unwrap();
+    let mut c = Client::start("en");
+    for tool in ["check", "test", "play_start"] {
+        let r = c.call(tool, json!({ "path": main.to_str().unwrap(), "root": "/" }));
+        assert!(
+            r.to_string().contains("cannot be the top of a drive"),
+            "{r}"
+        );
+    }
 }
 
 // @spec: mcp.manifest project-file.mcp

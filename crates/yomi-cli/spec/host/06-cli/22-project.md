@@ -40,6 +40,7 @@
 
 - `entry` があるときは、`run`・`check`・`test`・`debug`・`build` の `<台本>` を省ける。`entry` も `<台本>` もなければ、`run`・`debug`・`build` は引数の誤り（終了コード 2）。`check`・`test` は、`yomi.toml` があれば起動ファイルなしで行う（[6.4](04-check.md)・[6.17](17-test.md)）。`repl` は `entry` を使わない（台本なしで始められるように）。 <!-- rule: project-file.entry -->
 - `--root` の既定は、`yomi.toml` があるときは `modules.root`（なければプロジェクトのディレクトリ）、ないときは [6.1](01-common.md) のとおり。 <!-- rule: project-file.root -->
+- `modules.root` に、ドライブの最上位（`/`、Windows の `C:/` など。`..` やシンボリックリンクをたどって着くときも）を書くと、設定の誤り（`project_file_root`）。ドライブ全体からモジュールを探すことになるため。`yomi.toml` そのものがドライブの最上位にあるときは、この誤りにしない。 <!-- rule: project-file.root-drive-top -->
 - `decls` は、`--decls` を取るコマンド（`run`・`repl`・`check`・`assign-ids`・`schema freeze`・`migrate-init`・`release`・`test`・`allowed`）と LSP で使う。`run` でコンパイル済みのプログラムを動かすときは、使わない。`release` で `--saves` を指定したときは、使わない（`--decls` と同時に使えないため。[6.16](16-release.md)）。`test` で `--golden`・`--update` を指定したときも、使わない。`build`・`debug`・`texts`・`fmt` は読まない。 <!-- rule: project-file.decls -->
 - `store` は、`run`・`repl`・`debug`・`store schema` と DAP で使う（`store schema` は `path` を使わない）。`test` と MCP は使わない。 <!-- rule: project-file.store -->
 - `store.migrations` の SQL は、`store.path` のファイル（`test` と `store schema` ではメモリ）だけを変えられる。ほかのファイルを開く `ATTACH` と `VACUUM INTO` は、`too many attached databases` の誤りになる。 <!-- rule: project-file.store-one-file -->
@@ -67,6 +68,7 @@
 | `project_file_type` | `key`、`expected` | エラー | 値の型が違う（`expected` は `string`・`table`・`lint level`・`list of strings`・`positive integer`） |
 | `project_file_unknown_key` | `key` | 警告 | 知らない表・キー。無視して続ける |
 | `project_file_edition` | `value` | エラー | `project.edition` を書いた（予約したキー。[6.22.3](#6223-項目)） |
+| `project_file_root` | `value` | エラー | `modules.root` が、ドライブの最上位を指す（[6.22.3](#6223-項目)） |
 | `project_file_missing_key` | `key` | エラー | 必須のキー（`project.name`・`project.version`）がない |
 | `project_file_package` | `key`、`value` | エラー | `project.name` がパッケージの名前の規則に合わない、`project.version` が semver の版でない（[6.23.1](23-dependencies.md#6231-パッケージ)） |
 | `project_file_version` | `required`、`current` | エラー | `yomi-version` が正しい版の形でない（`current` は空）、またはいまの版より新しい |
@@ -80,7 +82,7 @@
 ### 6.22.6 LSP・MCP・DAP
 
 - LSP：開いた文書ごとに [6.22.1](#6221-探し方) で探し、同じ `yomi.toml` に属する文書（`modules.root` の下の `.yomi`）を、1 つのまとまりとして解析する。見つからない文書は、ワークスペースのルート（[6.12](12-lsp.md)）で集める（`yomi.toml` を持つプロジェクトの下のファイルは除く）。`--decls`（VS Code の `yomi.server.decls`）があれば、すべてのまとまりで `decls` より優先する。`yomi.toml` を保存するか、変更の通知（`workspace/didChangeWatchedFiles`）を受けたら、読み直して、すべての診断を送り直す。ワークスペースの検索（`workspace/symbol`）は、すべてのまとまりから探す。 <!-- rule: project-file.lsp -->
-- MCP：`check`・`test` で `path` を渡したときは、`path` から探し、`root`・`decls`・`[lints]` の既定にする（`root`・`decls` の引数が優先）。`test` の子プロセスには、`[lints]` と `[time]` だけを書いた `yomi.toml` を、作業のディレクトリに置いて渡す（どのツールの子プロセスも、作業のディレクトリに `yomi.toml` を置き、その外の `yomi.toml` を読まない）。`source` のときは探さない。 <!-- rule: project-file.mcp -->
+- MCP：`check`・`test` で `path` を渡したときは、`path` から探し、`root`・`decls`・`[lints]` の既定にする（`root`・`decls` の引数が優先）。台本を `path` で渡すと、そのプロジェクトの依存と方言（`[dependencies]`・`[dialects]`）も使う（休眠する実行の `runs_*` は使わない）。子プロセスには、`[lints]`・`[time]` と、依存を含む `[dialects]` だけを書いた `yomi.toml` を、作業のディレクトリに置いて渡す（どのツールの子プロセスも、作業のディレクトリに `yomi.toml` を置き、その外の `yomi.toml` を読まない）。`source` のときは探さない。 <!-- rule: project-file.mcp -->
 - DAP：`launch` の `program` から探し、`root`・`store` の既定にする（`launch` の引数が優先）。`[lints]` も使う。 <!-- rule: project-file.dap -->
 
 ### 例

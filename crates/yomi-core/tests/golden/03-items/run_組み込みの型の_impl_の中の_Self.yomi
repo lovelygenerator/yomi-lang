@@ -1,0 +1,10 @@
+// @spec: impl.self-type trait.assoc-const
+// `impl D for int`・`impl<T> D for list<T>` の本体の `Self`
+trait D { const M: int; fn m() -> int; fn mk() -> Self; fn go(self) -> int }
+impl D for int { const M: int = 5; fn m() -> int { 6 } fn mk() -> int { 9 } fn go(self) -> int { let q: Self = Self::mk(); let l: list<Self> = [q, self]; Self::M * 100 + Self::m() * 10 + l.len() } }
+impl<T> D for list<T> { const M: int = 1; fn m() -> int { 2 } fn mk() -> list<T> { [] } fn go(self) -> int { let q: Self = self; let z: Self = Self::mk(); Self::M * 100 + Self::m() * 10 + q.len() + z.len() } }
+label start {
+    @ui::say("${1.go()}")
+    @ui::say("${[1, 2, 3].go()}")
+    end
+}

@@ -64,6 +64,10 @@ pub(crate) type IdentMap = HashMap<String, HashSet<String>>;
 /// module name.
 pub(crate) const ANY_IDENTITY: &str = "*";
 
+/// The key of [`IdentMap`] with the names of the packages (`CompileOptions::package`), whose modules read `crate::` as the
+/// package. It is never a module name.
+pub(crate) const CRATES: &str = "crate";
+
 /// Parses the source of a module (knowing only that module's identities).
 #[cfg(test)]
 pub(crate) fn parse(source: &str, module: &str) -> (Module, Vec<Diagnostic>) {
@@ -404,6 +408,8 @@ pub(crate) struct Parser<'a> {
     pub(crate) i: usize,
     pub(crate) diags: Vec<Diagnostic>,
     pub(crate) out: Module,
+    /// The `use`s read so far in the bodies being read, innermost last.
+    pub(crate) body_uses: Vec<Import>,
     /// The nesting depth of the block being read.
     pub(crate) depth: u32,
     /// Stopped reading because the nesting was too deep.
@@ -479,6 +485,7 @@ impl<'a> Parser<'a> {
             i: 0,
             diags: Vec::new(),
             out: Module::default(),
+            body_uses: Vec::new(),
             depth: 0,
             aborted: false,
             bracket_at_eof: false,
@@ -672,29 +679,36 @@ impl<'a> Parser<'a> {
         if self.idents.contains_key(ANY_IDENTITY) {
             return true;
         }
-        let has = |m: &str| self.idents.get(m).is_some_and(|s| s.contains(name));
-        has(self.module)
+        let has = |m: &str, n: &str| self.idents.get(m).is_some_and(|s| s.contains(n));
+        has(self.module, name)
             || self
                 .out
                 .imports
                 .iter()
                 .chain(&self.out.globs)
-                .any(|i| has(&i.path))
-            // `use cast::門番`: one identity brought in
-            || self.out.imports.iter().any(|i| {
-                i.local == name
-                    && i.path
-                        .rsplit_once("::")
-                        .is_some_and(|(h, n)| self.idents.get(h).is_some_and(|s| s.contains(n)))
-            })
+                .chain(&self.body_uses)
+                .any(|i| {
+                    let path = use_path(self.idents, self.module, &i.path);
+                    has(&path, name)
+                        // `use cast::門番`: one identity brought in
+                        || i.local == name && path.rsplit_once("::").is_some_and(|(h, n)| has(h, n))
+                })
     }
 
-    /// Whether `module::name` is a declared identity (`self::name` is one of this module).
+    /// Whether `module::name` is a declared identity (`self::name` is one of this module). `module` is the name of a `use`
+    /// (its last word or its `as` name); one that is not `use`d is read as a path, and reported later.
     fn is_qualified_identity(&self, module: &str, name: &str) -> bool {
-        let module = if module == "self" {
-            self.module
-        } else {
-            module
+        let used = self
+            .body_uses
+            .iter()
+            .rev()
+            .chain(&self.out.imports)
+            .find(|i| i.local == module)
+            .map(|i| use_path(self.idents, self.module, &i.path));
+        let module = match &used {
+            Some(path) => path,
+            None if module == "self" => self.module,
+            None => module,
         };
         self.idents.contains_key(ANY_IDENTITY)
             || self.idents.get(module).is_some_and(|s| s.contains(name))
@@ -755,16 +769,9 @@ fn parse_target_stmt(line: &Line<'_>, off: usize, word: &str, pos: Pos) -> PResu
                     } else {
                         ep.parse_call_args()?
                     };
-                    if ep.peek() == Some('?')
-                        && args.is_empty()
-                        && super::ast::is_wait_name(&member)
-                    {
-                        let mut ep = ExprParser::new(line, off);
-                        let e = ep.parse_expr()?;
-                        ep.expect_end()?;
-                        return Ok(Some(Stmt::MethodCall(e, pos)));
+                    if !ep.at_end()? {
+                        return expr_after_method(line, off, pos).map(Some);
                     }
-                    ep.expect_end()?;
                     return Ok(Some(Stmt::ListMethod {
                         module,
                         name,
@@ -814,6 +821,20 @@ fn parse_target_stmt(line: &Line<'_>, off: usize, word: &str, pos: Pos) -> PResu
         value,
         pos,
     }))
+}
+
+/// A line where more follows the call of a method in [`STATEMENT_METHODS`] (`xs.pop().unwrap_or(0)`, `xs.pop() == None`,
+/// `f.join()?`): the whole line is one expression, a call statement when a call is what it does last.
+#[inline(never)]
+fn expr_after_method(line: &Line<'_>, off: usize, pos: Pos) -> PResult<Stmt> {
+    let mut ep = ExprParser::new(line, off);
+    let e = ep.parse_expr()?;
+    ep.expect_end()?;
+    Ok(match e {
+        Expr::Method(..) => Stmt::MethodCall(e, pos),
+        Expr::Try(ref inner, _) if super::ast::is_wait(inner) => Stmt::MethodCall(e, pos),
+        e => Stmt::Collect(e, false),
+    })
 }
 
 /// Whether what follows the current `.` starts an identifier.

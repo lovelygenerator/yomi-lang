@@ -227,7 +227,8 @@ impl Resolver<'_> {
             Some((v, rest)) if crate::syntax::expr::is_version_name(v) => {
                 (v[1..].parse::<u32>().ok(), rest)
             }
-            _ => (None, path),
+            // `crate::gfx::Shape`: the module's type where a package has one of that name
+            _ => (None, path.strip_prefix("crate::").unwrap_or(path)),
         };
         let Some((module, container)) = self.place(version, path) else {
             return;

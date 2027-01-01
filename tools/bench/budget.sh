@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 予算（budget.txt）を確かめる：命令の数（count.sh）・起動（startup::*）・セーブとプログラムの大きさ（sizes）・
-# no_std の大きさ（examples/embedded のリリースの .text と .rodata）が、上限を超えないこと。
+# no_std の大きさ（examples/embedded のリリースの .text と、.rodata で始まるもの）が、上限を超えないこと。
 #
 # 使い方:
 #   tools/bench/budget.sh               # 全部を測って上限と比べ、超えたものがあれば失敗にする
@@ -43,7 +43,7 @@ else
   # target は examples/embedded/.cargo/config.toml で決まるので、そのディレクトリで作る
   (cd "$root/examples/embedded" && cargo build -q --release --locked)
   elf="$root/examples/embedded/target/thumbv7em-none-eabihf/release/yomi-embedded-example"
-  no_std="$(size -A "$elf" | awk '$1 == ".text" || $1 == ".rodata" { n += $2 } END { print n }')"
+  no_std="$(size -A "$elf" | awk '$1 == ".text" || $1 ~ /^\.rodata/ { n += $2 } END { print n }')"
   {
     cat "$dir/target/budget-count.tsv" "$dir/target/budget-sizes.tsv"
     printf 'size::no_std::embedded\t%s\n' "$no_std"

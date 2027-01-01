@@ -86,6 +86,7 @@ mod assign_ids;
 mod changes;
 mod choices;
 mod composite;
+mod constants;
 mod costs;
 mod decls;
 mod edits;

@@ -11,9 +11,9 @@ impl Server {
         &self,
         Parameters(p): Parameters<TextsTableParams>,
     ) -> Result<Json<TextsCheckResult>, ErrorData> {
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
         let (table, _) = self.table_of(&p.table, &p.table_path)?;
-        let program = match self.compile_for_texts(&files, entry) {
+        let program = match self.compile_for_texts(&given) {
             Ok(program) => program,
             Err(diagnostics) => {
                 return Ok(Json(TextsCheckResult {
@@ -49,8 +49,8 @@ impl Server {
         &self,
         Parameters(p): Parameters<TextsTemplateParams>,
     ) -> Result<Json<TextsTemplateResult>, ErrorData> {
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
-        let program = match self.compile_for_texts(&files, entry) {
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
+        let program = match self.compile_for_texts(&given) {
             Ok(program) => program,
             Err(diagnostics) => {
                 return Ok(Json(TextsTemplateResult {
@@ -88,9 +88,9 @@ impl Server {
         &self,
         Parameters(p): Parameters<TextsTableParams>,
     ) -> Result<Json<TextsUpdateResult>, ErrorData> {
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
         let (table, text) = self.table_of(&p.table, &p.table_path)?;
-        let program = match self.compile_for_texts(&files, entry) {
+        let program = match self.compile_for_texts(&given) {
             Ok(program) => program,
             Err(diagnostics) => {
                 return Ok(Json(TextsUpdateResult {
@@ -126,9 +126,9 @@ impl Server {
         &self,
         Parameters(p): Parameters<TextsTableParams>,
     ) -> Result<Json<TextsEntriesResult>, ErrorData> {
-        let (files, entry) = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
+        let given = self.sources_of(&p.path, &p.source, &p.dsl, &p.root, &p.modules)?;
         let (table, _) = self.table_of(&p.table, &p.table_path)?;
-        let program = match self.compile_for_texts(&files, entry) {
+        let program = match self.compile_for_texts(&given) {
             Ok(program) => program,
             Err(diagnostics) => {
                 return Ok(Json(TextsEntriesResult {

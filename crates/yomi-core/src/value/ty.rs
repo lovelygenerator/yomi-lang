@@ -274,8 +274,8 @@ impl Ty {
 
     /// Whether `here` is true of the type or of a type its values can hold (looking into the fields of `struct`s and the
     /// arguments of `enum` variants, but not into function types).
-    fn holds_in(&self, types: &[TypeDecl], here: fn(&Ty) -> bool) -> bool {
-        HoldsWalk::run(types, here, self)
+    pub(crate) fn holds_in(&self, types: &[TypeDecl], here: impl Fn(&Ty) -> bool) -> bool {
+        HoldsWalk::run_with(types, &here, false, self)
     }
 
     /// Whether values of the type can nest deeper than any fixed bound: it contains a function type (closures capture values)
@@ -479,7 +479,7 @@ impl Ty {
             | Ty::Identity
             | Ty::Tuple(_)
             | Ty::Param(_) => false,
-            Ty::Struct(n, _) | Ty::Enum(n, _) => is_handle_type(n),
+            Ty::Struct(n, _) | Ty::Enum(n, _) => **n == *ITER_TYPE || is_handle_type(n),
             _ => true,
         }
     }

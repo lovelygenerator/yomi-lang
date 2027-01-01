@@ -7,7 +7,8 @@ use crate::value::OptionValue;
 
 use crate::base::ops::BinOp;
 use crate::base::pool::Idx;
-use crate::program::{Reg, RegCode};
+use crate::program::{NEXT_INDEX, Reg, RegCode};
+use crate::vm::run::build::keyed_item;
 use crate::vm::run::exec::Step;
 use crate::vm::*;
 use typedexec::INTERRUPT_CHECK_INTERVAL;
@@ -448,6 +449,19 @@ impl<'a> Vm<'a> {
                             fail!(VmErrorKind::IndexOutOfRange { index: k, len })
                         };
                         let v = tri!(walk(item, &code.paths[*path]));
+                        put_copy!(v, dst);
+                    }
+                    RegOp::IndexConst {
+                        dst,
+                        k,
+                        index,
+                        path,
+                    } => {
+                        let path = &code.paths[*path];
+                        let keys = const_keys(*index, path);
+                        charge!(regs[keys.clone()].iter().map(key_cost).sum());
+                        let v = tri!(const_item(&code.consts[*k], regs, *index, path));
+                        drop_keys(regs, keys, vars);
                         put_copy!(v, dst);
                     }
                     RegOp::LoadIndexField {
@@ -957,11 +971,7 @@ impl<'a> Vm<'a> {
                         }
                         Ok(Step::Yield(inner)) => {
                             // The other flows of the same `run` go on from this cost
-                            if matches!(inner, Inner::SyncDone) {
-                                self.sync_cost = steps;
-                            } else {
-                                self.fibers.spent = steps;
-                            }
+                            self.fibers.spent = steps;
                             return Ok(inner);
                         }
                         Err(kind) => fail!(kind),

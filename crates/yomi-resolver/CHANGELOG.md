@@ -2,6 +2,16 @@
 
 Changes to the `yomi-resolver` crate. Its first version is 0.5.0, listed in the repository's `CHANGELOG.md`. From then on, `yomi-resolver` has its own version.
 
+## 0.5.2 (2027-01-01)
+
+### Added
+
+- `project::is_drive_top` tells whether a path is the top of a file system (`/`, `C:\`).
+
+### Fixed
+
+- `modules.root` that is the top of a drive (`/`, `C:/`) is an error (`project_file_root`). The whole drive was searched for modules, which took minutes on Windows.
+
 ## 0.5.1 (2026-12-31)
 
 ### Security

@@ -66,13 +66,13 @@ impl Hof {
 
 /// The lambda literal of a function argument that can be written in the loop of the higher-order method: it has `count`
 /// parameters and none is annotated (an annotation is checked against the expected type by the general path), and its body
-/// has no `return` (which would leave the loop).
+/// has no `return` or `?` (which would leave the loop).
 pub(in crate::compile) fn inline_lambda(e: &Expr, count: usize) -> Option<&Lambda> {
     match e {
         Expr::Lambda(l)
             if l.params.len() == count
                 && l.params.iter().all(|p| p.ty.is_none())
-                && !crate::syntax::visit::has_return(&l.body) =>
+                && !crate::syntax::visit::leaves_early(&l.body) =>
         {
             Some(l)
         }
@@ -444,7 +444,11 @@ impl Compiler<'_> {
 
     /// The return type written as `-> T` (checked against the expected one).
     #[inline(never)]
-    fn lambda_ret(&mut self, l: &Lambda, hint_ret: Option<&Ty>) -> Option<Ty> {
+    pub(in crate::compile::expr) fn lambda_ret(
+        &mut self,
+        l: &Lambda,
+        hint_ret: Option<&Ty>,
+    ) -> Option<Ty> {
         let written = self.ty_from_name(l.ret.as_ref()?)?;
         if let Some(h) = hint_ret
             && written != *h

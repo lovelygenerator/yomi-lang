@@ -1,0 +1,5 @@
+停止 ui::say("Some(5)")
+停止 ui::say("nm5")
+停止 ui::say("Some(10)")
+停止 ui::say("None")
+終了

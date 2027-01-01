@@ -214,6 +214,7 @@ impl Vm<'_> {
         // The instruction that failed may have been running `fn`s of its own
         self.sync_marks.clear();
         self.kept_frames.clear();
+        self.contract_rngs.clear();
         self.sync_value = None;
         self.pending_refs.clear();
         self.choice = ChoiceBuild::default();

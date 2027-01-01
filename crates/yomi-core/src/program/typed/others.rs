@@ -127,6 +127,20 @@ impl TypedStep<'_> {
                 o.own(*index)?;
                 o.put(*dst, t)?;
             }
+            RegOp::IndexConst {
+                dst,
+                k,
+                index,
+                path,
+            } => {
+                let path = &reg.paths[*path];
+                let t = const_item_type(&reg.consts[*k], path);
+                let more = path.iter().filter(|&&s| s == NEXT_INDEX).count();
+                for r in *index..=*index + more as Reg {
+                    o.own(r)?;
+                }
+                o.put(*dst, t)?;
+            }
             RegOp::IndexField {
                 dst,
                 list,
@@ -598,6 +612,29 @@ struct OtherUse<'a, 'p> {
     load: Vec<(u8, Kind)>,
     spill_rows: Vec<RowAt>,
     load_rows: Vec<RowAt>,
+}
+
+/// The type of what `path` reaches from an element of a constant `list` or `map`, if it is a number, a `bool` or a `char`
+/// (all elements have the type of the first).
+fn const_item_type(base: &Value, path: &[u32]) -> Option<Ty> {
+    let first = |v: &Value| match v {
+        Value::List(items) => items.at(0).cloned(),
+        Value::Map(entries) => Some(entries.iter().next()?.1.clone()),
+        _ => None,
+    };
+    let v = path.iter().try_fold(first(base)?, |v, &f| match &v {
+        v if f == NEXT_INDEX => first(v),
+        Value::Struct(st) | Value::Tuple(st) => st.values().get(f as usize).cloned(),
+        _ => None,
+    })?;
+    match v {
+        Value::Int(_) => Some(Ty::Int),
+        Value::Float(_) => Some(Ty::Float),
+        Value::Fixed(_) => Some(Ty::Fixed),
+        Value::Bool(_) => Some(Ty::Bool),
+        Value::Char(_) => Some(Ty::Char),
+        _ => None,
+    }
 }
 
 impl OtherUse<'_, '_> {

@@ -213,6 +213,23 @@ label start {
     ));
 }
 
+// @spec: select.self-join select.wait-and-else
+#[test]
+fn a_select_that_cannot_wait_for_its_own_flow_takes_its_else_arm() {
+    let reg = registry();
+    for arm in [
+        "let _ = me.join() => { ${1} }",
+        "let _ = own.join_next() => { ${1} }",
+    ] {
+        let src = format!(
+            "label worker(rx: Receiver<Fiber<()>>) {{\n  if let Some(me) = rx.recv() {{\n    let mut own = [me]\n    select {{\n      {arm}\n      else => {{ other }}\n    }}\n  }}\n}}\nlabel start {{\n  let (tx, rx) = channel::<Fiber<()>>()\n  let f = spawn worker(rx)\n  tx.send(f)\n  f.join()\n}}\n"
+        );
+        let prog = compile_ok(&src);
+        let mut vm = Vm::new(&prog, &reg, VmConfig::default()).unwrap();
+        assert_eq!(trace(&mut vm), vec![t("other", 1)], "{arm}");
+    }
+}
+
 // @spec: select.arms select.statement-only select.where select.not-in-fn select.not-in-defer
 #[test]
 fn select_compile_errors() {

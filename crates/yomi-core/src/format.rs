@@ -88,7 +88,7 @@ pub(super) struct Formatter<'a> {
     /// An error met while formatting the statements of a value block.
     failed: Option<FormatError>,
     /// The depths of the `fn`s whose bodies are being written (a `fn` written in a body is inside another).
-    fn_at: Vec<usize>,
+    fn_at: Vec<(usize, u32)>,
     /// Where the calls of stop commands start (line and column), when known: call statements there are written with `@`,
     /// other call statements without it. When `None`, call statements keep `@` as written.
     stops: Option<Vec<(u32, u32)>>,
@@ -142,7 +142,8 @@ pub(super) fn display_width(s: &str) -> usize {
 impl<'a> Formatter<'a> {
     /// Opens the body of a `fn`.
     fn open_fn(&mut self) {
-        self.fn_at.push(self.depth());
+        let args = core::mem::replace(&mut self.p.block_args, 0);
+        self.fn_at.push((self.depth(), args));
         self.p.fn_body = true;
         self.ctx.push(Ctx::Block);
     }
@@ -390,7 +391,7 @@ impl<'a> Formatter<'a> {
         }
         // A `use` or a `fn` in a body
         let word = first_word(t);
-        if word == "use" || (word == "fn" && self.p.block_args == 0) {
+        if word == "use" || word == "fn" {
             return self.local_item_line(raw, no, off);
         }
         self.statement_line(raw, no, off)
@@ -401,8 +402,9 @@ impl<'a> Formatter<'a> {
         let comment = comment_of(raw);
         let tail = strip_comment(&raw[off + 1..]).trim();
         let closed = self.ctx.pop();
-        if self.fn_at.last() == Some(&self.depth()) {
-            self.fn_at.pop();
+        let depth = self.depth();
+        if let Some((_, args)) = self.fn_at.pop_if(|(d, _)| *d == depth) {
+            self.p.block_args = args;
             self.p.fn_body = !self.fn_at.is_empty();
         }
         if let Some(Ctx::Choice(g)) = closed {

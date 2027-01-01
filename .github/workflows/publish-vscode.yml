@@ -1,0 +1,48 @@
+# yomi-cli の Release を公開（下書きを外す）すると、添えてある VS Code 拡張（.vsix）を、そのまま Marketplace に出す。公開側だけで動く。
+# トークンは置かない（Trusted Publishing）。Marketplace の発行者のページに、このリポジトリとこのファイルの名前を登録しておく。
+# 失敗しても Release はそのまま残る。直したら、失敗したジョブを再実行するか、タグを指定して手で動かす。
+name: publish-vscode
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release that has the .vsix (yomi-cli-v0.5.2)"
+        required: true
+
+permissions: {}
+
+env:
+  TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+jobs:
+  marketplace:
+    if: github.repository == 'lovelygenerator/yomi-lang' && startsWith(inputs.tag || github.event.release.tag_name, 'yomi-cli-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # vsce は package-lock.json の版。依存のスクリプトは動かさない（公開の権限を持つジョブのため）
+      - run: npm ci --ignore-scripts
+      - run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'yomi-vscode-*.vsix' --dir "$RUNNER_TEMP/vsix"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # 同じ版が出ていれば、何もせずに成功する（拡張の版を上げない yomi-cli の Release もあるため）。そのことは警告で知らせる
+      - run: |
+          npx --no -- vsce publish --oidc --skip-duplicate --packagePath "$RUNNER_TEMP"/vsix/*.vsix 2>&1 | tee "$RUNNER_TEMP/publish.log"
+          if grep -q 'already published' "$RUNNER_TEMP/publish.log"; then
+            echo "::warning::This version of the extension is already on the Marketplace, so nothing was published."
+          fi

@@ -1,0 +1,19 @@
+// @spec: trait.assoc-fn.type-param constraint.operator.dispatch
+// 演算子の `impl` の中の `U::EPS`・`U::f()`
+trait Tol { const EPS: float; fn f() -> float }
+struct Cm {}
+impl Tol for Cm { const EPS: float = 0.5; fn f() -> float { 2.0 } }
+struct Len<U> { v: float, u: U }
+impl<U: Tol> Add for Len<U> { type Output = float; fn add(self, o: Self) -> float { self.v + U::EPS + U::f() } }
+impl<U: Tol> Neg for Len<U> { type Output = float; fn neg(self) -> float { U::EPS } }
+impl<U: Tol> Mul<float> for Len<U> { type Output = float; fn mul(self, o: float) -> float { U::EPS * o } }
+fn twice<U: Tol>(a: Len<U>) -> float { a + a }
+label start {
+    let a = Len { v: 1.0, u: Cm {} }
+    @ui::say("${a + a}")
+    @ui::say("${-a}")
+    @ui::say("${a * 4.0}")
+    @ui::say("${a * 4}")
+    @ui::say("${twice(a)}")
+    end
+}

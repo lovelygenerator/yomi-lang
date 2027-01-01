@@ -49,13 +49,26 @@ impl Compiler<'_> {
                 .type_map
                 .insert("Self".to_string(), i as u32);
         }
+        let target = self.impl_targets.get(&flat).cloned();
+        let outer_self = core::mem::replace(&mut self.body_self, target);
         let const_body = self.const_fns.contains_key(&flat).then_some(flat);
         let outer_const = core::mem::replace(&mut self.const_fn_body, const_body);
         self.body_dicts = self.dict_locals(flat);
         let hidden = self.body_dicts.len() as u32;
         self.next_contract = self.contract_of(f, flat, true);
+        let by_value = self.impls.iter().find(|im| {
+            self.chosen_by_value(im.trait_idx) && im.methods.values().any(|&f| f == flat)
+        });
+        let by_value = by_value.map(|im| self.traits[im.trait_idx].name.clone());
+        let outer_by_value = core::mem::replace(&mut self.body_by_value, by_value);
+        self.table_used = false;
         let (ctx, code, _) = self.body(f, &sig, true);
+        if self.table_used {
+            self.uses_tables.insert(flat);
+        }
+        self.body_by_value = outer_by_value;
         self.const_fn_body = outer_const;
+        self.body_self = outer_self;
         if self_ty.is_some() {
             self.modules[self.cur_mod].type_map.remove("Self");
         }

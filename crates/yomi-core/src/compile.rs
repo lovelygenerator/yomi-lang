@@ -876,6 +876,7 @@ impl Compiler<'_> {
 
     /// Makes an IR expression.
     fn node(&mut self, kind: ExprKind, line: u32) -> ExprId {
+        self.contract_calls |= self.in_contract && contracts::may_run_fn(&kind);
         self.ctx().ir.expr(kind, line)
     }
 

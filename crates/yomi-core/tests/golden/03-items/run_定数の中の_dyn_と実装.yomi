@@ -1,0 +1,22 @@
+// @spec: trait.dyn
+// 定数の dyn の値
+trait Shape { fn a(&self) -> int }
+impl Shape for int { fn a(&self) -> int { self } }
+struct Sq { s: int }
+impl Shape for Sq { fn a(&self) -> int { self.s } }
+const C: list<dyn Shape> = [3, Sq { s: 4 }]
+save var c: dyn Shape = Sq { s: 2 }
+save var m: map<str, dyn Shape> = map { "a": 1 }
+const O: Option<dyn Shape> = Some(3)
+const T: (dyn Shape, int) = (3, 4)
+const D: dyn Shape = 5
+const E: list<dyn Shape> = [D, D]
+label start {
+    @ui::say("${C.map(|x| x.a())}")
+    @ui::say("${c.a()}")
+    @ui::say("${m["a"].a()}")
+    @ui::say("${O.map(|q| q.a())}")
+    @ui::say("${T.0.a()}")
+    @ui::say("${E[1].a()}")
+    end
+}

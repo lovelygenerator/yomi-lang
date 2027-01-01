@@ -6,6 +6,7 @@ use crate::compile::decl::assoc_types::written_params;
 use crate::compile::decl::generic::fresh_name;
 use crate::compile::*;
 
+mod bounds;
 mod builtin;
 mod calls;
 mod dyns;
@@ -134,22 +135,27 @@ fn builtin_args(ty: &Ty) -> Option<Vec<Ty>> {
     })
 }
 
-/// The type parameters of an `impl` with the traits they must implement (an entry of `Compiler::dyn_impls`).
-fn dyn_params(im: &ImplInfo) -> Vec<(String, Vec<String>)> {
-    im.type_params
-        .iter()
-        .map(|p| {
-            let ts = p
-                .constraints
-                .iter()
-                .filter_map(|c| match c {
-                    Constraint::Trait(t) => Some(t.clone()),
-                    _ => None,
-                })
-                .collect();
-            (p.name.to_string(), ts)
-        })
-        .collect()
+/// Whether values of `ty` are `Display` without an `impl`: those of the built-in types, whatever is inside them.
+/// (`Program::implements_kind` says the same of values.)
+pub(in crate::compile) fn always_displayed(ty: &Ty) -> bool {
+    match ty {
+        Ty::Enum(name, _) => **name == *ORDERING,
+        Ty::Struct(name, _) => **name == *RANGE,
+        Ty::Unit
+        | Ty::Int
+        | Ty::Float
+        | Ty::Fixed
+        | Ty::Bool
+        | Ty::Char
+        | Ty::Str
+        | Ty::Identity
+        | Ty::List(_)
+        | Ty::Map(..)
+        | Ty::Option(_)
+        | Ty::Result(..)
+        | Ty::Tuple(_) => true,
+        _ => false,
+    }
 }
 
 fn mentions_self(t: &TyName) -> bool {
@@ -175,7 +181,7 @@ impl Compiler<'_> {
                 continue;
             }
             let idx = self.traits.len();
-            let name = format!("{}::{}", self.decl_prefix(), d.name);
+            let name = self.decl_name(&d.name);
             // Associated types are given where the trait is written (`dyn Bag<Item = int>`)
             let dyn_ok = !d.methods.iter().any(|m| {
                 !m.has_self
@@ -209,6 +215,17 @@ impl Compiler<'_> {
 
     /// Looks up a trait written in a script (`Trait` or `module.Trait`). Reports an unknown name.
     pub(in crate::compile) fn resolve_trait(&mut self, written: &str, pos: Pos) -> Option<usize> {
+        if let Some((m, written)) = crate::compile::delegate::seen_from(written) {
+            let here = core::mem::replace(&mut self.cur_mod, m);
+            let n = self.diags.len();
+            let found = self.resolve_trait(written, pos);
+            self.diags.truncate(n);
+            self.cur_mod = here;
+            if found.is_none() {
+                self.name_error(pos, DiagCode::UnknownType, written);
+            }
+            return found;
+        }
         let found = match written.rsplit_once("::") {
             None if matches!(written, FROM | INTO) && !self.hides_builtin_trait(written) => {
                 self.trait_index(written)
@@ -257,10 +274,11 @@ impl Compiler<'_> {
 
     /// A trait's name for diagnostics (without the module when it is this module's).
     pub(in crate::compile) fn trait_shown(&self, full: &str) -> String {
-        match full.rsplit_once("::") {
-            Some((m, short)) if m == self.md().name => short.to_string(),
-            _ => full.to_string(),
+        let own = |i: usize| self.traits[i].module == self.cur_mod;
+        if full.contains("::") && self.trait_index(full).is_some_and(own) {
+            return last_segment(full).to_string();
         }
+        full.to_string()
     }
 
     /// Whether values of `ty` implement the trait `full` (a type parameter through its constraints).
@@ -289,6 +307,9 @@ impl Compiler<'_> {
             return true;
         }
         if full == LERP_FIXED && matches!(ty, Ty::Int | Ty::Fixed) {
+            return true;
+        }
+        if full == DISPLAY && always_displayed(ty) {
             return true;
         }
         if full == DEFAULT {
@@ -351,8 +372,67 @@ impl Compiler<'_> {
             ) else {
                 return true;
             };
-            p.constraints.iter().all(|c| self.meets(&a, c))
+            p.constraints
+                .iter()
+                .all(|c| self.meets_put(&a, c, &names, &s))
         })
+    }
+
+    /// Whether `ty` meets the constraint `c` of a type parameter whose list is `names`, with the types decided for them in
+    /// `s` put in the types that `c` names (`T: Add<Output = T>`). One with a type not decided counts as met.
+    pub(in crate::compile) fn meets_put(
+        &self,
+        ty: &Ty,
+        c: &Constraint,
+        names: &[&str],
+        s: &crate::compile::decl::generic::Bindings,
+    ) -> bool {
+        use crate::compile::decl::generic::{bound, fresh};
+        let put = |t: &Ty| bound(&fresh(t, names), s);
+        match c {
+            Constraint::Op { name, rhs, output } => {
+                let rhs = match rhs.as_ref().map(put) {
+                    Some(None) => return true,
+                    rhs => rhs.flatten(),
+                };
+                put(output).is_none_or(|out| self.op_meets(ty, name, rhs.as_ref(), &out))
+            }
+            Constraint::Assoc {
+                trait_name,
+                name,
+                ty: want,
+            } => put(want).is_none_or(|want| {
+                let c = Constraint::Assoc {
+                    trait_name: trait_name.clone(),
+                    name: name.clone(),
+                    ty: want,
+                };
+                self.meets(ty, &c)
+            }),
+            // `T: Convert<U>`
+            Constraint::Trait(full) => match self.trait_index(full) {
+                Some(t) if self.is_open_instance(t) => {
+                    let Some((base, args)) = &self.traits[t].base else {
+                        return false;
+                    };
+                    let args: Option<Vec<Ty>> = args.iter().map(put).collect();
+                    args.is_none_or(|args| self.implements_instance(ty, *base, &args))
+                }
+                _ => self.implements(ty, full),
+            },
+            _ => self.meets(ty, c),
+        }
+    }
+
+    /// Whether `ty` implements the trait `base` with the type arguments `args`, which may not have an instance yet.
+    fn implements_instance(&self, ty: &Ty, base: usize, args: &[Ty]) -> bool {
+        if let Some(i) = self.instance_of(base, args) {
+            return self.implements(ty, &self.traits[i].name);
+        }
+        // Without an instance no `impl` names these arguments; one with type parameters can fit them
+        type_key(ty)
+            .and_then(|key| self.template_for(base, &key, args))
+            .is_some()
     }
 
     /// Whether `ty` is a `struct` whose fields all have default values (it implements `Default` without an `impl`).
@@ -373,12 +453,10 @@ impl Compiler<'_> {
         {
             return fields.iter().all(|(f, _)| decl.field_default(f).is_some());
         }
-        let Some((module, short)) = n.rsplit_once(crate::base::ident::PATH_SEP) else {
+        let Some(m) = self.type_modules.get(&n[..]).map(|&i| &self.modules[i]) else {
             return false;
         };
-        let Some(m) = self.modules.iter().find(|m| m.name == module) else {
-            return false;
-        };
+        let short = last_segment(n);
         fields.iter().all(|(f, _)| {
             m.consts
                 .contains_key(&crate::compile::decl::consts::field_default_name(short, f))

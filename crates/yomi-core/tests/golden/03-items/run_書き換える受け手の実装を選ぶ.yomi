@@ -1,0 +1,18 @@
+// @spec: trait.dispatch trait.method-body
+// 前の式の一時的な値でなく、受け手の値で実装を選ぶ（dyn）
+trait Mark { fn mark(&mut self) }
+struct Hits { n: int }
+impl Mark for Hits { fn mark(&mut self) { self.n += 1 } }
+impl Mark for int { fn mark(&mut self) { self = 1 } }
+save var g: int = 0
+label start {
+    let mut d: dyn Mark = Hits { n: 2 }
+    let zz = [g * 2 == 7]
+    d.mark()
+    @ui::say("${d}")
+    let mut e = 5
+    let zy = [g * 2 == 7, true, zz[0]]
+    e.mark()
+    @ui::say("${e}")
+    end
+}

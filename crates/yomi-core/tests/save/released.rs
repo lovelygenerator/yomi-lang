@@ -98,7 +98,7 @@ fn bless(dir: &Path, reg: &Registry) {
     std::fs::write(dir.join("expected.txt"), lines.join("\n") + "\n").unwrap();
 }
 
-// @spec: format.compat.released record.missing-fields
+// @spec: format.compat.released record.missing-fields load-shown.missing
 #[test]
 fn saves_of_released_versions_go_on_as_they_did() {
     let reg = registry();

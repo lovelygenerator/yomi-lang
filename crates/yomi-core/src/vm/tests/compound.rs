@@ -185,3 +185,105 @@ fn fields_of_list_elements_are_read_in_place_and_checked() {
             .any(|op| matches!(op, RegOp::Index { .. }))
     );
 }
+
+#[test]
+fn elements_of_constants_are_read_without_copying_the_constant() {
+    let src = r#"struct Q { k: int, f: float }
+struct B { x: int, q: Q, n: str, xs: list<int> }
+const NS: list<int> = [3, 5, 8]
+const GRID: list<list<int>> = [[1, 2], [3, 4]]
+const BS: list<B> = [B { x: 1, q: Q { k: 10, f: 0.5 }, n: "a", xs: [7] }, B { x: 2, q: Q { k: 20, f: 1.5 }, n: "b", xs: [8, 9] }]
+const M: map<str, B> = map { "p": B { x: 4, q: Q { k: 40, f: 2.5 }, n: "c", xs: [6] } }
+const ONE: B = B { x: 9, q: Q { k: 90, f: 9.5 }, n: "one", xs: [5, 6] }
+const NONE: list<int> = []
+fn sum() -> int {
+  let mut t = 0
+  let mut i = 0
+  while i < NS.len() {
+    t += NS[i]
+    i += 1
+  }
+  for y in 0..2 {
+    for x in 0..2 {
+      t += GRID[y][x] * 100
+    }
+  }
+  for i in 0..2 {
+    t += BS[i].q.k * 10000 + BS[i].xs[0]
+  }
+  return t
+}
+fn floats() -> float {
+  let mut t = 0.0
+  for i in 0..2 {
+    t += BS[i].q.f
+  }
+  return t + M["p"].q.f + ONE.q.f
+}
+fn other(key: str, i: int) -> str {
+  return "${M["${key}"].n} ${BS[i].n} ${BS[i].q} ${ONE.x} ${ONE.q.k} ${ONE.xs[i]} ${NONE.is_empty()} ${GRID[i]} ${NS[i - 1]}"
+}
+fn grid(y: int, x: int) -> int {
+  return GRID[y][x]
+}
+fn late(y: int) -> int {
+  return GRID[y][1 / (y - 5)]
+}
+"#;
+    let label = |body: &str| format!("{src}label start {{\n  {body}\n}}\n");
+    let cases = [
+        ("${sum()}", "301031"),
+        ("${floats()}", "14.0"),
+        (
+            "${other(\"p\", 1)}",
+            "c b Q { k: 20, f: 1.5 } 9 90 6 true [3, 4] 3",
+        ),
+        ("${grid(1, 0)} ${GRID[0][1]} ${BS[1].xs[1]}", "3 2 9"),
+        ("${other(\"q\", 1)}", "<key_not_found>"),
+        ("${grid(2, 0)}", "<index_out_of_range>"),
+        ("${grid(0, 2)}", "<index_out_of_range>"),
+        ("${grid(-1, 0)}", "<index_out_of_range>"),
+        // The first index is checked before the second is computed
+        ("${late(5)}", "<index_out_of_range>"),
+    ];
+    for (body, expected) in cases {
+        assert_eq!(texts(&label(body))[0], expected, "{body}");
+    }
+    let prog = compile_ok(&label("${sum()} ${floats()}"));
+    let copies = |f: &crate::program::FnCode| {
+        f.reg.ops.iter().any(|op| match *op {
+            RegOp::Const { k, .. } => {
+                matches!(
+                    f.reg.consts[k],
+                    Value::List(_) | Value::Map(_) | Value::Struct(_)
+                )
+            }
+            _ => false,
+        })
+    };
+    for name in ["sum", "floats", "grid"] {
+        let f = prog.fns.iter().find(|f| f.name == name).unwrap();
+        assert!(!copies(f), "{name}");
+        assert!(
+            f.reg
+                .ops
+                .iter()
+                .any(|op| matches!(op, RegOp::IndexConst { .. })),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_references_a_vm_makes_while_it_runs_do_not_count_in_the_shared_program() {
+    let prog = Arc::new(compile_ok("label start {\n  a\n}\n"));
+    let make = || Vm::new_shared(prog.clone(), Arc::new(registry()), VmConfig::default()).unwrap();
+    let (a, b) = (make(), make());
+    assert_eq!(Arc::strong_count(&prog), 3);
+    let running = (a.program.clone(), b.program.clone());
+    assert_eq!(Arc::strong_count(&prog), 3);
+    // A fork may run on another thread
+    let fork = a.program.for_other_vm();
+    assert_eq!(Arc::strong_count(&prog), 4);
+    drop((running, fork));
+}

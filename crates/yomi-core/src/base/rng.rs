@@ -64,6 +64,13 @@ impl Rng {
         self.inner.next_u64()
     }
 
+    /// Goes on as if [`Rng::next_u64`] had been called 2^128 times (the standard jump of xoshiro256++). Generators jumped
+    /// different numbers of times from one seed give sequences that do not overlap for 2^128 draws each.
+    pub fn jump(&mut self) {
+        self.draws += 1;
+        self.inner.jump();
+    }
+
     /// A decimal in [0.0, 1.0) (uses the upper 53 bits; the same state gives the same value on every platform).
     pub fn unit_f64(&mut self) -> f64 {
         (self.next_u64() >> 11) as f64 * (1.0 / (1u64 << 53) as f64)

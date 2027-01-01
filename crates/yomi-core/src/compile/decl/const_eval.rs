@@ -18,7 +18,9 @@ impl Compiler<'_> {
         let before = self.diags.len();
         let quiet = core::mem::replace(&mut self.const_quiet, false);
         let outer_stand_in = core::mem::replace(&mut self.const_stand_in, false);
+        let outer_unknown = core::mem::replace(&mut self.const_unknown, false);
         let v = self.const_rec(e, hint);
+        self.const_unknown |= outer_unknown;
         let used_failed = core::mem::replace(&mut self.const_quiet, quiet);
         if core::mem::replace(&mut self.const_stand_in, outer_stand_in) {
             // A `const fn` call has no value yet: this pass is not the last, and what it reports here may be wrong
@@ -114,13 +116,17 @@ impl Compiler<'_> {
             self.error(c.pos(), DiagCode::NotConstant, vec![]);
             return None;
         };
+        // The type of a value that its place decides (`None`, `1` next to `2.5`) comes from the other branch
+        let from_other = if hint.is_none() {
+            self.const_type_beside(taken, other)
+        } else {
+            None
+        };
+        let hint = hint.or(from_other.as_ref());
         let v = self.const_rec(taken, hint)?;
-        let before = self.diags.len();
-        let quiet = self.const_quiet;
+        let vt = self.const_expr_ty(taken, &v);
+        let o = self.const_not_run(other, hint.or(vt.as_ref()));
         let vt = v.ty();
-        let o = self.const_rec(other, Some(hint.unwrap_or(&vt)));
-        self.diags.truncate(before);
-        self.const_quiet = quiet;
         if let Some(o) = o
             && !o.matches_in(&vt, &self.types)
             && !v.matches_in(&o.ty(), &self.types)
@@ -129,6 +135,44 @@ impl Compiler<'_> {
             return None;
         }
         Some(v)
+    }
+
+    /// The type that the value `taken` of a branch takes from the values of the other branch, if it takes one.
+    #[inline(never)]
+    fn const_type_beside(&mut self, taken: &Expr, other: &Expr) -> Option<Ty> {
+        let int = super::consts::is_int_lit(taken);
+        if !int && !self.position_only(taken) {
+            return None;
+        }
+        let mut values = Vec::new();
+        branch_values(other, &mut values);
+        values.into_iter().find_map(|e| {
+            if super::consts::is_int_lit(e) || self.position_only(e) {
+                return None;
+            }
+            let v = self.const_quietly(e)?;
+            self.const_expr_ty(e, &v)
+                .filter(|t| !int || matches!(t, Ty::Float | Ty::Fixed))
+        })
+    }
+
+    /// The value of a part of a constant expression that is not computed when running (`b` of `false && b`), for its type:
+    /// what would fail when running is not reported.
+    #[inline(never)]
+    pub(super) fn const_not_run(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
+        let before = self.diags.len();
+        let quiet = core::mem::replace(&mut self.const_quiet, false);
+        let v = self.const_rec(e, hint);
+        if v.is_none() && self.diags.len() == before && !self.const_quiet {
+            self.error(e.pos(), DiagCode::NotConstant, vec![]);
+        }
+        let mut i = 0;
+        self.diags.retain(|d| {
+            i += 1;
+            i <= before || d.code != DiagCode::ConstEvalFailed
+        });
+        self.const_quiet = quiet;
+        v
     }
 
     /// An integer literal where a `float` is expected, as a constant (`negate` for `-n`). A literal that a `float` cannot hold
@@ -234,6 +278,14 @@ impl Compiler<'_> {
     }
 
     pub(in crate::compile) fn const_rec(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
+        let v = self.const_any(e, hint);
+        match (&v, hint) {
+            (Some(v), Some(Ty::Dyn(t))) if !self.const_dyn(v, t, e.pos()) => None,
+            _ => v,
+        }
+    }
+
+    fn const_any(&mut self, e: &Expr, hint: Option<&Ty>) -> Option<Value> {
         match self.module_path_reading(e) {
             Some(Ok(alt)) => return self.const_rec(&alt, hint),
             Some(Err(())) => {
@@ -263,9 +315,9 @@ impl Compiler<'_> {
             return self.const_int_as_float(*n, true, *p);
         }
         match e {
-            Expr::Unary(op, inner, _) => {
+            Expr::Unary(op, inner, p) => {
                 let h = if *op == UnOp::Neg { hint } else { None };
-                self.const_unary(*op, inner, h)
+                self.const_unary(*op, inner, *p, h)
             }
             Expr::Binary(op, a, b, p) => self.const_binary(*op, a, b, *p, hint),
             Expr::If(i) => self.const_if(i, hint),
@@ -305,6 +357,11 @@ impl Compiler<'_> {
                         StrPart::Text(t, ..) => out.push_str(t),
                         StrPart::Interp(x, ..) => {
                             let v = self.const_part(x, None)?;
+                            // The script's `fmt` is not called here
+                            if self.has_custom_display(&v.ty()) {
+                                self.error(x.pos(), DiagCode::NotConstant, vec![]);
+                                return None;
+                            }
                             out.push_str(&v.to_text());
                         }
                     }
@@ -550,6 +607,9 @@ impl Compiler<'_> {
         if let Some(r) = self.const_ref(e) {
             return self.const_named(r, hint, e.pos());
         }
+        if let Some(r) = self.trait_const_ref(e) {
+            return self.const_named(r, hint, e.pos());
+        }
         if let Some(v) = self.const_fn_name(e, hint) {
             return v;
         }
@@ -600,5 +660,17 @@ impl Compiler<'_> {
         };
         let written = crate::syntax::canon::expr(e);
         self.keep_const_fn_value(code, written, want, e.pos());
+    }
+}
+
+/// The values of the branches of `e`, through the `if`s in them (`e` itself if it is not an `if`).
+pub(super) fn branch_values<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match e {
+        Expr::If(i) => {
+            for v in i.then.value.iter().chain(&i.otherwise.value) {
+                branch_values(v, out);
+            }
+        }
+        _ => out.push(e),
     }
 }

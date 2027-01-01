@@ -63,7 +63,9 @@ impl<'a> Parser<'a> {
             return (Vec::new(), None);
         }
         self.depth += 1;
+        let uses = self.body_uses.len();
         let r = self.parse_block_inner(open);
+        self.body_uses.truncate(uses);
         self.depth -= 1;
         r
     }
@@ -129,7 +131,7 @@ impl<'a> Parser<'a> {
         }
         let joined = if item {
             self.join_expr(raw, no, off)
-        } else if self.block_args == 0 && first_word(t) == "fn" {
+        } else if first_word(t) == "fn" {
             self.join_header(raw, no, off)
         } else {
             self.join_statement(raw, no, off, off)
@@ -343,7 +345,7 @@ impl<'a> Parser<'a> {
             "choice" => self.parse_choice(line, off, line.pos(off)),
             "select" => self.parse_select(line, off, line.pos(off)),
             "scope" => self.parse_scope(line, off),
-            "fn" if self.block_args == 0 => self.parse_local_fn(line, off),
+            "fn" => self.parse_local_fn(line, off),
             // A loop label (`'outer: for …`), not a `char` literal (`'a'`)
             "" if line.text[off..].starts_with('\'')
                 && super::char_literal_end(line.text, off).is_none() =>
@@ -400,16 +402,18 @@ impl<'a> Parser<'a> {
         let saved = (
             core::mem::replace(&mut self.local_fn, true),
             core::mem::replace(&mut self.fn_body, false),
+            core::mem::replace(&mut self.block_args, 0),
         );
         let r = self.parse_label(line, off, true);
-        (self.local_fn, self.fn_body) = saved;
+        (self.local_fn, self.fn_body, self.block_args) = saved;
         r?;
         // The `fn`s written in its body were added before it
         let Some(decl) = self.out.fns.last().filter(|_| self.out.fns.len() > before) else {
             return err(DiagCode::UnexpectedEol, vec![], pos);
         };
         let flat = decl.name.clone();
-        let name = flat.rsplit("::").next().unwrap_or(&flat).to_string();
+        let last = flat.rsplit("::").next().unwrap_or(&flat);
+        let name = last.split('#').next().unwrap_or(last).to_string();
         Ok(Stmt::LocalFn { name, flat, pos })
     }
 
@@ -530,6 +534,7 @@ impl<'a> Parser<'a> {
                     let mut items = Vec::new();
                     super::decl::parse_import_tree(&mut ep, &mut Vec::new(), &mut items, 0, false)?;
                     ep.expect_end()?;
+                    self.body_uses.extend(items.iter().cloned());
                     let (globs, imports) = items
                         .into_iter()
                         .partition(|i| i.local == super::decl::GLOB);
@@ -556,7 +561,13 @@ impl<'a> Parser<'a> {
         if !word.is_empty()
             && let Some(st) = parse_target_stmt(line, off, word, pos)?
         {
-            return Ok(Some(st));
+            return Ok(Some(match st {
+                // In a block argument, a line that is not itself a statement is an item
+                Stmt::MethodCall(e, _) if self.block_args > 0 && !matches!(e, Expr::Try(..)) => {
+                    Stmt::Collect(e, false)
+                }
+                st => st,
+            }));
         }
         if self.block_args > 0 {
             if quote_shaped(t)
@@ -672,6 +683,7 @@ impl<'a> Parser<'a> {
         let Some(inner) = code.strip_suffix('}') else {
             return err(DiagCode::UnterminatedBlock, vec![], open);
         };
+        let uses = self.body_uses.len();
         let mut body = Vec::new();
         let parts = split_statements(inner);
         let count = parts.len();
@@ -694,6 +706,7 @@ impl<'a> Parser<'a> {
                 Err(e) => self.push(e),
             }
         }
+        self.body_uses.truncate(uses);
         Ok(body)
     }
 

@@ -749,6 +749,7 @@ pub(crate) fn error_code_args(kind: &VmErrorKind) -> (String, Json) {
         VmErrorKind::NegativeSqrt { x } => json!({ "x": x }),
         VmErrorKind::EmptyRemapRange { from } => json!({ "from": from }),
         VmErrorKind::InvalidShift { amount } => json!({ "amount": amount }),
+        VmErrorKind::NegativeDivisor { n } => json!({ "n": n }),
         VmErrorKind::FiberNotStopped { fiber } => json!({ "fiber": fiber }),
         VmErrorKind::InvalidCount { method, value } => json!({ "method": method, "value": value }),
         VmErrorKind::EntryNotFound(name) => json!({ "name": name }),

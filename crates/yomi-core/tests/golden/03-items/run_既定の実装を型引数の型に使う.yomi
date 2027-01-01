@@ -1,0 +1,15 @@
+// @spec: trait.assoc-fn.type-param trait.delegate.default-methods
+// 関数の表を取る `impl` の既定の実装を、型引数が決まらないまま呼ぶ（委譲も）
+trait Make { fn make() -> int }
+impl Make for int { fn make() -> int { 5 } }
+trait G { fn a(&self) -> int; fn g(&self) -> int { self.a() + 1 } }
+struct B<T> { v: T }
+impl<T: Make> G for B<T> { fn a(&self) -> int { T::make() } }
+fn all<T: Make>(b: B<T>) -> int { b.g() }
+struct W<T> { b: B<T> }
+impl<T: Make> G for W<T> by self.b {}
+label start {
+    @ui::say("${all(B { v: 1 })}")
+    @ui::say("${W { b: B { v: 1 } }.g()}")
+    end
+}

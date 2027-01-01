@@ -53,6 +53,7 @@ impl Program {
     fn fn_entry(&self, name: &str) -> Option<FnEntry>;
     fn value_from_json(&self, ty: &Ty, json: &str) -> Result<Value, DeclError>;
     fn tests(&self) -> &[TestInfo];
+    fn random_draws(&self, f: &FnEntry, registry: &Registry) -> Vec<RandomDraw>;
 }
 impl TestInfo {
     fn name(&self) -> &str;                // モジュール名::名前
@@ -62,6 +63,13 @@ impl TestInfo {
 impl LabelEntry {                          // FnEntry も同じ
     fn params(&self) -> &[Ty];             // 引数の型
     fn required(&self) -> usize;           // 省けない（既定値のない）引数の数
+}
+#[non_exhaustive]
+pub struct RandomDraw {
+    pub name: String,                      // 引くもの：`random` など組み込みの名前か、コマンドの正式名（`rand::between_int`）
+    pub module: String,                    // 台本のモジュール
+    pub unit: String,                      // 書いてある `fn`（ラムダ式は、書いてある `fn` かラベル）
+    pub line: u32,                         // 行（1 始まり）
 }
 ```
 
@@ -93,6 +101,13 @@ impl LabelEntry {                          // FnEntry も同じ
 - **VM のプログラム**：`Vm::program(&self) -> &Program` は、VM が動かしているプログラム（`reload` のあとは新しいもの）。印を作り直すときに使う。 <!-- rule: vm-program.accessor -->
 - **JSON から引数を読む**（feature `json`）：`Program::value_from_json(ty: &Ty, json: &str) -> Result<Value, DeclError>` は、`Registry::value_from_json`（[2.8a](../02-registry.md#28a-宣言ファイルを足すadd_decls)）と同じ書き方で値を読む。名前の型は、プログラムの型（コンパイルに使った登録表の型と、台本で宣言した型）で探す。戻り値などを書き出すときは `Value::to_json`（同じ書き方。読み戻せる）。
   - 印は、解決した `Program` のコードを指す。VM の `Program` がそのコードを持たないとき（`reload` で別の `Program` にしたあと、別にコンパイルした `Program`）は `entry_not_found`（引数 `name` は印の名前）。`Program` の写し（`clone`）・`Arc` で共有した `Program` では使える。 <!-- rule: entry-handle.code-mismatch -->
+- **`random_draws`**：`f` を呼んだときに VM の乱数（主の系列と名前つきの系列）を引きうる所の一覧。`call_fn` は乱数を元に戻すので、引く `fn` は、呼ぶたびに同じ値を返す。状態に入れた生成器（`rand::Rng`）から引く決まりのホストは、読み込むときに調べて断れる。
+  - `f` が呼ぶ `fn`・メソッド・演算子の実装・ラムダ式と、値を比べる・並べる・文字列にするときに動く `eq`・`cmp`・`fmt` をたどる。空なら、`f` は引かない。 <!-- rule: random-draws.reach -->
+  - 関数の値と `dyn` の値を呼ぶ所では、その型でありうるものをすべてたどる。実際には呼ばれないものが入ることはあるが、引く所は漏れない。 <!-- rule: random-draws.values -->
+  - 引くものは、`random`・`random_float`・`list` の `shuffle`・`choose` と、乱数つき問い合わせ型のコマンド（[2.3](../02-registry.md)）。`rand::Rng` のメソッドは、VM の乱数を引かないので入らない。 <!-- rule: random-draws.what -->
+  - パッケージのソースの中で引くときは、パッケージを呼んだ台本の行を場所にする。 <!-- rule: random-draws.package-line -->
+  - 並びは、モジュールの順、その中は行の順。同じ所の同じ名前は 1 つにまとめる。 <!-- rule: random-draws.order -->
+  - コマンドが乱数つきかは登録表で見分けるので、`registry` にはコンパイルに使ったものを渡す。登録表にないコマンドは、引くものとして入れる。 <!-- rule: random-draws.registry -->
 - **待機中のセーブ**：待機中も `save`・`snapshot` できる。位置とコールスタックを持たず、変数（`save var`・ホストの変数）・パッケージの状態・`visited`・`once_done`・乱数・履歴を持つ（[4.3](../04-save/03-body.md) の `idle`）。ロードした VM は待機中になり、ホストは `start_label`・`call_fn` で続ける。 <!-- rule: vm-idle.save -->
 
 ```rust

@@ -3,7 +3,6 @@
 
 use super::load::{lenient_start, position_lost};
 use super::*;
-use crate::value::saved::Code;
 use crate::value::{ChannelId, FiberId};
 use crate::vm::fiber::End;
 use crate::vm::fiber::{Flow, Origin, Root, SelectWait, Switch, Wait};
@@ -57,11 +56,6 @@ impl Vm<'_> {
         f.cur_from = b.cur_from;
         f.last = b.last;
         f.seq = b.seq;
-        f.waited = b
-            .waited
-            .iter()
-            .map(|w| (FiberId(w.fiber), w.seq, w.time))
-            .collect();
         f.last_channel = b.last_channel;
         f.cur_scopes = b
             .cur_scopes
@@ -72,11 +66,13 @@ impl Vm<'_> {
             .channels
             .iter()
             .map(|c| {
-                let find = |key: Code<&str>, captures: &[Value]| find_fn(program, key, captures);
                 let queue = c
                     .queue
                     .iter()
-                    .map(|v| v.decode_named(&find).unwrap_or(Value::Unit))
+                    .map(|v| match &c.elem {
+                        Some(ty) => global_value(program, v, ty),
+                        None => named_value(program, v).unwrap_or(Value::Unit),
+                    })
                     .collect();
                 (
                     crate::value::ChannelId(c.id),
@@ -101,10 +97,9 @@ impl Vm<'_> {
             .ends
             .iter()
             .map(|e| {
-                let find = |key: Code<&str>, captures: &[Value]| find_fn(program, key, captures);
                 let end = match &e.end {
                     SavedEnd::Returned(v) => {
-                        v.decode_named(&find).map_or(End::Cancelled, End::Returned)
+                        named_value(program, v).map_or(End::Cancelled, End::Returned)
                     }
                     SavedEnd::Cancelled => End::Cancelled,
                     SavedEnd::Failed(code) => End::Failed(code.clone()),
@@ -113,6 +108,13 @@ impl Vm<'_> {
             })
             .collect();
         f.ends_bytes = f.ends.values().map(End::bytes).sum();
+        self.load_waited(b);
+    }
+
+    /// Puts in what the host said each stop point has waited.
+    pub(super) fn load_waited(&mut self, b: &FibersBody) {
+        let waited = b.waited.iter();
+        self.fibers.waited = waited.map(|w| (FiberId(w.fiber), w.seq, w.time)).collect();
     }
 
     /// Goes back to the start of the label of the save's position: a fiber starts again from the label it was started
@@ -381,7 +383,7 @@ impl Vm<'_> {
             if matches!(load, FiberLoad::Resolved(_)) {
                 let at = self.flow_index(id);
                 if let Wait::Stopped { ordinal } = self.fibers.parked[at].wait
-                    && !self.stop_flow(program, at, ordinal)?
+                    && !self.stop_flow(fb, at, ordinal, compat)?
                 {
                     let flow = self.fibers.parked.remove(at);
                     load = self.restart_flow(program, fb, flow, compat)?;
@@ -410,16 +412,16 @@ impl Vm<'_> {
 
     /// Makes the arguments of the stop point where the parked flow `at` waits, with the flow in the fields of the VM (the
     /// flow that was there takes its place meanwhile). `false` when they cannot be made.
-    fn stop_flow(&mut self, program: &Program, at: usize, ordinal: u32) -> Result<bool, LoadError> {
+    fn stop_flow(
+        &mut self,
+        fb: &FlowBody,
+        at: usize,
+        ordinal: u32,
+        compat: &Compat<'_>,
+    ) -> Result<bool, LoadError> {
         let cap = core::mem::take(&mut self.cap);
         self.swap_parked(at);
-        let code = &program.labels[self.label];
-        let stop = &code.stops[ordinal as usize];
-        let rebuilt = if stop.fn_args {
-            self.yield_from_record(code, stop, ordinal)
-        } else {
-            self.rebuild_yield(ordinal)?
-        };
+        let rebuilt = self.restore_yield(ordinal, fb.shown.as_ref(), fb.position.hash, compat)?;
         let ok = rebuilt.is_some();
         if let Some(y) = rebuilt {
             self.install_current(y, ordinal);
@@ -461,7 +463,6 @@ fn place_flow(program: &Program, fb: &FlowBody, p: Parts, flow: &mut Flow) -> Op
     flow.locals = p.locals;
     flow.frames = p.frames;
     flow.in_block = p.in_block;
-    let find = |key: Code<&str>, captures: &[Value]| find_fn(program, key, captures);
     let waits = if !fb.selecting.is_empty() {
         Some(Wait::Selecting(
             fb.selecting
@@ -476,7 +477,7 @@ fn place_flow(program: &Program, fb: &FlowBody, p: Parts, flow: &mut Flow) -> Op
                         SavedSelectWait::Recv(c) => SelectWait::Recv(ChannelId(*c)),
                         SavedSelectWait::Send(c, v) => SelectWait::Send {
                             channel: ChannelId(*c),
-                            value: v.decode_named(&find)?,
+                            value: named_value(program, v)?,
                         },
                         SavedSelectWait::Disabled => SelectWait::Disabled,
                     })
@@ -486,7 +487,7 @@ fn place_flow(program: &Program, fb: &FlowBody, p: Parts, flow: &mut Flow) -> Op
     } else if let Some((c, v)) = &fb.sending {
         Some(Wait::Sending {
             channel: ChannelId(*c),
-            value: v.decode_named(&find)?,
+            value: named_value(program, v)?,
         })
     } else {
         match (fb.joining, fb.receiving) {
@@ -530,10 +531,9 @@ fn root(program: &Program, r: &RootBody, compat: &Compat<'_>) -> Option<Root> {
     if r.args.len() != n {
         return None;
     }
-    let find = |key: Code<&str>, captures: &[Value]| find_fn(program, key, captures);
     let mut args = Vec::with_capacity(n);
     for (v, l) in r.args.iter().zip(&code.locals) {
-        let v = v.decode_named(&find)?;
+        let v = typed_value(program, v, &l.ty)?;
         if !compat.ok(&v, &l.ty) {
             return None;
         }

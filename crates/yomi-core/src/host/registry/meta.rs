@@ -232,6 +232,12 @@ impl Registry {
         Ok(())
     }
 
+    /// Whether the constant query `command` cannot be computed, because this registry only checks scripts and has just its
+    /// declaration ([`Registry::is_decl_only`]).
+    pub(crate) fn is_unknown_constant(&self, command: &str) -> bool {
+        self.decl_only && self.natives.iter().any(|d| d.name == command && d.no_value)
+    }
+
     /// The function of the constant query `command` (by its official name), if it is one.
     pub(crate) fn pure_fn(&self, command: &str) -> Option<PureFn> {
         self.natives

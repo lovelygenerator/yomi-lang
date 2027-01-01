@@ -1,0 +1,58 @@
+// @spec: trait.dispatch trait.method-body
+// 前の式の一時的な値でなく、受け手の値で実装を選ぶ（型引数）
+trait Mark { fn mark(&mut self) }
+struct Hits { n: int }
+impl Mark for Hits { fn mark(&mut self) { self.n += 1 } }
+impl Mark for int { fn mark(&mut self) { self = 1 } }
+fn go<T: Mark>(x: &mut T, k: int) {
+    if k * 2 == 7 {
+        return
+    }
+    x.mark()
+}
+fn go2<T: Mark>(xs: &mut list<T>, k: int) {
+    if k * 2 == 7 {
+        return
+    }
+    xs[0].mark()
+}
+fn go3<T: Mark>(xs: &mut list<T>, k: int) {
+    if k * 2 == 7 {
+        return
+    }
+    for q in &mut xs {
+        if k * 2 == 7 {
+            return
+        }
+        q.mark()
+    }
+}
+fn go4<T: Mark>(m: &mut map<str, T>, k: int) {
+    if k * 2 == 7 {
+        return
+    }
+    m["a"].mark()
+}
+struct P<T> { t: T }
+fn go5<T: Mark>(m: &mut P<T>, k: int) {
+    if k * 2 == 7 {
+        return
+    }
+    m.t.mark()
+}
+label start {
+    let mut h = Hits { n: 1 }
+    go(&mut h, 1)
+    @ui::say("${h.n}")
+    let mut hs = [h, h]
+    go2(&mut hs, 1)
+    go3(&mut hs, 1)
+    @ui::say("${hs.map(|x| x.n)}")
+    let mut m = map { "a": h }
+    go4(&mut m, 1)
+    @ui::say("${m["a"].n}")
+    let mut p = P { t: h }
+    go5(&mut p, 1)
+    @ui::say("${p.t.n}")
+    end
+}

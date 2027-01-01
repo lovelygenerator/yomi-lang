@@ -465,13 +465,24 @@ pub(crate) fn parse_migrations(source: &str, module: &str) -> (MigrationsAst, Ve
                         .parse::<i64>()
                         .unwrap_or(i64::MAX);
                     ep.expect_char('{')?;
+                    ep.skip_ws()?;
+                    // `migrate N {}`
+                    let empty = ep.peek() == Some('}');
+                    if empty {
+                        ep.bump();
+                    }
                     ep.expect_end()?;
                     seen_block = true;
-                    open = Some(MigrateAst {
+                    let block = MigrateAst {
                         version,
                         pos: line.pos(off),
                         stmts: Vec::new(),
-                    });
+                    };
+                    if empty {
+                        out.blocks.push(block);
+                    } else {
+                        open = Some(block);
+                    }
                     Ok(())
                 }
                 ("}", true) => {

@@ -1,0 +1,82 @@
+// @spec: const.type const.constant-expr
+struct Slot<T> {
+    v: T,
+}
+
+struct Bag {
+    items: list<str>,
+    slot: Slot<int>,
+}
+
+trait Named {
+    fn name(self) -> str
+}
+
+impl Named for int {
+    fn name(self) -> str {
+        "int"
+    }
+}
+
+impl Named for str {
+    fn name(self) -> str {
+        "str"
+    }
+}
+
+const fn below(n: int) -> list<int> {
+    let mut out: list<int> = []
+    for i in 0..n {
+        out.push(i)
+    }
+    out
+}
+
+const fn found(n: int) -> Option<int> {
+    if n > 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+const fn table(n: int) -> map<int, str> {
+    map {}
+}
+
+const EMPTY: list<int> = []
+const SAME = EMPTY
+const BELOW = below(3)
+const NOT_FOUND = found(0)
+const FOUND = found(2)
+const TABLE = table(1)
+const SLOT: Slot<int> = Slot { v: 1 }
+const SLOT2 = SLOT
+const BAG = Bag { items: [], slot: SLOT }
+const ITEMS = BAG.items
+const DEEP = BAG.slot
+const PAIR = (EMPTY, SLOT)
+const NESTED = [EMPTY, [1]]
+const WRAPPED = Some(EMPTY)
+const BY_KEY = map { 1: EMPTY }
+const MIXED: list<dyn Named> = [1, "a"]
+const MIXED2 = MIXED
+const EITHER = if true { EMPTY } else { [1] }
+const NONE_FIRST = if true { None } else { Some("a") }
+const FLOAT = if true { 1 } else { 2.5 }
+
+label start {
+    let mut same = SAME
+    same.push(1)
+    @ui::say("${same} ${BELOW} ${NOT_FOUND} ${FOUND} ${TABLE.len()}")
+    let mut slot = SLOT2
+    slot.v += DEEP.v
+    @ui::say("${slot.v} ${ITEMS.len()} ${PAIR.0.len()} ${PAIR.1.v + 1}")
+    @ui::say("${NESTED} ${WRAPPED} ${BY_KEY}")
+    let mut names = ""
+    for x in MIXED2 {
+        names += x.name()
+    }
+    @ui::say("${names} ${EITHER} ${NONE_FIRST == None} ${FLOAT / 2}")
+    end
+}

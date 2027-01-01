@@ -1,0 +1,25 @@
+// @spec: trait.dyn trait.dyn-method-table
+// 関数の表を持つ dyn の値を、`X: F` の引数に渡す
+trait Make { fn make() -> int }
+impl Make for int { fn make() -> int { 5 } }
+trait F { fn f(&self) -> int; fn m(&mut self) -> int }
+struct S<T> { n: int, v: list<T> }
+impl<T: Make> F for S<T> { fn f(&self) -> int { T::make() } fn m(&mut self) -> int { self.n += T::make(); self.n } }
+fn g<X: F>(x: X) -> int { x.f() }
+fn h<X: F>(x: &mut X) -> int { x.m() }
+fn helper<X: F>(x: X) -> int { x.f() }
+trait Sub: F { fn z(&self) -> int { helper(self) } }
+impl<T: Make> Sub for S<T> {}
+label start {
+    let s = S { n: 1, v: [1] }
+    let mut d: dyn F = s
+    @ui::say("${g(d)}")
+    @ui::say("${h(&mut d)}")
+    @ui::say("${h(&mut d)}")
+    @ui::say("${s.z()}")
+    let e: dyn Sub = s
+    @ui::say("${g(e)}")
+    @ui::say("${e.z()}")
+    @ui::say("${[d].map(|q| g(q))}")
+    end
+}

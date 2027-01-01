@@ -241,6 +241,7 @@ The invariant `amount >= 0` (approval.contract.yomi:4) is false at approval::app
 - 既定では、最初に破れた規則で探索をやめます。`--all` ですべてを出します。`--json` は機械で読む形です。
 - 答えの決め方のないホストのコマンドは、戻り値の型と台本のリテラル（`if n == 42` の `42` など）から答えを作って試します（作ったコマンドは結果に出ます）。
 - 状態が多くて `--max-states` で打ち切ったときは、ランダムに答えを選ぶ実行（既定 1000 回、`--fuzz-runs`）で続きを調べ、見つけた反例は短く小さくしてから出します。`--jobs 4` で深さごとに並列に調べ、`--search iddfs` で使うメモリを減らせます（結果の最短の反例は同じです）。
+- どの経路も試さなかった規則（入る経路のないラベルの `requires`、一度も止まらないコマンドの `protocol` など）は、成り立つとは言えないので、`was never tried` と一覧に出ます。`--require-tried` で失敗にできます。
 - MCP の `verify` ツールでも確かめられます（契約は `path` の下から探すか、`contracts` に文字列か構造化した JSON で渡します）。
 - 詳しくは仕様の `spec/dsl/contract/`・`spec/host/22-contract.md` と `spec/host/06-cli/27-verify.md` にあります。
 

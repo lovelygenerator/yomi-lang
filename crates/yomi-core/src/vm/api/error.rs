@@ -236,6 +236,11 @@ pub enum VmErrorKind {
         /// The variable (`module::name`).
         name: String,
     },
+    /// A negative `n` in `x.unsigned_rem(n)`.
+    NegativeDivisor {
+        /// The divisor given.
+        n: i64,
+    },
     /// The input to `resume` has an `int` out of the range the host gave it (the return value of the stop command or a
     /// field of a `struct`; [`crate::Registry::returns_range`], [`crate::Registry::field_range`]).
     AnswerOutOfRange {
@@ -304,6 +309,7 @@ impl From<crate::value::numeric::NumError> for VmErrorKind {
             N::EmptyRemapRange { from } => VmErrorKind::EmptyRemapRange { from },
             N::InvalidShift { amount } => VmErrorKind::InvalidShift { amount },
             N::DivisionByZero => VmErrorKind::DivisionByZero,
+            N::NegativeDivisor { n } => VmErrorKind::NegativeDivisor { n },
             N::InvalidRadix { radix } => VmErrorKind::InvalidRadix { radix },
             N::Corrupt => VmErrorKind::CorruptProgram,
         }
@@ -370,6 +376,7 @@ impl VmErrorKind {
             VmErrorKind::EmptyRemapRange { .. } => "empty_remap_range",
             VmErrorKind::InvalidCount { .. } => "invalid_count",
             VmErrorKind::InvalidShift { .. } => "invalid_shift",
+            VmErrorKind::NegativeDivisor { .. } => "negative_divisor",
             VmErrorKind::NoSources => "no_sources",
             VmErrorKind::EmptyPattern { .. } => "empty_pattern",
             VmErrorKind::TooManyFibers { .. } => "too_many_fibers",
@@ -442,6 +449,7 @@ impl VmErrorKind {
             VmErrorKind::NegativeSqrt { x } => vec![("x", s(x))],
             VmErrorKind::EmptyRemapRange { from } => vec![("from", s(from))],
             VmErrorKind::InvalidShift { amount } => vec![("amount", n(*amount))],
+            VmErrorKind::NegativeDivisor { n: by } => vec![("n", n(*by))],
             VmErrorKind::InvalidRadix { radix } => vec![("radix", n(*radix))],
             VmErrorKind::InvalidCount { method, value } => {
                 vec![("method", s(method)), ("value", n(*value))]

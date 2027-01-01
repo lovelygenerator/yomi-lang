@@ -1,0 +1,14 @@
+// @spec: trait.assoc-fn.type-param
+// 既定の関連関数を持つトレイトの `sz::<B<T>>()`
+trait Size { fn size() -> int; fn all() -> int { 3 } }
+struct B<T> { v: T }
+impl Size for int { fn size() -> int { 1 } }
+impl<T: Size> Size for B<T> { fn size() -> int { T::size() * 10 } }
+fn sz<T: Size>() -> int { T::size() * 100 + T::all() }
+fn h<T: Size>(x: T) -> int { sz::<B<T>>() }
+label start {
+    @ui::say("${h(1)}")
+    @ui::say("${sz::<B<B<int>>>()}")
+    @ui::say("${B::<int>::all()}")
+    end
+}

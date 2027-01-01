@@ -1,0 +1,42 @@
+// @spec: trait.super.constraint trait.dispatch trait.call
+// 親トレイトのメソッドを、既定の実装・制約・dyn・トレイト名から呼ぶ（書き換える受け手も）
+trait Make { fn make() -> int }
+impl Make for int { fn make() -> int { 5 } }
+trait A { fn a(&mut self) -> int }
+trait B { fn b(&self) -> int; fn b2(&self) -> int { self.b() * 2 } }
+trait M: A { fn m(&mut self) -> int { self.a() + 1 } }
+trait Top: M + B { fn t(&mut self) -> int { self.m() + self.b2() } }
+struct W<T> { n: int, x: list<T> }
+impl<T: Make> A for W<T> { fn a(&mut self) -> int { self.n += T::make(); self.n } }
+impl<T: Make> B for W<T> { fn b(&self) -> int { self.n * 100 } }
+impl<T: Make> M for W<T> {}
+impl<T: Make> Top for W<T> {}
+struct H { d: dyn Top, ds: list<dyn Top> }
+fn go<X: Top>(x: &mut X) -> int { x.a() + x.b() + x.b2() + x.m() + x.t() }
+fn god(x: &mut dyn Top) -> int { x.a() }
+label start {
+    let v: list<int> = []
+    let mut w = W { n: 1, x: v }
+    @ui::say("${w.a()}")
+    @ui::say("${w.t()}")
+    @ui::say("${w.n}")
+    let mut d: dyn Top = w
+    @ui::say("${d.a()}")
+    @ui::say("${d.m()}")
+    @ui::say("${d.b2()}")
+    @ui::say("${d.t()}")
+    let mut h = H { d: d, ds: [d, d] }
+    @ui::say("${h.d.a()}")
+    @ui::say("${h.ds[1].a()}")
+    @ui::say("${h.ds[1].b()}")
+    @ui::say("${h.ds[0].b()}")
+    @ui::say("${god(&mut h.d)}")
+    @ui::say("${h.d.b()}")
+    w.n = 1
+    @ui::say("${go(&mut w)}")
+    let mut g: dyn M = W { n: 1, x: v }
+    @ui::say("${g.a()}")
+    @ui::say("${M::m(&mut g)}")
+    @ui::say("${A::a(&mut g)}")
+    end
+}

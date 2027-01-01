@@ -1,0 +1,7 @@
+警告 31:9 iter_held_in_loop type="Iter<str>"
+停止 ui::say("[]")
+停止 ui::say("[]")
+停止 ui::say("[1, 1, 1] 2 1")
+停止 ui::say("[5, 5]")
+停止 ui::say("[6, 7, 8]")
+終了

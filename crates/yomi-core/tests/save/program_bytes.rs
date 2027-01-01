@@ -303,3 +303,68 @@ fn a_program_read_back_is_debugged_and_explored_as_the_one_compiled() {
     assert_eq!(found.0.len(), 2);
     assert_eq!(paths(&read), found);
 }
+
+/// Function values and label values as constants: in defaults, `const`s, arguments and module variables. The values that
+/// tools read ([`Program::units`], [`Program::unit_calls`]) come back too.
+// @spec: compiled.to-bytes compiled.same-behavior
+#[test]
+fn constant_function_and_label_values_come_back() {
+    let reg = common::host_registry();
+    let src = r#"
+const PICK: fn(int) -> int = half
+save var kept: fn(int) -> int = twice
+
+fn half(x: int) -> int {
+    return x / 2
+}
+
+fn twice(x: int) -> int {
+    return x * 2
+}
+
+fn with(f: fn(int) -> int = half, n: int = 8) -> int {
+    return f(n)
+}
+
+fn first(fs: list<fn(int) -> int> = [twice, half]) -> int {
+    return fs[0](5)
+}
+
+label start {
+    @ui::say("${with()}・${with(PICK, 6)}・${with(twice, 6)}・${first()}・${kept(7)}")
+    call go()
+}
+
+label go(next: label() = last) {
+    call next()
+    end
+}
+
+label last {
+    @ui::say("おわり")
+    return
+}
+"#;
+    let program = yomi_core::compile(
+        &[Source::core("main", src)],
+        &reg,
+        &CompileOptions::default(),
+    )
+    .expect("the script compiles")
+    .0;
+    let bytes = program.to_bytes(&reg).unwrap();
+    let back = Program::from_bytes(&bytes, &reg).unwrap();
+    let (said, _) = run(&back, &reg);
+    assert_eq!(
+        said,
+        [
+            r#"ui::say [Str("4・3・12・10・14")]"#,
+            r#"ui::say [Str("おわり")]"#
+        ]
+    );
+    // As text, as function values are equal only when they are the same one
+    let tools = |p: &Program| format!("{:?}", (p.units(), p.unit_calls(), p.command_calls()));
+    assert_eq!(tools(&back), tools(&program));
+    assert!(tools(&back).contains("default: Some(Fn("));
+    assert_eq!(back.to_bytes(&reg).unwrap(), bytes);
+}

@@ -1,0 +1,26 @@
+// @spec: trait.call trait.dispatch
+// `F::f(x)` も、メソッド形式と同じ関連関数に届く
+trait Make { fn make() -> int }
+trait F { fn f(&self) -> int; fn g(&mut self, k: int) -> int { self.f() + k } }
+impl Make for int { fn make() -> int { 5 } }
+impl Make for str { fn make() -> int { 6 } }
+impl<T: Make> F for list<T> { fn f(&self) -> int { T::make() } }
+struct S<T> { n: int, v: list<T> }
+impl<T: Make> F for S<T> { fn f(&self) -> int { self.n }; fn g(&mut self, k: int) -> int { self.n += T::make() * k; self.n } }
+fn p<X: F>(x: X) -> int { F::f(x) }
+fn q<X: F>(x: &mut X) -> int { F::g(&mut x, 2) }
+label start {
+    @ui::say("${F::f([1])}")
+    @ui::say("${F::f(["a"])}")
+    let mut s = S { n: 1, v: ["a"] }
+    @ui::say("${F::g(&mut s, 2)}")
+    @ui::say("${p([1])}")
+    @ui::say("${p(s)}")
+    @ui::say("${q(&mut s)}")
+    let mut xs = [s, s]
+    @ui::say("${F::g(&mut xs[1], 1)}")
+    @ui::say("${xs[1].n}")
+    let mut l = [1]
+    @ui::say("${F::g(&mut l, 1)}")
+    end
+}

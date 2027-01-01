@@ -1,5 +1,7 @@
 # yomi-cli のタグ（yomi-cli-v0.5.0 など）を push すると、yomi コマンドのビルド済みのバイナリと VS Code 拡張（.vsix）を作り、
 # 下書きの Release に添える。公開側だけで動く。Release の本文と公開（下書きを外す）は手で行う。
+# 題名は「yomi 0.5.2」の形にする。どのジョブが先に下書きを作っても同じになるよう、全部で指定する。
+# 公開すると、publish-vscode.yml が、添えた .vsix を VS Code Marketplace に出す。
 name: release
 
 on:
@@ -59,6 +61,7 @@ jobs:
       - name: Archive
         shell: bash
         run: |
+          echo "TITLE=yomi ${GITHUB_REF_NAME#yomi-cli-v}" >> "$GITHUB_ENV"
           name="yomi-${GITHUB_REF_NAME#yomi-cli-}-${{ matrix.target }}"
           mkdir "$name"
           cp LICENSE-MIT LICENSE-APACHE README.md CHANGELOG.md "$name/"
@@ -71,6 +74,7 @@ jobs:
           fi
       - uses: softprops/action-gh-release@v2
         with:
+          name: ${{ env.TITLE }}
           draft: true
           files: yomi-*.${{ matrix.archive }}
   vscode:
@@ -87,9 +91,11 @@ jobs:
       - run: npm test
         working-directory: editors/vscode
       # 拡張の版は package.json の版（yomi-cli の版とは別）
-      - run: npx --yes @vscode/vsce@3 package -o "../../yomi-vscode-v$(node -p 'require("./package.json").version').vsix"
+      - run: npx --no -- vsce package -o "../../yomi-vscode-v$(node -p 'require("./package.json").version').vsix"
         working-directory: editors/vscode
+      - run: echo "TITLE=yomi ${GITHUB_REF_NAME#yomi-cli-v}" >> "$GITHUB_ENV"
       - uses: softprops/action-gh-release@v2
         with:
+          name: ${{ env.TITLE }}
           draft: true
           files: yomi-vscode-*.vsix

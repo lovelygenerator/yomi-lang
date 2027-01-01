@@ -6,6 +6,7 @@ pub(crate) mod analysis;
 #[cfg(any(feature = "dev", feature = "editor"))]
 pub(crate) mod assign_ids;
 pub(crate) mod clock;
+pub(crate) mod draws;
 #[cfg(feature = "dev")]
 pub(crate) mod explore;
 #[cfg(any(feature = "dev", feature = "editor"))]

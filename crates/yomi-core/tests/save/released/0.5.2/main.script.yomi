@@ -1,0 +1,99 @@
+use counter
+struct Item { name: str, price: int }
+enum Mood { Calm, Angry(int), Busy { by: str, until: int } }
+trait Named { fn title(&self) -> str }
+impl Named for Item { fn title(&self) -> str { return self.name } }
+
+save var gold: int = 10
+save var bag: list<Item> = []
+save var stock: map<str, int> = map {}
+save var mood: Mood = Mood::Calm
+save var best: Option<Item> = None
+save var last: Result<int, str> = Ok(0)
+save var pair: (char, float) = ('あ', 1.5)
+save var rate: fixed = 0.25
+save var talk: label(int) = smith
+save var shown: dyn Named = Item { name: "旗", price: 0 }
+persistent var plays: int = 0
+
+fn double(n: int) -> int { return n * 2 }
+
+label smith(favor: int) {
+  いらっしゃい ${favor} 回目 #smith
+  mood = Mood::Busy { by: "客", until: favor }
+}
+
+label worker(n: int, tx: Sender<Item>) -> int {
+  作業 ${n} を始めた
+  tx.send(Item { name: "部品${n}", price: n })
+  作業 ${n} を終えた
+  return n * 100
+}
+
+label waiter(h: Fiber<int>) -> int {
+  let r = h.join()
+  待っていた作業は ${r.unwrap_or(0)}
+  return 1
+}
+
+label onlooker() {
+  店をのぞく
+  残りは ${gold}
+}
+
+#[history(local)]
+label minigame() -> int {
+  let mut score = 0
+  for i in 0..2 {
+    score += i + 1
+    小さなゲーム ${score}
+  }
+  return score
+}
+
+label each_item(items: list<Item>) yields(Item) {
+  for it in items {
+    yield(it)
+  }
+}
+
+label start {
+  plays += 1
+  bag.push(Item { name: "薬", price: 30 })
+  stock["薬"] = 3
+  ようこそ #hello
+  @counter::inc(2)
+  let (tx, rx): (Sender<Item>, Receiver<Item>) = channel()
+  let a = spawn worker(1, tx)
+  let b = spawn waiter(a)
+  spawn onlooker()
+  mood = Mood::Angry(random(1, 100))
+  let f = double
+  let bonus = 5
+  let g = |n: int| n * 2 + bonus
+  買い物をしますか
+  choice {
+    「買う」 once #buy => { gold -= 3 }
+    「やめる」 #quit => { gold += 1 }
+  }
+  let name = @game::ask("名前")
+  こんにちは ${name}
+  best = bag.first()
+  last = Err("品切れ")
+  call each_item(bag) { it =>
+    ${it.name} は ${it.price}
+  }
+  call talk(f(gold))
+  let score = call minigame()
+  let odd = (-7).unsigned_rem(5)
+  let mut rest = bag.iter().map(|x| x.price + score)
+  反復子を持ったまま ${g(1)}
+  次は ${rest.next().unwrap_or(0)}
+  let got = rx.recv()
+  match got {
+    Some(it) => 届いた ${it.name}
+    None => 届かない
+  }
+  let done = b.join()
+  終わり ${done.unwrap_or(0) + odd} ${shown.title()} ${random(1, 100)}
+}

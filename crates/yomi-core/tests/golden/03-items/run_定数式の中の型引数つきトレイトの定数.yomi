@@ -1,0 +1,17 @@
+// @spec: trait.assoc-const trait.assoc-fn.name-priority
+// 型引数を持つトレイトの定数と、同じ名前のバリアント
+trait D<T> { const M: int; const N: int = 3; fn g(&self) -> T }
+enum A { M, K }
+impl D<int> for A { const M: int = 1; fn g(&self) -> int { 2 } }
+struct B {}
+impl D<int> for B { const M: int = 4; fn g(&self) -> int { 2 } }
+impl B { fn N(x: int) -> int { x * 2 } }
+const F: fn(int) -> int = B::N
+const W: A = A::M
+const V: int = B::M
+label start {
+    @ui::say("${W}")
+    @ui::say("${V}")
+    @ui::say("${F(4)}")
+    end
+}

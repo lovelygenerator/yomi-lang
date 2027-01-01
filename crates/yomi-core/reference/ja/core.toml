@@ -123,6 +123,9 @@ doc = "`>>` と同じだが、量は下位 6 ビットだけを使う（エラ�
 [methods."int::unsigned_shr"]
 doc = "符号を考えない右シフト（上の桁に 0 を入れる。`(-1).unsigned_shr(60)` は `15`）。`n` が 0〜63 の外なら `invalid_shift`。"
 
+[methods."int::unsigned_rem"]
+doc = "`x` を符号なしの 64 ビットの数とみなした余り（0 以上 `n` 未満。`(-1).unsigned_rem(10)` は `5`）。`n` が 0 なら `division_by_zero`、負なら `negative_divisor`。"
+
 [methods."float::floor"]
 doc = "切り下げた `int`。"
 

@@ -188,6 +188,8 @@ pub(crate) struct NativeDecl {
     pub internal: bool,
     /// The replay of a load does not call it ([`Registry::skip_on_replay`]).
     pub skip_on_replay: bool,
+    /// A random query ([`crate::PackageReg::query_random`]): it may advance the random generators.
+    pub random: bool,
     /// Which parameters rewrite the caller's place (taken as `Mut<T>`; empty when none does).
     pub muts: Vec<bool>,
     /// The type parameter `T` of a generic query ([`crate::PackageReg::query_generic`]). The call passes one more argument
@@ -195,6 +197,8 @@ pub(crate) struct NativeDecl {
     pub type_param: Option<TypeParam>,
     /// Set for a constant query: constant expressions call it while compiling.
     pub pure: Option<PureFn>,
+    /// Whether `pure` only gives the initial value of the return type (a constant query read from a declaration file).
+    pub no_value: bool,
     /// The ranges of `int` parameters (empty when none is marked; checked before the function is called).
     pub ranges: Vec<Option<IntRange>>,
     /// The range of the `int` return value (checked after the function returns).

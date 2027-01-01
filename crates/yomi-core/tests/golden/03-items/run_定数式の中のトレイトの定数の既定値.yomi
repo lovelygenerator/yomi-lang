@@ -1,0 +1,15 @@
+// @spec: trait.assoc-const
+// 既定値の中の `Self::M` は、その型の定数
+trait D { const M: int; const K: int = Self::M + 1; const L: Option<int> = Some(Self::K) }
+struct A {}
+impl D for A { const M: int = 5 }
+impl D for int { const M: int = 1; const K: int = 9 }
+const X: int = A::K
+const Y: Option<int> = int::L
+const Z: int = A::M + int::M
+label start {
+    @ui::say("${X}")
+    @ui::say("${Y}")
+    @ui::say("${Z}")
+    end
+}

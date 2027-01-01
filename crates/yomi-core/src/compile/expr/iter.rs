@@ -95,10 +95,36 @@ impl Compiler<'_> {
         Some((self.traits[t].methods[0].slot, item))
     }
 
-    /// `Iter<Item>` of a value of a type that [`Self::user_iter`] gives.
-    pub(in crate::compile) fn user_iter_node(&mut self, b: ExprId, slot: u32, pos: Pos) -> ExprId {
-        let slot = self.node(ExprKind::Const(Value::Int(i64::from(slot))), pos.line);
-        self.iter_node(IterOp::FromUser, vec![b, slot], pos)
+    /// `Iter<Item>` of a value of the type `ty`, for which [`Self::user_iter`] gives `slot`.
+    pub(in crate::compile) fn user_iter_node(
+        &mut self,
+        (ty, b): (&Ty, ExprId),
+        slot: u32,
+        pos: Pos,
+    ) -> ExprId {
+        let next = self
+            .trait_index(crate::compile::decl::traits::ITERATOR)
+            .and_then(|t| self.next_with_tables(ty, t, pos));
+        let next = next
+            .unwrap_or_else(|| self.node(ExprKind::Const(Value::Int(i64::from(slot))), pos.line));
+        self.iter_node(IterOp::FromUser, vec![b, next], pos)
+    }
+
+    /// The `next` of `ty` for [`IterOp::FromUser`] when the VM cannot find it by the kind of the value alone, as it takes
+    /// tables: its function value, or its place in the table of a `dyn` value.
+    fn next_with_tables(&mut self, ty: &Ty, t: usize, pos: Pos) -> Option<ExprId> {
+        match ty {
+            Ty::Dyn(d) => {
+                let at = Value::Int(self.table_index(d, (t, 0))? as i64);
+                Some(self.node(ExprKind::Const(Value::tuple(vec![at])), pos.line))
+            }
+            _ if !self.passes_methods(t) => None,
+            Ty::Param(p) => self.hidden_method(p, (t, 0), pos),
+            _ => {
+                self.impl_tables((t, 0), ty, pos)?;
+                self.table_fns(ty, t, pos).into_iter().next()
+            }
+        }
     }
 
     pub(in crate::compile) fn iter_node(

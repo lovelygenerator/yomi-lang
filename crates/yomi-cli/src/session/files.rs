@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// Whether the inputs since an earlier stop point could not be given again, so that the load went back to that one.
+fn went_back(report: &LoadReport) -> bool {
+    matches!(
+        report.replay,
+        Some(yomi_core::ReplayResult::Checkpoint { .. })
+    )
+}
+
 impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
     /// Rebuilds the VM from the bytes of a save and replaces the current stop point.
     ///
@@ -136,6 +144,9 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             _ => "position",
         };
         self.complain("run-reloaded", Some(&one_arg("by", by)))?;
+        if went_back(&report) {
+            self.complain("run-load-by-checkpoint", None)?;
+        }
         let y = next
             .current()
             .cloned()
@@ -213,6 +224,9 @@ impl<'a, R: BufRead, O: Write, E: Write> Session<'a, R, O, E> {
             ResolvedBy::Similar | ResolvedBy::Gap => self.say("run-load-by-similar", None)?,
             ResolvedBy::LabelStart => self.say("run-load-by-label-start", None)?,
             _ => {}
+        }
+        if went_back(report) {
+            self.say("run-load-by-checkpoint", None)?;
         }
         for (key, vars) in [
             ("run-load-added-vars", &report.added_vars),

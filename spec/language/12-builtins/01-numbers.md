@@ -39,6 +39,7 @@ fn stats(hp: int, rate: float, step: fixed) -> str {
 | `x.rotate_left(n: int)` / `x.rotate_right(n: int)` | `int` | `int` | — | 64 ビットの回転。`n` が 64 以上なら 64 で割った余りだけ回す。負は実行時エラー（`invalid_shift`。引数 `amount`） |
 | `x.wrapping_shl(n: int)` / `x.wrapping_shr(n: int)` | `int` | `int` | — | `<<`・`>>` と同じだが、量は下位 6 ビット（64 で割った余り。負の数も 2 の補数の下位 6 ビット）だけを使う（実行時エラーにしない） |
 | `x.unsigned_shr(n: int)` | `int` | `int` | — | 符号を考えない右シフト（上の桁に 0 を入れる。`(-1).unsigned_shr(60)` は `15`）。`n` が 0〜63 の外なら `invalid_shift` |
+| `x.unsigned_rem(n: int)` | `int` | `int` | — | `x` を符号なしの 64 ビットの数とみなし、`n` で割った余り（0 以上 `n` 未満。`(-1).unsigned_rem(10)` は `5`）。`n` が 0 なら `division_by_zero`、負なら `negative_divisor`（引数 `n`） |
 | `x.floor()` / `x.ceil()` / `x.round()` | `float`・`fixed` | `int` | 整数 | 切り下げ・切り上げ・四捨五入（`round` の半分は 0 から遠いほうへ。`2.5.round()` は `3`、`(-2.5).round()` は `-3`）。`float` の結果が `int` の範囲（[12.8](08-functions.md) の `to_int` と同じ）の外なら `float_out_of_range` |
 | `x.trunc()` | `float`・`fixed` | `int` | 整数 | 0 に向かって切り捨てる（`(-2.5).trunc()` は `-2`。`to_int` と同じ値）。範囲外は `floor` と同じ |
 | `x.fract()` | `float`・`fixed` | 同じ型 | 整数 | 小数部 `x - x.trunc()`（符号は `x` と同じ。`(-2.5).fract()` は `-0.5`）。`float` の範囲の外の値でも、そのまま求める |
@@ -85,6 +86,7 @@ fn stats(hp: int, rate: float, step: fixed) -> str {
 | [`integer_overflow`](../13-diagnostics/08-runtime-codes.md) | エラー | 整数がオーバーフローした |
 | [`invalid_clamp_range`](../13-diagnostics/08-runtime-codes.md) | エラー | `x.clamp(lo, hi)` の `lo` が `hi` より大きい |
 | [`invalid_shift`](../13-diagnostics/08-runtime-codes.md) | エラー | シフトの量が 0〜63 の外（`<<`・`>>`・`unsigned_shr`）か、回転の量が負（`rotate_left`・`rotate_right`） |
+| [`negative_divisor`](../13-diagnostics/08-runtime-codes.md) | エラー | `x.unsigned_rem(n)` の `n` が負 |
 | [`negative_exponent`](../13-diagnostics/08-runtime-codes.md) | エラー | `x.pow(exp)` の `exp` が負 |
 | [`negative_sqrt`](../13-diagnostics/08-runtime-codes.md) | エラー | 負の数の `sqrt` |
 | [`non_finite_float`](../13-diagnostics/08-runtime-codes.md) | エラー | `float` の演算の結果が `NaN` か `±∞` になった |

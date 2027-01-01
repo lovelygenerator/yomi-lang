@@ -1,0 +1,9 @@
+// @spec: impl.self-type trait.assoc-fn.call
+// `impl<T> D for N<T>` の本体の `Self::z()`・`Self::K`
+trait D { const K: int; fn z() -> int; fn go(self) -> int }
+struct N<T> { v: list<T> }
+impl<T> D for N<T> { const K: int = 4; fn z() -> int { 1 } fn go(self) -> int { Self::z() * 10 + Self::K } }
+label start {
+    @ui::say("${N { v: [1] }.go()}")
+    end
+}

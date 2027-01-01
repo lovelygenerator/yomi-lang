@@ -152,6 +152,7 @@ pub(crate) const VM_CODES: &[(&str, &[&str])] = &[
     ),
     ("answer_out_of_range", &["place", "value", "range"]),
     ("lambda_not_saveable", &["name"]),
+    ("negative_divisor", &["n"]),
 ];
 
 /// One error code of a command (decided by the package; [`crate::CommandError::with_code`]).
@@ -370,6 +371,7 @@ mod tests {
             VmErrorKind::AssertionFailed(_) => 60,
             VmErrorKind::AnswerOutOfRange { .. } => 61,
             VmErrorKind::LambdaNotSaveable { .. } => 62,
+            VmErrorKind::NegativeDivisor { .. } => 63,
         }
     }
 
@@ -458,6 +460,7 @@ mod tests {
                 range: s(),
             },
             VmErrorKind::LambdaNotSaveable { name: s() },
+            VmErrorKind::NegativeDivisor { n: -1 },
         ];
         assert_eq!(samples.len(), VM_CODES.len());
         for (i, k) in samples.iter().enumerate() {

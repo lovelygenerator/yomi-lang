@@ -382,3 +382,17 @@ fn a_dyn_value_in_a_fitted_struct_moves_with_its_field() {
     assert_eq!(report.adapted_types, ["main::Cage"]);
     assert_eq!(out[0], "a cat1 b cat2");
 }
+
+// @spec: adapt.struct.added-fields
+#[test]
+fn a_struct_that_had_no_fields_takes_the_defaults_of_the_new_ones() {
+    let src = |fields: &str, value: &str| {
+        format!(
+            "struct Item {{ {fields} }}\nenum Mood {{ Happy }}\nsave var bag: list<Item> = []\nlabel start {{\n  bag.push({value})\n  一 #a\n  ${{bag}} #b\n}}\n"
+        )
+    };
+    let (bytes, _) = saved(&src("", "Item {}"));
+    let (out, report) = load(&src("rarity: int = 7", "Item { rarity: 1 }"), &bytes).unwrap();
+    assert_eq!(report.adapted_types, ["main::Item"], "{report:?}");
+    assert!(out[0].contains("rarity: 7"), "{out:?}");
+}

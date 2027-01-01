@@ -1,7 +1,7 @@
 [package]
 name = "yomi-resolver"
 description = "Resolves the projects of the Yomi scripting language for tools: reads yomi.toml and workspaces, resolves dependencies and collects modules"
-version = "0.5.1"
+version = "0.5.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

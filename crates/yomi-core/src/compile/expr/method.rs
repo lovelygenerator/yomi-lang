@@ -410,17 +410,7 @@ impl Compiler<'_> {
                 self.arg_count_error("to_string", 0, args.len(), pos);
                 return self.failed();
             }
-            let parts = vec![crate::ir::TextPiece::Interp {
-                expr: b,
-                to_str: true,
-            }];
-            let id = self.node(
-                ExprKind::Text {
-                    parts,
-                    record: false,
-                },
-                pos.line,
-            );
+            let id = self.node(ExprKind::text_of(b), pos.line);
             return (Some(Ty::Str), id);
         }
         // Every value has `clone`: the same value (values are copied anyway)
@@ -457,7 +447,11 @@ impl Compiler<'_> {
                 }
             }
         }
-        if crate::compile::expr::ordering::is_ord_method(&bt, name) {
+        if crate::compile::expr::ordering::is_ord_method(&bt, name)
+            || (name == "cmp"
+                && matches!(bt, Ty::Struct(..) | Ty::Enum(..) | Ty::Param(_))
+                && self.meets(&bt, &Constraint::Ord))
+        {
             return self.ord_method((&bt, b), name, args, pos);
         }
         if crate::compile::expr::iter::is_iter_method(&bt, name) {
@@ -469,7 +463,7 @@ impl Compiler<'_> {
             && crate::compile::expr::iter::ITER_METHODS.contains(&name)
             && let Some((slot, item)) = self.user_iter(&bt)
         {
-            let it = self.user_iter_node(b, slot, pos);
+            let it = self.user_iter_node((&bt, b), slot, pos);
             let ity = crate::compile::expr::iter::iter_ty(item);
             let t = self.iter_method((&ity, it), name, args, pos);
             return self.depth_checked(t, 0);

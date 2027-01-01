@@ -223,6 +223,7 @@ pub(super) struct ChoiceState {
 }
 
 /// The table of declarations of one module.
+#[derive(Clone)]
 pub(super) struct ModDecl {
     pub(super) name: String,
     /// Variable name → (sequential number across the whole program, type).
@@ -382,13 +383,18 @@ pub(super) enum LoopKind {
 }
 
 /// A `loop` expression being compiled: the hidden local variable that `break value` stores into, and the type of the values
-/// (from the first `break value`, or the type the position requires).
+/// (from the `break value`s so far, or the type the position requires).
 pub(super) struct ValueLoop {
     pub(super) slot: u32,
     pub(super) ty: Option<Ty>,
     pub(super) hint: Option<Ty>,
     /// Whether a `break value` leaves it.
     pub(super) any: bool,
+    /// The values so far, with the statements that store them, while all are literals whose type the value of a later
+    /// `break` can decide (`None`, `1`).
+    pub(super) literals: Vec<(Expr, StmtId)>,
+    /// Whether a value that is not such a literal decided `ty`.
+    pub(super) decided: bool,
 }
 
 /// A collecting block argument being compiled: its hidden `list` and the element type (decided by the first item when the
@@ -533,6 +539,16 @@ pub(super) struct ImportSite {
     pub(super) item: bool,
 }
 
+/// The module whose names can be written without `module.` in a collecting block.
+#[derive(Debug, Clone)]
+pub(super) struct Omitted {
+    /// Its name in the script.
+    pub script: String,
+    /// The script name of the `use`d module that has the name of the package (`mine` for `use gfx as mine` beside
+    /// `use sketch::gfx`): a name both have is ambiguous.
+    pub rival: Option<String>,
+}
+
 pub(super) struct Compiler<'a> {
     pub(super) registry: &'a Registry,
     /// The places passed with `&mut` (and updated by methods that rewrite their receiver) in the order compiled, for checking
@@ -587,6 +603,11 @@ pub(super) struct Compiler<'a> {
     /// Package name → the index of the module of its source (`spec/host/03-packages.md` 3.1a). These modules are not in
     /// `module_index`: scripts reach them through the package.
     pub(super) pkg_modules: HashMap<String, usize>,
+    /// The full names of the types and traits of the packages that a module of the scripts can have the name of (the
+    /// module `gfx` and the package `sketch::gfx`), whether or not the packages are used.
+    pub(super) package_names: HashSet<String>,
+    /// The full name of a type declared in a module → the index of the module (types of the registry are not here).
+    pub(super) type_modules: HashMap<String, usize>,
     /// The module being read.
     pub(super) cur_mod: usize,
     pub(super) globals: Vec<GlobalInfo>,
@@ -649,6 +670,10 @@ pub(super) struct Compiler<'a> {
     pub(super) inherent_self: HashMap<u32, String>,
     /// The same for each `fn` of an `impl` of a trait, when the type is a `struct` or an `enum`.
     pub(super) trait_impl_self: HashMap<u32, String>,
+    /// The type an `impl` is for, for each of its `fn`s (`Self` in their bodies).
+    pub(super) impl_targets: HashMap<u32, Ty>,
+    /// The type that `Self` names in the body being compiled, in an `impl`.
+    pub(super) body_self: Option<Ty>,
     /// The hidden parameters of `fn`s whose type parameters have traits with associated `fn`s: one function value for
     /// each associated `fn`, after the written parameters (`T::name(…)` calls it).
     pub(super) dicts: HashMap<u32, Vec<crate::compile::expr::assoc::DictSlot>>,
@@ -657,9 +682,9 @@ pub(super) struct Compiler<'a> {
     /// The associated `fn`s that hidden function values call (`$assoc:index` in their bodies): type, (trait, method).
     pub(super) pending_assoc: Vec<(Ty, (usize, usize))>,
     /// The hidden function values already made for types without type parameters (`"{type:?}/trait/method"` → `fn`), and
-    /// those being made (whose bodies would need themselves again).
+    /// those being made for the others (whose bodies can need themselves again), with their `fn` and the names it captures.
     pub(super) dict_fns: HashMap<String, u32>,
-    pub(super) dicts_making: Vec<String>,
+    pub(super) dicts_making: Vec<(String, u32, Vec<String>)>,
     /// `Self::name(…)` in methods that take `self`: (trait, method) → the slot of `Program::trait_dispatch` that chooses,
     /// by the kind of `self`, a `fn` that takes only the written arguments.
     pub(super) self_slots: HashMap<(usize, usize), u32>,
@@ -670,12 +695,22 @@ pub(super) struct Compiler<'a> {
     pub(super) templates: HashSet<(usize, u32, u32)>,
     /// The tables of those slots.
     pub(super) self_dispatch: Vec<(u32, HashMap<String, u32>)>,
+    /// Whether the body being compiled uses a hidden parameter, and the `fn`s whose bodies do.
+    /// The trait of the `impl` whose method is the body being compiled, when it is [`Compiler::chosen_by_value`].
+    pub(super) body_by_value: Option<String>,
+    pub(super) table_used: bool,
+    pub(super) uses_tables: HashSet<u32>,
+    /// Type parameters with an operator constraint given a type whose operator takes tables.
+    pub(super) op_table_uses: Vec<crate::compile::expr::operators::OpTableUse>,
     /// Whether the next lambda captures no hidden function values (a hidden function value for a type without type
     /// parameters needs none).
     pub(super) lambda_no_dicts: bool,
     /// Associated constants: (full name of the type, name) → the module that declares it and whether it is `private`. The
     /// value is the hidden `const` [`crate::compile::decl::inherent::assoc_const_name`] of that module.
     pub(super) assoc_consts: HashMap<(String, String), AssocConst>,
+    /// The associated constants of traits, by the kind of the type (`type_key`) and the name (see `note_trait_consts`).
+    pub(super) trait_consts:
+        HashMap<(String, String), Vec<crate::compile::decl::consts::TraitConst>>,
     /// The `fn`s declared with `infix`.
     pub(super) infix_fns: HashSet<u32>,
     /// Operator implementations (scripts' `impl Add for T` and the host's operators).
@@ -716,6 +751,8 @@ pub(super) struct Compiler<'a> {
     pub(super) trait_contracts: HashMap<(usize, String), crate::compile::contracts::UnitContract>,
     /// Whether the condition of a contract is being compiled (`contract_side_effect`).
     pub(super) in_contract: bool,
+    /// Whether a condition compiled since this was last cleared may run the code of a `fn` (which may use random numbers).
+    pub(super) contract_calls: bool,
     /// The contract of the body about to be compiled.
     pub(super) next_contract: Option<crate::compile::contracts::UnitContract>,
     /// Whether values of local variables are never moved out (`CompileOptions::keep_variables`).
@@ -768,6 +805,10 @@ pub(super) struct Compiler<'a> {
     /// The traits with an `impl` whose type parameters need hidden function values (`impl<T: Make> Fill for B<T>`):
     /// their methods are called with tables of function values, not chosen by the kind of the value alone.
     pub(super) table_traits: HashSet<usize>,
+    /// The constant `dyn` values whose type arguments are not known (reported if they need a table).
+    pub(super) untyped_dyns: Vec<crate::compile::decl::const_dyn::UntypedDyn>,
+    /// Whether `dicts` is decided (an instance made later gets its own entries then).
+    pub(super) dicts_decided: bool,
     /// The type parameters put in while compiling a copy of [`Self::instance_defaults`] (`T` is `int`).
     pub(super) param_subst: Vec<(String, Ty)>,
     /// The `fn`s made for higher-order methods (indices into `Program::fns`).
@@ -799,7 +840,7 @@ pub(super) struct Compiler<'a> {
     pub(super) head_depths: Vec<u32>,
     /// For each collecting block argument being compiled, the script name of the module whose names can be written
     /// without `module.` (lambdas inside keep it).
-    pub(super) omit: Vec<Option<String>>,
+    pub(super) omit: Vec<Option<Omitted>>,
     /// For each receiver block being compiled, the name of its receiver (a hidden name when it is not named) and the
     /// receiver's type. Only the last is searched for methods called without the receiver (blocks inside keep it).
     pub(super) receivers: Vec<(String, Ty)>,
@@ -832,6 +873,9 @@ pub(super) struct Compiler<'a> {
     pub(super) const_run: Box<crate::compile::decl::const_fn::ConstFnRun>,
     /// A `const fn` call in the constant expression being computed has no value yet (a stand-in was used).
     pub(super) const_stand_in: bool,
+    /// The constant expression being computed used a constant query that has only a declaration here
+    /// ([`crate::Registry::is_decl_only`]). Its value is made up, so a failure to compute with it is not reported.
+    pub(super) const_unknown: bool,
 }
 
 impl Compiler<'_> {

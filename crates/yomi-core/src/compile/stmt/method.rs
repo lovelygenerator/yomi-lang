@@ -425,7 +425,7 @@ impl Compiler<'_> {
     }
 
     /// `o.take()` and `o.replace(x)` of a place of type `Option<T>`: the old value, after the place is set to `None` or
-    /// `Some(x)` (`x` is evaluated first). `None` when the receiver is not such a place.
+    /// `Some(x)` (the indices of the place are evaluated first, then `x`). `None` when the receiver is not such a place.
     pub(in crate::compile) fn option_swap(
         &mut self,
         base: &Expr,
@@ -450,6 +450,8 @@ impl Compiler<'_> {
         }
         let line = pos.line;
         let mut stmts = Vec::new();
+        // The indices of the place come before the value, as in an assignment
+        let fixed = self.fixed_path(&path, &mut stmts);
         let new = match args.first() {
             Some(x) => {
                 let (got, id) = self.expr_ir(x, Some(&inner));
@@ -459,7 +461,6 @@ impl Compiler<'_> {
             }
             None => Expr::None(pos),
         };
-        let fixed = self.fixed_path(&path, &mut stmts);
         let option = Ty::Option(inner);
         let (_, old) = self.expr_ir(&place_expr(module.as_ref(), &var, &fixed, pos), None);
         let old = self.bind_hidden("old", option.clone(), old, line, &mut stmts);

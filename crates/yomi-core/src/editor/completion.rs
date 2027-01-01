@@ -217,11 +217,12 @@ impl Workspace {
         let Some((ty, qualify)) = ty else {
             return Vec::new();
         };
-        let snap = self.snapshot();
         let base = ty.split('<').next().unwrap_or(&ty);
-        let Some((ty_module, ty_name)) = base.rsplit_once("::") else {
+        // The enums of the registry are not declared in a module
+        let Some((ty_module, ty_name)) = script_type(&self.registry, base) else {
             return Vec::new();
         };
+        let snap = self.snapshot();
         snap.analysis
             .symbols
             .iter()
@@ -237,9 +238,18 @@ impl Workspace {
             .collect()
     }
 
+    /// The `use` paths of the packages whose names modules can have (`sketch::gfx`).
+    pub(super) fn package_paths(&self) -> Vec<String> {
+        self.registry.shared_package_paths()
+    }
+
     /// The query commands of the package `m`, or the `fn` and `const` of the module `m` (not this one).
     fn names_without_module(&mut self, module: &str, m: &str) -> Vec<CompletionItem> {
-        if self.registry.packages().any(|p| p.name == m) {
+        let packages = self.package_paths();
+        let snap = self.snapshot();
+        let (home, _) = type_home(snap, &packages, module, &format!("{m}::"));
+        let own = snap.file_of_module(&home).is_some();
+        if !own && self.registry.packages().any(|p| p.name == m) {
             let queries: Vec<String> = self
                 .registry
                 .commands()
@@ -261,7 +271,7 @@ impl Workspace {
             .iter()
             .filter(|s| {
                 s.module != module
-                    && last_segment(&s.module) == m
+                    && (s.module == home || (!own && last_segment(&s.module) == m))
                     && !is_private(s, module)
                     && (s.kind == SymbolKind::Fn
                         || (s.kind == SymbolKind::Var
@@ -456,6 +466,7 @@ impl Workspace {
 
     /// The type of `a.b.c` (a local variable, parameter or module variable, then fields) at a line of the module.
     pub(super) fn type_of_path(&mut self, module: &str, line: u32, path: &str) -> Option<String> {
+        let packages = self.package_paths();
         let snap = self.snapshot();
         let mut parts = path.split('.');
         let first = parts.next().unwrap_or("");
@@ -472,14 +483,16 @@ impl Workspace {
         let mut ty = declared?;
         let symbols = &snap.analysis.symbols;
         for field in parts {
-            let (home, name) = type_home(module, base_type(&ty));
+            let (home, name) = type_home(snap, &packages, module, base_type(&ty));
             let next = symbols.iter().find_map(|s| {
                 (s.kind == SymbolKind::Field
                     && s.module == home
-                    && s.container.as_deref() == Some(name)
+                    && s.container.as_deref() == Some(name.as_str())
                     && s.name == field
                     && (home == module || !is_private_member(s, module)))
-                .then(|| type_of_detail(&s.detail).map(|t| qualify(symbols, home, module, t)))
+                .then(|| {
+                    type_of_detail(&s.detail).map(|t| qualify(snap, &packages, (&home, module), t))
+                })
                 .flatten()
             });
             ty = next?;
@@ -493,6 +506,7 @@ impl Workspace {
             Some((q, n)) => (Some(last_segment(q)), n),
             None => (None, name),
         };
+        let packages = self.package_paths();
         let snap = self.snapshot();
         let symbols = &snap.analysis.symbols;
         let ty = symbols.iter().find_map(|s| {
@@ -503,7 +517,9 @@ impl Workspace {
                     None => s.module == module,
                 };
             found
-                .then(|| return_type(&s.detail).map(|t| qualify(symbols, &s.module, module, t)))
+                .then(|| {
+                    return_type(&s.detail).map(|t| qualify(snap, &packages, (&s.module, module), t))
+                })
                 .flatten()
         });
         match ty {
@@ -524,6 +540,7 @@ impl Workspace {
             .iter()
             .map(|(name, _)| self.builtin_method_doc(base, name))
             .collect();
+        let packages = self.package_paths();
         let snap = self.snapshot();
         let imported: Vec<String> = snap
             .files
@@ -570,7 +587,7 @@ impl Workspace {
                 )
             })
         }));
-        let (home, name) = type_home(module, base);
+        let (home, name) = type_home(snap, &packages, module, base);
         items.extend(
             snap.analysis
                 .symbols
@@ -579,13 +596,13 @@ impl Workspace {
                     s.module == home
                         && match s.kind {
                             SymbolKind::Field => {
-                                s.container.as_deref() == Some(name)
+                                s.container.as_deref() == Some(name.as_str())
                                     && (home == module || !is_private_member(s, module))
                             }
                             SymbolKind::Method => s
                                 .container
                                 .as_deref()
-                                .is_some_and(|c| inherent_impl_of(c) == Some(name)),
+                                .is_some_and(|c| inherent_impl_of(c) == Some(name.as_str())),
                             _ => false,
                         }
                 })
@@ -864,6 +881,69 @@ pub(super) fn imported_names(source: &str) -> Vec<String> {
         .collect()
 }
 
+/// The module and the name of a type of the scripts, from its full name (`None` for a type of the registry).
+pub(super) fn script_type<'t>(
+    registry: &crate::Registry,
+    full: &'t str,
+) -> Option<(&'t str, &'t str)> {
+    if crate::value::find_type(registry.types(), full).is_some() {
+        return None;
+    }
+    full.strip_prefix("crate::")
+        .unwrap_or(full)
+        .rsplit_once("::")
+}
+
+/// The path that a `use` of the source gives the script name `name` (`use sketch::gfx`, `use gfx as mine`).
+fn use_path<'s>(source: &'s str, name: &str) -> Option<&'s str> {
+    source.lines().find_map(|l| {
+        let l = l.trim();
+        let mut words = l
+            .strip_prefix("use ")
+            .or_else(|| l.strip_prefix("pub use "))?
+            .split_whitespace();
+        let path = words.next()?;
+        let given = match words.next() {
+            Some("as") => words.next()?,
+            _ => last_segment(path),
+        };
+        (given == name).then_some(path)
+    })
+}
+
+/// What a script name of the source of `module` means: a package with a namespace (`gfx` for `use sketch::gfx`) or, for
+/// everything else, `None`. A module can have the name of such a package.
+fn is_package_name(snap: &Snapshot, packages: &[String], module: &str, name: &str) -> bool {
+    snap.file_of_module(module)
+        .and_then(|f| use_path(&f.text, name))
+        .is_some_and(|p| packages.iter().any(|q| q == p))
+}
+
+/// The module and the name of a type as the source of `module` or the compiler writes it (`story::Item`, `mine::Item`
+/// after `use story as mine`, `crate::gfx::Shape`, or `Item` of `module`). The module is empty for a type of a package
+/// whose name a module has too.
+pub(super) fn type_home(
+    snap: &Snapshot,
+    packages: &[String],
+    module: &str,
+    ty: &str,
+) -> (String, String) {
+    let Some((home, name)) = ty.rsplit_once("::") else {
+        return (module.to_string(), ty.to_string());
+    };
+    let home = if let Some(own) = home.strip_prefix("crate::") {
+        own
+    } else if is_package_name(snap, packages, module, home) {
+        ""
+    } else {
+        snap.file_of_module(module)
+            .and_then(|f| use_path(&f.text, home))
+            .filter(|p| snap.file_of_module(p).is_some())
+            .unwrap_or(home)
+    };
+    (home.to_string(), name.to_string())
+}
+
 /// A type name without type arguments (`list<int>` gives `list`).
 pub(super) fn base_type(ty: &str) -> &str {
     ty.split('<').next().unwrap_or(ty).trim()
@@ -977,20 +1057,23 @@ fn is_private_member(s: &Symbol, module: &str) -> bool {
     !s.visible_from(module)
 }
 
-/// The module and the name of a type as written in a description (`story::Item`, or `Item` of `module`).
-pub(super) fn type_home<'a>(module: &'a str, ty: &'a str) -> (&'a str, &'a str) {
-    ty.rsplit_once("::").unwrap_or((module, ty))
-}
-
 /// A type written in a declaration of `home`, as seen from `module` (a type that `home` declares gets its module path).
-pub(super) fn qualify(symbols: &[Symbol], home: &str, module: &str, ty: String) -> String {
+pub(super) fn qualify(
+    snap: &Snapshot,
+    packages: &[String],
+    (home, module): (&str, &str),
+    ty: String,
+) -> String {
     let declared = !ty.contains("::")
-        && symbols.iter().any(|s| {
+        && snap.analysis.symbols.iter().any(|s| {
             matches!(s.kind, SymbolKind::Struct | SymbolKind::Enum)
                 && s.module == home
                 && s.name == base_type(&ty)
         });
     if home != module && declared {
+        if is_package_name(snap, packages, module, home) {
+            return format!("crate::{home}::{ty}");
+        }
         format!("{home}::{ty}")
     } else {
         ty

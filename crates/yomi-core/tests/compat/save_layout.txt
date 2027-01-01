@@ -1,4 +1,4 @@
-[save 41.1]
+[save 41.2]
 SavedRecord
   label:Shared<str>
   kind:u8
@@ -38,6 +38,10 @@ SavedSlice
   name:String
   version:u32
   bytes:Vec<u8>
+Shown
+  args:Vec<SavedValue>
+  values:Vec<Vec<String>>
+  options:Vec<u32>
 SaveBody
   position:Position
   vars:NamedValues
@@ -57,6 +61,7 @@ SaveBody
   rng_streams:Vec<(String,[u64;4])>
   replay:Option<Box<replay::ReplayBody>>
   fibers:FibersBody
+  shown:Option<Shown>=None
 RootBody
   module:String
   label:String
@@ -80,6 +85,7 @@ FlowBody
   seq:u64
   origin:Option<SavedOrigin>
   from:u32
+  shown:Option<Shown>=None
 SavedOrigin
   parent:u32
   via:u32

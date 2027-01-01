@@ -17,7 +17,7 @@ use crate::program::{
 use crate::syntax::ast::{Expr, Module, TyName, TypeDeclAst, TypeDeclKind};
 use crate::syntax::parser::schema::{
     FileDsl, MigrateAst, MigrateStmt, MigrationsAst, MigrationsDsl, SchemaDsl, SchemaFileAst,
-    VarRef,
+    SchemaModuleAst, VarRef,
 };
 use crate::value::{TypeKind, VariantDecl};
 use crate::vm::save::adapt::Fitting;
@@ -212,12 +212,12 @@ impl Model {
         let mut vars = BTreeMap::new();
         for m in &ast.modules {
             // The variables of a package's module have the package's types, which the hidden module can name
-            let idx = if c.registry.has_namespace(&m.path) {
-                Some(migrate_idx).filter(|i| *i < c.modules.len())
-            } else {
-                c.module_index
-                    .get(&format!("v{version}::{}", m.path))
-                    .copied()
+            let copy = c.module_index.get(&format!("v{version}::{}", m.path));
+            let idx = match copy {
+                None if c.registry.has_namespace(&m.path) => {
+                    Some(migrate_idx).filter(|i| *i < c.modules.len())
+                }
+                copy => copy.copied(),
             };
             for v in &m.vars {
                 let ty = idx.and_then(|i| {
@@ -563,54 +563,133 @@ impl Model {
 /// can name them. Returns the names (`game::Item`) of the types that got a copy. Modules of registered packages are not copied
 /// (their types are shared with the current scripts).
 fn register_old_types(c: &mut Compiler<'_>, version: u32, ast: &SchemaFileAst) -> Vec<String> {
-    let mut made: Vec<(usize, &crate::syntax::parser::schema::SchemaModuleAst)> = Vec::new();
-    for m in ast
-        .modules
-        .iter()
-        .filter(|m| !c.registry.has_namespace(&m.path))
-    {
+    let mut made: Vec<(usize, &str, Vec<TypeDeclAst>)> = Vec::new();
+    for m in &ast.modules {
+        let own = m.types.iter().filter(|t| !of_package(c, ast, &m.path, t));
+        let own: Vec<TypeDeclAst> = own.cloned().collect();
+        if own.is_empty() && c.registry.has_namespace(&m.path) {
+            continue;
+        }
         let name = format!("v{version}::{}", m.path);
         let idx = c.modules.len();
         c.modules.push(mod_decl(&name));
         c.module_index.insert(name, idx);
-        made.push((idx, m));
+        made.push((idx, &m.path, own));
     }
     let same_version: HashMap<String, usize> =
-        made.iter().map(|(i, m)| (m.path.clone(), *i)).collect();
+        made.iter().map(|(i, p, _)| (p.to_string(), *i)).collect();
     // A library's file has its own modules only, so the packages' types are named without a module of theirs in it
     let packages: HashSet<String> = c.types[..c.registry_types]
         .iter()
         .filter_map(|t| t.name.rsplit_once("::").map(|(ns, _)| ns.to_string()))
         .collect();
-    for (idx, _) in &made {
+    for (idx, ..) in &made {
         c.modules[*idx].imports = same_version.clone();
         c.modules[*idx].pkg_imports = packages.clone();
     }
     let asts: Vec<Module> = made
         .iter()
-        .map(|(_, m)| Module {
-            types: m.types.clone(),
+        .map(|(_, _, types)| Module {
+            types: types.clone(),
             ..Module::default()
         })
         .collect();
     let mut slots = Vec::new();
     let first = c.types.len();
-    for ((idx, _), ast) in made.iter().zip(&asts) {
+    for ((idx, ..), ast) in made.iter().zip(&asts) {
         c.cur_mod = *idx;
         slots.push(c.declare_type_names(ast));
     }
-    for (((idx, _), ast), slot) in made.iter().zip(&asts).zip(&slots) {
+    for (idx, path, _) in &made {
+        c.add_package_types(*idx, path);
+    }
+    for (((idx, ..), ast), slot) in made.iter().zip(&asts).zip(&slots) {
         c.cur_mod = *idx;
         c.resolve_type_decls(ast, slot);
     }
-    for ((idx, _), ast) in made.iter().zip(&asts) {
+    for ((idx, ..), ast) in made.iter().zip(&asts) {
         c.cur_mod = *idx;
         c.declare_consts(ast);
     }
+    for (((idx, ..), ast), slot) in made.iter().zip(&asts).zip(&slots) {
+        c.cur_mod = *idx;
+        c.decide_discriminants(ast, slot);
+    }
     c.keep_field_defaults_of(first..c.types.len());
     made.iter()
-        .flat_map(|(_, m)| m.types.iter().map(|t| format!("{}::{}", m.path, t.name)))
+        .flat_map(|(_, p, types)| types.iter().map(move |t| format!("{p}::{}", t.name)))
         .collect()
+}
+
+impl Compiler<'_> {
+    /// Makes the registry's types named `path::Name` reachable through the hidden module `idx`, which stands for the
+    /// module and the package of the name `path` together.
+    fn add_package_types(&mut self, idx: usize, path: &str) {
+        for (i, t) in self.types[..self.registry_types].iter().enumerate() {
+            if let Some((p, name)) = crate::base::ident::split_last(&t.name)
+                && p == path
+            {
+                let map = &mut self.modules[idx].type_map;
+                map.entry(name.to_string()).or_insert(i as u32);
+            }
+        }
+    }
+
+    /// The modules of the scripts as the `migrations` module names them. For a module with the name of a package,
+    /// `gfx::Item` is the type with that full name, of either, and `crate::gfx::Shape` is the module's.
+    fn modules_for_migrations(
+        &mut self,
+        mut imports: HashMap<String, usize>,
+    ) -> HashMap<String, usize> {
+        let shared: Vec<(String, usize)> = imports
+            .iter()
+            .filter(|(p, _)| self.registry.has_namespace(p))
+            .map(|(p, i)| (p.clone(), *i))
+            .collect();
+        for (path, module) in shared {
+            let mut both = self.modules[module].clone();
+            both.type_map
+                .retain(|n, i| *self.types[*i as usize].name == crate::base::ident::join(&path, n));
+            let idx = self.modules.len();
+            self.modules.push(both);
+            self.add_package_types(idx, &path);
+            imports.insert(
+                crate::base::ident::join(crate::base::ident::SCRIPT_CRATE, &path),
+                module,
+            );
+            imports.insert(path, idx);
+        }
+        imports
+    }
+}
+
+/// Whether the type `t` in the module `path` of a frozen schema is a registered package's. A module of the scripts can have
+/// the name of a package with a namespace (`gfx` and `sketch::gfx`); both have their types in the same `module`, but for the
+/// types of the scripts whose names the package has too (`module crate::gfx`).
+fn of_package(c: &Compiler<'_>, ast: &SchemaFileAst, path: &str, t: &TypeDeclAst) -> bool {
+    if !c.registry.has_namespace(path) {
+        return false;
+    }
+    if c.registry.module_collides(path) {
+        return true;
+    }
+    let name = crate::base::ident::join(path, &t.name);
+    let Some(d) = crate::value::find_type(&c.types[..c.registry_types], &name) else {
+        return false;
+    };
+    // A schema frozen before the package had a type of this name has the scripts' type under it
+    let own = crate::base::ident::join(crate::base::ident::SCRIPT_CRATE, &name);
+    let known = |n: &str| {
+        let has = |m: &SchemaModuleAst| {
+            let mut types = m.types.iter();
+            types.any(|t| crate::base::ident::join(&m.path, &t.name) == n)
+        };
+        ast.modules.iter().any(has)
+    };
+    let sig = signature(t);
+    known(&own)
+        || crate::value::find_type(&c.types, &own)
+            .is_none_or(|o| d.signature() == sig && crate::value::plain_signature(o) != sig)
 }
 
 /// The declarations of a frozen schema with their default values, by their names without the version (`game::Item`): the
@@ -620,10 +699,9 @@ fn frozen_types(c: &Compiler<'_>, version: u32, ast: &SchemaFileAst) -> Vec<Type
     let strip = |n: &str| n.strip_prefix(&prefix).map(str::to_string);
     let mut out = Vec::new();
     for m in &ast.modules {
-        let package = c.registry.has_namespace(&m.path);
         for t in &m.types {
             let name = format!("{}::{}", m.path, t.name);
-            if package {
+            if of_package(c, ast, &m.path, t) {
                 if let Some(d) = crate::value::find_type(&c.types[..c.registry_types], &name) {
                     out.push(d.clone());
                 }
@@ -887,6 +965,7 @@ fn set_up_migrations_module(
         .filter(|(_, i)| **i < migrate_idx)
         .map(|(p, i)| (p.clone(), *i))
         .collect();
+    imports = c.modules_for_migrations(imports);
     for (k, ast) in &info.frozen {
         let versioned = register_old_types(c, *k, ast);
         let types = frozen_types(c, *k, ast);

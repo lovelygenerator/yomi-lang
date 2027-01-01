@@ -1,0 +1,7 @@
+停止 ui::say("Ordering::Less")
+停止 ui::say("Ordering::Greater")
+停止 ui::say("Ordering::Greater")
+停止 ui::say("Ordering::Greater")
+停止 ui::say("9")
+停止 ui::say("Ordering::Less")
+終了

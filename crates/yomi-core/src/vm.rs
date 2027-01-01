@@ -286,6 +286,9 @@ pub struct Vm<'a> {
     /// The depths of `fn_frames` of the frames kept for many calls of one `fn` (the comparison of a sort), innermost
     /// last: their `return` leaves the frame in place for the next call.
     kept_frames: Vec<usize>,
+    /// The random generators as they were before the conditions of contracts being checked, with the call depth of each,
+    /// innermost last ([`Vm::contract_rng`]). Empty at a stop point, so not part of the state.
+    contract_rngs: Vec<(usize, crate::base::rng::RngSet)>,
     /// The code and line of the instruction run last in a debug run. Not part of the state.
     #[cfg(feature = "dev")]
     dbg_last: Option<debug::DbgKey>,
@@ -578,13 +581,17 @@ impl Vm<'static> {
     /// [`Vm::new`] with the program and the registry shared through `Arc`s. The VM holds them, so it does not borrow
     /// anything (`Vm<'static>`) and can be kept where a borrow cannot (an ECS component, a long-lived task). A program
     /// replaced by [`Vm::reload_shared`] is freed when the last VM that holds it is dropped.
+    ///
+    /// VMs on different threads can share a program. Values that hold a part of it (strings, `enum` values, function
+    /// values, a whole constant) are counted in one place, so scripts that make many of them run slower on several threads
+    /// at once than with a program for each thread ([`Program::unshared`] makes one).
     pub fn new_shared(
         program: Arc<Program>,
         registry: Arc<Registry>,
         cfg: VmConfig,
     ) -> Result<Self, VmError> {
         Self::new_inner(
-            ProgRef::Shared(program),
+            ProgRef::shared(program),
             RegRef::Shared(registry),
             cfg,
             true,
@@ -599,7 +606,7 @@ impl Vm<'static> {
         bytes: &[u8],
     ) -> Result<(Self, LoadReport), LoadError> {
         Self::load_exact(
-            ProgRef::Shared(program),
+            ProgRef::shared(program),
             RegRef::Shared(registry),
             cfg,
             bytes,
@@ -713,6 +720,16 @@ impl<'a> Vm<'a> {
                 line: None,
             });
         }
+        Self::blank_with_any(program, registry, cfg)
+    }
+
+    /// [`Vm::blank`] with any registry. With one made only from a declaration file, a call of a command fails; the `const fn`s
+    /// that a compilation runs call none but constant queries.
+    pub(crate) fn blank_with_any(
+        program: ProgRef<'a>,
+        registry: RegRef<'a>,
+        cfg: VmConfig,
+    ) -> Result<Self, VmError> {
         let (cmd_ids, native_ids, host_var_ids) = resolve_ids(&program, &registry)?;
         let seen = cfg.seen_points.iter().cloned().collect();
         let cfg_seed = cfg.seed;
@@ -769,6 +786,7 @@ impl<'a> Vm<'a> {
             iter_depth: 0,
             sync_value: None,
             kept_frames: Vec::new(),
+            contract_rngs: Vec::new(),
             #[cfg(feature = "dev")]
             dbg_last: None,
             #[cfg(feature = "dev")]

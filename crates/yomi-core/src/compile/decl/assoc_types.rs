@@ -74,6 +74,8 @@ impl Compiler<'_> {
         if !unify(&fresh(&im.target, &names), ty, &mut s) {
             return None;
         }
+        // (`type Out = B::Item`)
+        let _ = self.bind_assoc(&im.type_params, &mut s);
         bound(&fresh(found, &names), &s).or_else(|| Some(found.clone()))
     }
 

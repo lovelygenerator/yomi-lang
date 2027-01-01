@@ -36,6 +36,9 @@ pub(crate) struct Evolution {
     pub aliases: Vec<Shared<str>>,
     pub member_aliases: Vec<(Member, Shared<str>)>,
     pub defaults: Vec<(Member, DeclValue)>,
+    /// In the declarations read from a save: whether the host declared the type.
+    #[serde(skip)]
+    pub host: bool,
 }
 
 impl Evolution {

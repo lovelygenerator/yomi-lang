@@ -76,7 +76,7 @@ impl Server {
         let request = sandbox::Request {
             settings: base.settings.clone(),
             modules: base.modules.to_vec(),
-            scripts: base.scripts.to_vec(),
+            dsls: base.dsls.to_vec(),
             entry: base.entry.clone(),
             input,
             seed: None,
@@ -157,13 +157,14 @@ impl Server {
     /// Compiles the scripts with the built-in registry. On compile errors, returns their diagnostics.
     pub(super) fn compile_for_texts(
         &self,
-        files: &[modules::SourceFile],
-        entry: usize,
+        given: &Given,
     ) -> Result<yomi_core::Program, Vec<DiagnosticItem>> {
+        let files = &given.files;
         let reg = crate::session::registry();
         let sources = modules::sources(files);
-        let options = crate::project::compile_options()
-            .entry_label(&format!("{}::start", files[entry].module));
+        let options = given
+            .options()
+            .entry_label(&format!("{}::start", files[given.entry].module));
         yomi_core::compile(&sources, &reg, &options)
             .map(|(program, _)| program)
             .map_err(|diags| self.diagnostic_items(files, &diags))
@@ -492,12 +493,22 @@ impl Server {
         dsl: &Option<String>,
         root: &Option<String>,
         extra: &Option<Vec<ModuleSource>>,
-    ) -> Result<(Vec<modules::SourceFile>, usize), ErrorData> {
+    ) -> Result<Given, ErrorData> {
         match (path, source) {
             (Some(_), Some(_)) | (None, None) => Err(self.invalid("mcp-error-path-or-source", &[])),
             (Some(path), None) => {
                 let root = root.as_deref().map(std::path::Path::new);
-                let deps = match self.project_of(&Some(path.clone()))? {
+                let project = self.project_of(&Some(path.clone()))?;
+                // `root` may also be the default of `yomi.toml` (`/yomi.toml`)
+                if let Some(r) = root
+                    && project.as_ref().is_none_or(|p| p.root != r)
+                    && crate::project::is_drive_top(r)
+                {
+                    return Err(
+                        self.invalid("root-drive-top", &[("path", r.display().to_string())])
+                    );
+                }
+                let deps = match project {
                     Some(project) => Some(
                         crate::deps::resolve(&project, &crate::deps::Options::for_tools())
                             .map_err(|problems| {
@@ -516,7 +527,7 @@ impl Server {
                         if let Some(d) = &deps {
                             d.extend(&mut files)?;
                         }
-                        Ok((files, entry))
+                        Ok(Given { files, entry, deps })
                     })
                     .map_err(|errors| {
                         let reason = errors
@@ -554,11 +565,8 @@ impl Server {
                 }
                 let request = sandbox::Request {
                     settings: Default::default(),
-                    modules: files
-                        .iter()
-                        .map(|f| (f.module.clone(), f.source.clone()))
-                        .collect(),
-                    scripts: scripts_of(&files),
+                    modules: modules_of(&files),
+                    dsls: dsls_of(&files),
                     entry: "main".into(),
                     input: String::new(),
                     seed: None,
@@ -570,7 +578,11 @@ impl Server {
                 };
                 sandbox::validate(&request, &sandbox::Limits::default())
                     .map_err(|e| self.sandbox_error(&e))?;
-                Ok((files, 0))
+                Ok(Given {
+                    files,
+                    entry: 0,
+                    deps: None,
+                })
             }
         }
     }
@@ -614,12 +626,64 @@ pub(super) fn recordings_under(root: &std::path::Path) -> Vec<(String, String)> 
         .collect()
 }
 
-/// The names of the modules that are scripts.
-pub(super) fn scripts_of(files: &[modules::SourceFile]) -> Vec<String> {
+/// The scripts a tool was given.
+pub(super) struct Given {
+    pub(super) files: Vec<modules::SourceFile>,
+    /// The index of the entry file.
+    pub(super) entry: usize,
+    /// The dependencies of the project found from `path`.
+    pub(super) deps: Option<crate::deps::Loaded>,
+}
+
+impl Given {
+    /// The compile options of the project: its dialects and packages (`crate::project::compile_options` is of the process,
+    /// and the server has no project).
+    pub(super) fn options(&self) -> yomi_core::CompileOptions {
+        self.deps.as_ref().map_or_else(Default::default, |d| {
+            crate::project::with_packages(crate::project::options_with(&d.dialects), d)
+        })
+    }
+
+    /// What the child process keeps of `project`.
+    pub(super) fn settings(
+        &self,
+        project: Option<&crate::project::Project>,
+    ) -> crate::project::SandboxSettings {
+        crate::project::SandboxSettings {
+            lints: project.map(|p| p.lints.clone()).unwrap_or_default(),
+            step_rate: project.and_then(|p| p.step_rate),
+            // A converter that is not there is reported in the same way as a dialect without one
+            dialects: self
+                .deps
+                .iter()
+                .flat_map(|d| &d.dialects)
+                .filter(|(_, m)| self.files.iter().any(|f| f.module == *m))
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
+/// The names and the texts of the modules.
+pub(super) fn modules_of(files: &[modules::SourceFile]) -> Vec<(String, String)> {
     files
         .iter()
-        .filter(|f| f.kind == yomi_core::SourceKind::Script)
-        .map(|f| f.module.clone())
+        .map(|f| (f.module.clone(), f.source.clone()))
+        .collect()
+}
+
+/// The modules that are not in the core language, with the DSL in the names of their files.
+pub(super) fn dsls_of(files: &[modules::SourceFile]) -> Vec<(String, String)> {
+    files
+        .iter()
+        .filter_map(|f| {
+            let dsl = match &f.dialect {
+                Some(d) => d.clone(),
+                None if f.kind == yomi_core::SourceKind::Script => "script".to_string(),
+                None => return None,
+            };
+            Some((f.module.clone(), dsl))
+        })
         .collect()
 }
 

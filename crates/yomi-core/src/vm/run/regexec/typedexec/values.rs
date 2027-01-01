@@ -507,6 +507,20 @@ impl Vm<'_> {
                 put(&mut regs[*dst as usize], v);
                 Ok(())
             }
+            RegOp::IndexConst {
+                dst,
+                k,
+                index,
+                path,
+            } => {
+                let path = &code.paths[*path];
+                let keys = const_keys(*index, path);
+                m.charge(regs[keys.clone()].iter().map(key_cost).sum())?;
+                let v = const_item(&code.consts[*k], regs, *index, path)?.clone();
+                drop_keys(regs, keys, vars);
+                put(&mut regs[*dst as usize], v);
+                Ok(())
+            }
             RegOp::Len { dst, a } | RegOp::IsEmpty { dst, a } => {
                 let o = own(regs, *a, vars);
                 let n = match arg(regs, &o, *a) {

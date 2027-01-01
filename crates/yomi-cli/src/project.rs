@@ -15,17 +15,13 @@ pub use yomi_resolver::project::*;
 pub struct SandboxSettings {
     pub lints: Lints,
     pub step_rate: Option<yomi_core::StepRate>,
+    /// The dialects of the project and of its dependencies whose converters are modules of the program (dialect name,
+    /// converter module as named in the program).
+    pub dialects: Vec<(String, String)>,
 }
 
 #[cfg(feature = "mcp")]
 impl SandboxSettings {
-    pub fn of(project: Option<Project>) -> Self {
-        project.map_or_else(Self::default, |p| Self {
-            lints: p.lints,
-            step_rate: p.step_rate,
-        })
-    }
-
     /// The text of a `yomi.toml` with a placeholder `[project]`.
     pub fn to_toml(&self) -> String {
         let mut out = String::from("[project]\nname = \"sandbox\"\nversion = \"0.0.0\"\n");
@@ -34,6 +30,13 @@ impl SandboxSettings {
                 "[time]\nsteps-per-second = {}\n",
                 rate.per_second()
             ));
+        }
+        // The names are identifiers and the converters are modules of the program, so neither needs escapes
+        if !self.dialects.is_empty() {
+            out.push_str("[dialects]\n");
+        }
+        for (name, module) in &self.dialects {
+            out.push_str(&format!("\"{name}\" = \"{module}\"\n"));
         }
         if self.lints.iter().next().is_none() {
             return out;

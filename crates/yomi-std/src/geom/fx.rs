@@ -325,50 +325,66 @@ impl FxAffine {
             bits(self.tx),
             bits(self.ty),
         );
-        let overflow = CommandError::fixed_overflow;
-        // the determinant in units of 2^-32, exactly
-        let det = a
-            .checked_mul(d)
-            .zip(b.checked_mul(c))
-            .and_then(|(p, q)| p.checked_sub(q))
-            .ok_or_else(overflow)?;
+        // The determinant in units of 2^-32, exactly. A product is from -2^126 + 2^63 to 2^126, so no difference of two is
+        // out of the range
+        let det = a * d - b * c;
         if det == 0 {
             return Ok(None);
         }
         // x (units of 2^-16) / det (units of 2^-32), as units of 2^-16
-        let coef = |x: i128| -> Result<Fixed, CommandError> {
-            fx(x.checked_mul(1 << 32).ok_or_else(overflow)? / det)
-        };
-        // x (units of 2^-32) / det, as units of 2^-16
-        let shift = |p: i128, q: i128| -> Result<Fixed, CommandError> {
-            let x = p.checked_sub(q).ok_or_else(overflow)?;
-            fx(x.checked_mul(1 << 16).ok_or_else(overflow)? / det)
-        };
-        let mul = |p: i128, q: i128| p.checked_mul(q).ok_or_else(overflow);
+        let coef = |x: i128| shl_div(x, 32, det);
+        // p - q (units of 2^-32) / det, as units of 2^-16
+        let shift = |p: i128, q: i128| shl_div(p - q, 16, det);
         Ok(Some(FxAffine {
             a: coef(d)?,
             b: coef(-b)?,
             c: coef(-c)?,
             d: coef(a)?,
-            tx: shift(mul(c, ty)?, mul(d, tx)?)?,
-            ty: shift(mul(b, tx)?, mul(a, ty)?)?,
+            tx: shift(c * ty, d * tx)?,
+            ty: shift(b * tx, a * ty)?,
         }))
     }
 }
 
-/// The internal integer of the length of `(dx, dy)` (each an internal integer difference), rounded down.
-fn len_bits(dx: i128, dy: i128) -> Result<i128, CommandError> {
+/// The length of `(dx, dy)` (each an internal integer, or a difference of two), rounded down.
+fn exact_len(dx: i128, dy: i128) -> i128 {
     let (ux, uy) = (dx.unsigned_abs(), dy.unsigned_abs());
-    let sq = ux
-        .checked_mul(ux)
-        .zip(uy.checked_mul(uy))
-        .and_then(|(p, q)| p.checked_add(q))
-        .ok_or_else(CommandError::fixed_overflow)?;
-    let l = sq.isqrt();
-    if l > i64::MAX as u128 {
-        return Err(CommandError::fixed_overflow());
+    let sq = |x: u128| x.checked_mul(x);
+    if let Some(sum) = sq(ux).zip(sq(uy)).and_then(|(p, q)| p.checked_add(q)) {
+        return sum.isqrt() as i128;
     }
-    Ok(l as i128)
+    // The sum of two squares below 2^128 can be out of the range: looks for the last `l` with `l² - long² <= short²`
+    let (long, short) = (ux.max(uy), ux.min(uy));
+    let fits = |l: u128| {
+        let gap = (l - long).checked_mul(l + long);
+        gap.is_some_and(|gap| sq(short).is_none_or(|s| gap <= s))
+    };
+    let (mut lo, mut hi) = (long, long + short);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    lo as i128
+}
+
+/// `x·2^k / d`, rounded toward zero.
+fn shl_div(x: i128, k: u32, d: i128) -> Result<Fixed, CommandError> {
+    let (ux, ud) = (x.unsigned_abs(), d.unsigned_abs());
+    let (mut q, mut r) = (ux / ud, ux % ud);
+    for _ in 0..k {
+        q = q.checked_mul(2).ok_or_else(CommandError::fixed_overflow)?;
+        // `d` is at most 2^127, so twice a remainder fits
+        r *= 2;
+        if r >= ud {
+            (q, r) = (q + 1, r - ud);
+        }
+    }
+    let q = i128::try_from(q).map_err(|_| CommandError::fixed_overflow())?;
+    fx(if (x < 0) == (d < 0) { q } else { -q })
 }
 
 fn negative_size(cmd: &'static str, r: FxRect) -> Result<FxRect, CommandError> {
@@ -484,11 +500,11 @@ pub(super) fn register_queries(reg: &mut PackageReg<'_, Geom>) {
     })
     .internal();
     reg.query("geom::fx_len", |_: &Ctx<Geom>, a: FxVec2| {
-        fx(len_bits(bits(a.x), bits(a.y))?)
+        fx(exact_len(bits(a.x), bits(a.y)))
     })
     .internal();
     reg.query("geom::fx_dist", |_: &Ctx<Geom>, a: FxVec2, b: FxVec2| {
-        fx(len_bits(bits(b.x) - bits(a.x), bits(b.y) - bits(a.y))?)
+        fx(exact_len(bits(b.x) - bits(a.x), bits(b.y) - bits(a.y)))
     })
     .internal();
     reg.query("geom::fx_dist_sq", |_: &Ctx<Geom>, a: FxVec2, b: FxVec2| {
@@ -497,7 +513,7 @@ pub(super) fn register_queries(reg: &mut PackageReg<'_, Geom>) {
     })
     .internal();
     reg.query("geom::fx_normalize", |_: &Ctx<Geom>, a: FxVec2| {
-        let l = len_bits(bits(a.x), bits(a.y)).unwrap_or(i128::MAX);
+        let l = exact_len(bits(a.x), bits(a.y));
         if l == 0 {
             return Ok::<_, CommandError>(FxVec2::default());
         }
@@ -521,7 +537,7 @@ pub(super) fn register_queries(reg: &mut PackageReg<'_, Geom>) {
         "geom::fx_move_towards",
         |_: &Ctx<Geom>, a: FxVec2, target: FxVec2, max_dist: Fixed| {
             let (dx, dy) = (bits(target.x) - bits(a.x), bits(target.y) - bits(a.y));
-            let d = len_bits(dx, dy)?;
+            let d = exact_len(dx, dy);
             let m = bits(max_dist);
             if m <= 0 {
                 return Ok::<_, CommandError>(a);
@@ -838,6 +854,28 @@ mod tests {
         assert_eq!(Angle::from_deg(f(180.0)).cos(), f(-1.0));
         assert_eq!(fv(f(0.0), f(2.0)).angle().steps(), 16384);
         assert_eq!(fv(f(-1.0), f(0.0)).angle().steps(), 32768);
+    }
+
+    #[test]
+    fn lengths_and_quotients_are_exact_up_to_the_largest_operands() {
+        const MAX: i128 = u64::MAX as i128;
+        // The length of (n, n) is the root of 2n²: 1.4142…·n
+        assert_eq!(exact_len(3, -4), 5);
+        assert_eq!(exact_len(MAX, 0), MAX);
+        assert_eq!(exact_len(0, -MAX), MAX);
+        assert_eq!(exact_len(MAX, MAX), 26_087_635_650_665_564_423);
+        // 3-4-5 scaled up, and one less on a side, where the sum of the squares is out of the range of `u128`
+        let k = MAX / 4;
+        assert_eq!(exact_len(3 * k, 4 * k), 5 * k);
+        assert_eq!(exact_len(3 * k, 4 * k - 1), 5 * k - 1);
+        let q = |x, k, d| shl_div(x, k, d).ok().map(Fixed::to_bits);
+        assert_eq!(q(7, 1, 4), Some(3));
+        assert_eq!(q(-7, 1, 4), Some(-3));
+        assert_eq!(q(7, 1, -4), Some(-3));
+        assert_eq!(q(i128::MAX, 16, i128::MAX), Some(1 << 16));
+        assert_eq!(q(i128::MAX - 1, 16, i128::MAX), Some((1 << 16) - 1));
+        assert_eq!(q(i128::MAX, 16, 3), None);
+        assert_eq!(q(1, 64, -1), None);
     }
 
     #[test]

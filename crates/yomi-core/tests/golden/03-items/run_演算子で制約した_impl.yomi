@@ -1,0 +1,27 @@
+// @spec: trait.impl-types constraint.operator.met
+// `impl<T: Add<Output = T>> Q for B<T>` など、自分を含む制約の `impl`
+trait Q { fn q(self) -> int }
+trait R { fn r(self) -> int }
+trait U { fn u(self) -> int }
+trait Mk<T> { fn mk(self) -> T }
+impl Mk<int> for int { fn mk(self) -> int { self } }
+trait V { fn v(self) -> int }
+struct B<T> { v: T }
+impl<T: Add<Output = T>> Q for B<T> { fn q(self) -> int { let x = self.v + self.v; 1 } }
+impl<T: Neg<Output = T>> R for B<T> { fn r(self) -> int { let x = -self.v; 2 } }
+impl<T: Mul<int, Output = T>> U for B<T> { fn u(self) -> int { let x = self.v * 3; 3 } }
+impl<T: Mk<T>> V for B<T> { fn v(self) -> int { let x = self.v.mk(); 4 } }
+impl<T: Add<Output = T>> Add for B<T> { type Output = B<T>; fn add(self, o: Self) -> B<T> { B { v: self.v + o.v } } }
+fn dq<X: Q>(x: X) -> int { x.q() }
+label start {
+    @ui::say("${B { v: 1 }.q()}")
+    @ui::say("${dq(B { v: 1 })}")
+    @ui::say("${B { v: 1 }.r()}")
+    @ui::say("${B { v: 1 }.u()}")
+    @ui::say("${B { v: 1 }.v()}")
+    @ui::say("${(B { v: 1 } + B { v: 2 }).v}")
+    @ui::say("${(B { v: "a" } + B { v: "b" }).v}")
+    let d: dyn Q = B { v: 1.5 }
+    @ui::say("${d.q()}")
+    end
+}

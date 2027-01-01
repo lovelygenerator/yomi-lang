@@ -359,3 +359,23 @@ fn a_file_that_cannot_be_read_is_a_problem_of_the_check_and_skipped_labels_count
         "{shown}"
     );
 }
+
+// @spec: cli-report.contracts-untried
+#[test]
+fn a_rule_never_tried_needs_attention() {
+    let dir = project(GOOD);
+    let contract = "\
+contract main for main {
+    protocol event::wait at most 1
+    can always end
+}
+";
+    std::fs::write(dir.path().join("main.contract.yomi"), contract).unwrap();
+    let r = report(dir.path(), 0);
+    let found = statuses(&r);
+    assert!(found.contains(&("contracts", "attention")), "{found:?}");
+    assert_eq!(
+        problems(&r, "contracts"),
+        ["never tried: protocol @event::wait at most 1 (main.contract.yomi:2)"]
+    );
+}

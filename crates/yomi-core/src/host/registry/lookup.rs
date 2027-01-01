@@ -150,6 +150,33 @@ impl Registry {
         self.decl_only
     }
 
+    /// Runs the converters of dialects with `registry` in place of this one. For a registry made from a declaration file,
+    /// which cannot run anything ([`Registry::is_decl_only`]): `registry` has the functions that the converters call, such
+    /// as the standard packages (`spec/host/20-dialects.md`, 20.3). The constant queries that both have with the same types
+    /// are computed with the functions of `registry` too. Scripts, converters included, are still checked with this
+    /// registry. Unstable, like the other parts of the feature `unstable-dialect`.
+    #[cfg(feature = "unstable-dialect")]
+    pub fn set_dialect_registry(&mut self, registry: Registry) {
+        for d in self.natives.iter_mut().filter(|d| d.no_value) {
+            let found = registry
+                .natives
+                .iter()
+                .find(|n| n.name == d.name && !n.no_value && n.args == d.args && n.ret == d.ret);
+            if let Some(n) = found.filter(|n| n.pure.is_some()) {
+                let d = alloc::sync::Arc::make_mut(d);
+                (d.func, d.pure, d.no_value) = (n.func.clone(), n.pure.clone(), false);
+            }
+        }
+        self.dialect_registry = Some(alloc::sync::Arc::new(registry));
+        self.touch();
+    }
+
+    /// The registry that runs the converters of dialects.
+    #[cfg(feature = "unstable-dialect")]
+    pub(crate) fn for_dialects(&self) -> &Registry {
+        self.dialect_registry.as_deref().unwrap_or(self)
+    }
+
     /// The sugar binding. `Some(Some(command name))` if bound, `Some(None)` if ignored, `None` if neither.
     pub fn sugar_binding(&self, sugar: Sugar) -> Option<Option<&str>> {
         match self.slot(sugar)? {
@@ -263,6 +290,20 @@ impl Registry {
         self.natives.iter().position(|d| d.name == name)
     }
 
+    /// Whether the command is a random query ([`crate::PackageReg::query_random`]). A command that is not registered
+    /// may be one.
+    pub(crate) fn is_random(&self, name: &str) -> bool {
+        self.native_index(name)
+            .is_none_or(|i| self.natives[i].random)
+    }
+
+    /// Whether the command can read persistent data other than its arguments (its package has a persistent slice). A
+    /// command that is not registered may.
+    pub(crate) fn reads_persistent(&self, name: &str) -> bool {
+        self.native_index(name)
+            .is_none_or(|i| !self.packages[self.natives[i].package].unit_persistent)
+    }
+
     /// The list of registration information of packages (in registration order; the same order as the state slices).
     pub(crate) fn package_entries(&self) -> &[PackageEntry] {
         &self.packages
@@ -314,6 +355,16 @@ impl Registry {
                 .iter()
                 .any(|e| e.name == name && e.namespace.as_deref() == Some(ns))
         })
+    }
+
+    /// The `use` paths of the packages whose names modules can have: those with a namespace other than `std`.
+    #[cfg(feature = "editor")]
+    pub(crate) fn shared_package_paths(&self) -> Vec<String> {
+        let paths = self.packages.iter().filter_map(|e| {
+            let ns = e.namespace.as_deref().filter(|ns| *ns != "std")?;
+            Some(crate::base::ident::join(ns, &e.name))
+        });
+        paths.collect()
     }
 
     /// Whether the name can be `use`d (a package, a namespace in which the host declared variables or types, or the

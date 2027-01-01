@@ -13,6 +13,21 @@ pub(in crate::compile) struct ConstEntry {
     pub(in crate::compile) type_params: Vec<crate::syntax::ast::TypeParamAst>,
     /// The module that declares it (an entry brought in with `use` is a copy).
     pub(in crate::compile) owner: usize,
+    /// Whether the value was computed from one that is not known (`Compiler::const_unknown`).
+    pub(in crate::compile) unknown: bool,
+    /// What `Self` is in the value (of an associated constant of a trait).
+    pub(in crate::compile) me: Option<Box<Ty>>,
+}
+
+/// An associated constant of a trait for a type: the trait, the module that writes the value, the declaration, the type, and
+/// the type parameters of the `impl`.
+#[derive(Clone)]
+pub(in crate::compile) struct TraitConst {
+    trait_idx: usize,
+    module: usize,
+    decl: ConstDecl,
+    me: Ty,
+    type_params: Vec<crate::syntax::ast::TypeParamAst>,
 }
 
 #[derive(Clone)]
@@ -41,6 +56,8 @@ impl Compiler<'_> {
                     state: ConstState::Pending,
                     type_params: Vec::new(),
                     owner,
+                    unknown: false,
+                    me: None,
                 },
             );
             self.note_attrs(
@@ -73,6 +90,8 @@ impl Compiler<'_> {
                     state: ConstState::Pending,
                     type_params: Vec::new(),
                     owner,
+                    unknown: false,
+                    me: None,
                 },
             );
             match vis {
@@ -138,6 +157,8 @@ impl Compiler<'_> {
                 state: ConstState::Pending,
                 type_params: type_params.to_vec(),
                 owner: module,
+                unknown: false,
+                me: None,
             },
         );
     }
@@ -149,8 +170,8 @@ impl Compiler<'_> {
         variant: &str,
         field: &str,
     ) -> Option<Option<Value>> {
-        let (module, name) = ty.rsplit_once(crate::base::ident::PATH_SEP)?;
-        let midx = self.modules.iter().position(|m| m.name == module)?;
+        let midx = *self.type_modules.get(ty)?;
+        let name = last_segment(ty);
         self.const_get(
             midx,
             &field_default_name(&variant_owner(name, variant), field),
@@ -172,8 +193,8 @@ impl Compiler<'_> {
         {
             return d.field_default(field).cloned().map(Some);
         }
-        let (module, name) = ty.rsplit_once(crate::base::ident::PATH_SEP)?;
-        let midx = self.modules.iter().position(|m| m.name == module)?;
+        let midx = *self.type_modules.get(ty)?;
+        let name = last_segment(ty);
         self.const_get(midx, &field_default_name(name, field))
             .map(|r| r.map(|(v, _)| v))
     }
@@ -238,7 +259,10 @@ impl Compiler<'_> {
     ) -> Option<Option<(Value, Ty)>> {
         let entry = self.modules[midx].consts.get(name)?;
         match &entry.state {
-            ConstState::Done(r) => return Some(r.clone()),
+            ConstState::Done(r) => {
+                self.const_unknown |= entry.unknown;
+                return Some(r.clone());
+            }
             ConstState::Evaluating => {
                 self.const_cycle(midx, name);
                 return Some(None);
@@ -247,11 +271,14 @@ impl Compiler<'_> {
         }
         let decl = entry.decl.clone();
         let tps = entry.type_params.clone();
+        let me = entry.me.clone();
         // A `const` computed on first use is not part of what a traced computation used
         let trace = self.const_trace.take();
         self.set_const(midx, name, ConstState::Evaluating);
         self.const_stack.push((midx, name.to_string()));
         let saved = core::mem::replace(&mut self.cur_mod, midx);
+        let outer_self = core::mem::replace(&mut self.body_self, me.map(|t| *t));
+        let outer_unknown = core::mem::replace(&mut self.const_unknown, false);
         let result = if tps.is_empty() {
             self.const_compute(&decl)
         } else {
@@ -261,6 +288,7 @@ impl Compiler<'_> {
             r
         };
         self.cur_mod = saved;
+        self.body_self = outer_self;
         self.const_stack.pop();
         if matches!(
             self.modules[midx].consts.get(name).map(|e| &e.state),
@@ -268,6 +296,10 @@ impl Compiler<'_> {
         ) {
             self.set_const(midx, name, ConstState::Done(result.clone()));
         }
+        if let Some(e) = self.modules[midx].consts.get_mut(name) {
+            e.unknown = self.const_unknown;
+        }
+        self.const_unknown |= outer_unknown;
         self.const_trace = trace;
         Some(result)
     }
@@ -341,7 +373,12 @@ impl Compiler<'_> {
         let ty = match declared {
             Some(t) => t,
             None => {
-                let t = v.ty();
+                let mut t = v.ty();
+                if !self.is_whole(&t, &v)
+                    && let Some(known) = self.const_expr_ty(&d.value, &v)
+                {
+                    t = known;
+                }
                 // (a function value does not tell its type)
                 if has_unknown(&t) || t.contains_fn() {
                     if self.diags.len() == before {
@@ -360,6 +397,232 @@ impl Compiler<'_> {
             return None;
         }
         Some((v, ty))
+    }
+
+    /// Whether `t`, read from the value `v`, is its whole type: an empty `list` does not tell its elements' type, a value of
+    /// a type with type parameters does not tell them, and the elements of a `list<dyn Trait>` have types of their own.
+    fn is_whole(&self, t: &Ty, v: &Value) -> bool {
+        fn told(t: &Ty, types: &[TypeDecl]) -> bool {
+            match t {
+                Ty::Unit => false,
+                Ty::List(t) | Ty::Option(t) => told(t, types),
+                Ty::Map(k, v) | Ty::Result(k, v) => told(k, types) && told(v, types),
+                Ty::Tuple(ts) => ts.iter().all(|t| told(t, types)),
+                Ty::Struct(n, args) | Ty::Enum(n, args) => {
+                    crate::value::find_type(types, n).is_none_or(|d| d.params.len() == args.len())
+                }
+                _ => true,
+            }
+        }
+        told(t, &self.types) && v.matches_in(t, &self.types)
+    }
+
+    /// The type of the constant expression `e` with the value `v`, from what is written where the value does not tell it:
+    /// the types of the `const`s, fields, `const fn`s and commands named in it.
+    #[inline(never)]
+    pub(super) fn const_expr_ty(&mut self, e: &Expr, v: &Value) -> Option<Ty> {
+        let t = v.ty();
+        if self.is_whole(&t, v) {
+            return Some(t);
+        }
+        if let Some(Ok(alt)) = self.module_path_reading(e) {
+            return self.const_expr_ty(&alt, v);
+        }
+        match (e, v) {
+            (Expr::Some(x, _), Value::Option(o)) => self.const_expr_ty(x, o.get()?).map(Ty::option),
+            (Expr::Tuple(xs, _), Value::Tuple(vs)) => {
+                let ts = xs.iter().zip(vs.values());
+                let ts: Option<Vec<Ty>> = ts.map(|(x, v)| self.const_expr_ty(x, v)).collect();
+                Some(Ty::Tuple(ts?.into()))
+            }
+            (Expr::List(xs, _), Value::List(vs)) => {
+                let mut parts = xs.iter().zip(vs.as_slice());
+                parts
+                    .find_map(|(x, v)| self.const_expr_ty(x, v))
+                    .map(Ty::list)
+            }
+            (Expr::Map(kvs, _), Value::Map(m)) if kvs.len() == m.len() => {
+                let mut keys = kvs.iter().zip(m.iter());
+                let k = keys.find_map(|((x, _), (k, _))| self.const_expr_ty(x, k))?;
+                let mut values = kvs.iter().zip(m.iter());
+                let v = values.find_map(|((_, x), (_, v))| self.const_expr_ty(x, v))?;
+                Some(Ty::map(k, v))
+            }
+            (Expr::If(_), _) => {
+                let mut values = Vec::new();
+                super::const_eval::branch_values(e, &mut values);
+                values.into_iter().find_map(|x| {
+                    let v = self.const_quietly(x)?;
+                    self.const_expr_ty(x, &v)
+                })
+            }
+            (Expr::Field(base, name, _, Sep::Dot), _) => {
+                let b = self.const_quietly(base)?;
+                let t = self.const_expr_ty(base, &b)?;
+                match &t {
+                    Ty::Tuple(ts) => ts.get(name.parse::<usize>().ok()?).cloned(),
+                    Ty::Struct(n, args) => {
+                        let decl = crate::value::find_type(&self.types, n)?;
+                        let TypeKind::Struct { fields } = &*decl.kind_with(args) else {
+                            return None;
+                        };
+                        let mut fields = fields.iter();
+                        fields.find(|(f, _)| **f == **name).map(|(_, t)| t.clone())
+                    }
+                    _ => None,
+                }
+            }
+            _ => {
+                let before = self.diags.len();
+                let t = match self.const_fn_ret(e) {
+                    Some(t) => Some(t),
+                    None => self.const_ref(e).flatten().map(|(_, t)| t),
+                };
+                self.diags.truncate(before);
+                t.or_else(|| self.const_command_ret(e))
+            }
+        }
+    }
+
+    /// The value of a part of a constant expression that was computed before, without reporting anything again.
+    pub(super) fn const_quietly(&mut self, e: &Expr) -> Option<Value> {
+        let before = self.diags.len();
+        let quiet = self.const_quiet;
+        let v = self.const_rec(e, None);
+        self.diags.truncate(before);
+        self.const_quiet = quiet;
+        v
+    }
+
+    /// Notes the associated constants that the `impl`s of the current module give (and those they leave to the trait), so
+    /// that constant expressions can read them: the `fn`s that give their values are not there yet. `impls` has the index
+    /// of each `impl`.
+    pub(in crate::compile) fn note_trait_consts(
+        &mut self,
+        asts: &[&Module],
+        impls: &[Option<usize>],
+    ) {
+        let module = self.cur_mod;
+        for (d, &i) in asts[module].impls.iter().zip(impls) {
+            let Some(i) = i else {
+                continue;
+            };
+            let im = &self.impls[i];
+            let (t, me, kind) = (im.trait_idx, im.target.clone(), im.key.clone());
+            let home = self.traits[t].module;
+            // (a built-in trait has no declaration)
+            let base = self.traits[t].base.as_ref().map_or(t, |(b, _)| *b);
+            let name = self.traits[base].name.clone();
+            let decl = asts.get(home).and_then(|ast| {
+                ast.traits
+                    .iter()
+                    .find(|x| name == crate::base::ident::join(&self.modules[home].name, &x.name))
+            });
+            for m in decl
+                .into_iter()
+                .flat_map(|x| &x.methods)
+                .filter(|m| m.is_const)
+            {
+                let own = d.methods.iter().find(|x| x.is_const && x.name == m.name);
+                let (module, ast, from) = match own {
+                    Some(own) => (module, asts[module], own),
+                    // (the default of a trait with type parameters is of each instance)
+                    None if base == t => (home, asts[home], m),
+                    None => continue,
+                };
+                let value = from.body.and_then(|b| match ast.fns[b].body.first() {
+                    Some(Stmt::Return { value: Some(v), .. }) => Some(v.clone()),
+                    _ => None,
+                });
+                let Some(value) = value else {
+                    continue;
+                };
+                let key = (kind.clone(), m.name.clone());
+                self.trait_consts.entry(key).or_default().push(TraitConst {
+                    trait_idx: t,
+                    module,
+                    decl: ConstDecl {
+                        name: format!("<{} as {}>::{}", me.name(), self.traits[t].name, m.name),
+                        ty: from.ret.clone(),
+                        value,
+                        pos: from.pos,
+                    },
+                    me: me.clone(),
+                    type_params: d.type_params.clone(),
+                });
+            }
+        }
+    }
+
+    /// The associated constant of a trait that `e` (`Type::NAME`) names in a constant expression. `None` if it names none.
+    pub(in crate::compile) fn trait_const_ref(&mut self, e: &Expr) -> Option<Option<(Value, Ty)>> {
+        if self.trait_consts.is_empty() {
+            return None;
+        }
+        let (ty, name, pos) = match e {
+            Expr::Qualified(a, name, p) if !self.var_exists(a) => {
+                let ty = self.assoc_head_ty(&Expr::Name(a.clone(), *p), None)?;
+                (ty, name, *p)
+            }
+            Expr::Field(base, name, p, Sep::Path) => (self.assoc_head_ty(base, None)?, name, *p),
+            _ => return None,
+        };
+        // A variant and an inherent `fn` of the name come first
+        let own = match &ty {
+            Ty::Struct(n, _) | Ty::Enum(n, _) => self.inherent_fn(n, name).is_some(),
+            _ => false,
+        };
+        if own || self.has_variant(&ty, name) {
+            return None;
+        }
+        let kind = crate::compile::decl::traits::type_key(&ty)?;
+        let all = self.trait_consts.get(&(kind, name.clone()))?;
+        let seen: HashSet<usize> = self.visible_traits().into_iter().map(|(_, t)| t).collect();
+        let mut found = all.iter().filter(|c| seen.contains(&c.trait_idx));
+        let c = found.next()?.clone();
+        // (which one is meant is not decided: reported as in an expression)
+        let candidates: Vec<String> = core::iter::once(&c)
+            .chain(found)
+            .map(|c| {
+                format!(
+                    "{}::{name}",
+                    self.trait_shown(&self.traits[c.trait_idx].name)
+                )
+            })
+            .collect();
+        if candidates.len() > 1 {
+            let written = crate::syntax::canon::expr(e);
+            self.error(
+                pos,
+                DiagCode::AmbiguousMethod,
+                vec![
+                    ("name", s(&written)),
+                    ("candidates", DiagArg::List(candidates)),
+                ],
+            );
+            return Some(None);
+        }
+        self.mark_trait_import(c.trait_idx);
+        self.trait_method_deprecated_use(c.trait_idx, name, pos);
+        let hidden = c.decl.name.clone();
+        if !self.modules[c.module].consts.contains_key(&hidden) {
+            // A traced computation only follows what is computed already
+            if self.const_trace.is_some() {
+                return None;
+            }
+            self.modules[c.module].consts.insert(
+                hidden.clone(),
+                ConstEntry {
+                    decl: c.decl,
+                    state: ConstState::Pending,
+                    type_params: c.type_params,
+                    owner: c.module,
+                    unknown: false,
+                    me: Some(Box::new(c.me)),
+                },
+            );
+        }
+        self.const_get(c.module, &hidden)
     }
 
     /// An associated constant used in an expression (`None`: it was reported).
@@ -496,18 +759,23 @@ impl Compiler<'_> {
         &mut self,
         op: UnOp,
         inner: &Expr,
+        p: Pos,
         hint: Option<&Ty>,
     ) -> Option<Value> {
         let v = self.const_rec(inner, hint)?;
         match (op, v) {
             (UnOp::Neg, Value::Int(n)) => match n.checked_neg() {
                 Some(n) => Some(Value::Int(n)),
-                None => self.const_failed(inner.pos(), VmErrorKind::IntegerOverflow),
+                None => self.const_failed(inner.pos(), VmErrorKind::IntegerOverflow, Value::Int(0)),
             },
             (UnOp::Neg, Value::Float(x)) => Some(Value::Float(if x == 0.0 { 0.0 } else { -x })),
             (UnOp::Neg, Value::Fixed(x)) => match x.checked_neg() {
                 Some(x) => Some(Value::Fixed(x)),
-                None => self.const_failed(inner.pos(), VmErrorKind::FixedOverflow),
+                None => self.const_failed(
+                    inner.pos(),
+                    VmErrorKind::FixedOverflow,
+                    Value::Fixed(crate::value::Fixed::ZERO),
+                ),
             },
             (UnOp::Not, Value::Bool(b)) => Some(Value::Bool(!b)),
             (UnOp::Pos, v @ (Value::Int(_) | Value::Float(_) | Value::Fixed(_))) => Some(v),
@@ -541,8 +809,16 @@ impl Compiler<'_> {
                 }
             }
             (op, v) => {
-                let want = if op == UnOp::Not { "bool" } else { "int" };
-                self.type_mismatch(inner.pos(), want, &v.ty().name());
+                let op = match op {
+                    UnOp::Not => "!",
+                    UnOp::Pos => "+",
+                    _ => "-",
+                };
+                self.error(
+                    p,
+                    DiagCode::InvalidOperation,
+                    vec![("op", s(op)), ("type", s(&v.ty().name()))],
+                );
                 None
             }
         }
@@ -570,7 +846,19 @@ impl Compiler<'_> {
         }
         let mut l = self.const_rec(first, side)?;
         for (op, a, b, p, side) in chain.into_iter().rev() {
-            let r = self.const_rec(b, side)?;
+            // `&&` and `||` whose left side decides: the right side is not computed, only checked
+            let decided = matches!(
+                (op, &l),
+                (BinOp::And, Value::Bool(false)) | (BinOp::Or, Value::Bool(true))
+            );
+            let r = if decided {
+                match self.const_not_run(b, None) {
+                    Some(r) => r,
+                    None => continue,
+                }
+            } else {
+                self.const_rec(b, side)?
+            };
             l = self.const_binary_values(op, (a, l), (b, r), p)?;
         }
         Some(l)
@@ -611,7 +899,11 @@ impl Compiler<'_> {
                     _ => match crate::base::ops::shift_amount(y) {
                         Some(n) if op == BinOp::Shl => Some(Value::Int(x << n)),
                         Some(n) => Some(Value::Int(x >> n)),
-                        None => self.const_failed(p, VmErrorKind::InvalidShift { amount: y }),
+                        None => self.const_failed(
+                            p,
+                            VmErrorKind::InvalidShift { amount: y },
+                            Value::Int(0),
+                        ),
                     },
                 },
                 (Value::Bool(x), Value::Bool(y)) if !shift => Some(Value::Bool(match op {
@@ -645,6 +937,11 @@ impl Compiler<'_> {
             },
             BinOp::Eq | BinOp::Ne => {
                 let lt = l.ty();
+                // The script's `eq` is not called here
+                if self.has_custom_eq(&lt) || self.has_custom_eq(&r.ty()) {
+                    self.error(p, DiagCode::NotConstant, vec![]);
+                    return None;
+                }
                 if !r.matches_in(&lt, &self.types) && !l.matches_in(&r.ty(), &self.types) {
                     self.type_mismatch(b.pos(), &lt.name(), &r.ty().name());
                     return None;
@@ -658,12 +955,15 @@ impl Compiler<'_> {
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
                 if matches!(
                     (&l, &r),
-                    (Value::Str(_), Value::Str(_)) | (Value::Bool(_), Value::Bool(_))
+                    (Value::Str(_), Value::Str(_))
+                        | (Value::Bool(_), Value::Bool(_))
+                        | (Value::Char(_), Value::Char(_))
                 ) =>
             {
                 let o = match (&l, &r) {
                     (Value::Str(x), Value::Str(y)) => x.as_str().cmp(y.as_str()),
                     (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+                    (Value::Char(x), Value::Char(y)) => x.cmp(y),
                     _ => unreachable!(),
                 };
                 Some(Value::Bool(match op {
@@ -677,6 +977,9 @@ impl Compiler<'_> {
                 (Value::Int(x), Value::Int(y)) => self.const_int_op(op, x, y, p),
                 (Value::Float(x), Value::Float(y)) => self.const_float_op(op, x, y, p),
                 (Value::Fixed(x), Value::Fixed(y)) => self.const_fixed_op(op, x, y, p),
+                (Value::Str(x), Value::Str(y)) if op == BinOp::Add => {
+                    Some(Value::Str(format!("{x}{y}").into()))
+                }
                 (l, r) if self.uses_impl(op, &l.ty(), &r.ty()) => {
                     let by = crate::compile::expr::operators::OpTrait::of_binary(op)
                         .and_then(|ot| self.const_op_fn(ot, &l.ty(), Some(&r.ty())));
@@ -686,7 +989,10 @@ impl Compiler<'_> {
                     self.error(p, DiagCode::NotConstant, vec![]);
                     None
                 }
-                (l @ (Value::Int(_) | Value::Float(_) | Value::Fixed(_)), r) => {
+                (l @ (Value::Int(_) | Value::Float(_) | Value::Fixed(_)), r)
+                | (l @ Value::Str(_), r)
+                    if op == BinOp::Add || !matches!(l, Value::Str(_)) =>
+                {
                     self.type_mismatch(b.pos(), &l.ty().name(), &r.ty().name());
                     None
                 }
@@ -725,7 +1031,7 @@ impl Compiler<'_> {
             BinOp::Sub => x.checked_sub(y),
             BinOp::Mul => x.checked_mul(y),
             BinOp::Div | BinOp::Rem if y == 0 => {
-                return self.const_failed(p, VmErrorKind::DivisionByZero);
+                return self.const_failed(p, VmErrorKind::DivisionByZero, Value::Int(0));
             }
             BinOp::Div => x.checked_div(y),
             BinOp::Rem => x.checked_rem(y),
@@ -737,7 +1043,7 @@ impl Compiler<'_> {
         };
         match r {
             Some(n) => Some(Value::Int(n)),
-            None => self.const_failed(p, VmErrorKind::IntegerOverflow),
+            None => self.const_failed(p, VmErrorKind::IntegerOverflow, Value::Int(0)),
         }
     }
 
@@ -747,7 +1053,7 @@ impl Compiler<'_> {
             BinOp::Sub => x - y,
             BinOp::Mul => x * y,
             BinOp::Div | BinOp::Rem if y == 0.0 => {
-                return self.const_failed(p, VmErrorKind::DivisionByZero);
+                return self.const_failed(p, VmErrorKind::DivisionByZero, Value::Float(0.0));
             }
             BinOp::Div => x / y,
             BinOp::Rem => {
@@ -761,7 +1067,7 @@ impl Compiler<'_> {
         };
         match finite_float(r) {
             Some(x) => Some(Value::Float(x)),
-            None => self.const_failed(p, VmErrorKind::NonFiniteFloat),
+            None => self.const_failed(p, VmErrorKind::NonFiniteFloat, Value::Float(0.0)),
         }
     }
 
@@ -777,7 +1083,11 @@ impl Compiler<'_> {
             BinOp::Sub => x.checked_sub(y),
             BinOp::Mul => x.checked_mul(y),
             BinOp::Div | BinOp::Rem if y == crate::value::Fixed::ZERO => {
-                return self.const_failed(p, VmErrorKind::DivisionByZero);
+                return self.const_failed(
+                    p,
+                    VmErrorKind::DivisionByZero,
+                    Value::Fixed(crate::value::Fixed::ZERO),
+                );
             }
             BinOp::Div => x.checked_div(y),
             BinOp::Rem => x.checked_rem(y),
@@ -789,11 +1099,20 @@ impl Compiler<'_> {
         };
         match r {
             Some(v) => Some(Value::Fixed(v)),
-            None => self.const_failed(p, VmErrorKind::FixedOverflow),
+            None => self.const_failed(
+                p,
+                VmErrorKind::FixedOverflow,
+                Value::Fixed(crate::value::Fixed::ZERO),
+            ),
         }
     }
 
-    pub(super) fn const_failed(&mut self, p: Pos, kind: VmErrorKind) -> Option<Value> {
+    /// Reports that computing a constant fails. With a value that is not known ([`Self::const_unknown`]), the constant goes
+    /// on as any value of the type instead.
+    pub(super) fn const_failed(&mut self, p: Pos, kind: VmErrorKind, any: Value) -> Option<Value> {
+        if self.const_unknown {
+            return Some(any);
+        }
         self.error(p, DiagCode::ConstEvalFailed, const_failure_args(&kind));
         None
     }
@@ -837,7 +1156,7 @@ fn const_side_hint(op: BinOp, a: &Expr, b: &Expr, hint: Option<&Ty>) -> Option<&
 }
 
 /// Whether the expression is an integer literal (or a negated one).
-fn is_int_lit(e: &Expr) -> bool {
+pub(super) fn is_int_lit(e: &Expr) -> bool {
     match e {
         Expr::Int(..) => true,
         Expr::Unary(UnOp::Neg, inner, _) => matches!(**inner, Expr::Int(..)),

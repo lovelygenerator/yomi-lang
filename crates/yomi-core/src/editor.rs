@@ -587,7 +587,7 @@ impl Workspace {
             methods,
         } = crate::compile::infer_facts(&sources, &self.registry);
         link_methods(&mut analysis, &methods);
-        link_bare_variants(&mut analysis, &variant_hints, &files);
+        link_bare_variants(&mut analysis, &variant_hints, &files, &self.registry);
         for s in analysis
             .symbols
             .iter_mut()
@@ -826,6 +826,7 @@ fn link_bare_variants(
     analysis: &mut crate::tooling::analysis::Analysis,
     hints: &[crate::VariantHint],
     files: &[File],
+    registry: &Registry,
 ) {
     for h in hints {
         let resolved = analysis
@@ -839,7 +840,7 @@ fn link_bare_variants(
             continue;
         };
         let base = h.ty.split('<').next().unwrap_or(&h.ty);
-        let Some((ty_module, ty_name)) = base.rsplit_once("::") else {
+        let Some((ty_module, ty_name)) = completion::script_type(registry, base) else {
             continue;
         };
         let target = analysis.symbols.iter().position(|s| {

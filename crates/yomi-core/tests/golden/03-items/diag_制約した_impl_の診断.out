@@ -1,0 +1,8 @@
+8:1 constraint_not_met name="" type="main::Free<T>" constraint="Eq" form="type"
+10:1 constraint_not_met name="" type="main::Held" constraint="Eq" form="type"
+12:70 type_mismatch expected="list<int>" found="list<T>"
+12:109 type_mismatch expected="int" found="main::Wrap<T>"
+14:1 duplicate_impl trait="Conv" type="Wrap<T>"
+22:29 unknown_method name="q" type="main::Sum<bool>"
+23:13 constraint_not_met name="" type="main::Plain" constraint="From<int>" form="type"
+26:15 constraint_not_met name="T" type="main::Len<int>" constraint="Add" form="param"

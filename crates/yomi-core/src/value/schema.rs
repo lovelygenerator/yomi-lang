@@ -228,6 +228,19 @@ impl TypeDef {
         }
     }
 
+    /// The traits it names: the path, which can be changed, and the name.
+    fn traits_mut(&mut self, f: &mut dyn FnMut(&mut StrId, StrId)) {
+        match self {
+            TypeDef::Struct { params, .. } | TypeDef::Enum { params, .. } => {
+                for (path, name) in params.iter_mut().flat_map(|p| &mut p.bounds) {
+                    f(path, *name);
+                }
+            }
+            TypeDef::Dyn { path, name } => f(path, *name),
+            _ => {}
+        }
+    }
+
     /// The type ids it refers to.
     fn refs(&self) -> Vec<TypeId> {
         match self {
@@ -574,11 +587,99 @@ impl SchemaTable {
 
     /// Reads and checks a table (`None` if it is broken).
     pub(crate) fn read(bytes: &[u8]) -> Option<SchemaTable> {
-        let (table, rest): (SchemaTable, _) = postcard::take_from_bytes(bytes).ok()?;
+        let (mut table, rest): (SchemaTable, _) = postcard::take_from_bytes(bytes).ok()?;
+        table.tell_types_apart();
         if !rest.is_empty() || !table.valid() {
             return None;
         }
         Some(table)
+    }
+
+    /// Gives a script's type that has the full name of a type of the host the name it has now (`crate::gfx::Shape`).
+    /// Yomi 0.5.1 and before wrote both under one name.
+    fn tell_types_apart(&mut self) {
+        let key = |t: &TypeDef| match t {
+            TypeDef::Struct {
+                path, name, flags, ..
+            }
+            | TypeDef::Enum {
+                path, name, flags, ..
+            } => Some((*path, *name, *flags)),
+            _ => None,
+        };
+        let host: BTreeSet<(StrId, StrId)> = (self.types.iter().filter_map(key))
+            .filter(|(.., flags)| *flags == 1)
+            .map(|(path, name, _)| (path, name))
+            .collect();
+        // The strings by their text, made at the first of them (the table of a save can be of any size)
+        let mut ids: Option<HashMap<String, StrId>> = None;
+        for i in 0..self.types.len() {
+            let Some((path, name, 0)) = key(&self.types[i]) else {
+                continue;
+            };
+            if path == 0 || !host.contains(&(path, name)) {
+                continue;
+            }
+            let Some(old) = self.strings.get(path as usize).cloned() else {
+                continue;
+            };
+            let ids = ids.get_or_insert_with(|| {
+                let all = self.strings.iter().enumerate();
+                all.map(|(i, s)| (s.clone(), i as StrId)).collect()
+            });
+            let new = crate::base::ident::join(crate::base::ident::SCRIPT_CRATE, &old);
+            let to = ids.get(&new).copied().unwrap_or_else(|| {
+                self.strings.push(new.clone());
+                (self.strings.len() - 1) as StrId
+            });
+            ids.insert(new, to);
+            if let TypeDef::Struct { path, .. } | TypeDef::Enum { path, .. } = &mut self.types[i] {
+                *path = to;
+            }
+        }
+    }
+
+    /// Gives the scripts' traits the names they have in the current program's table, where a package has a trait of that
+    /// name too (`crate::gfx::Draw`; they were `gfx::Draw` in Yomi 0.5.1 and before, and before the package had it).
+    pub(crate) fn follow_traits(&mut self, current: &SchemaTable) {
+        let now = current.traits();
+        let before = self.traits();
+        let own: BTreeSet<(String, String)> = now
+            .iter()
+            .filter(|t| !before.contains(*t))
+            .filter_map(|(p, n)| Some((p.strip_prefix("crate::")?.to_string(), n.clone())))
+            .filter(|t| before.contains(t) && !now.contains(t))
+            .collect();
+        for (path, name) in own {
+            let find = |s: &str| self.strings.iter().position(|x| x == s);
+            let (Some(p), Some(n)) = (find(&path), find(&name)) else {
+                continue;
+            };
+            let new = crate::base::ident::join(crate::base::ident::SCRIPT_CRATE, &path);
+            let at = find(&new);
+            let to = at.unwrap_or_else(|| {
+                self.strings.push(new.clone());
+                self.strings.len() - 1
+            }) as StrId;
+            for t in &mut self.types {
+                t.traits_mut(&mut |path, name| {
+                    if (*path, name) == (p as StrId, n as StrId) {
+                        *path = to;
+                    }
+                });
+            }
+        }
+    }
+
+    /// The traits it names (path and name).
+    fn traits(&self) -> BTreeSet<(String, String)> {
+        let mut out = BTreeSet::new();
+        for t in &self.types {
+            t.clone().traits_mut(&mut |path, name| {
+                out.insert((self.s(*path).to_string(), self.s(name).to_string()));
+            });
+        }
+        out
     }
 
     /// The schema version of each package other than the root when saved (name order).
@@ -849,13 +950,21 @@ impl SchemaTable {
         self.types
             .iter()
             .filter_map(|t| {
-                let (path, name, params) = match t {
+                let (path, name, flags, params) = match t {
                     TypeDef::Struct {
-                        path, name, params, ..
+                        path,
+                        name,
+                        flags,
+                        params,
+                        ..
                     }
                     | TypeDef::Enum {
-                        path, name, params, ..
-                    } => (path, name, params),
+                        path,
+                        name,
+                        flags,
+                        params,
+                        ..
+                    } => (path, name, flags, params),
                     _ => return None,
                 };
                 let names: Vec<Shared<str>> =
@@ -916,7 +1025,10 @@ impl SchemaTable {
                     name: join(self.s(*path), self.s(*name)).into(),
                     params,
                     kind,
-                    evolution: Default::default(),
+                    evolution: crate::value::evolution::Evolution {
+                        host: *flags == 1,
+                        ..Default::default()
+                    },
                     projections,
                 })
             })
@@ -1394,5 +1506,32 @@ mod tests {
         };
         assert!(lists(MAX_TYPE_DEPTH - 2).valid());
         assert!(!lists(MAX_TYPE_DEPTH + 2).valid());
+    }
+
+    // @spec: schema-table.check.duplicates
+    #[test]
+    fn a_type_of_the_host_and_one_of_the_scripts_with_the_same_name_are_told_apart() {
+        let decl = |flags: u8, field: StrId| TypeDef::Struct {
+            path: 1,
+            name: 2,
+            flags,
+            params: Vec::new(),
+            fields: vec![FieldDef { name: field, ty: 0 }],
+        };
+        let table = |a: u8, b: u8| SchemaTable {
+            strings: ["", "gfx", "Shape", "x", "y"].map(String::from).to_vec(),
+            types: vec![decl(a, 3), decl(b, 4)],
+            vars: Vec::new(),
+            packages: Vec::new(),
+        };
+        let read = |t: SchemaTable| SchemaTable::read(&postcard::to_allocvec(&t).unwrap());
+        // As Yomi 0.5.1 wrote them
+        let decls = read(table(1, 0)).unwrap().decls();
+        let names: Vec<&str> = decls.iter().map(|d| &*d.name).collect();
+        assert_eq!(names, ["gfx::Shape", "crate::gfx::Shape"]);
+        assert!(decls[0].evolution.host && !decls[1].evolution.host);
+        // Two of the same kind are broken
+        assert!(read(table(0, 0)).is_none());
+        assert!(read(table(1, 1)).is_none());
     }
 }

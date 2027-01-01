@@ -10,6 +10,16 @@ fn takes(program: &Program, label: u32, n: u16) -> bool {
         .is_some_and(|l| l.params == u32::from(n))
 }
 
+/// Whether the method of the trait slot `slot` takes `&mut self` (every `fn` of a slot has the same parameters).
+fn rewrites_receiver(program: &Program, slot: u32) -> bool {
+    program
+        .trait_dispatch
+        .get(slot as usize)
+        .and_then(|fns| fns.values().next())
+        .and_then(|&f| program.fns.get(f as usize))
+        .is_some_and(|f| f.refs.first() == Some(&0))
+}
+
 impl Vm<'_> {
     /// Enters a label with `call`, moving the `n` registers from `start` into its parameters.
     fn enter_label(
@@ -148,15 +158,16 @@ impl Vm<'_> {
                 n,
                 slot,
             } => {
-                // A receiver passed as `&mut self` is not in the registers (its place is the first recorded one)
-                let recv = match (&self.locals[*start as usize], self.pending_refs.first()) {
-                    (Value::Unit, Some(t)) => crate::vm::run::refs::value_of(
+                // A receiver passed as `&mut self` is not in the registers, whose first one then holds whatever a finished
+                // expression left there (its place is the first recorded one)
+                let recv = match self.pending_refs.first() {
+                    Some(t) if rewrites_receiver(program, *slot) => crate::vm::run::refs::value_of(
                         (&self.fn_frames, &self.locals),
                         &self.globals,
                         &self.host_vars,
                         t,
                     )?,
-                    (v, _) => v,
+                    _ => &self.locals[*start as usize],
                 };
                 let f = crate::program::dispatch_key(recv)
                     .and_then(|k| program.trait_dispatch.get(*slot as usize)?.get(k))
@@ -296,6 +307,7 @@ impl Vm<'_> {
                 self.locals[*dst as usize] =
                     Value::Bool(self.cfg.contracts == crate::vm::ContractCheck::Check);
             }
+            RegOp::ContractRng { back } => self.contract_rng(*back),
             RegOp::ContractFail { kind, info, src } => {
                 return Err(self.contract_error(*kind, info, *src));
             }
